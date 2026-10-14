@@ -1025,7 +1025,7 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 |---|---|---|---|
 | `session_analysis.enabled` | `session_analysis` | `true` | Memory needs session analysis (spec §8.2). |
 | `session_analysis.model` | — | a small structured-extraction model id | One call per conversation; blank means the instance's frontier model. |
-| `session_analysis.clustering.enabled` | `session_analysis_clustering` | `true` (`-rich` image only) | Topics for *Impact*'s same-topic comparison. |
+| `session_analysis.clustering.enabled` | `session_analysis_clustering` | `true` | Topics for *Impact*'s same-topic comparison. |
 | `corporate_memory_v2.enabled` | `corporate_memory_v2` | `true` | The rebuilt memory: signals, proposals, checks, delivery, re-checks. |
 | `corporate_memory_v2.approval_policy` | — | `review` | Every proposal waits for a person during the pilot (spec row 2). |
 | `corporate_memory_v2.min_distinct_users` | — | `2` | Only matters under `auto`. |

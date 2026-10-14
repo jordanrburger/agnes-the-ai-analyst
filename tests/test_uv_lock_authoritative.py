@@ -38,7 +38,7 @@ class TestOneInstallPath:
         assert "uv export --frozen --no-emit-project" in s, (
             "--frozen: never rewrite the lock; --no-emit-project: the project goes on top"
         )
-        assert 'uv_pip_install --no-cache -r "$REQ"' in s
+        assert 'uv_pip_install --no-cache --index-strategy unsafe-best-match -r "$REQ"' in s
         assert "uv_pip_install --no-cache --no-deps ." in s, (
             "the project itself, with its deps already pinned-installed"
         )

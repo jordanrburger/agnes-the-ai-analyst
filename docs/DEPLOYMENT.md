@@ -958,19 +958,24 @@ status. The endpoint requires admin auth (the sidecar's
   Auto-recovery via max-runtime detection is intentionally out of scope
   for v0; revisit if it happens in practice.
 
-## The `-rich` image variant (office documents + hybrid retrieval)
+## The `-rich` image variant (office documents)
 
-Two Collections capabilities ship as optional extras, because each pulls
-torch and together they add gigabytes to the image:
+The standard image ships the `embeddings` extra: CPU-only `torch`,
+sentence-transformers and scikit-learn, plus the bge-small weights, baked
+in under `HF_HOME=/opt/agnes-models/huggingface`. That gives hybrid
+(semantic + lexical) Collections retrieval and session-analysis topic
+clustering on every instance. It costs about 1 to 1.2 GB of image. The process
+that first embeds loads the model and holds about 600 MB more memory: the
+worker for topic clustering, and the API process for Collections search.
+
+One capability stays an optional extra, because it adds layout models on
+top of torch:
 
 | Extra | Without it | With it |
 |---|---|---|
 | `docling` | `.docx` / `.pptx` are read by markitdown from the `extraction` extra the default image ships — text and headings, tables flattened | Docling's layout-aware parsing takes precedence for office documents: tables and reading order survive |
-| `embeddings` | retrieval is `lexical_only` — whole-word matching, weak on slide decks and prose | retrieval is `hybrid` (semantic + lexical) |
 
-The default image deliberately ships **without** them: every VM in a fleet
-would pay the disk and pull cost for a capability only some instances use.
-Instances that need it run the `-rich` variant instead.
+Instances that need it run the `-rich` variant.
 
 **Build and publish it** with the `Rich image (docling + embeddings)`
 workflow (`.github/workflows/image-rich.yml`, `workflow_dispatch`). It
@@ -983,7 +988,7 @@ looking identical to a working one.
 Locally, the same thing:
 
 ```bash
-docker build --build-arg EXTRA_EXTRAS=",docling,embeddings" -t agnes:rich .
+docker build --build-arg EXTRA_EXTRAS=",docling" -t agnes:rich .
 ```
 
 **Point an instance at it** by setting its image tag to `stable-rich`
@@ -998,7 +1003,7 @@ from src.ingest.text_extract import docling_capability; \
 print(retrieval_mode(), docling_capability())"
 ```
 
-`hybrid True` is the rich image; `lexical_only False` is the default one. An
+`hybrid True` is the rich image and `hybrid False` the standard one. `lexical_only` means a build without the `embeddings` extra. An
 office upload is rejected only on a build with neither parser — no
 `extraction` extra and no `docling` — and the rejection reason then names
 both rather than leaving the operator to guess.

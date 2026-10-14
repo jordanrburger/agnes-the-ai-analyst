@@ -536,8 +536,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Leaf-topic clustering over the facets above (the Topics section of "
-            "/admin/session-analysis). Requires the `agnes[embeddings]` extra — the "
-            "`-rich` image — for the embedding model and scikit-learn; it makes no LLM "
+            "/admin/session-analysis). Requires the `agnes[embeddings]` extra, which the "
+            "standard image ships, for the embedding model and scikit-learn; it makes no LLM "
             "calls of its own. Needs `session_analysis` on as well."
         ),
     ),

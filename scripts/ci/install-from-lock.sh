@@ -46,7 +46,7 @@ REQ="$(mktemp)"
 trap 'rm -f "$REQ"' EXIT
 
 # shellcheck disable=SC2086  # NO_DEV / EXTRA_FLAGS are deliberately word-split
-uv export --frozen --no-emit-project $NO_DEV $EXTRA_FLAGS --format requirements-txt --output-file "$REQ"
+uv export --frozen --no-emit-project --emit-index-url $NO_DEV $EXTRA_FLAGS --format requirements-txt --output-file "$REQ"
 uv_pip_install() {
     if [ -n "${INSTALL_PYTHON:-}" ]; then
         uv pip install --python "$INSTALL_PYTHON" "$@"
@@ -54,5 +54,5 @@ uv_pip_install() {
         uv pip install --system "$@"
     fi
 }
-uv_pip_install --no-cache -r "$REQ"
+uv_pip_install --no-cache --index-strategy unsafe-best-match -r "$REQ"
 uv_pip_install --no-cache --no-deps .

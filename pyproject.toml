@@ -281,6 +281,7 @@ embeddings = [
     # dependency EDGE and no new package to uv.lock — but depending on
     # another project's dependency list not changing is not a policy.
     "scikit-learn>=1.5",
+    "torch>=2.6",
 ]
 session-analysis = [
     # Language detection for conversation facets (src/session_analysis/
@@ -298,6 +299,7 @@ docling = [
     # markitdown from the `extraction` extra below; a build with neither
     # rejects them with a reason naming both.
     "docling>=2.0",
+    "torchvision>=0.21",
 ]
 slack-socket = [
     # Socket Mode (optional inbound transport). Imported lazily inside
@@ -519,6 +521,15 @@ dev-dependencies = [
 # CVE-2024-37891 / CVE-2025-{xxx}. See `urllib3>=2.7.0` in [project]
 # dependencies above for the security rationale.
 override-dependencies = ["urllib3>=2.7.0"]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.agnes]
 released_changelog_sha256 = "2c03a637fb6ad8c08aa70cabe730234db3519be931e14603874d1cf9053fdb61"
