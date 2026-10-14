@@ -47,9 +47,7 @@ function Harness({
         onChange: setSel,
       }}
       count={{ noun: 'package' }}
-      nothingFound={
-        below ? <div className="adp-noresults">No packages match these filters.</div> : undefined
-      }
+      nothingFound={below ? 'No packages match these filters.' : undefined}
       empty={
         <div className="empty-state">
           <h3>No Data Packages yet</h3>
@@ -152,9 +150,17 @@ describe('IndexSection', () => {
     const { container } = render(<Harness data={[rows[0]!]} below />)
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
     const wrap = container.querySelector('.data-table-wrap')!
-    expect(wrap.querySelector('table + .adp-noresults')).toBeTruthy()
+    expect(wrap.querySelector('table + .state-panel')).toBeTruthy()
     expect(wrap.querySelectorAll('tbody tr')).toHaveLength(0)
     expect(screen.getByRole('columnheader', { name: 'Package' })).toBeTruthy()
+  })
+
+  it('empty-state-next-step: nothing found offers clearing the search and filters', () => {
+    render(<Harness data={rows} below />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }))
+    expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('')
+    expect(screen.queryByText('No packages match these filters.')).toBeNull()
   })
 
   it("keeps the body's own footer, and yields it to nothingFound only while that shows", () => {
@@ -164,7 +170,7 @@ describe('IndexSection', () => {
     expect(container.querySelector('.data-table-wrap .pkg-foot')).toBeTruthy()
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
     expect(container.querySelector('.pkg-foot')).toBeNull()
-    expect(container.querySelector('.adp-noresults')).toBeTruthy()
+    expect(container.querySelector('.state-panel')).toBeTruthy()
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
     expect(container.querySelector('.pkg-foot')).toBeTruthy()
   })
