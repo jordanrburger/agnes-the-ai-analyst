@@ -130826,7 +130826,7 @@
     },
     "/api/memory/proposals/{proposal_id}/promotion": {
       "post": {
-        "description": "Promote an open source gap into a proposal reviewers decide. Admins only.\n\n`to: \"memory\"` (the default) turns the gap into a memory proposal in Review, keeping its id, evidence and rule\nstatement, and queues its memory checks; `statement` and `domain_ids` replace the gap's own when given.\n`to: \"semantic_model\"` opens a semantic-layer proposal at `address` with `op` and `new_text`, copies the gap's\nevidence onto it and closes the gap (`policy_decision` `promoted`). Answers with the proposal that now waits\nfor review.",
+        "description": "Promote an open source gap into a proposal reviewers decide. Admins only.\n\n`to: \"memory\"` (the default) turns the gap into a memory proposal in Review, keeping its id, evidence and rule\nstatement, and queues its memory checks; `statement` and `domain_ids` replace the gap's own when given. Like a\nproposal moved over from the semantic layer, it stays admin-only, because its evidence may quote conversations\nabout data a domain's curators cannot read.\n`to: \"semantic_model\"` opens a semantic-layer proposal at `address` with `op` and `new_text`, copies the gap's\nevidence onto it and closes the gap (`policy_decision` `promoted`). Answers with the proposal that now waits\nfor review.",
         "operationId": "promote_source_gap_api_memory_proposals__proposal_id__promotion_post",
         "parameters": [
           {

@@ -30,6 +30,7 @@ from src.repositories import (
 )
 from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED, STATUS_VERIFIED
 from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
+from src.semantic.annotation_review import AnnotationReviewError
 from src.semantic.annotation_review import volatile_counts_for
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
@@ -777,7 +778,9 @@ def promote_source_gap(
     """Promote an open source gap into a proposal reviewers decide. Admins only.
 
     `to: "memory"` (the default) turns the gap into a memory proposal in Review, keeping its id, evidence and rule
-    statement, and queues its memory checks; `statement` and `domain_ids` replace the gap's own when given.
+    statement, and queues its memory checks; `statement` and `domain_ids` replace the gap's own when given. Like a
+    proposal moved over from the semantic layer, it stays admin-only, because its evidence may quote conversations
+    about data a domain's curators cannot read.
     `to: "semantic_model"` opens a semantic-layer proposal at `address` with `op` and `new_text`, copies the gap's
     evidence onto it and closes the gap (`policy_decision` `promoted`). Answers with the proposal that now waits
     for review.
@@ -797,6 +800,8 @@ def promote_source_gap(
             )
     except ReviewError as exc:
         raise _review_error(exc) from exc
+    except AnnotationReviewError as exc:
+        raise HTTPException(status_code=exc.status, detail={"error": exc.code, **exc.detail}) from exc
     log_safe(
         user_id=reviewer.id,
         action="memory.source_gap_promoted",

@@ -21205,7 +21205,9 @@ export interface paths {
          * @description Promote an open source gap into a proposal reviewers decide. Admins only.
          *
          *     `to: "memory"` (the default) turns the gap into a memory proposal in Review, keeping its id, evidence and rule
-         *     statement, and queues its memory checks; `statement` and `domain_ids` replace the gap's own when given.
+         *     statement, and queues its memory checks; `statement` and `domain_ids` replace the gap's own when given. Like a
+         *     proposal moved over from the semantic layer, it stays admin-only, because its evidence may quote conversations
+         *     about data a domain's curators cannot read.
          *     `to: "semantic_model"` opens a semantic-layer proposal at `address` with `op` and `new_text`, copies the gap's
          *     evidence onto it and closes the gap (`policy_decision` `promoted`). Answers with the proposal that now waits
          *     for review.

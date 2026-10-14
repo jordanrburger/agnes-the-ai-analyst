@@ -57,7 +57,7 @@ export function PromoteDialog({
       title="Promote this source gap"
       body={
         toMemory
-          ? 'It becomes a memory proposal in Review, with its evidence, and its checks run.'
+          ? 'It becomes a memory proposal in Review, with its evidence, and its checks run. Only admins see and decide it.'
           : 'A semantic-layer proposal opens at the address with the gap’s evidence, and the gap closes.'
       }
       initialFocusId="imp-promote-target"

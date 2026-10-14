@@ -7788,14 +7788,18 @@ into a proposal reviewers decide, for an admin only (a curator gets
 default) the gap itself becomes a memory proposal: same id, its evidence and its
 rule statement kept (`statement` and `domain_ids` replace them when given),
 status `drafted` so its memory checks run, and `promoted_from_source_gap: true`
-on the summary. With `to: "semantic_model"`, `address` and `op`
+on the summary. Like a proposal retargeted from the semantic layer, it stays
+admin-only, because its evidence may quote conversations about data a domain's
+curators cannot read; a blank `statement` is `422 empty_statement`. With
+`to: "semantic_model"`, `address` and `op`
 (`append_caveat` or `replace_text`) are required (`422
 address_and_op_required`) and `new_text` is the proposed text: a semantic-layer
 proposal opens as `POST /api/admin/semantic-findings` would open it, with the
 gap's live evidence copied onto it, and the gap closes as `rejected` with
 `policy_decision` `promoted`; the semantic finding's own errors apply
 (`409 feature_disabled`, `404 model_not_found`, `422 model_not_source_owned`,
-`422 volatile_count`, …). Answers `200` with the proposal that now waits for
+`422 volatile_count` with `counts`, …). The gap stays locked for the whole
+promotion, so a concurrent dismissal or evidence withdrawal waits for it. Answers `200` with the proposal that now waits for
 review. Errors: `404 proposal_not_found`, `422 not_a_source_gap`, `409
 proposal_not_open`, `422 empty_statement`. Audited as
 `memory.source_gap_promoted`.

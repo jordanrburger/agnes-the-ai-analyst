@@ -986,8 +986,10 @@ def test_a_promoted_source_gap_enters_review_with_its_evidence(api):
     assert promoted["promoted_from_source_gap"] is True
     assert promoted["support_distinct_users"] == 0
     assert [e["signal_kind"] for e in promoted["evidence"]] == ["source_gap"]
-    review = c.get("/api/memory/proposals", headers=api["curator"]).json()["proposals"]
+    review = c.get("/api/memory/proposals", headers=api["admin"]).json()["proposals"]
     assert gap["id"] in [p["id"] for p in review]
+    curated = c.get("/api/memory/proposals", headers=api["curator"]).json()["proposals"]
+    assert gap["id"] not in [p["id"] for p in curated]
 
 
 def test_only_an_admin_promotes_and_only_an_open_source_gap(api):
@@ -999,6 +1001,8 @@ def test_only_an_admin_promotes_and_only_an_open_source_gap(api):
         f"/api/memory/proposals/{gap['id']}/promotion", json={"to": "semantic_model"}, headers=api["admin"]
     )
     assert (semantic.status_code, semantic.json()["detail"]["error"]) == (422, "address_and_op_required")
+    blank = c.post(f"/api/memory/proposals/{gap['id']}/promotion", json={"statement": "  "}, headers=api["admin"])
+    assert (blank.status_code, blank.json()["detail"]["error"]) == (422, "empty_statement")
     c.post(f"/api/memory/proposals/{gap['id']}/promotion", json={}, headers=api["admin"])
     again = c.post(f"/api/memory/proposals/{gap['id']}/promotion", json={}, headers=api["admin"])
     assert (again.status_code, again.json()["detail"]["error"]) == (422, "not_a_source_gap")

@@ -105,6 +105,12 @@ export function proposalNotes(proposal: Proposal, domains: Domain[]) {
           may quote conversations about data a domain's curators cannot read.
         </Note>
       )}
+      {proposal.promoted_from_source_gap && (
+        <Note tone="neutral">
+          Promoted from Source gaps. Only admins see this proposal, because its evidence may quote
+          conversations about data a domain's curators cannot read.
+        </Note>
+      )}
       {proposal.decision_note && (
         <Note tone="neutral" heading="Decision note">
           {proposal.decision_note}
