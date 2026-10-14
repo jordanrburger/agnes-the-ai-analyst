@@ -952,12 +952,9 @@ usermod -aG docker agnes-applier
 mkdir -p /data/state /data/postgres
 chown -R agnes-applier:agnes-applier /data/state
 
+AGNES_CONFIG_HASH=""
 if command -v agnes_release_config_files >/dev/null 2>&1; then
-    AGNES_CONFIG_HASH=$(agnes_config_hash "$APP_DIR") \
-        && printf '%s\n' "$AGNES_CONFIG_HASH" > /data/state/config-hash.new \
-        && chmod 0644 /data/state/config-hash.new \
-        && mv -f /data/state/config-hash.new /data/state/config-hash \
-        || echo "WARNING: could not record the config hash in /data/state/config-hash — /api/version reports config_hash=unknown" >&2
+    AGNES_CONFIG_HASH=$(agnes_config_hash "$APP_DIR") || AGNES_CONFIG_HASH=""
 fi
 
 # Tighten instance.yaml to 0600 — but ONLY when the invariant that makes 0600
@@ -2401,6 +2398,15 @@ done
 if [ "$COMPOSE_UP_OK" != "1" ]; then
     echo "ERROR: docker compose up failed after 3 attempts"
     exit 1
+fi
+if [ -n "$AGNES_CONFIG_HASH" ] && [ "$EFFECTIVE_AGNES_TAG" = "$IMAGE_TAG" ]; then
+    printf '%s\n' "$AGNES_CONFIG_HASH" > /data/state/config-hash.new \
+        && chmod 0644 /data/state/config-hash.new \
+        && mv -f /data/state/config-hash.new /data/state/config-hash \
+        || echo "WARNING: could not record the config hash in /data/state/config-hash — /api/version reports config_hash=unknown" >&2
+else
+    rm -f /data/state/config-hash
+    echo "INFO: config hash not recorded (resolver missing, or AGNES_TAG=$EFFECTIVE_AGNES_TAG differs from the extracted $IMAGE_TAG) — /api/version reports config_hash=unknown"
 fi
 %{ if data_apps_enabled ~}
 # --- container-metadata-hardening begin (extracted + executed by tests/test_startup_container_metadata_hardening.py) ---

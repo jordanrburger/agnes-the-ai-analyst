@@ -627,7 +627,9 @@ def test_the_rotator_install_is_atomic_and_executable():
 def test_the_rotator_is_not_hashed_as_container_config():
     """CONFIG_FILES feeds hash_config_files, which decides whether containers
     are recreated. A host-script change must not recreate containers."""
-    body = UPGRADE.read_text()
-    m = re.search(r"agnes_release_config_files\(\) \{\n\s*cat <<'LIST'\n(.*?)\nLIST", Path("scripts/ops/agnes-compose-file.sh").read_text(), re.DOTALL)
-    assert m, "agnes-auto-upgrade.sh must declare CONFIG_FILES"
-    assert "agnes-tls-rotate.sh" not in m.group(1)
+    assert "scripts/ops/agnes-tls-rotate.sh" not in subprocess.run(
+        ["bash", "-c", ". scripts/ops/agnes-compose-file.sh && agnes_release_config_files"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()

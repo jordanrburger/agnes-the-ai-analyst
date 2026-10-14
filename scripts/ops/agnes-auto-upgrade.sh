@@ -274,15 +274,15 @@ docker builder prune -f --filter until=168h >/dev/null 2>&1 || true
 # recreate" alongside an image digest change.
 hash_config_files() {
   # docker-compose.gcp-logging.yml is hashed here too (even though it is NOT
-  # in the fetched list) so an overlay-only refresh triggers a recreate and
-  # actually lands on running containers. Absent on non-GCE hosts it
-  # contributes a stable "missing" line, so it never causes spurious drift
-  # there. The .gcp-logging-ok probe marker is hashed for the same reason:
-  # arming or disarming the overlay (see the probe below) must count as config
-  # drift, or the recreate that actually moves containers between log drivers
-  # would wait for some unrelated change. The marker only transitions when a
-  # probe runs, and a probe only runs when the marker is absent — so this
-  # cannot flap.
+  # in agnes_release_config_files, which are fetched unconditionally) so an overlay-only
+  # refresh triggers a recreate and actually lands on running containers.
+  # Absent on non-GCE hosts it contributes a stable "missing" line, so it
+  # never causes spurious drift there. The .gcp-logging-ok probe marker is
+  # hashed for the same reason: arming or disarming the overlay (see the
+  # probe below) must count as config drift, or the recreate that actually
+  # moves containers between log drivers would wait for some unrelated
+  # change. The marker only transitions when a probe runs, and a probe only
+  # runs when the marker is absent — so this cannot flap.
   agnes_config_hash /opt/agnes docker-compose.gcp-logging.yml .gcp-logging-ok
 }
 

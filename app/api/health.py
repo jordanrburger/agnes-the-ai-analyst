@@ -459,13 +459,9 @@ def _delivery_channel() -> str:
 
 
 def _config_hash() -> str:
-    """Hash of the release's host config files, as the host scripts recorded it
-    in ``{DATA_DIR}/state/config-hash``. Read per request, so an auto-upgrade
-    refresh shows without a restart; ``unknown`` when absent or malformed
-    (an instance not run by the boot/auto-upgrade scripts)."""
     try:
         raw = (Path(os.environ.get("DATA_DIR", "data")) / "state" / "config-hash").read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return "unknown"
     return raw if re.fullmatch(r"[0-9a-f]{64}", raw) else "unknown"
 

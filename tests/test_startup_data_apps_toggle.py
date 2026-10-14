@@ -17,6 +17,7 @@ a rename or dropped template argument can't silently break durable enablement:
 """
 
 import re
+import subprocess
 from pathlib import Path
 
 MODULE = Path("infra/modules/customer-instance")
@@ -223,9 +224,12 @@ def test_upgrade_tick_refetches_the_caddyfile():
     """The premise of the two tests below. If the Caddyfile ever stops being
     re-fetched every tick, the mirrored block becomes dead weight rather than a
     fix, and this test should be the one that says so."""
-    body = UPGRADE.read_text()
-    files = re.search(r"agnes_release_config_files\(\) \{\n\s*cat <<'LIST'\n(.*?)\nLIST", Path("scripts/ops/agnes-compose-file.sh").read_text(), re.S)
-    assert files and "Caddyfile" in files.group(1)
+    assert "Caddyfile" in subprocess.run(
+        ["bash", "-c", ". scripts/ops/agnes-compose-file.sh && agnes_release_config_files"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
 
 
 def test_caddy_wiring_block_is_mirrored_into_the_upgrade_tick():
