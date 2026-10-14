@@ -423,7 +423,7 @@ def test_adoption_leaderboard_row_carries_a_cost_at_all(agree):
 
 
 def test_telemetry_page_renders_the_cost_card(agree):
-    html = _admin_page(agree, "/admin/telemetry")
+    html = _admin_page(agree, "/_legacy/admin/telemetry")
     assert 'id="ukpi-cost"' in html
     assert "fmtUsd" in html, "the page must format dollars, not print a raw float"
 
@@ -445,7 +445,7 @@ def test_a_null_cost_renders_as_unknown_not_free(agree):
     """`null` means "could not be priced", which is not $0.00 — the three
     admin pages share `/me/activity`'s rule, so an instance whose pricing is
     unavailable says so instead of quietly reporting free."""
-    for path in ("/admin/telemetry", "/_legacy/admin/adoption", f"/_legacy/admin/adoption/users/{ANALYST_ID}"):
+    for path in ("/_legacy/admin/telemetry", "/_legacy/admin/adoption", f"/_legacy/admin/adoption/users/{ANALYST_ID}"):
         html = _admin_page(agree, path)
         assert "if (v == null) return" in html, f"{path} does not distinguish null from zero"
 

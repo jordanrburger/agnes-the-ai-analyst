@@ -420,6 +420,35 @@ describe('FacetFilter — fixed vocabulary and single choice', () => {
   })
 })
 
+describe('FacetFilter — counts from the server', () => {
+  type Event = { user: string }
+  const page: Event[] = [{ user: 'ada' }]
+  const served: Facet<Event>[] = [
+    {
+      key: 'user',
+      label: 'User',
+      values: (e) => [e.user],
+      counts: { ada: 120, bo: 4, cy: 0 },
+    },
+  ]
+
+  it('offers every value the server knows, not only the loaded page, and hides a zero', () => {
+    render(
+      <FacetFilter
+        label="Filter events"
+        facets={served}
+        rows={page}
+        selection={{}}
+        onChange={() => {}}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    expect(screen.getByRole('checkbox', { name: /ada/ })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: /bo/ })).toBeTruthy()
+    expect(screen.queryByRole('checkbox', { name: /cy/ })).toBeNull()
+  })
+})
+
 describe('menuMaxHeight', () => {
   it('leaves the CSS cap when the room below is larger', () => {
     expect(menuMaxHeight(100, 1000, 600)).toBeNull()

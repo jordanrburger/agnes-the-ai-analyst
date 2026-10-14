@@ -229,14 +229,14 @@ function MultiSectionExample({ initialGrouping = 'kind' }: { initialGrouping?: s
             sectionId="packages"
             title="Data Packages"
             query={loaded(PACKAGES)}
-            nothingFound={<div className="adp-noresults">No packages match these filters.</div>}
+            nothingFound="No packages match these filters."
             body={{ columns: COLUMNS, rowKey: (r) => r.id, messages: MESSAGES }}
           />
           <IndexSection
             sectionId="domains"
             title="Memory Domains"
             query={loaded(DOMAINS)}
-            nothingFound={<div className="adp-noresults">No memory domains match.</div>}
+            nothingFound="No memory domains match."
             body={{ columns: DOMAIN_COLUMNS, rowKey: (r) => r.id, messages: MESSAGES }}
           />
         </>

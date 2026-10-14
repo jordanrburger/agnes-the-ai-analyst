@@ -255,9 +255,7 @@ function AdminAgentsRoute() {
               }
             />
           }
-          nothingFound={
-            <StateView state="nothing_found" message="No agents match these filters." />
-          }
+          nothingFound="No agents match these filters."
           body={{
             columns: agentColumns({
               onOpen: (row) => setOpenId(row.id),

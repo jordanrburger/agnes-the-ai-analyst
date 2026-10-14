@@ -66,6 +66,7 @@ from src.registry_view_name import view_name_for_registry_row
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
     TABLE_REF_PREFIX_RE,
+    NameReferences,
     mask_backticks,
     name_reference_re,
     qualified_path_re,
@@ -502,8 +503,7 @@ _name_reference_re = name_reference_re
 def _bigquery_name_reading(sql_lower: str):
     names = _table_reference_names(sql_lower)
     if names is None:
-        masked = _mask_backticks(sql_lower)
-        return lambda name: _name_reference_re(name).search(masked) is not None
+        return NameReferences(_mask_backticks(sql_lower)).__contains__
     return names.__contains__
 
 
@@ -703,7 +703,7 @@ def _googlesql_cte_names(sql: str) -> set[str]:
     return {m.group(2).lower() for m in _GOOGLESQL_CTE.finditer(masked)}
 
 
-def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references) -> None:
+def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references, user=None) -> None:
     """Non-admin SQL RBAC deny checks shared by ``/api/query`` (``execute_query``)
     and the snapshot ``run_remote_select_to_arrow`` path — previously duplicated
     verbatim in both.
@@ -757,14 +757,14 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references) 
     def view_names() -> None:
         for table in denied_views:
             if references(table.lower()):
-                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
+                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table, user))
 
     _extra_deny("view_names", sql_lower, view_names)
 
     def bigquery_rows() -> None:
         unqualified = _ungranted_bigquery_names_read_unqualified(sql_lower, registry_rows, allowed_ids)
         for table in sorted(set(unqualified) - allowed_view_names):
-            raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
+            raise HTTPException(status_code=403, detail=table_not_in_stack_message(table, user))
 
     _extra_deny("bigquery_rows", sql_lower, bigquery_rows)
 
@@ -2431,7 +2431,7 @@ def run_catalog_query(
         # internal-extract-table denylist (M1). Shared with the snapshot path
         # via _enforce_non_admin_sql_rbac; no-op for admins (allowed is None).
         references = local_gate.reference_test(sql_lower)
-        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references)
+        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references, user)
         _refuse_materialized_bigquery_reference(sql_lower, user, references)
 
         # Table access policies (§5/§6): substitute every policied table
@@ -4008,11 +4008,14 @@ def _gate_principal(user, sys_conn, allowed):
             return False
         return True
 
+    from src.rbac import table_not_in_stack_message
+
     principal = GatePrincipal(
         is_admin=is_admin,
         readable_views=readable,
         internal_readable=internal_readable,
         source_path_refusal=_source_path_refusal_for(user, sys_conn, allowed),
+        not_in_stack_message=lambda written, name: table_not_in_stack_message(written, user, sys_conn, lookup=name),
     )
     return principal, registry_rows
 
@@ -4134,8 +4137,8 @@ def _databricks_attach_views_available(sql_lower: str, rows: list[dict] | None =
             else [r for r in rows if (r.get("source_type") or "") == "databricks"]
         )
         rows = [r for r in source if (r.get("query_mode") or "") == "remote" and r.get("name")]
-        masked = mask_backticks(sql_lower)
-        referenced = [str(r["name"]) for r in rows if _name_reference_re(str(r["name"]).lower()).search(masked)]
+        references = NameReferences(mask_backticks(sql_lower))
+        referenced = [str(r["name"]) for r in rows if str(r["name"]).lower() in references]
         if not referenced:
             return False
         analytics = get_analytics_db_readonly()
@@ -5200,7 +5203,7 @@ def _bq_remote_execution_plan(
     # Skip 3: cross-source query (BQ + local-mode). If user SQL also
     # references a non-BQ master view, we can't push the whole thing to
     # BQ — DuckDB needs to do the join.
-    sql_lower_without_noise = _mask_backticks(_mask_sql_noise(user_sql).lower())
+    references_without_noise = NameReferences(_mask_backticks(_mask_sql_noise(user_sql).lower()))
     bq_names_lc = {str(entry[0]).lower() for entry in name_lookups}
     for r in all_rows:
         st = (r.get("source_type") or "").lower()
@@ -5219,7 +5222,7 @@ def _bq_remote_execution_plan(
         # pass above — a local-mode table named e.g. `order` must not make
         # every BQ query containing an innocent `ORDER BY` fall back to the
         # slower ATTACH-catalog path.
-        if _name_reference_re(name_lc).search(sql_lower_without_noise):
+        if name_lc in references_without_noise:
             logger.info(
                 "rewrite_skip_cross_source: user SQL references both "
                 "BQ-remote and local-mode tables; falling back to "
@@ -5663,11 +5666,12 @@ def _scan_cap_suggestion(view_targets: list[str]) -> str:
 
 
 def _names_attach_only_remote_row(sql_lower: str) -> bool:
+    references = NameReferences(sql_lower)
     for row in table_registry_repo().list_all():
         if row.get("query_mode") != "remote" or row.get("source_type") in ("bigquery", "databricks"):
             continue
         name = str(row.get("name") or "").lower()
-        if name and name_reference_re(name).search(sql_lower):
+        if name and name in references:
             return True
     return False
 
@@ -6105,7 +6109,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
         # Same non-admin SQL RBAC as /api/query (catalog gate #868 + view-name
         # denylist + internal-extract denylist M1), shared via the helper.
         references = local_gate.reference_test(sql_lower)
-        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references)
+        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references, user)
         _refuse_materialized_bigquery_reference(sql_lower, user, references)
 
         # Table access policies (§5/§6) — same substitution as /api/query's

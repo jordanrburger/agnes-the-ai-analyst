@@ -340,6 +340,16 @@ The card needs the Postgres app-state backend. The same actions are
 available as `agnes admin process restart` and `agnes admin process
 restarts`.
 
+The Slack bot's secrets (`SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and, for
+Socket Mode, `SLACK_APP_TOKEN`) are saved on the **Slack bot** card in
+[Server config](/admin/server-config) and kept only in the secrets vault;
+those three environment variables are not read (`SLACK_TRANSPORT` still is).
+A saved, replaced or removed secret applies without a restart. With Socket
+Mode, a new app or bot token reconnects within seconds and removing either
+turns Socket Mode off; the signing secret only verifies requests Slack sends
+to the HTTP endpoints. How often the server rechecks the saved tokens is
+`chat.slack_recheck_seconds` (default 15 seconds).
+
 When the Cloud chat provider is `kai-agent` and its engine secret is set,
 **Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
 there to store it in the secrets vault; it is never shown again. The key takes
@@ -816,6 +826,10 @@ or unassigned.
   identities seen through shared tokens.
 - `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
   `agnes admin telemetry unassign <identity-id>`.
+- `agnes admin telemetry required [--stale-after-days N]`: the members of
+  the groups that must send session telemetry, when each one's last
+  telemetry session arrived and whether they hold a telemetry token; a
+  member with no session in the window (7 days by default) is marked stale.
 
 The same actions are in the admin API under `/api/admin/telemetry/ingest`
 and `/api/admin/telemetry/identities`.
@@ -834,7 +848,14 @@ and `/api/admin/telemetry/identities`.
   their own default agent writes no entry while that agent is not limited in
   any way.
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
-  and AI cost.
+  and AI cost. Pick a time window, search the events, or narrow them by
+  user, tool, source and event type; each filter shows how many events it
+  would leave. The summary tiles filter too: Distinct users and Distinct
+  tools group the usage by user or tool, and Error rate shows only failed
+  tool calls. Usage is grouped by day, user, tool, source or reference, or
+  shown as raw events; click a row to filter by it. Long results are paged,
+  newest first, up to the first 50,000 events; narrow the filters to reach
+  older ones. The Cost tile follows only the window and the user filter.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
   {{ brand }}. The User, Model and Tag filters have a search box: type

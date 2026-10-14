@@ -46,22 +46,23 @@ reason. The list is meant to stay around five entries.
 
 ### Lists and tables
 
-| Need                                                                   | Use                                                                                                                                   |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Saved views of a list (tabs with counts) above its toolbar             | `ViewTabs` (via `IndexPage` `views`)                                                                                                  |
-| Layout, ordering, grouping and shown fields of a list                  | `DisplayMenu` (via `IndexPage` `display`)                                                                                             |
-| The table or card grid of a list                                       | `IndexBody` (via `IndexPage`/`IndexSection` `body`)                                                                                   |
-| A card that opens a record                                             | `IndexCardLink` + `onRowActivate`                                                                                                     |
-| Actions on a row                                                       | `RowActions` (`actionsColumn` in `IndexBody`)                                                                                         |
-| Choose rows and act on them together (archive, delete)                 | `IndexBody` `selection` (checkbox column, "Select all shown") + `BulkBar` with the count and actions                                  |
-| A short list behind "Show N more", or rows that expand to their detail | `CollapsibleList` (`group` on an item draws a visible sub-heading where a run starts)                                                 |
-| Server-paged results (older/newer pages), chosen by `?page=`           | `Pager` (`page`, `totalPages` or `range` for a server total read as "201–300 of 1,204 events", `param`, `previousLabel`, `nextLabel`) |
-| A long list inside a section, with its own search                      | `LongList` + `ListSearch`                                                                                                             |
-| Pick one item from a vertical list beside its detail                   | `ChoiceList`                                                                                                                          |
-| Rows edited in place and saved together, rows added and removed        | `EditableRows` (`add`, `removable`; `select` and `toggle` columns)                                                                    |
-| A form section whose body is another pattern (rows, a list)            | `FormPage` section with `body` (gets `onDirtyChange` for the leave warning)                                                           |
-| Related records (rows, chips or inline)                                | `RelatedList`                                                                                                                         |
-| A row's title cell: the link, an optional badge, one line of its text  | `TitleCell`                                                                                                                           |
+| Need                                                                     | Use                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Saved views of a list (tabs with counts) above its toolbar               | `ViewTabs` (via `IndexPage` `views`)                                                                                                                                                                      |
+| Layout, ordering, grouping and shown fields of a list                    | `DisplayMenu` (via `IndexPage` `display`)                                                                                                                                                                 |
+| The table or card grid of a list                                         | `IndexBody` (via `IndexPage`/`IndexSection` `body`)                                                                                                                                                       |
+| A card that opens a record                                               | `IndexCardLink` + `onRowActivate`                                                                                                                                                                         |
+| Actions on a row                                                         | `RowActions` (`actionsColumn` in `IndexBody`)                                                                                                                                                             |
+| Choose rows and act on them together (archive, delete)                   | `IndexBody` `selection` (checkbox column, "Select all shown") + `BulkBar` with the count and actions                                                                                                      |
+| A short list behind "Show N more", or rows that expand to their detail   | `CollapsibleList` (`group` on an item draws a visible sub-heading where a run starts)                                                                                                                     |
+| Server-paged results (older/newer pages), chosen by `?page=`             | `Pager` (`page`, `totalPages` or `range` for a server total read as "201–300 of 1,204 events" (its `reachable` caps the pages at what the server can still serve), `param`, `previousLabel`, `nextLabel`) |
+| Cursor-paged results that grow by "Load more" (no total, no page number) | `LoadMore` (`hasMore`, `busy`, `onLoad`, `shown` count, `label`) in `IndexBody` `footer`                                                                                                                  |
+| A long list inside a section, with its own search                        | `LongList` + `ListSearch`                                                                                                                                                                                 |
+| Pick one item from a vertical list beside its detail                     | `ChoiceList`                                                                                                                                                                                              |
+| Rows edited in place and saved together, rows added and removed          | `EditableRows` (`add`, `removable`; `select` and `toggle` columns)                                                                                                                                        |
+| A form section whose body is another pattern (rows, a list)              | `FormPage` section with `body` (gets `onDirtyChange` for the leave warning)                                                                                                                               |
+| Related records (rows, chips or inline)                                  | `RelatedList`                                                                                                                                                                                             |
+| A row's title cell: the link, an optional badge, one line of its text    | `TitleCell`                                                                                                                                                                                               |
 
 ### Search and filters
 
@@ -70,14 +71,15 @@ search, Filter and Display grouped on the left. Actions live in the page
 header, never the toolbar. Never build a feature-specific filter bar or use a
 `Select` as a list filter:
 
-| Need                                                               | Use                                                                                                                                              |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Pick which set of records (All / Open / Failing, stat-card counts) | `ViewTabs` in `IndexPage` `views`, each tab a named preset, with a count when the list already knows it                                          |
-| Search the list                                                    | `IndexPage` `search`                                                                                                                             |
-| Any number of optional filters                                     | `IndexPage` `facets` (renders `FacetFilter`): one Filter menu, the applied `FacetChips` with "Clear all" and an "N of M" count under the toolbar |
-| Sort, table or cards, grouping, fields shown                       | `DisplayMenu` in `IndexPage` `display` (ordering, layout, grouping, fields); no sort `Select`, no clickable column headers                       |
-| Several kinds of record on one page                                | `IndexPage` `sharedToolbar` with an `IndexSection` per kind: one list grouped by kind, one toolbar                                               |
-| Legacy, frozen (do not add)                                        | the `IndexPage` `filter` slot and `ExclusiveFacetFilter`; `list-toolbar-guard.test.ts` lets their current users only shrink                      |
+| Need                                                                       | Use                                                                                                                                                                                                          |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Pick which set of records (All / Open / Failing, stat-card counts)         | `ViewTabs` in `IndexPage` `views`, each tab a named preset, with a count when the list already knows it                                                                                                      |
+| Search the list                                                            | `IndexPage` `search`                                                                                                                                                                                         |
+| Any number of optional filters                                             | `IndexPage` `facets` (renders `FacetFilter`): one Filter menu, the applied `FacetChips` with "Clear all" and an "N of M" count under the toolbar                                                             |
+| Sort, table or cards, grouping, fields shown                               | `DisplayMenu` in `IndexPage` `display` (ordering, layout, grouping, fields); no sort `Select`, no clickable column headers                                                                                   |
+| Several kinds of record on one page                                        | `IndexPage` `sharedToolbar` with an `IndexSection` per kind: one list grouped by kind, one toolbar                                                                                                           |
+| Filter a server-paged list (counts over every record, not the loaded page) | each `Facet` takes `counts` from the API and the menu shows those totals (no counts otherwise); values the server knows appear even when the page holds none, a zero is hidden unless picked or in `options` |
+| Legacy, frozen (do not add)                                                | the `IndexPage` `filter` slot and `ExclusiveFacetFilter`; `list-toolbar-guard.test.ts` lets their current users only shrink                                                                                  |
 
 The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`.
 
@@ -163,15 +165,15 @@ Patterns above already pick the style; these rules are for a `Button` you place 
 
 ### Navigation and identity
 
-| Need                                            | Use                                                         |
-| ----------------------------------------------- | ----------------------------------------------------------- |
-| Tabs between sibling pages of one section       | `SectionTabs` (`IndexPage` `tabs`; detail pages have none)  |
-| Tabs inside one page, chosen by the URL         | `UrlTabs` (`?tab=` or `#hash`); on a `FormPage`, its `tabs` |
-| Switching views of one list                     | `ExclusiveFacetFilter`, not tabs                            |
-| An in-app link                                  | `AppLink`                                                   |
-| The kind of a resource (table, skill, agent...) | `KindTile` (tile) or `KindGlyph` (icon)                     |
-| A logo with an initials fallback                | `LogoOrMonogram`                                            |
-| A connection to another service                 | `ConnectionCard`                                            |
+| Need                                            | Use                                                                                                                             |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Tabs between sibling pages of one section       | `SectionTabs` (`IndexPage` `tabs`; detail pages have none)                                                                      |
+| Tabs inside one page, chosen by the URL         | `UrlTabs` (`?tab=` or `#hash`; `resetParams` drops params such as `page` a tab change invalidates); on a `FormPage`, its `tabs` |
+| Switching views of one list                     | `ExclusiveFacetFilter`, not tabs                                                                                                |
+| An in-app link                                  | `AppLink`                                                                                                                       |
+| The kind of a resource (table, skill, agent...) | `KindTile` (tile) or `KindGlyph` (icon)                                                                                         |
+| A logo with an initials fallback                | `LogoOrMonogram`                                                                                                                |
+| A connection to another service                 | `ConnectionCard`                                                                                                                |
 
 ## Inside other patterns, or not for pages yet
 
