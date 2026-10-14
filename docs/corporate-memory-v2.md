@@ -754,7 +754,11 @@ everyone scope) plus the proposal's own domains, the same in both arms. That is
 what the item's real readers receive. The extra domains belong to that one
 check session, never to the runner: its grants and group memberships do not
 change, and its own sandbox, knowledge search and bundle outside a check
-session still see only what everyone sees. A proposal whose every named domain
+session still see only what everyone sees. A proposal that names several
+domains is checked against all of them at once, a library larger than any one
+reader's. That errs toward `no_lift`, which leaves the proposal to a person,
+never toward a false `verified`. It also runs the regression checks of every
+domain the item would join. A proposal whose every named domain
 has been deleted, and is not shared with everyone, ends
 `audience_not_checkable`: no reader would receive it.
 
@@ -1033,10 +1037,14 @@ an unchanged statement would only fail again. The reviewer edits and
 approves it, or rejects it and retires the item from its page. `recheck`
 evidence is never support for a revision.
 
-An item addressed to a group, or with no memory domain left, is never
-re-checked: the runner cannot act as the group. An item in a staff-only domain
-is re-checked like any other, with that domain added to the re-check session. It gets one `unverified` / `audience_not_checkable` evaluation
-per revision and is never proposed for update on that basis.
+An item in a staff-only domain is re-checked like any other, with its domains
+added to the re-check session.
+
+An item addressed to a group, or whose every domain has been deleted and is not
+shared with everyone, is never re-checked: the runner cannot act as the group,
+and no reader receives the item. Such an item gets one `unverified` /
+`audience_not_checkable` evaluation per revision and is never proposed for
+update on that basis.
 
 **Staleness.** Each tick also proposes retiring active items that nobody
 received or retrieved, and no re-check verified, for `stale_after_days`
