@@ -363,9 +363,11 @@ class FacetsProcessor:
 
         raw_user_id = kwargs.get("user_id")
         record = record_from_turns(turns, thread_id=thread_id, user_id=str(raw_user_id) if raw_user_id else None)
-        return self.analyse(record)
+        return self.analyse(record, arrived_at=arrived_at)
 
-    def analyse(self, record: ConversationRecord, *, force: bool = False) -> ProcessorResult:
+    def analyse(
+        self, record: ConversationRecord, *, force: bool = False, arrived_at: datetime | None = None
+    ) -> ProcessorResult:
         thread_id = record.thread_id
         if not record.has_conversation:
             logger.debug("facets: %s holds no conversation, skipping", thread_id)

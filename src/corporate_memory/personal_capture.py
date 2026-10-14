@@ -151,6 +151,6 @@ def _route_batch(signals, pending, agent, cfg, owner_user_id, counts) -> bool:
                 "status": note.get("status"),
                 "turn_ids": list(row.get("evidence_turn_ids") or []),
             },
-            result="ok",
+            result="success",
         )
     return False
