@@ -88,7 +88,7 @@ by severity, blockers. Do not paste the checklist.
 
 ## Rules for the lead
 
-- Charter agents run in parallel; W2A–W2C start after C1–C8 have reported.
+- Charter agents run in parallel; in full mode W2A–W2C start after C1–C8 have reported (patch mode has no wave).
 - The lead does not rediscover what agents found; it re-runs each major and
   blocker once more (a third reproduction) before triage.
 - The lead never labels, approves or merges the cut PR.

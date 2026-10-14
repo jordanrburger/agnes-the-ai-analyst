@@ -39,7 +39,7 @@ Scope
 How to test
 - API/MCP: curl or python scripts in $RUN/<N>/scripts/. MCP endpoint: POST /api/mcp/http (JSON-RPC: initialize, then tools/list or tools/call; Accept: application/json, text/event-stream; keep the mcp-session-id header).
 - UI: headless Playwright (python), session cookie access_token=<session_token> from state.json, screenshots to $RUN/<N>/shots/. Locators and expect(); no fixed sleeps.
-- 1) Every must-check item. 2) Every inventory row; batch rows by script (one GET sweep per persona), but a row is pass only when its check actually ran.
+- 1) Every must-check item. 2) Every inventory row of your slice (in patch mode: see the slice rule above); batch rows by script (one GET sweep per persona), but a row is pass only when its check actually ran.
 - 3) Exploratory session (mandatory): 60 minutes of unscripted exploration of your area, using tours:
   feature tour (every reachable action, also rare ones); data tour (unicode, emoji, RTL, 10k chars,
   empty, SQL/HTML/script payloads, huge numbers, odd dates); interruption tour (reload mid-action,
@@ -55,7 +55,7 @@ New or unknown sections
 - Live but in neither the inventory nor the changelog: also a finding with "source": "undocumented-surface" (trivial, unless it exposes data or admin actions).
 
 Recording
-- $RUN/<N>/coverage_status.csv starts with the header line `id,status,note`; one row per inventory row and NEW item, status pass | finding:<id> | blocked:<reason> | n/a:<reason>. A check that did not run is never pass.
+- $RUN/<N>/coverage_status.csv starts with the header line `id,status,note`; one row per inventory row of your slice and per NEW item, status pass | finding:<id> | blocked:<reason> | n/a:<reason>. A check that did not run is never pass.
 - Each finding: append immediately to $RUN/<N>/findings.jsonl in the findings.md format, plus release_blocking (yes|no + one-line reason), severity (blocker|major|minor|trivial), surface, route, persona, steps, expected, actual, evidence paths, source.
 - Confirm each finding with 2 independent reproductions (repro_count), then reproduce on the baseline and set baseline_result: reproduces | does-not-reproduce | cannot-run: <reason>.
 - CRITICAL (data loss, authz bypass, secret exposure, flag leak exposing data or actions, instance down or a 5xx storm, including one your own probe caused): write one line to $RUN/<N>/URGENT.md right away, then continue.
@@ -133,7 +133,7 @@ Sweep GET rows by script per persona first (status, shape, no 5xx, no data for t
 
 ## Second-pass add-ons
 
-Launched after the first eight report. Each gets the shared prompt with `<N>`
+Launched after the selected charters report, in either mode, for rows they left blocked. Each gets the shared prompt with `<N>`
 set to the charter id plus `b` (e.g. `C6b`), and its slice is a file of row
 ids, not an owner.
 
@@ -153,7 +153,7 @@ Write coverage rows with their original ids and checklist items as "<charter>:<i
 
 ## ISTQB wave add-ons
 
-Launched once C1-C8 have reported. No inventory slice; the add-on is the
+Full mode only, launched once C1-C8 have reported. No inventory slice; the add-on is the
 checklist, each item recorded as `NEW-<N>-<k>`.
 
 **W2A Boundary values and decision tables**
