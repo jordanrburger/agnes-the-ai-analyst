@@ -732,7 +732,7 @@ The three budgets (6,000 tokens for the organisation bundle,
   use, freshness; notes: newest first);
 - the settings are live in `/admin/server-config` (§13).
 
-One renderer writes every file, so the precedence header and the identity of
+One renderer writes every note file, so the precedence header and the identity of
 each rule (item id and revision) are written once. The files keep their names
 and places: `.claude/rules/km_approved.md` (organisation),
 `.claude/rules/agnes_memory.md` (personal, now on every provider, not only the
@@ -935,7 +935,7 @@ built, after the in-flight M6 migrations (§15).
 | **M9a** | **Agent lessons, into the agent's notebook** (§5.5). `ConversationRecord.agent_id` (with session analysis), `memory_signals.agent_id` and `improvement_proposal_evidence.agent_id`, the organisation reads' exclusion of the agent-capture origins, the agent router writing pending `agent:<id>` notes through `write_memory`, `suggest_note` carrying `agent_id`, and the `agent_memory_capture` switch. | small | M9 |
 | **M10** | **Scopes on `memory_items`.** `audience` → `scope`, group names → ids, the scope columns, `MemoryReader` on every read, the organisation reader in the pipeline (excluding M9's personal and M9a's agent-capture origins), the isolation sweep. No personal rows yet. If #4465's R3 is ruled, `channel` joins the scope kinds (`scope_channel_id`). | yes | M6, M9, M9a |
 | **M11** | **Notebooks move into `memory_items`.** The §4.2 migration, `write_memory` re-pointed, the façade, `user_memory_settings`, personal hard erase, the admin counts and erase, the admin read removed, `agent_memories` and its DuckDB pair deleted. | yes | M9, M10 |
-| **M12** | **One allocator and renderer.** §8.2 and §8.3; personal items in named agents' private sessions and on every provider. | none | M11 |
+| **M12** | **One allocator and renderer.** §8.2 and §8.3; personal items in named agents' private sessions and on every provider; U6's caller opt-in and the owner's refusal (`agents.callers_personal_memory`, `user_memory_agent_optins`). Agent notes move to `.claude/rules/agent_memory.md`, a path Claude Code loads (`.claude/agent-memory.md` is not auto-loaded and nothing imports it). | small | M11 |
 | **M13** | **Moving between scopes.** Promotion with its generalising dialog and link, share and unshare as `rescope` (§9), the conflict card (§8.4). | small | M11 |
 | **M14** | **Surfaces.** The merged page, `/api/me/memory/*`, the CLI, user docs. | none | M11, M13 |
 
