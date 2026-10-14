@@ -271,6 +271,7 @@ async def _session_files_for_ask(base_url: str, headers: dict, session_id: str) 
 
 _MCP_RAW_ANSWER_MAX_CHARS = 20_000
 _MCP_ERROR_MESSAGE_MAX_CHARS = 2_000
+_QUERY_TOOL_GRACE_S = 30.0
 
 
 async def _ask_failure_result(base_url: str, headers: dict, r: httpx.Response) -> dict | None:
@@ -4301,12 +4302,14 @@ def register_foundation_tools(
         is still 200. Its ``warnings`` list is the human-readable form; say
         the qualification out loud rather than reporting the number alone.
         """
+        from app.api.query import query_timeout_s
+
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/query",
                 json={"sql": sql, "limit": limit},
                 headers=headers_fn(),
-                timeout=60,
+                timeout=query_timeout_s() + _QUERY_TOOL_GRACE_S,
             )
             _raise_for_status_with_detail(r)
             return ensure_query_output_size(r.json())
