@@ -1,11 +1,19 @@
 import { Badge, Button } from '@keboola/design'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { errorDetail } from '../../api/errors'
-import { FactList, IndexBody, Note, SidePanel, StateView, type Column } from '../../patterns'
+import {
+  FactList,
+  IndexBody,
+  Note,
+  SidePanel,
+  StateView,
+  Timestamp,
+  type Column,
+} from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { SessionAnalysisApi, Topic, TopicConversation, TopicsOverview } from './api'
 import { OutcomeChip } from './conversations'
-import { fmtDistance, fmtN, fmtWhen, humanize, pct } from './format'
+import { fmtDistance, fmtN, humanize, pct } from './format'
 
 export function useTopics(client: SessionAnalysisApi) {
   return useQuery({
@@ -58,7 +66,7 @@ function topicColumns(total: number): Column<Topic>[] {
 function runFacts(data: TopicsOverview) {
   const { run, drift } = data
   return [
-    { label: 'Fitted', value: run ? fmtWhen(run.completed_at) || '—' : 'never' },
+    { label: 'Fitted', value: run ? <Timestamp value={run.completed_at} /> : 'never' },
     { label: 'Topics (k)', value: run?.k != null ? fmtN(run.k) : '—' },
     {
       label: 'Conversations',

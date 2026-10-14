@@ -1,6 +1,6 @@
 import { Badge } from '@keboola/design'
-import { IndexBody, type Column } from '../../patterns'
-import { formatDay, label, SIGNAL_LABELS } from './format'
+import { IndexBody, Timestamp, formatTimestamp, type Column } from '../../patterns'
+import { label, SIGNAL_LABELS } from './format'
 import type { Evidence } from './types'
 
 const EVIDENCE_COLUMNS: Column<Evidence>[] = [
@@ -24,7 +24,7 @@ const EVIDENCE_COLUMNS: Column<Evidence>[] = [
           <Badge
             variant="pill"
             color="gray-inverse"
-            title={`Withdrawn ${formatDay(row.withdrawn_at)}`}
+            title={`Withdrawn ${formatTimestamp(row.withdrawn_at)}`}
           >
             Withdrawn
           </Badge>
@@ -38,7 +38,7 @@ const EVIDENCE_COLUMNS: Column<Evidence>[] = [
     cell: (row) => [row.source, row.thread_id].filter(Boolean).join(' · '),
   },
   { id: 'user', header: 'Person', cell: (row) => row.user_id ?? '' },
-  { id: 'when', header: 'When', cell: (row) => formatDay(row.conversation_end) },
+  { id: 'when', header: 'When', cell: (row) => <Timestamp value={row.conversation_end} /> },
 ]
 
 export function EvidenceTable({ rows, empty }: { rows: Evidence[]; empty: string }) {

@@ -1,4 +1,4 @@
-import { RowActions, type Column, type RowAction } from '../../patterns'
+import { RowActions, Timestamp, type Column, type RowAction } from '../../patterns'
 import { nextRunState } from './nextRunState'
 import { StatusBadge, runStatusTone } from './StatusBadge'
 import type { ScheduleRow } from './types'
@@ -8,13 +8,6 @@ export function searchText(s: ScheduleRow): string[] {
 }
 
 const NO_AGENT_TITLE = 'This agent no longer has a slug — actions are unavailable'
-
-function formatTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })
-}
 
 function ConnectionNote({ issues }: { issues: ScheduleRow['connection_issues'] }) {
   const [first] = issues
@@ -58,18 +51,22 @@ function ConnectionNote({ issues }: { issues: ScheduleRow['connection_issues'] }
   )
 }
 
-function nextRunWords(iso: string): string {
+function NextRunWords({ iso }: { iso: string }) {
   const state = nextRunState(iso)
-  if (state === 'late') return `Late · ${formatTime(iso)}`
-  if (state === 'due') return 'Due now'
-  return formatTime(iso)
+  if (state === 'due') return <>Due now</>
+  return (
+    <>
+      {state === 'late' && 'Late · '}
+      <Timestamp value={iso} />
+    </>
+  )
 }
 
 function NextRun({ s }: { s: ScheduleRow }) {
   if (s.next_run_at) {
     return (
       <>
-        <time dateTime={s.next_run_at}>{nextRunWords(s.next_run_at)}</time>
+        <NextRunWords iso={s.next_run_at} />
         <ConnectionNote issues={s.connection_issues} />
       </>
     )
@@ -90,9 +87,7 @@ function LastRun({ s }: { s: ScheduleRow }) {
     return (
       <span className="tw:inline-flex tw:items-center tw:gap-2">
         <StatusBadge tone={runStatusTone(s.last_run.status)}>{s.last_run.status}</StatusBadge>
-        {s.last_run.started_at ? (
-          <time dateTime={s.last_run.started_at}>{formatTime(s.last_run.started_at)}</time>
-        ) : null}
+        {s.last_run.started_at ? <Timestamp value={s.last_run.started_at} /> : null}
       </span>
     )
   }

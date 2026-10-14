@@ -1,7 +1,7 @@
 import { Link } from '@keboola/design'
-import { CodeBlock, FactList, type Fact } from '../../patterns'
+import { CodeBlock, FactList, Timestamp, type Fact } from '../../patterns'
 import { metricPath } from '../metrics/url'
-import { declarationsOf, describeDeclaration, fmtTime } from './state'
+import { declarationsOf, describeDeclaration } from './state'
 import type { CertifiedQueryDetail } from './types'
 
 export function DefinitionSection({ row }: { row: CertifiedQueryDetail }) {
@@ -14,7 +14,7 @@ export function DefinitionSection({ row }: { row: CertifiedQueryDetail }) {
     },
     { label: 'Owner', value: row.owner?.email ?? row.owner?.user_id ?? 'No owner' },
     { label: 'Created by', value: row.created_by_email ?? row.created_by },
-    { label: 'Updated', value: fmtTime(row.updated_at) },
+    { label: 'Updated', value: row.updated_at ? <Timestamp value={row.updated_at} /> : '' },
   ].filter((fact) => fact.value !== '')
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
