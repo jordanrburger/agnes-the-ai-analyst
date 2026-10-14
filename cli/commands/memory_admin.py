@@ -93,7 +93,7 @@ def signals_list(
     typer.echo(f"Totals: {counts or 'none'}")
 
 
-_PROPOSAL_TARGETS = ("memory", "semantic_model")
+_PROPOSAL_TARGETS = ("memory", "semantic_model", "source_gap")
 _PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 
 
@@ -121,7 +121,7 @@ def proposals_list(
     status: Optional[str] = typer.Option(None, "--status", help="drafted, evaluating, unverified, verified, rejected or applied"),
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
-    target: Optional[str] = typer.Option(None, "--target", help="memory or semantic_model"),
+    target: Optional[str] = typer.Option(None, "--target", help="memory, semantic_model or source_gap"),
     action: str | None = typer.Option(None, "--action", help="create, update, retire or resolve_conflict"),
 ):
     """List memory proposals."""

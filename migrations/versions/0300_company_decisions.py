@@ -1,7 +1,7 @@
 """company decisions: the decision log of binding organizational decisions
 
-Revision ID: 0297_company_decisions
-Revises: 0296_memory_signal_consumption
+Revision ID: 0300_company_decisions
+Revises: 0299_source_gaps_off_review
 Create Date: 2026-10-14
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0297_company_decisions"
-down_revision: str | Sequence[str] | None = "0296_memory_signal_consumption"
+revision: str = "0300_company_decisions"
+down_revision: str | Sequence[str] | None = "0299_source_gaps_off_review"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

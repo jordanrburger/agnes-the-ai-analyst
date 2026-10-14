@@ -1614,7 +1614,9 @@ exhaustive one. `q` needs two characters. See
 about*.
 
 `source` accepts `chat|cli|upload|telemetry` on `/list`, `/search` and `/kpis`. A row's `source` may also be `telemetry+upload` (one session that arrived as telemetry and as an uploaded file); `source=telemetry` matches it, `source=upload` does not. `/list` and `/search` rows carry `origin`, `source`, `client`,
-`identity` and `subagent_tokens`. `transcript`, `download` and `search` read
+`identity`, `subagent_tokens` and `os_type` (the client's `os.type` resource
+attribute, `darwin`, `linux` or `windows`; `null` unless the session arrived as
+telemetry and the client sent it). `transcript`, `download` and `search` read
 a telemetry session from the session store when no file exists. The
 `client-session-projection` job builds these rows from the received events.
 An unassigned session is listed and counted by the sessions browser but is
@@ -7150,7 +7152,15 @@ metered server-side.
   the DuckDB backend.
   Params: `q` (required, 1–2,000 characters; longer queries answer `422`
   validation error), `k` (1–50,
-  default 10). Triple-surface: `agnes search` + MCP tool `knowledge_search`.
+  default 10), `client_session_id` (optional, `[A-Za-z0-9_-]{1,150}`, else
+  `422`): the Claude Code session the search runs in. `agnes search` and the
+  laptop MCP tool send it from `CLAUDE_CODE_SESSION_ID`; the `knowledge` hits
+  are then recorded as `retrieved` by that analyst conversation
+  (`memory_item_usage`, `source='analyst'`). Honored only on a request
+  authenticated with an `Authorization: Bearer` token, never a browser
+  cookie, and only while the session's rows belong to the caller (the first
+  user to write a session id owns it). A chat sandbox's own session binding
+  wins over it. Triple-surface: `agnes search` + MCP tool `knowledge_search`.
   The CLI's scope is `auto` by default (`--scope auto|server|local`; the
   older `--local` is a frozen alias for `--scope local`): the server
   answers, because only it holds the knowledge base, catalog, metrics,
@@ -7772,6 +7782,14 @@ item answers `409 target_not_active` on a second retire, and an unknown one
 `404 item_not_found`. Every one of these routes is
 Postgres-only: the typed `501` on the DuckDB app-state backend.
 
+Source gaps found in conversations are kept apart from it as
+`target_kind=source_gap`: the improvement agent writes every proposal it draws
+from a `source_gap` signal there, never as a memory proposal, so `GET
+/api/memory/proposals` lists them only with `target_kind=source_gap`
+(admin-only; a curator gets `403 not_a_curator`). A source gap is never checked
+and never auto-applied. A PATCH may reject (dismiss) it; an approval answers
+`409 source_gap_needs_promotion`.
+
 The same queue also holds semantic-layer findings (`target_kind=semantic_model`,
 opened by `POST /api/admin/semantic-findings` above). `GET /api/memory/proposals`
 lists memory proposals unless `target_kind=semantic_model` is passed, and a
@@ -8115,8 +8133,10 @@ the base tables BigQuery reports it reads; one that reads as passthrough is
 `403 passthrough_path_unsupported` (`tables`), and a statement Agnes cannot
 parse or BigQuery cannot dry-run is `passthrough_path_unsupported` too. A
 non-admin's statement on that path names BigQuery objects by catalog name
-only: a backtick, a multi-part table name or a project number is refused
-`403 passthrough_path_unsupported` (`found`) before anything runs; the same
+only: a backtick-quoted path (a quoted name holding a dot, dash or space, or
+followed by a dot), a multi-part table name or a project number is refused
+`403 passthrough_path_unsupported` (`found`) before anything runs, while a
+plain quoted identifier such as a column `` r.`orders` `` is allowed; the same
 applies to the `where` of `POST /api/v2/scan` and `/api/v2/scan/estimate`.
 BigQuery pipe syntax (`|>`) is refused on that path for everyone, admins and
 `/api/query/hybrid` included (`403 passthrough_path_unsupported`). A
@@ -8528,8 +8548,8 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/upload/artifacts
 - /api/upload/audit-events
 - /api/upload/local-md
-- /api/upload/sessions — `POST` a session transcript (JSONL; a `.gz` name means gzip). A transcript that holds no conversation (empty, or only Claude Code bookkeeping lines such as `last-prompt` or `cost-state`) is not stored: `200` with `"skipped": "no_conversation"`.
-- /api/upload/sessions/{filename}
+- /api/upload/sessions — `POST` a session transcript (JSONL; a `.gz` name means gzip). A transcript that holds no conversation (empty, or only Claude Code bookkeeping lines such as `last-prompt` or `cost-state`) is not stored: `200` with `"skipped": "no_conversation"`. Optional form field `memory_manifest` (at most 262,144 characters, else `422`): a JSON list of `{"id", "revision"}`, the corporate-memory items the workspace's `agnes pull` bundle carried when the session started (`agnes push` sends it). The items the caller can still receive are recorded as `delivered` to the session's conversation (`memory_item_usage`, `source='analyst'`, `thread_id` = the transcript's `sessionId`, the same key its facets use), and the response adds `memory_delivered` (rows newly written). A malformed manifest records nothing and never fails the upload; an upload without it behaves as before.
+- /api/upload/sessions/{filename} — `DELETE` one of the caller's own uploaded transcripts and everything derived from it. It also deletes the caller's own analyst `memory_item_usage` rows for the session id the filename names, even when no transcript was ever uploaded, which is how `/agnes-private` erases the searches a never-uploaded session recorded. `removed.memory_usage` counts them.
 
 ### `/api/user` — User setup tokens
 
