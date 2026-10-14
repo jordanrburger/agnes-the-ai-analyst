@@ -18,7 +18,7 @@
       ".sa-section-head",
       "#agnes-spa [data-state-kind]"
     ],
-    "reason": "Postgres-only page on a DuckDB-backed gate server: every /api/admin/session-analysis/* read answers 501, so the React page renders only its 'needs the Postgres app-state backend' state while the Jinja twin still draws its hero, toolbar, status strip and empty tables. Those regions (the twin's page header, toolbar, .sa sections and the topics heading, and React's state panel) are masked so the structural comparison does not measure the backend; a11y, parity and layout still run on both renders. The port itself was verified on a Postgres-backed local stack with seeded facets and a topic run (layout gate green, axe 0 violations, screenshots in #4332)."
+    "reason": "Postgres-only page on a DuckDB-backed gate server: every /api/admin/session-analysis/* read answers 501, so the React page renders only its 'needs the Postgres app-state backend' state while the Jinja twin still draws its hero, toolbar, status strip and empty tables. Neither twin can render the page's content here, so the twin's page header, toolbar, .sa sections and topics heading and React's state panel are masked and the structural comparison deliberately compares nothing on this server; the masks keep the entry in the run instead of a skip, so the a11y audit and the parity captures still cover both twins and the layout gate still checks the React route. Content parity was verified on a Postgres-backed local stack with seeded facets and a topic run (layout gate green, axe 0 violations, screenshots in #4332)."
   },
   "mirror": {
     "legacy_route": "/_legacy/admin/session-analysis",
