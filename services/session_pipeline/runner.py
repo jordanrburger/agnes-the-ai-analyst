@@ -240,9 +240,8 @@ def run_processor(
     audit row and HTTP response body.
 
     ``max_sessions_per_run``, when set, caps how many candidates get an
-    actual processing attempt (a ``processor.process_session()`` call) in
-    this call — the rest are left for the next scheduler tick. Bounds the
-    worst-case wall-clock/CPU cost of a single invocation (each attempt can
+    actual processing attempt in this call — the rest are left for the next
+    scheduler tick. Bounds the worst-case wall-clock/CPU cost of a single invocation (each attempt can
     trigger multiple synchronous, blocking LLM calls); a burst of session
     closures landing in the same tick no longer processes unboundedly in
     one request. The cap is enforced on attempts, not on the raw candidate
