@@ -1641,9 +1641,7 @@ def run_pull(
         server_only_names = {
             tid for tid, info in server_tables.items() if info.get("server_only") and not info.get("stored_withheld")
         }
-        remote_names = {
-            tid for tid, info in server_tables.items() if info.get("query_mode") == "remote" and tid in previously_local
-        }
+        remote_names = {tid for tid, info in server_tables.items() if info.get("query_mode") == "remote"}
         no_local_copy_names = server_only_names | remote_names
         # `server_only` alone doesn't mean a policy is attached (a registry
         # table can be globally server_only with no policy at all) -- kept
@@ -1694,6 +1692,13 @@ def run_pull(
                 tid = tdir.name
                 authorized = authorized_names is None or tid in authorized_names
                 if authorized and tid not in no_local_copy_names:
+                    continue
+                if (
+                    authorized
+                    and tid not in server_only_names
+                    and tid not in previously_local
+                    and not _holds_only_parquet(tdir)
+                ):
                     continue
                 if authorized and tid in server_only_names:
                     newly_server_only.add(tid)
@@ -2531,6 +2536,11 @@ def _local_snapshot_occupied_by_another_table(snap_dir: Path, table_id: str, exp
     if identity is None:
         return False
     return identity not in (expected_registry_id, table_id)
+
+
+def _holds_only_parquet(folder: Path) -> bool:
+    files = [p for p in folder.rglob("*") if p.is_file()]
+    return bool(files) and all(p.suffix == ".parquet" for p in files)
 
 
 def _blocked_snapshot_names(
