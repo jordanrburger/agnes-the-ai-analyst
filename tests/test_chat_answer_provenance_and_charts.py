@@ -737,6 +737,16 @@ def test_a_chart_svg_is_contained_by_the_bubble():
     assert ".msg-body > p > svg" in css, "a one-line SVG comes through wrapped in <p>"
 
 
+def test_selected_message_text_stays_readable():
+    """The UA selection colours are unrelated to the theme, so selected text in a
+    bubble vanished; the rule pins both halves to theme tokens."""
+    css = _read(CHAT_CSS)
+    match = re.search(r"\.msg-bubble ::selection,\s*\.msg-bubble::selection\s*\{([^}]*)\}", css)
+    assert match, "the bubble has no ::selection rule"
+    assert "background:" in match.group(1)
+    assert "color: var(--ds-text-primary)" in match.group(1)
+
+
 def test_the_thread_title_reserves_room_for_the_header_action():
     """Measured on the rendered page: without this cap a title long enough to
     fill the row keeps its full width and the action is painted over its last
