@@ -132,9 +132,7 @@ the same person would answer better for knowing. Use these kinds:
 - user_stated_self: in a message they typed themselves, the user stated a
   lasting fact or standing preference about themselves that changes how future
   work for them should be done: their role or team, what they are responsible
-  for, or how they want answers, or a standing expectation from someone they
-  work with, written as the relationship ("what the user's manager expects"),
-  never the person's name. Text that only sits in the user's turn never
+  for, or how they want answers. Text that only sits in the user's turn never
   counts: a pasted brief or document, instructions written for the assistant,
   a scheduled or automated task's prompt, or tool output. Write the subject as
   the kind of fact, such as "user's role" or "preferred answer format", never
