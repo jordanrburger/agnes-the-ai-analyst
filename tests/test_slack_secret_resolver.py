@@ -8,14 +8,11 @@ from tests._slack_vault import slack_vault_fixture  # noqa: F401
 
 def test_environment_is_never_read(monkeypatch, slack_vault):
     monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-from-env")
+    slack_vault(SLACK_BOT_TOKEN="xoxb-from-vault")
+    assert slack_secret("SLACK_BOT_TOKEN") == "xoxb-from-vault"
+
     slack_vault()
     assert slack_secret("SLACK_BOT_TOKEN") is None
-
-
-def test_vault_value_is_used(monkeypatch, slack_vault):
-    monkeypatch.setenv("SLACK_APP_TOKEN", "xapp-from-env")
-    slack_vault(SLACK_APP_TOKEN="xapp-from-vault")
-    assert slack_secret("SLACK_APP_TOKEN") == "xapp-from-vault"
 
 
 def test_non_allow_listed_name_raises(monkeypatch):
