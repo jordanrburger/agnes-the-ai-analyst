@@ -922,7 +922,7 @@ async def _start_slack_socket_transport(app) -> None:
         logger.error("Slack Socket Mode disabled: %s", reason)
         return
 
-    lease_ttl_s = 15
+    lease_ttl_s = _SLACK_LEASE_TTL_S
     if not hasattr(app.state, "slack_socket_wake"):
         app.state.slack_socket_wake = asyncio.Event()
     app.state.slack_socket_supervisor = None
@@ -960,6 +960,10 @@ def _slack_recheck_s() -> float:
     return float(raw)
 
 
+_SLACK_LEASE_TTL_S = 15
+_SLACK_READ_BOUND_S = _SLACK_LEASE_TTL_S / 3
+
+
 def _uvicorn_workers() -> int:
     try:
         return int(os.environ.get("UVICORN_WORKERS", "1"))
@@ -968,11 +972,17 @@ def _uvicorn_workers() -> int:
 
 
 def _read_slack_socket_tokens(timeout_s: float) -> tuple[str, str]:
+    return _read_slack_secret_bounded("SLACK_APP_TOKEN", timeout_s), _read_slack_secret_bounded(
+        "SLACK_BOT_TOKEN", timeout_s
+    )
+
+
+def _read_slack_secret_bounded(name: str, timeout_s: float) -> str:
     from services.slack_bot.secrets import read_slack_secret
     from src.db_pg import bounded_statements
 
     with bounded_statements(int(timeout_s * 1000)):
-        return read_slack_secret("SLACK_APP_TOKEN") or "", read_slack_secret("SLACK_BOT_TOKEN") or ""
+        return read_slack_secret(name) or ""
 
 
 async def _settle(task: asyncio.Future, *, timeout_s: float | None = None) -> bool:
@@ -1208,14 +1218,13 @@ async def _close_slack_socket_transport(app) -> None:
 
 async def _reconcile_slack_bot_identity(app) -> None:
     from services.slack_bot.identity import resolve_bot_user_id
-    from services.slack_bot.secrets import read_slack_secret
 
     resolved_for: str | None = None
     vault_failing = False
     wake: asyncio.Event = app.state.slack_identity_wake
     while True:
         try:
-            bot_token = await asyncio.to_thread(read_slack_secret, "SLACK_BOT_TOKEN") or ""
+            bot_token = await asyncio.to_thread(_read_slack_secret_bounded, "SLACK_BOT_TOKEN", _SLACK_READ_BOUND_S)
             vault_failing = False
         except Exception:
             if not vault_failing:
@@ -2600,9 +2609,13 @@ async def lifespan(app):
     app.state.slack_bot_user_id = None
     try:
         from services.slack_bot.identity import resolve_bot_user_id
-        from services.slack_bot.secrets import slack_secret
 
-        startup_bot_token = await asyncio.to_thread(slack_secret, "SLACK_BOT_TOKEN")
+        try:
+            startup_bot_token = await asyncio.to_thread(
+                _read_slack_secret_bounded, "SLACK_BOT_TOKEN", _SLACK_READ_BOUND_S
+            )
+        except Exception:
+            startup_bot_token = ""
         app.state.slack_bot_user_id = await resolve_bot_user_id(startup_bot_token) if startup_bot_token else None
         if app.state.slack_bot_user_id:
             logger.info("slack bot user id resolved: %s", app.state.slack_bot_user_id)
