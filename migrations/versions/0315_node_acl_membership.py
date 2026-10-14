@@ -67,6 +67,15 @@ END
 $$
 """,
     """
+CREATE FUNCTION ncam_lock_claim_files(p_file_ids text[]) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM ncam_lock(ARRAY(SELECT DISTINCT f.corpus_id FROM corpus_files f WHERE f.id = ANY(p_file_ids)), false);
+    PERFORM ncam_lock_files(p_file_ids);
+END
+$$
+""",
+    """
 CREATE FUNCTION ncam_apply(p_corpus_ids text[], p_acl_set_ids bigint[], p_fact_ids text[], p_deltas bigint[])
 RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
@@ -390,6 +399,7 @@ _FUNCTION_SIGNATURES = (
     "ncam_claims_changed()",
     "ncam_apply_claim_groups(text[], text[], text[], bigint[])",
     "ncam_apply(text[], bigint[], text[], bigint[])",
+    "ncam_lock_claim_files(text[])",
     "ncam_lock_files(text[])",
     "ncam_lock(text[], boolean)",
     "ncam_read_key(text, text, bigint)",

@@ -247,3 +247,32 @@ def test_a_write_under_repeatable_read_is_refused(engine):
     ):
         _claims(conn, [("c_rr", "n1", None, "f_s1", None)])
     _assert_consistent(engine)
+
+
+def _claim_sql(claim_id: str, file_id: str) -> str:
+    return (
+        "INSERT INTO claims (id, fact_id, corpus_file_id, corpus_id, file_sha256, quote, quote_hash) "
+        f"VALUES ('{claim_id}', 'n4', '{file_id}', 'col_a', 's', 'q', '{claim_id}')"
+    )
+
+
+def test_multi_file_evidence_writers_in_opposite_order_do_not_deadlock(engine):
+    from src.sharepoint_access import acl_facets
+
+    _seed_claims(engine)
+    lock = "SELECT ncam_lock_claim_files(ARRAY['f_s1', 'f_s2'])"
+    with engine.connect() as held:
+        transaction = held.begin()
+        acl_facets.lock_claim_files(held, ["f_s2", "f_s1", None])
+        held.execute(sa.text(_claim_sql("c_t1a", "f_s1")))
+        waiting, errors = _run_blocked(
+            engine, f"{lock}; {_claim_sql('c_t2a', 'f_s2')}; {_claim_sql('c_t2b', 'f_s1')}", lock[:20]
+        )
+        held.execute(sa.text(_claim_sql("c_t1b", "f_s2")))
+        transaction.commit()
+    waiting.join(timeout=10)
+    assert not waiting.is_alive()
+    assert not errors
+    rows = _assert_consistent(engine)
+    assert ("col_a", 1, "n4", 1) in rows
+    assert ("col_a", 2, "n4", 1) in rows

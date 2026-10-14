@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from src.sharepoint_access.scope import ReadScope, merge_params
 
@@ -143,3 +143,9 @@ def rebuild(engine: Engine, corpus_ids: list[str] | None = None) -> dict[str, in
         with engine.begin() as conn:
             rows += int(conn.execute(sa.text("SELECT ncam_rebuild(:cid)"), {"cid": corpus_id}).scalar() or 0)
     return {"collections_rebuilt": len(targets), "rows_written": rows}
+
+
+def lock_claim_files(conn: Connection, file_ids: list[str | None]) -> None:
+    distinct = sorted({f for f in file_ids if f})
+    if len(distinct) > 1:
+        conn.execute(sa.text("SELECT ncam_lock_claim_files(:ids)"), {"ids": distinct})

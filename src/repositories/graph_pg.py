@@ -3837,11 +3837,7 @@ class GraphPgRepository:
             WHERE c.corpus_id = ANY(:corpus_ids) AND c.fact_id = ANY(:fact_ids) AND TRUE AND {withheld}
             """
         )
-        params = {
-            "corpus_ids": list(corpus_ids),
-            "fact_ids": list(fact_ids),
-            **merge_params(labels, withheld),
-        }
+        params = {"corpus_ids": list(corpus_ids), "fact_ids": list(fact_ids), **merge_params(labels, withheld)}
         out: Dict[str, Dict[str, List[str]]] = {}
         with self._engine.connect() as conn:
             for r in conn.execute(sql, params).mappings():
@@ -5900,6 +5896,7 @@ class GraphPgRepository:
             with zero claims when it in fact has some pending in this same
             batch (`EdgeEndpointMissing`'s docstring)."""
             nonlocal claims_written, claims_accepted_via_identity
+            acl_facets.lock_claim_files(conn, [_resolve_doc(ev.get("doc_id"), conn) for ev in evidence])
             for ev_idx, ev in enumerate(evidence):
                 doc_id = ev.get("doc_id")
                 quote = ev.get("quote") or ""
