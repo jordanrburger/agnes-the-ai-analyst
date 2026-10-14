@@ -18,7 +18,6 @@ GET /api/admin/memory-domains
 GET /api/admin/memory-domains/{domain_id}
 GET /api/admin/metadata/{table_id}
 GET /api/admin/recipes
-GET /api/admin/recipes/{recipe_id}
 GET /api/admin/registry/{table_id}/policy/columns
 GET /api/admin/registry/{table_id}/policy/revisions
 GET /api/admin/reports/marketplace-digest
@@ -339,7 +338,6 @@ POST /api/webhooks/sharepoint/{connection_id}
 PUT /api/admin/data-packages/{pkg_id}
 PUT /api/admin/mcp-tools/{tool_id}/projection-map
 PUT /api/admin/memory-domains/{domain_id}
-PUT /api/admin/recipes/{recipe_id}
 PUT /api/admin/registry/{table_id}
 PUT /api/admin/semantic-models/{model_id}
 PUT /api/admin/sessions/{username}/{session_file}/annotation

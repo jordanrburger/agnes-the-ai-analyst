@@ -2045,6 +2045,7 @@ READ_POSTURE: dict[str, str] = {
     # table itself is fetched client-side from the already-exempt
     # `GET /api/admin/sharepoint/extraction/runs` above.
     "GET /admin/extraction": "exempt:ui_support",
+    "GET /_legacy/admin/extraction": "exempt:ui_support",
     "GET /admin/grants": "exempt:ui_support",
     "GET /admin/groups": "exempt:ui_support",
     "GET /admin/groups/{group_id}": "exempt:ui_support",
@@ -2068,6 +2069,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/ontology": "exempt:ui_support",
     "GET /admin/prompts": "exempt:ui_support",
     "GET /_legacy/admin/prompts": "exempt:ui_support",
+    "GET /admin/recipes/{recipe_id}": "exempt:ui_support",
     "GET /admin/scheduler-runs": "exempt:ui_support",
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
