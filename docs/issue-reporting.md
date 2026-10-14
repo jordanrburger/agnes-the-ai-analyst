@@ -283,9 +283,33 @@ give-up as an error (`support attachment <id> failed <n> times (<k> of them
 its own); giving up, it is stamped and not fetched again`). No log line
 carries the file's bytes. The stamp is final: nothing fetches the file again, and a
 re-push of the same comment does not reset it, so support has to attach it to
-a new reply. `fetch_error` is not shown in the thread or on the admin page. A
-stamped file looks the same there as one still on its way: a picture that
-does not load, with the filename as its alternative text.
+a new reply.
+
+**What the thread shows for a file that is not here.** A support comment
+links its files by the tracker id, and the page draws a short note with the
+filename in the place of a file the attachment route cannot serve, the same
+way it draws a file support removed. Each comment of `GET
+/api/issues/{issue_id}` carries the thread-wide lists the page reads, judged
+per tracker id over every copy of the file (two comments can link one file):
+
+| State | Rows of that tracker id | Thread shows |
+| --- | --- | --- |
+| Removed by support | any row has `removed_at` | the filename and "Removed by support" (`removed_attachments`) |
+| Stored | any row has `stored_path` | the file |
+| Given up | every row has `fetch_error` | the filename and "Not available" (`unavailable_attachments`) |
+| On its way | otherwise | the filename and "On its way" (`pending_attachments`) |
+
+Removed wins over the others, so a file that was stamped and then removed
+reads as removed. The `fetch_error` text is never shown: it can carry the
+tracker's own refusal (`400 invalid_payload from support intake`), which
+means nothing to a reporter, so the note is the same for a file over the
+50 MB ceiling, one the tracker refused and one given up after 17 failures.
+An open report refreshes every 10 seconds, so "On its way" turns into the
+picture or the link on its own once the file lands, and into "Not available"
+once it is stamped. A file whose fetch never runs (the outbound tracker
+settings were removed) stays "On its way". The admin page shows the same
+thread. `agnes issue show` prints each body as written; its `--json` and the
+`get_issue` MCP tool return the three lists.
 
 **What identifies a row.** Once the outbound send lands, the support
 tracker's own key (`external_key`) is the identifier shown on the list and in

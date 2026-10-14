@@ -371,11 +371,12 @@ class IssueReportsPgRepository:
         FROM the tracker reaches the reader through the comment's own body —
         the sender rewrites it to a minted URL that ``issue_markdown.js``
         renders — so surfacing those rows as well would draw every synced
-        picture twice. The exception is ``removed_attachments``: the ones
-        support has since REMOVED, as ``{id, filename}``. The body still
-        carries their URL, and the page needs the id to find that picture and
-        the name to say what it was. The same thread-wide list rides on every
-        comment, since any body may link any of them.
+        picture twice. The exceptions are the files the body links but the
+        page cannot show, as ``{id, filename}``: ``removed_attachments``,
+        ``unavailable_attachments`` and ``pending_attachments``. The page
+        needs the id to find that picture and the name to say what it was.
+        The same thread-wide lists ride on every comment, since any body may
+        link any of them.
 
         Each upload carries ``sent`` and ``removed``. A file the uploader
         deleted themselves is left out altogether: the person who wrote the
@@ -427,11 +428,41 @@ class IssueReportsPgRepository:
                 .mappings()
                 .all()
             )
+            missing = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT external_attachment_id AS id,
+                               (array_agg(filename ORDER BY created_at))[1] AS filename,
+                               bool_and(fetch_error IS NOT NULL) AS given_up
+                          FROM issue_comment_attachments
+                         WHERE issue_id = :id
+                         GROUP BY external_attachment_id
+                        HAVING NOT bool_or(stored_path IS NOT NULL) AND NOT bool_or(removed_at IS NOT NULL)
+                         ORDER BY external_attachment_id
+                        """
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .all()
+            )
         by_comment: dict[str, list[dict[str, Any]]] = {}
         for upload in uploads:
             by_comment.setdefault(str(upload["comment_id"]), []).append(dict(upload))
         gone = [dict(ref) for ref in removed]
-        return [{**dict(r), "uploads": by_comment.get(str(r["id"]), []), "removed_attachments": gone} for r in rows]
+        unavailable = [{"id": ref["id"], "filename": ref["filename"]} for ref in missing if ref["given_up"]]
+        pending = [{"id": ref["id"], "filename": ref["filename"]} for ref in missing if not ref["given_up"]]
+        return [
+            {
+                **dict(r),
+                "uploads": by_comment.get(str(r["id"]), []),
+                "removed_attachments": gone,
+                "unavailable_attachments": unavailable,
+                "pending_attachments": pending,
+            }
+            for r in rows
+        ]
 
     # -- writes --------------------------------------------------------
     def create(

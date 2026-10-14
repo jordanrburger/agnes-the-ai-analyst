@@ -245,8 +245,20 @@ class IssueCommentUpload(BaseModel):
     deletable: bool = False
 
 
+class IssueAttachmentRef(BaseModel):
+    id: str
+    filename: str
+
+
 class IssueComment(BaseModel):
-    """One comment in a report's thread, with the files uploaded onto it."""
+    """One comment in a report's thread, with the files uploaded onto it.
+
+    The three attachment lists name files support attached that the thread
+    cannot show, by the tracker id in their URL. ``removed_attachments``:
+    support removed the file. ``unavailable_attachments``: the instance
+    stopped trying to fetch it. ``pending_attachments``: it has not been
+    fetched yet. A file is in at most one list, removed first.
+    """
 
     model_config = ConfigDict(extra="allow")
 
@@ -260,6 +272,8 @@ class IssueComment(BaseModel):
     created_at: datetime
     uploads: list[IssueCommentUpload] = []
     removed_attachments: list[dict[str, Any]] = []
+    unavailable_attachments: list[IssueAttachmentRef] = []
+    pending_attachments: list[IssueAttachmentRef] = []
 
 
 class IssueDetail(IssueQueueRow):
