@@ -149,10 +149,13 @@ def load_candidates() -> list[Candidate]:
     return out
 
 
-def load_rejected_candidates(limit: int = REJECTED_CANDIDATE_LIMIT) -> list[Candidate]:
+def load_rejected_candidates(
+    limit: int = REJECTED_CANDIDATE_LIMIT, *, target_kind: str = "memory"
+) -> list[Candidate]:
     from src.repositories import improvement_proposals_repo
 
-    return [_proposal_candidate(p) for p in improvement_proposals_repo().rejected_lessons(limit=limit)]
+    rows = improvement_proposals_repo().rejected_lessons(limit=limit, target_kind=target_kind)
+    return [_proposal_candidate(p) for p in rows]
 
 
 def default_embedder() -> Embedder | None:

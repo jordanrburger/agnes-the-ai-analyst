@@ -21132,7 +21132,8 @@ export interface paths {
          *
          *     Admins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from
          *     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
-         *     instead; those are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
+         *     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
+         *     both are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
          */
         get: operations["list_memory_proposals_api_memory_proposals_get"];
         put?: never;
@@ -24142,6 +24143,13 @@ export interface paths {
          *     task), so its tokens show up in usage data seconds after the push instead
          *     of on the next ten-minute sweep. The sweep stays as the catch-up path for
          *     collector-ingested files and for one-shots that fail here.
+         *
+         *     ``memory_manifest`` is optional: a JSON list of ``{"id", "revision"}``, the
+         *     corporate-memory items the workspace's bundle carried when the session
+         *     started. Items the caller can still receive are recorded as delivered to
+         *     the session's conversation, and the response reports how many as
+         *     ``memory_delivered``. A malformed manifest records nothing and never fails
+         *     the upload.
          */
         post: operations["upload_session_api_upload_sessions_post"];
         delete?: never;
@@ -34745,6 +34753,8 @@ export interface components {
         Body_upload_session_api_upload_sessions_post: {
             /** File */
             file: string;
+            /** Memory Manifest */
+            memory_manifest?: string | null;
         };
         /** Body_view_as_enter_admin_view_as_post */
         Body_view_as_enter_admin_view_as_post: {
@@ -90192,6 +90202,8 @@ export interface operations {
                 /** @description Search query, at most 2,000 characters */
                 q: string;
                 k?: number;
+                /** @description The Claude Code session the search runs in, sent by the analyst CLI. Memory items in the results are recorded as retrieved by that session, so they count toward its uploaded conversation's attribution. */
+                client_session_id?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -94837,7 +94849,7 @@ export interface operations {
             query?: {
                 status?: ("drafted" | "evaluating" | "unverified" | "verified" | "rejected" | "applied") | null;
                 limit?: number;
-                target_kind?: "memory" | "semantic_model";
+                target_kind?: "memory" | "semantic_model" | "source_gap";
                 action?: ("create" | "update" | "retire" | "resolve_conflict") | null;
             };
             header?: {

@@ -27,7 +27,7 @@ import duckdb
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMTimeoutError
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
-from services.session_pipeline.lib import CONVERSATION_TURN_TYPES, parse_jsonl
+from services.session_pipeline.lib import CONVERSATION_TURN_TYPES, parse_jsonl, thread_id_of
 from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
 from src.corporate_memory.llm_client import build_memory_extractor, configured_memory_model
 from src.session_analysis.extract import extract_facets
@@ -328,7 +328,7 @@ class FacetsProcessor:
         if not turns:
             return ProcessorResult(items_count=0, free=True)
 
-        thread_id = next((str(t["sessionId"]) for t in turns if t.get("sessionId")), session_key)
+        thread_id = thread_id_of(turns) or session_key
 
         # Chat sessions are NOT this driver's corpus, even though they share a
         # directory. `run_processor` exports recently-active chat sessions as
