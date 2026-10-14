@@ -21,7 +21,6 @@ FACETS_REPLY = {
     "user_acknowledgment": True,
     "follow_up_question": False,
     "task_completed": True,
-    "estimated_satisfaction": 5,
     "user_sentiment": "positive",
     "task_success_confidence": 0.9,
     "explicit_feedback": "",
