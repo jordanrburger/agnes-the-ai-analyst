@@ -511,12 +511,12 @@ and CLI `knowledge_search`, and neither records usage.
   (3.6). Procedural evidence goes to `skill`: repeated behavioural failures
   (misunderstanding, incomplete response, quality issue, capability gap)
   around tool or step sequences, and `knowledge_missing` signals about how to
-  do something. Everything else goes to the existing improvement agent
-  unchanged. It keeps its own routing: facts and definitions (`user_taught`,
+  do something. Everything else goes to the existing improvement agent, and
+  this spec does not change its routing. Facts and definitions (`user_taught`,
   `user_corrected`, `knowledge_missing` about what is true) become memory
-  proposals, and a `source_gap` in a semantic definition becomes a
-  `semantic_model` proposal, with a memory item only as its stopgap or
-  fallback.
+  proposals. A `source_gap` that belongs to a semantic model is held today
+  (`belongs_to_semantic_layer`). Routing it to a `semantic_model` proposal is
+  #3839's work, not an SA2 slice.
 - **Sentiment is not read.** It describes how a person reacted, not what the
   organization knows.
 
