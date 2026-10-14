@@ -7786,6 +7786,14 @@ item answers `409 target_not_active` on a second retire, and an unknown one
 `404 item_not_found`. Every one of these routes is
 Postgres-only: the typed `501` on the DuckDB app-state backend.
 
+Source gaps found in conversations are kept apart from it as
+`target_kind=source_gap`: the improvement agent writes every proposal it draws
+from a `source_gap` signal there, never as a memory proposal, so `GET
+/api/memory/proposals` lists them only with `target_kind=source_gap`
+(admin-only; a curator gets `403 not_a_curator`). A source gap is never checked
+and never auto-applied. A PATCH may reject (dismiss) it; an approval answers
+`409 source_gap_needs_promotion`.
+
 The same queue also holds semantic-layer findings (`target_kind=semantic_model`,
 opened by `POST /api/admin/semantic-findings` above). `GET /api/memory/proposals`
 lists memory proposals unless `target_kind=semantic_model` is passed, and a

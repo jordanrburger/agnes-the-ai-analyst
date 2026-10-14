@@ -58,7 +58,8 @@ reason. The list is meant to stay around five entries.
 | Server-paged results (older/newer pages), chosen by `?page=`           | `Pager` (`page`, `totalPages`, `param`, `previousLabel`, `nextLabel`)                                |
 | A long list inside a section, with its own search                      | `LongList` + `ListSearch`                                                                            |
 | Pick one item from a vertical list beside its detail                   | `ChoiceList`                                                                                         |
-| Rows edited in place and saved together                                | `EditableRows`                                                                                       |
+| Rows edited in place and saved together, rows added and removed        | `EditableRows` (`add`, `removable`; `select` and `toggle` columns)                                   |
+| A form section whose body is another pattern (rows, a list)            | `FormPage` section with `body` (gets `onDirtyChange` for the leave warning)                          |
 | Related records (rows, chips or inline)                                | `RelatedList`                                                                                        |
 | A row's title cell: the link, an optional badge, one line of its text  | `TitleCell`                                                                                          |
 
