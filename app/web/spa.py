@@ -159,28 +159,8 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "memory_reviewer": _memory_reviewer_visible,
 }
 CHROMES: Final = frozenset({"admin", "app", "bare"})
-def _data_apps_library_redirect(user: dict[str, Any] | None) -> str | None:
-    from app.instance_config import feature_enabled
-    from app.resource_types import ResourceType
-    from src.repositories import data_apps_repo, resource_grants_repo
-
-    if user is None or not feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
-        return None
-    try:
-        grants = set(resource_grants_repo().list_resource_ids_for_user(user["id"], ResourceType.DATA_APP.value))
-    except Exception as e:
-        log.warning("/apps: could not resolve data-app grants: %s", e)
-        grants = set()
-    visible = any(
-        r.get("state") != "linked_hidden" and (r["owner_user_id"] == user["id"] or r["slug"] in grants)
-        for r in data_apps_repo().list(include_drafts=False, limit=100000)
-    )
-    return "/library?section=data_app" if visible else None
-
-
 REDIRECTS: dict[str, Callable[[dict[str, Any] | None], str | None]] = {
     "privacy_policy": lambda _user: get_privacy_policy_url(),
-    "data_apps_library": _data_apps_library_redirect,
 }
 _SHELL_TEMPLATES: Final = {
     "admin": "spa_shell_admin.html",

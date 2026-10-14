@@ -27,6 +27,8 @@ export interface PageHeaderProps {
   media?: PageHeaderMedia
   badges?: ReactNode
   kind?: KindTileProps['kind']
+  /** Replaces the kind tile in an entity header (an app's own picture). */
+  mark?: ReactNode
   facts?: PageHeaderFact[]
   status?: PageHeaderStatus
   primaryAction?: ReactNode
@@ -99,6 +101,7 @@ export function PageHeader({
   media,
   badges,
   kind,
+  mark,
   facts,
   status,
   primaryAction,
@@ -160,7 +163,7 @@ export function PageHeader({
       {subtitle && <p className="page-header__subtitle">{subtitle}</p>}
     </>
   )
-  if (kind && !media) {
+  if ((kind || mark) && !media) {
     return (
       <section className="page-header page-header--plain page-header--entity">
         {back && (
@@ -170,7 +173,7 @@ export function PageHeader({
         )}
         <div className="page-header__card">
           <div className="page-header__head">
-            <KindTile kind={kind} size={40} />
+            {mark ?? (kind ? <KindTile kind={kind} size={40} /> : null)}
             <div className="page-header__text">
               {eyebrow && <div className="page-header__eyebrow">{eyebrow}</div>}
               {allBadges || help ? (

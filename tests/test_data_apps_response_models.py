@@ -51,7 +51,7 @@ def _app_row(**overrides: object) -> dict:
 
 def test_data_app_out_keeps_every_field_serialize_returns():
     row = _app_row()
-    expected = {**_serialize(row, {"subdomain_base": ""}), "owner_email": "owner@example.com"}
+    expected = {**_serialize(row, {"subdomain_base": ""}), "owner_email": "owner@example.com", "cover_url": None}
 
     dumped = DataAppOut.model_validate(expected).model_dump()
 

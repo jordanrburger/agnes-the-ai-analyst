@@ -6728,7 +6728,9 @@ message is `Requires the Postgres app-state backend…`. MCP:
 **Linked (externally-hosted) apps (v108):** a `repo_mode='linked'` row points at
 an app running elsewhere via an `external_url`, with no git repo/runtime —
 Agnes only catalogs + grants + links it. `GET /api/data-apps?kind=hosted|linked`
-filters the list; each entry carries `kind` + `effective_description` (an admin
+filters the list and `q=<words>` finds apps by name, slug, description or owner
+(case and accent insensitive, every word must match; MCP `data_apps_list(query=)`,
+`agnes app list [SEARCH]`); each entry carries `kind` + `effective_description` (an admin
 `description` override wins over the synced one). `PATCH /api/data-apps/{slug}`
 sets the description on a linked or a hosted app (owner/Admin only). Triple-
 surface: `agnes app list --linked` / `agnes app set-description` + MCP
@@ -6948,7 +6950,7 @@ value from a hidden prompt or `--from-stdin`, never an argument. MCP:
 never MCP-exposed.
 
 **Settings after creation.** `PATCH /{slug}` also takes `idle_timeout_s`
-(300-86400) and `sleep_mode` (`recreate`|`pause`), which apply live, and `env`
+(60-172800) and `sleep_mode` (`recreate`|`pause`), which apply live, and `env`
 (`{NAME: value}`, merged into the stored set), `unset_env` (`[NAME]`),
 `size` (`xsmall`, `small`, `medium` or `large`), which are baked into the
 container. `size` is Admin-only (`403 admin_required_for_app_size`; an unknown

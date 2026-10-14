@@ -8234,7 +8234,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def data_apps_list(kind: Literal["", "hosted", "linked"] = "") -> dict:
+    async def data_apps_list(kind: Literal["", "hosted", "linked"] = "", query: str = "") -> dict:
         """List data apps you can see (RBAC-filtered).
 
         Visible to any authenticated user: apps you own, apps a group you're
@@ -8250,14 +8250,17 @@ def register_foundation_tools(
         Args:
             kind: Optional filter — ``"hosted"`` or ``"linked"``; empty
                   (default) lists both.
+            query: Optional words to find in an app's name, slug, description
+                  or owner (case and accent insensitive, every word must
+                  match); empty lists all.
 
-        Mirrors ``GET /api/data-apps[?kind=]`` and ``agnes app list [--linked]``.
+        Mirrors ``GET /api/data-apps[?kind=&q=]`` and ``agnes app list [SEARCH] [--linked]``.
         This tool is registered even when ``data_apps.enabled`` is off (the
         static MCP tool list has no per-instance filtering), so it returns a
         friendly ``data_apps_disabled`` payload (not an error) in that case,
         like the other data-app tools below.
         """
-        params = {"kind": kind} if kind else None
+        params = {**({"kind": kind} if kind else {}), **({"q": query} if query else {})} or None
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/data-apps", headers=headers_fn(), params=params, timeout=30)
             if _is_data_apps_disabled_response(r):
@@ -9048,7 +9051,7 @@ def register_foundation_tools(
     ) -> dict:
         """Change a hosted app's NON-SECRET runtime settings after creation - owner/Admin only.
 
-        ``idle_timeout_s`` (300-86400) and ``sleep_mode`` apply live. ``env``
+        ``idle_timeout_s`` (60-172800) and ``sleep_mode`` apply live. ``env``
         (names to set, merged into the existing set), ``unset_env`` (names to
         drop) and ``size`` are baked into the container, so the result says
         ``redeploy_required`` and a ``data_app_deploy`` applies them. ``size`` is

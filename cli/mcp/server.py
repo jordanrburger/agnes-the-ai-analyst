@@ -1112,7 +1112,7 @@ def _is_data_apps_disabled(exc: V2ClientError) -> bool:
 
 
 @tool(read_only=True)
-def data_apps_list(kind: Literal["", "hosted", "linked"] = "") -> dict:
+def data_apps_list(kind: Literal["", "hosted", "linked"] = "", query: str = "") -> dict:
     """List data apps you can see (RBAC-filtered).
 
     Visible to any authenticated user: apps you own, apps a group you're in has
@@ -1125,13 +1125,16 @@ def data_apps_list(kind: Literal["", "hosted", "linked"] = "") -> dict:
     Args:
         kind: Optional filter — ``"hosted"`` or ``"linked"``; empty (default)
               lists both.
+        query: Optional words to find in an app's name, slug, description or
+              owner (case and accent insensitive, every word must match);
+              empty lists all.
 
-    Mirrors ``GET /api/data-apps[?kind=]`` and ``agnes app list [--linked]``.
+    Mirrors ``GET /api/data-apps[?kind=&q=]`` and ``agnes app list [SEARCH] [--linked]``.
     Returns a friendly ``data_apps_disabled`` payload (not an error) if data
     apps are disabled on this instance, like the render-directive tools below.
     """
     try:
-        return api_get_json("/api/data-apps", **({"kind": kind} if kind else {}))
+        return api_get_json("/api/data-apps", **({"kind": kind} if kind else {}), **({"q": query} if query else {}))
     except V2ClientError as exc:
         if _is_data_apps_disabled(exc):
             return _data_apps_disabled_payload()
@@ -1742,7 +1745,7 @@ def data_app_set_settings(
 ) -> dict:
     """Change a hosted app's NON-SECRET runtime settings after creation - owner/Admin only.
 
-    ``idle_timeout_s`` (300-86400) and ``sleep_mode`` apply live. ``env`` (names
+    ``idle_timeout_s`` (60-172800) and ``sleep_mode`` apply live. ``env`` (names
     to set, merged into the existing set), ``unset_env`` (names to drop) and
     ``size`` are baked into the container, so the result says
     ``redeploy_required`` and a ``data_app_deploy`` applies them. ``size`` is the

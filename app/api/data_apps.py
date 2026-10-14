@@ -48,6 +48,7 @@ import contextlib
 import hashlib
 import hmac
 import json
+import unicodedata
 import logging
 import math
 import os
@@ -88,7 +89,7 @@ from app.resource_types import ResourceType
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
-from src.data_apps import runtime_settings, secret_blob, sizes
+from src.data_apps import files, runtime_settings, secret_blob, sizes
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
 from src.data_apps.description import effective_description
 from src.data_apps.external_url import is_safe_external_url
@@ -108,7 +109,15 @@ from src.data_apps.spec import (
     build_config_json,
     build_container_spec,
 )
-from src.repositories import access_token_repo, audit_repo, data_apps_repo, use_pg, users_repo
+from src.repositories import (
+    RequiresPostgresBackend,
+    access_token_repo,
+    audit_repo,
+    data_app_files_repo,
+    data_apps_repo,
+    use_pg,
+    users_repo,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -140,10 +149,8 @@ def _is_git_valid_branch(branch: str) -> bool:
     )
 
 
-# idle_timeout_s clamp — 5 minutes .. 24 hours. Prevents an accidental 0/huge
-# value from either reaping an app instantly or never reaping it at all.
-_IDLE_TIMEOUT_MIN = 300
-_IDLE_TIMEOUT_MAX = 86400
+_IDLE_TIMEOUT_MIN = 60
+_IDLE_TIMEOUT_MAX = 172800
 
 # A row stuck in `deploying` longer than this (updated_at) is recovered by
 # reap-idle rather than left wedged forever — see reap_idle_data_apps. Covers
@@ -1890,6 +1897,7 @@ class DataAppOut(DataAppSerialized):
     resolved the same lookup itself; this is the first JSON caller)."""
 
     owner_email: str
+    cover_url: str | None = None
 
 
 class DataAppDraftOut(BaseModel):
@@ -1972,11 +1980,34 @@ def _draft_slug(parent_slug: str, branch: str) -> str:
     return cleaned
 
 
+def _fold_text(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).casefold()
+
+
+def _cover_paths(app_ids: list[str]) -> dict[str, str]:
+    try:
+        return data_app_files_repo().cover_paths(app_ids)
+    except RequiresPostgresBackend:
+        return {}
+
+
+def _cover_url(slug: str, path: str | None, cfg: dict) -> str | None:
+    return f"{_app_url(slug, cfg)}{files.FILES_URL_SEGMENT}/{path}" if path else None
+
+
+def _matches_query(app: dict, terms: list[str]) -> bool:
+    haystack = _fold_text(
+        " ".join(str(app.get(field) or "") for field in ("name", "slug", "effective_description", "owner_email"))
+    )
+    return all(term in haystack for term in terms)
+
+
 @router.get("", response_model=list[DataAppOut])
 async def list_data_apps(
     user: dict = Depends(get_current_user),
     kind: str | None = None,
     source: str | None = None,
+    q: str | None = None,
 ):
     _feature_gate()
     if kind is not None and kind not in ("hosted", "linked"):
@@ -2017,7 +2048,12 @@ async def list_data_apps(
     owner_emails = users_repo().get_by_ids(list({owner_id for _, owner_id in visible}))
     for serialized, owner_id in visible:
         serialized["owner_email"] = owner_emails.get(owner_id) or owner_id
-    return [serialized for serialized, _ in visible]
+    terms = _fold_text(q).split() if q else []
+    result = [serialized for serialized, _ in visible if not terms or _matches_query(serialized, terms)]
+    covers = _cover_paths([a["id"] for a in result if a["kind"] == "hosted"])
+    for app in result:
+        app["cover_url"] = _cover_url(app["slug"], covers.get(app["id"]), cfg)
+    return result
 
 
 async def _redeploy_for_data_identity_locked(row: dict) -> dict:
@@ -2596,6 +2632,8 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     owner = users_repo().get_by_id(row["owner_user_id"])
     out["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
     out["visibility"] = visibility_for(ResourceType.DATA_APP.value, slug)
+    if out["kind"] == "hosted":
+        out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
     out["last_deployment"] = _last_deployment_summary(
         row["id"], viewer=not (user["id"] == row["owner_user_id"] or is_user_admin(user["id"]))
     )

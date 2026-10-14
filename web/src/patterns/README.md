@@ -80,20 +80,20 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 
 ### Records and facts
 
-| Need                                            | Use                                                          |
-| ----------------------------------------------- | ------------------------------------------------------------ |
-| Label/value facts of a record                   | `FactList`                                                   |
-| A short row of headline facts under a header    | `FactStrip`                                                  |
-| "Good fit / Not a fit" guidance                 | `FitGuide`                                                   |
-| A titled block of content on a page             | `SectionCard` (a `DetailPage` section is already one)        |
-| Long text clamped behind "Read more"            | `ReadMore`                                                   |
-| Code, SQL or YAML                               | `CodeBlock`, never a raw `<pre>`                             |
-| Edit code, a template or a prompt in a form     | `code` field in `FormPage` (`CodeField`)                     |
-| Compare an edited text with its default         | the `code` field's `compareTo`                               |
-| A value people copy (id, URL, key)              | `CopyValue`                                                  |
-| Markdown inside another archetype               | `ProseBlock` from `patterns/ProseView`                       |
-| Stored HTML the server already sanitized (news) | `ProseHtml` from `patterns/ProseView`, or `ProseView` `html` |
-| Example prompts that open chat                  | `PromptList`                                                 |
+| Need                                            | Use                                                                                                               |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Label/value facts of a record                   | `FactList`                                                                                                        |
+| A short row of headline facts under a header    | `FactStrip`                                                                                                       |
+| "Good fit / Not a fit" guidance                 | `FitGuide`                                                                                                        |
+| A titled block of content on a page             | `SectionCard` (a `DetailPage` section is already one; two or more collapsible ones get Expand all / Collapse all) |
+| Long text clamped behind "Read more"            | `ReadMore`                                                                                                        |
+| Code, SQL or YAML                               | `CodeBlock`, never a raw `<pre>`                                                                                  |
+| Edit code, a template or a prompt in a form     | `code` field in `FormPage` (`CodeField`)                                                                          |
+| Compare an edited text with its default         | the `code` field's `compareTo`                                                                                    |
+| A value people copy (id, URL, key)              | `CopyValue`                                                                                                       |
+| Markdown inside another archetype               | `ProseBlock` from `patterns/ProseView`                                                                            |
+| Stored HTML the server already sanitized (news) | `ProseHtml` from `patterns/ProseView`, or `ProseView` `html`                                                      |
+| Example prompts that open chat                  | `PromptList`                                                                                                      |
 
 ### Conversations
 

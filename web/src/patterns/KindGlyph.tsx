@@ -13,6 +13,7 @@ export type KindGlyphName =
   | 'table'
   | 'flag'
   | 'bulb'
+  | 'app'
   | 'fallback'
 
 export interface KindGlyphProps {
@@ -219,6 +220,17 @@ function BulbShape({ size }: ShapeProps) {
   )
 }
 
+function AppShape({ size }: ShapeProps) {
+  return (
+    <Stroked size={size}>
+      <rect x={4} y={4} width={6.5} height={6.5} rx={1.6} />
+      <rect x={13.5} y={4} width={6.5} height={6.5} rx={1.6} />
+      <rect x={4} y={13.5} width={6.5} height={6.5} rx={1.6} />
+      <rect x={13.5} y={13.5} width={6.5} height={6.5} rx={1.6} />
+    </Stroked>
+  )
+}
+
 function FallbackShape({ size }: ShapeProps) {
   return (
     <Shape size={size}>
@@ -240,6 +252,7 @@ const SHAPE: Record<KindGlyphName, (props: ShapeProps) => ReactElement> = {
   table: TableShape,
   flag: FlagShape,
   bulb: BulbShape,
+  app: AppShape,
   fallback: FallbackShape,
 }
 

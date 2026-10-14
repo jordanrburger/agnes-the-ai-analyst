@@ -3950,6 +3950,12 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   text-underline-offset: 2px;
 }
 
+.detail-page__aside[data-sticky] {
+  position: sticky;
+  top: 16px;
+  align-self: start;
+}
+
 .detail-page__aside .detail-page__open-title {
   font-size: 14px;
   line-height: 20px;

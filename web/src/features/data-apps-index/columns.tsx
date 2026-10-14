@@ -1,5 +1,7 @@
 import { Badge } from '@keboola/design'
-import type { Column } from '../../patterns'
+import { IndexCardLink, OverflowMenu, type Column, type OverflowMenuItem } from '../../patterns'
+import { STATUS_INK, type StatusTone } from '../../theme/status-ink'
+import { AppArt } from './appArt'
 import type { DataAppRow } from './types'
 
 type BadgeColor = 'green-inverse' | 'blue-inverse' | 'amber-inverse' | 'red' | 'gray-inverse'
@@ -56,3 +58,70 @@ export const dataAppColumns: Column<DataAppRow>[] = [
       ),
   },
 ]
+
+export function stateLabel(row: DataAppRow): string {
+  return row.kind === 'linked' ? 'linked' : row.state
+}
+
+export const STATE_TONE: Record<string, StatusTone> = {
+  running: 'success',
+  deploying: 'info',
+  sleeping: 'warning',
+  error: 'destructive',
+}
+
+export function ago(iso: string | null | undefined, now = Date.now()): string | null {
+  if (!iso) return null
+  const t = Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(iso) ? iso : `${iso}Z`)
+  if (Number.isNaN(t)) return null
+  const minutes = Math.max(0, Math.round((now - t) / 60000))
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes} min ago`
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `${hours} h ago`
+  return `${Math.round(hours / 24)} d ago`
+}
+
+export function dataAppCard(
+  row: DataAppRow,
+  menu: OverflowMenuItem[] = [],
+  onActivate?: () => void,
+) {
+  const deployed = row.kind === 'linked' ? null : ago(row.last_deploy_at)
+  const meta = [row.kind === 'linked' ? 'Keboola' : row.owner_email, deployed].filter(
+    (part): part is string => Boolean(part),
+  )
+  return (
+    <IndexCardLink
+      href={`/apps/detail/${row.slug}`}
+      onActivate={onActivate}
+      media={
+        row.cover_url ? (
+          <img
+            src={row.cover_url}
+            alt=""
+            loading="lazy"
+            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+          />
+        ) : (
+          <AppArt name={row.name} slug={row.slug} description={row.effective_description} />
+        )
+      }
+      actions={
+        menu.length > 0 ? (
+          <OverflowMenu label={`More actions for ${row.name}`} items={menu} />
+        ) : undefined
+      }
+      title={row.name}
+      description={row.effective_description || undefined}
+      detail={
+        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-1.5">
+          <span style={STATUS_INK[STATE_TONE[row.state] ?? 'neutral']}>{stateLabel(row)}</span>
+          {meta.map((part) => (
+            <span key={part}>· {part}</span>
+          ))}
+        </span>
+      }
+    />
+  )
+}

@@ -1,0 +1,69 @@
+import type { DataAppRow } from './types'
+
+export const VIEW_IDS = ['all', 'mine', 'shared'] as const
+export type ViewId = (typeof VIEW_IDS)[number]
+
+export const SORT_IDS = ['deployed', 'name', 'created'] as const
+export type SortId = (typeof SORT_IDS)[number]
+
+export interface AppsSearch {
+  view?: Exclude<ViewId, 'all'>
+  q?: string
+  state?: string
+  kind?: string
+  sort?: Exclude<SortId, 'deployed'>
+  sel?: string
+}
+
+export const VIEW_LABELS: Record<ViewId, string> = {
+  all: 'All I can see',
+  mine: 'My work',
+  shared: 'Sent to me',
+}
+
+export const VIEW_DESCRIPTIONS: Record<ViewId, string> = {
+  all: 'Everything you can open: yours, and what others shared with you or with everyone.',
+  mine: 'Apps you own, including the ones your agents built for you.',
+  shared: 'Apps sent to you or to one of your groups.',
+}
+
+export const SORT_LABELS: Record<SortId, string> = {
+  deployed: 'Last deployed',
+  name: 'Name',
+  created: 'Created',
+}
+
+export function validateAppsSearch(raw: Record<string, unknown>): AppsSearch {
+  const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined)
+  const view = raw.view === 'mine' || raw.view === 'shared' ? raw.view : undefined
+  const sort = raw.sort === 'name' || raw.sort === 'created' ? raw.sort : undefined
+  const q = text(raw.q)
+  const state = text(raw.state)
+  const kind = text(raw.kind)
+  const sel = text(raw.sel)
+  return {
+    ...(view && { view }),
+    ...(q && { q }),
+    ...(state && { state }),
+    ...(kind && { kind }),
+    ...(sort && { sort }),
+    ...(sel && { sel }),
+  }
+}
+
+export function inView(view: ViewId, row: DataAppRow, userId: string): boolean {
+  if (view === 'mine') return row.owner_user_id === userId
+  if (view === 'shared') return row.owner_user_id !== userId
+  return true
+}
+
+export function sortApps(rows: DataAppRow[], sort: SortId): DataAppRow[] {
+  const copy = [...rows]
+  if (sort === 'name') return copy.sort((a, b) => a.name.localeCompare(b.name))
+  const key = (row: DataAppRow) => (sort === 'created' ? row.created_at : row.last_deploy_at) ?? ''
+  return copy.sort((a, b) => key(b).localeCompare(key(a)) || a.name.localeCompare(b.name))
+}
+
+export function splitList(value: string | undefined): string[] {
+  return value ? value.split(',').filter(Boolean) : []
+}

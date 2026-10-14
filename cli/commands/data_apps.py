@@ -408,12 +408,13 @@ def _sharing_not_found(slug: str) -> None:
 
 @data_apps_app.command("list")
 def list_apps(
+    search: str = typer.Argument("", help="Words to find in an app's name, slug, description or owner"),
     limit: int = typer.Option(20, "--limit", help="Max results"),
     linked: bool = typer.Option(False, "--linked", help="Show only linked (externally-hosted) apps"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """List data apps you can see (owner, Admin, or a granted group)."""
-    params = {"kind": "linked"} if linked else None
+    params = {**({"kind": "linked"} if linked else {}), **({"q": search} if search else {})} or None
     resp = api_get("/api/data-apps", params=params)
     if resp.status_code != 200:
         _fail(resp)
@@ -426,7 +427,11 @@ def list_apps(
 
     if not apps:
         typer.echo("No data apps found.")
-        typer.echo("Try: agnes app create <slug> <name>  — to create one.")
+        typer.echo(
+            "Try: agnes app list  — without a search term."
+            if search
+            else "Try: agnes app create <slug> <name>  — to create one."
+        )
         return
 
     typer.echo(f"{'SLUG':20s} {'NAME':20s} {'KIND':8s} {'STATE':13s} URL")
@@ -990,7 +995,7 @@ def _print_settings_result(body: dict) -> None:
 def set_settings(
     slug: str = typer.Argument(..., help="App slug"),
     idle_timeout: int | None = typer.Option(
-        None, "--idle-timeout", help="Seconds idle before the app sleeps (300-86400)"
+        None, "--idle-timeout", help="Seconds idle before the app sleeps (60-172800)"
     ),
     sleep_mode: str | None = typer.Option(None, "--sleep-mode", help="'recreate' or 'pause'"),
     size: SizeChoice | None = typer.Option(

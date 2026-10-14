@@ -145,6 +145,23 @@ class DataAppFilesPgRepository:
             )
             return result.rowcount > 0
 
+    def cover_paths(self, app_ids: list[str]) -> dict[str, str]:
+        if not app_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT app_id, path FROM data_app_files "
+                    "WHERE app_id = ANY(:ids) AND path ~ '^_cover[.](png|jpe?g|webp)$' "
+                    "ORDER BY app_id, updated_at DESC"
+                ),
+                {"ids": app_ids},
+            ).all()
+        covers: dict[str, str] = {}
+        for app_id, path in rows:
+            covers.setdefault(app_id, path)
+        return covers
+
     def list_app_ids(self) -> list[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("SELECT DISTINCT app_id FROM data_app_files ORDER BY app_id")).all()

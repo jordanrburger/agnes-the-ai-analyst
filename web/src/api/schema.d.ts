@@ -37282,6 +37282,8 @@ export interface components {
          *     detail page resolved both itself; this is the first JSON caller).
          */
         DataAppDetailOut: {
+            /** Cover Url */
+            cover_url?: string | null;
             /** Cpu Limit */
             cpu_limit?: string | null;
             /** Created At */
@@ -37492,6 +37494,8 @@ export interface components {
          *     resolved the same lookup itself; this is the first JSON caller).
          */
         DataAppOut: {
+            /** Cover Url */
+            cover_url?: string | null;
             /** Cpu Limit */
             cpu_limit?: string | null;
             /** Created At */
@@ -85345,6 +85349,7 @@ export interface operations {
             query?: {
                 kind?: string | null;
                 source?: string | null;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;

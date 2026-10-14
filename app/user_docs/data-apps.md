@@ -19,9 +19,14 @@ need to come back to something, click through it, filter it or enter data
 into it. For a document people read and comment on, an
 [artifact](/documentation/artifacts) is usually the simpler choice.
 
-Apps are also listed next to your other resources: open
-[Library](/library) to find the apps you own and the ones shared with you.
-Opening one's row shows its detail page, where you open the app and, as its
+A good description is how people and agents find an app: search on the Apps page, or
+ask your agent, which searches names and descriptions. An app's card shows a picture drawn from its name; its owner can replace it with a
+cover image under **Cover image** on the app's page. Click a card to see a summary
+of the app in a side panel, and its owner can open **Settings** from there for logs,
+deployments and secrets. Open [Apps](/apps) to find the apps you own and the ones shared with you. The
+[Library](/library) lists only apps whose current deployment has been approved
+(see Deployments below), next to your other resources. Opening an app's row
+shows its detail page, where you open the app and, as its
 owner, deploy, stop it, read its logs and change who can see it.
 
 ## Who can build one
@@ -60,7 +65,7 @@ further changes; the draft-then-publish loop is the same every time.
 
 You choose who can open an app: only you, specific groups, or everyone. As
 the owner, change it from the app's detail page (reached from its row in
-the [Library](/library)), or ask {{ brand }} in chat.
+[Apps](/apps)), or ask {{ brand }} in chat.
 
 Decide how the app **reads data** before you share it widely:
 
@@ -98,7 +103,7 @@ open such an app's data in that person's name.
 
 ## Managing an app from its page
 
-Everything above can also be done from the app's own page in the Library, so
+Everything above can also be done from the app's own page, so
 you do not need a terminal. Open the app and, as its owner or an admin, you get
 a set of tabs next to the app's state:
 
@@ -179,7 +184,7 @@ can change it) and goes away when the app is deleted. It is available when your
 
 An app's owner (or an admin) can change how a hosted app runs after it was
 created, without touching its code. How long an idle app waits before it goes to
-sleep, and whether it is paused or recreated, take effect straight away. Plain
+sleep (from 1 minute to 48 hours, chosen from a list on the app's Settings tab), and whether it is paused or recreated, take effect straight away. Plain
 environment variables and the app's size become part of the container, so they
 apply on the app's next deploy; {{ brand }} tells you when a redeploy is
 needed.
@@ -247,6 +252,7 @@ linked app; it only records where it lives and who may find it.
 
 ```bash
 agnes app list                                  # apps you can see
+agnes app list sales dashboard                  # find apps by name or description
 agnes app show <slug>                           # state, address, what it is built on
 agnes app open <slug>                           # print the app's address
 agnes app create <slug> "Regional dashboard"    # create a hosted app (needs authoring access)

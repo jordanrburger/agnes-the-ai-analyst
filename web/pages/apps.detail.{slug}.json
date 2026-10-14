@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": true,
-    "title": "Data app",
+    "title": "App",
     "chrome": "app",
     "admin": false,
     "entity": "data_app"

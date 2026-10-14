@@ -1,4 +1,6 @@
-import type { ReactNode } from 'react'
+import { Button } from '@keboola/design'
+import { ChevronsDownUp, ChevronsUpDown } from '@keboola/design/icons'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from '../api/errors'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
@@ -14,6 +16,7 @@ export interface DetailSection {
   body: ReactNode
   footer?: ReactNode
   collapsible?: 'open' | 'closed'
+  icon?: ReactNode
   frame?: boolean
   tone?: 'danger'
 }
@@ -30,15 +33,43 @@ export interface DetailPageProps<T> {
   failed?: ReactNode
   notFound: ReactNode // shown when query.error is ApiError with status 404
   wide?: boolean
+  stickyAside?: boolean
   variant?: 'default' | 'showcase'
   children?: ReactNode
 }
+
+const SECTIONS_BAR_HEIGHT = 24
+const SECTIONS_COLUMN_GAP = 14
+
+const SECTIONS_BAR_STYLE = {
+  display: 'flex',
+  justifyContent: 'flex-end',
+  alignItems: 'center',
+  gap: 2,
+  height: SECTIONS_BAR_HEIGHT,
+} as const
+
+const SECTIONS_BUTTON_STYLE = {
+  width: SECTIONS_BAR_HEIGHT,
+  height: SECTIONS_BAR_HEIGHT,
+  minWidth: SECTIONS_BAR_HEIGHT,
+  padding: 0,
+  color: 'var(--ds-text-muted)',
+} as const
 
 function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404
 }
 
-function Section({ section }: { section: DetailSection }) {
+function Section({
+  section,
+  open,
+  onOpenChange,
+}: {
+  section: DetailSection
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+}) {
   if (section.frame === false) {
     return (
       <section
@@ -67,6 +98,9 @@ function Section({ section }: { section: DetailSection }) {
       meta={section.meta}
       actions={section.actions}
       collapsible={section.collapsible}
+      icon={section.icon}
+      open={open}
+      onOpenChange={onOpenChange}
       tone={section.tone}
     >
       {section.body}
@@ -92,9 +126,26 @@ export function DetailPage<T>({
   failed,
   notFound,
   wide = false,
+  stickyAside = false,
   variant = 'default',
   children,
 }: DetailPageProps<T>) {
+  const [openIds, setOpenIds] = useState<Record<string, boolean>>({})
+  const anchor = typeof window === 'undefined' ? '' : window.location.hash.slice(1)
+  useEffect(() => {
+    const onHash = () => {
+      const id = window.location.hash.slice(1)
+      if (!id) return
+      setOpenIds((prev) => ({ ...prev, [id]: true }))
+      window.setTimeout(() => document.getElementById(id)?.scrollIntoView(), 0)
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  useEffect(() => {
+    if (query.isPending || !anchor) return
+    document.getElementById(anchor)?.scrollIntoView()
+  }, [query.isPending, anchor])
   if (query.isPending) return <PageSkeleton kind="detail" label={loading} />
   if (query.isError) {
     if (isNotFound(query.error)) return <>{notFound}</>
@@ -104,6 +155,11 @@ export function DetailPage<T>({
   const mainSections = sections(entity)
   const asideSections = aside?.(entity) ?? []
   const single = mainSections.length === 0
+  const foldable = mainSections.filter((s) => s.collapsible && s.frame !== false)
+  const isOpen = (s: DetailSection) =>
+    openIds[s.id] ?? (s.id === anchor || s.collapsible === 'open')
+  const setAll = (open: boolean) =>
+    setOpenIds(Object.fromEntries(foldable.map((s) => [s.id, open])))
   return (
     <>
       <div className="detail-page" data-variant={variant}>
@@ -114,12 +170,51 @@ export function DetailPage<T>({
           data-aside={asideSections.some((s) => s.frame) ? 'framed' : undefined}
         >
           <div className="detail-page__main">
+            {!single && foldable.length > 1 && (
+              <div role="group" aria-label="All sections" style={SECTIONS_BAR_STYLE}>
+                <Button
+                  type="button"
+                  variant="invisible"
+                  size="icon"
+                  aria-label="Expand all"
+                  title="Expand all"
+                  style={SECTIONS_BUTTON_STYLE}
+                  onClick={() => setAll(true)}
+                >
+                  <ChevronsUpDown aria-hidden size={15} />
+                </Button>
+                <Button
+                  type="button"
+                  variant="invisible"
+                  size="icon"
+                  aria-label="Collapse all"
+                  title="Collapse all"
+                  style={SECTIONS_BUTTON_STYLE}
+                  onClick={() => setAll(false)}
+                >
+                  <ChevronsDownUp aria-hidden size={15} />
+                </Button>
+              </div>
+            )}
             {(single ? asideSections : mainSections).map((s) => (
-              <Section key={s.id} section={s} />
+              <Section
+                key={s.id}
+                section={s}
+                open={s.collapsible && s.frame !== false ? isOpen(s) : undefined}
+                onOpenChange={(next) => setOpenIds((prev) => ({ ...prev, [s.id]: next }))}
+              />
             ))}
           </div>
           {!single && asideSections.length > 0 && (
-            <div className="detail-page__aside">
+            <div
+              className="detail-page__aside"
+              data-sticky={stickyAside ? '' : undefined}
+              style={
+                foldable.length > 1
+                  ? { marginTop: SECTIONS_BAR_HEIGHT + SECTIONS_COLUMN_GAP }
+                  : undefined
+              }
+            >
               {asideSections.map((s) => (
                 <Section key={s.id} section={{ ...s, frame: s.frame ?? false }} />
               ))}

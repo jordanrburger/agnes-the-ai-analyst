@@ -10,6 +10,9 @@ export interface SectionCardProps {
   actions?: ReactNode
   tone?: 'danger'
   collapsible?: 'open' | 'closed'
+  icon?: ReactNode
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   divider?: boolean
   children: ReactNode
 }
@@ -22,19 +25,39 @@ export function SectionCard({
   actions,
   tone,
   collapsible,
+  icon,
+  open: controlledOpen,
+  onOpenChange,
   divider = true,
   children,
 }: SectionCardProps) {
-  const [open, setOpen] = useState(collapsible === 'open')
+  const [ownOpen, setOwnOpen] = useState(collapsible === 'open')
+  const open = controlledOpen ?? ownOpen
+  const setOpen = (next: boolean) => {
+    setOwnOpen(next)
+    onOpenChange?.(next)
+  }
+  const mark = icon ? (
+    <span
+      aria-hidden
+      style={{ display: 'inline-flex', marginRight: 10, color: 'var(--ds-text-muted)' }}
+    >
+      {icon}
+    </span>
+  ) : null
   const heading = collapsible ? (
     <Card.Title>
       <Collapsible.Trigger className="pattern-section__toggle">
+        {mark}
         {title}
         <ChevronRight className="pattern-section__chevron" aria-hidden />
       </Collapsible.Trigger>
     </Card.Title>
   ) : (
-    <Card.Title>{title}</Card.Title>
+    <Card.Title>
+      {mark}
+      {title}
+    </Card.Title>
   )
   const header = (
     <Card.Header divider={divider} className="pattern-section__header">

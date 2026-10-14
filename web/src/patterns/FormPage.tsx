@@ -719,6 +719,7 @@ function SectionForm({
 }) {
   const form = useSectionForm(section)
   const formId = `${section.id}-form`
+  const editable = section.fields.some((field) => field.kind !== 'readonly')
   const [confirming, setConfirming] = useState(false)
   const confirm = section.submitConfirm
   const askFirst = (event: FormEvent) => {
@@ -768,7 +769,23 @@ function SectionForm({
                 )}
               </form.Subscribe>
             ) : (
-              <form.SubmitButton form={formId}>{section.submitLabel ?? 'Save'}</form.SubmitButton>
+              <form.Subscribe
+                selector={(state) => ({
+                  pristine: state.isDefaultValue,
+                  submitting: state.isSubmitting,
+                })}
+              >
+                {({ pristine, submitting }) => (
+                  <Button
+                    type="submit"
+                    form={formId}
+                    variant={editable && pristine ? 'secondary' : 'primary'}
+                    disabled={(editable && pristine) || submitting}
+                  >
+                    {section.submitLabel ?? 'Save'}
+                  </Button>
+                )}
+              </form.Subscribe>
             )}
           </div>
         </form.FormBody>
