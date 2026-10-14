@@ -75,14 +75,14 @@ _AUTO_RECIPE = (
 )
 
 
-def _one_line(text: str) -> str:
+def one_line(text: str) -> str:
     flat = " ".join((text or "").split())
     return flat.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _line(note: dict) -> str:
     note_id = _UNSAFE_ID.sub("", str(note.get("id") or ""))
-    text = _one_line(str(note.get("content") or ""))
+    text = one_line(str(note.get("content") or ""))
     return f"- [{note_id}] {text}" if note_id else f"- {text}"
 
 

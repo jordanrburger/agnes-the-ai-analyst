@@ -546,7 +546,7 @@ notes, one per line with its id and with `&`, `<` and `>` written as entities,
 inside a fence the header names as saved data, and the recipe for
 proposing a new one
 (`app/chat/user_memory_rules.py`). The notebook file the agent overlay
-writes, `.claude/agent-memory.md`, is withheld for that session — nothing
+writes, `.claude/rules/agent_memory.md`, is withheld for that session — nothing
 loads it, and it would otherwise carry the notes of a conversation started
 without memory.
 
@@ -1067,7 +1067,7 @@ all deliberate:
     `uploads/`. Read-only matters at `/work` as well: a hard link shares the
     pool file's inode, so a write through a writable `/work/uploads` would
     change the file every other chat sees under that name.
-  - **Agent memory.** `.claude/agent-memory.md` is written into a private copy
+  - **Agent memory.** `.claude/rules/agent_memory.md` is written into a private copy
     of the session's `.claude`, never through the link into the shared
     workspace, so one agent's notebook never reaches another chat (an
     earlier write-through copy is removed when a session is prepared).
@@ -1329,7 +1329,7 @@ docstring):
 - **Agent profiles and memories DO reach the engine; co-drive workspaces do
   not.** A session bound to an agent gets the agent overlay in its workspace
   tarball — the persona `CLAUDE.md` (data-access rails appended), the
-  identity skill, and the active memories at `.claude/agent-memory.md` —
+  identity skill, and the active memories at `.claude/rules/agent_memory.md` —
   exactly what the native workdir seam materializes
   (`app/api/kai.py::_agent_workspace_members`). A **chat profile** (Discuss
   in Agnes, the agent and data-package builders, the Studio authors) outranks
