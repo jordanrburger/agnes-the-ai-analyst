@@ -8,8 +8,10 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
-DESCRIPTION = "Take a PR back out of the merge queue when it re-enters on the commit the queue ejected it for."
+DESCRIPTION = "Take a PR back out of the merge queue until it re-ran what the queue left failed or unfinished."
 RETRY_LABEL = "queue-retry"
+RETEST_LABEL = "ejection-retest"
+RETEST_CHECK = "ejection-retest"
 MAX_FAILURES_LISTED = 5
 TEST_ID = re.compile(r"^(tests|connectors)/\S+\.py::\S")
 
@@ -46,24 +48,22 @@ class Decision:
     reason: str
 
 
-def decide(removal: Removal | None, head_at_ejection: str | None, head_now: str, has_retry_label: bool) -> Decision:
+def decide(removal: Removal | None, retest: str, has_retry_label: bool) -> Decision:
     if removal is None or removal.reason != "failed_checks":
-        return Decision("allow", "no failed-checks ejection to compare against")
-    if head_at_ejection is None:
-        return Decision("allow", "the ejected head is unknown")
-    if head_at_ejection != head_now:
-        return Decision("allow", "a new commit was pushed since the ejection")
+        return Decision("allow", "no failed-checks ejection")
     if has_retry_label:
         return Decision("allow-once", f"the {RETRY_LABEL} label vouches for this re-entry")
-    return Decision("dequeue", "re-entered on the commit the queue ejected for failed checks")
+    if retest == "success":
+        return Decision("allow", f"{RETEST_CHECK} passed on this head")
+    return Decision("dequeue", f"{RETEST_CHECK} is {retest} on this head")
 
 
-def comment_body(removal: Removal, head: str, failures: list[str], run_url: str | None) -> str:
+def comment_body(removal: Removal, head: str, retest: str, failures: list[str], run_url: str | None) -> str:
     lines = [
         (
             f"Taken back out of the merge queue: on {removal.at} the queue ejected this PR for failed checks, "
-            f"and it was queued again on the same commit (`{head[:9]}`), so it would fail the same way and "
-            "rebuild every group behind it."
+            f"and `{RETEST_CHECK}` is **{retest}** on its head (`{head[:9]}`). The PR re-enters the queue once it "
+            "has re-run, on its own CI, the test files the queue left failed or unfinished."
         ),
         "",
     ]
@@ -73,13 +73,18 @@ def comment_body(removal: Removal, head: str, failures: list[str], run_url: str 
         lines.append("")
     if run_url:
         lines.extend([f"Merge-group run: {run_url}", ""])
+    steps = {
+        "absent": f"CI is re-running now (the `{RETEST_LABEL}` label started it); queue the PR again once `{RETEST_CHECK}` is green.",
+        "pending": f"Wait for `{RETEST_CHECK}` to finish on this head, then queue the PR again.",
+        "failure": "The re-run failed: fix it and push; the next CI run re-checks it.",
+    }
     lines.extend(
         [
             "Next step:",
-            "- **Your change caused it:** push a fix; the next queue entry is allowed.",
+            f"- {steps.get(retest, steps['failure'])}",
             (
-                f"- **A PR ahead of this one in the group, or a flake, caused it:** add the `{RETRY_LABEL}` label "
-                "and queue it again. The label lets one re-entry through and is removed when it is used."
+                f"- **A PR ahead of this one in the group caused it:** add the `{RETRY_LABEL}` label and queue it "
+                "again. The label lets one re-entry through and is removed when it is used."
             ),
         ]
     )
@@ -97,23 +102,25 @@ def _graphql(query: str, **variables: object) -> dict:
     return json.loads(_gh(*args))
 
 
-def pr_head_in_group_commit(message: str, parents: list[str], number: int) -> str | None:
-    first_line = message.splitlines()[0] if message else ""
-    if not first_line.startswith(f"Merge pull request #{number} ") or len(parents) < 2:
-        return None
-    return parents[1]
+def retest_status(check_runs: list[dict]) -> str:
+    if not check_runs:
+        return "absent"
+    latest = max(check_runs, key=lambda run: run.get("started_at") or "")
+    if latest.get("status") != "completed":
+        return "pending"
+    return "success" if latest.get("conclusion") == "success" else "failure"
 
 
-def _head_at_ejection(repo: str, group_commit: str, number: int) -> str | None:
-    commit = json.loads(
+def _retest_status(repo: str, head: str) -> str:
+    runs = json.loads(
         _gh(
             "api",
-            f"repos/{repo}/commits/{group_commit}",
+            f"repos/{repo}/commits/{head}/check-runs?check_name={RETEST_CHECK}&per_page=100",
             "--jq",
-            "{message: .commit.message, parents: [.parents[].sha]}",
+            ".check_runs",
         )
     )
-    return pr_head_in_group_commit(commit["message"], commit["parents"], number)
+    return retest_status(runs)
 
 
 def _labels(repo: str, number: int) -> set[str]:
@@ -171,10 +178,8 @@ def main() -> int:
         if nodes
         else None
     )
-    head_at_ejection = (
-        _head_at_ejection(args.repo, removal.group_commit, args.pr) if removal and removal.group_commit else None
-    )
-    decision = decide(removal, head_at_ejection, args.head, RETRY_LABEL in _labels(args.repo, args.pr))
+    retest = _retest_status(args.repo, args.head) if removal and removal.reason == "failed_checks" else "absent"
+    decision = decide(removal, retest, RETRY_LABEL in _labels(args.repo, args.pr))
     print(f"#{args.pr}: {decision.action} ({decision.reason})")
     if decision.action not in ("allow-once", "dequeue"):
         return 0
@@ -188,10 +193,12 @@ def main() -> int:
         _gh("pr", "edit", str(args.pr), "--repo", args.repo, "--remove-label", RETRY_LABEL)
         return 0
 
-    assert removal is not None and removal.group_commit is not None
+    assert removal is not None
     _graphql(_DEQUEUE, id=current["id"])
+    if retest == "absent":
+        _gh("pr", "edit", str(args.pr), "--repo", args.repo, "--add-label", RETEST_LABEL)
     try:
-        failures, run_url = _failures(args.repo, removal.group_commit)
+        failures, run_url = _failures(args.repo, removal.group_commit) if removal.group_commit else ([], None)
     except subprocess.CalledProcessError as error:
         print(f"#{args.pr}: could not read the failing tests ({error.stderr.strip()[:200]})")
         failures, run_url = [], None
@@ -203,7 +210,7 @@ def main() -> int:
         args.repo,
         "--body-file",
         "-",
-        stdin=comment_body(removal, args.head, failures, run_url),
+        stdin=comment_body(removal, args.head, retest, failures, run_url),
     )
     return 0
 

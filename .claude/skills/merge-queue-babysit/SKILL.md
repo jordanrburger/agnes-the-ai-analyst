@@ -87,15 +87,19 @@ step 4 below.
      (`.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q`,
      plus the failing test by path), push.
   4. Re-arm auto-merge (`gh pr merge <N> --merge --auto`) only once Devin's
-     `Devin Review` status is on the new head: the push dismissed the bridge's
+     `Devin Review` status and a green `ejection-retest` check are on the new
+     head (the queue re-entry guard takes the PR back out without the second): the push dismissed the bridge's
      approval, and arming early can queue an unreviewed head (CLAUDE.md,
      `docs/RELEASING.md`). `python3 scripts/dev/pr_next_step.py <N>` says when.
 - **`caused_by_ahead`** — the failure follows PR X, queued ahead of yours.
   Do nothing to X. Wait until X has left the queue (`Next step: wait`), then
-  re-enqueue yours: `gh pr merge <N> --merge --auto`.
+  re-enqueue yours with the one-shot label the queue re-entry guard honours:
+  `gh pr edit <N> --add-label queue-retry && gh pr merge <N> --merge --auto`.
 - **`infra_crash`** — a worker crash, a `Fatal Python error`, or a test shard
   killed with no test summary. Re-enqueue while `Next step` says `reenqueue`
-  (up to `infra_reenqueue_cap` CI removals on the same head). When the same
+  (up to `infra_reenqueue_cap` CI removals on the same head), with
+  `gh pr edit <N> --add-label queue-retry` first or after `ejection-retest` is
+  green on the head. When the same
   crash signature recurs across PRs, or the cap is reached, stop looping:
   search for a tracking issue first, per CLAUDE.md → *Issue economy* (open
   issues, issues closed in the last 180 days, open PRs; search by the
