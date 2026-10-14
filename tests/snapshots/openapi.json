@@ -18780,6 +18780,20 @@
       },
       "CompanyDecisionListOut": {
         "properties": {
+          "decision_domain_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Domain Ids"
+          },
           "has_more": {
             "title": "Has More",
             "type": "boolean"
@@ -18794,7 +18808,8 @@
         },
         "required": [
           "items",
-          "has_more"
+          "has_more",
+          "decision_domain_ids"
         ],
         "title": "CompanyDecisionListOut",
         "type": "object"
@@ -18803,6 +18818,10 @@
         "properties": {
           "binding": {
             "title": "Binding",
+            "type": "boolean"
+          },
+          "can_manage": {
+            "title": "Can Manage",
             "type": "boolean"
           },
           "confirmed_at": {
@@ -19079,7 +19098,8 @@
           "reaffirmed_by",
           "request_id",
           "question_key",
-          "source_refs"
+          "source_refs",
+          "can_manage"
         ],
         "title": "CompanyDecisionOut",
         "type": "object"

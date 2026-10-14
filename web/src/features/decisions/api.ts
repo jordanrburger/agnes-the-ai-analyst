@@ -27,6 +27,9 @@ export function decisionsApi(api: ApiClient) {
           },
         }),
       ),
+    decisionDomainIds: async (): Promise<string[] | null> =>
+      (await unwrap(api.GET('/api/decisions', { params: { query: { limit: 1 } } })))
+        .decision_domain_ids,
     detail: (id: string): Promise<Decision> =>
       unwrap(api.GET('/api/decisions/{decision_id}', { params: { path: { decision_id: id } } })),
     record: (body: DecisionInput): Promise<Decision> =>

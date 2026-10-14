@@ -93,6 +93,19 @@ def test_owner_records_a_binding_decision_that_only_its_audience_sees(env):
     decision = created.json()
     assert decision["status"] == "active"
     assert decision["binding"] is True
+    assert decision["can_manage"] is True
+    assert client.get(f"{BASE}/{decision['id']}", headers=_h(tokens["owner"])).json()["can_manage"] is True
+    assert client.get(f"{BASE}/{decision['id']}", headers=_h(tokens["reader"])).json()["can_manage"] is False
+    assert client.get(f"{BASE}/{decision['id']}", headers=_h(tokens["owner_agent"])).json()["can_manage"] is False
+    rights = {
+        who: client.get(BASE, headers=_h(tokens[who])).json() for who in ("owner", "reader", "admin", "owner_agent")
+    }
+    assert rights["owner"]["decision_domain_ids"] == [finance]
+    assert rights["owner"]["items"][0]["can_manage"] is True
+    assert rights["reader"]["decision_domain_ids"] == []
+    assert rights["reader"]["items"][0]["can_manage"] is False
+    assert rights["admin"]["decision_domain_ids"] is None
+    assert rights["owner_agent"]["decision_domain_ids"] == []
     assert client.get(f"{BASE}/{decision['id']}", headers=_h(tokens["reader"])).status_code == 200
     assert client.get(f"{BASE}/{decision['id']}", headers=_h(tokens["outsider"])).status_code == 404
     listed = client.get(BASE, headers=_h(tokens["outsider"])).json()

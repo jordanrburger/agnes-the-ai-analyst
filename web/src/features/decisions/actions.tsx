@@ -93,7 +93,7 @@ export function decisionActions(
       submit: (text) => client.reject(row.id, text),
     })
   }
-  if (row.status === 'active') {
+  if (row.status === 'active' && row.can_manage) {
     acts.push({
       label: 'Reaffirm',
       title: 'Reaffirm this decision?',
@@ -169,7 +169,9 @@ export function useDecisionActions(
   const primary = actions.find((action) => action.placement === 'primary')
   const secondary = actions.find((action) => action.placement === 'secondary')
   const menu: OverflowMenuItem[] = [
-    ...(row.status === 'active' ? [{ label: 'Supersede…', href: newDecisionPath(row.id) }] : []),
+    ...(row.status === 'active' && row.can_manage
+      ? [{ label: 'Supersede…', href: newDecisionPath(row.id) }]
+      : []),
     ...actions
       .filter((action) => action.placement === 'menu')
       .map((action) => ({

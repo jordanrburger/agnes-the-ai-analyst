@@ -5,6 +5,7 @@ import { ApiError } from '../../api/errors'
 import { errorText } from '../../features/decisions/actions'
 import { decisionsApi } from '../../features/decisions/api'
 import {
+  decisionDomains,
   domainOptions,
   domainRequired,
   emptyDecisionForm,
@@ -60,11 +61,12 @@ function NewDecisionRoute() {
   const query = useQuery({
     queryKey: ['decisions', 'form', supersedes ?? ''],
     queryFn: async (): Promise<FormData> => {
-      const [domains, predecessor] = await Promise.all([
+      const [domains, domainIds, predecessor] = await Promise.all([
         memory.domains(),
+        client.decisionDomainIds(),
         supersedes ? client.detail(supersedes) : Promise.resolve(null),
       ])
-      return { domains, predecessor }
+      return { domains: decisionDomains(domains, domainIds), predecessor }
     },
     retry: false,
   })

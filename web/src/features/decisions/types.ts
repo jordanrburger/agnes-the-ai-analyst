@@ -7,8 +7,12 @@ export type DecisionStatusFilter =
   'active' | 'pending' | 'superseded' | 'retired' | 'rejected' | 'all'
 
 export interface DecisionSearch {
-  status?: Exclude<DecisionStatusFilter, 'active'>
+  status?: 'pending' | 'all'
   q?: string
+}
+
+export function holdsDecisionRights(domainIds: string[] | null | undefined): boolean {
+  return domainIds === null || (domainIds !== undefined && domainIds.length > 0)
 }
 
 export const DECISIONS_PATH = '/decisions'

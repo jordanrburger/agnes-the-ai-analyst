@@ -10,7 +10,7 @@ from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.company_decisions import service
 from src.company_decisions.errors import DecisionError
-from src.company_decisions.rights import holds_person_credential
+from src.company_decisions.rights import domain_live, holds_person_credential, owned_domain_ids, owns
 from src.repositories.company_decisions_pg import ACTIVE
 
 
@@ -114,18 +114,25 @@ class CompanyDecisionOut(BaseModel):
     request_id: str | None
     question_key: str | None
     source_refs: list[CompanyDecisionSourceRef]
+    can_manage: bool
 
 
 class CompanyDecisionListOut(BaseModel):
     items: list[CompanyDecisionOut]
     has_more: bool
+    decision_domain_ids: list[str] | None
 
 
-def _out(row: dict[str, Any]) -> CompanyDecisionOut:
+def _out(row: dict[str, Any], owned: set[str] | None) -> CompanyDecisionOut:
     today = datetime.now(UTC).date()
     overdue = row["status"] == ACTIVE and row["review_by"] is not None and row["review_by"] < today
     fields = {k: row[k] for k in CompanyDecisionOut.model_fields if k in row}
-    return CompanyDecisionOut(**fields, binding=row["status"] == ACTIVE, review_overdue=overdue)
+    return CompanyDecisionOut(
+        **fields,
+        binding=row["status"] == ACTIVE,
+        review_overdue=overdue,
+        can_manage=owns(owned, row["domain_id"]),
+    )
 
 
 def _run(fn: Any, *args: Any, **kwargs: Any) -> Any:
@@ -137,6 +144,10 @@ def _run(fn: Any, *args: Any, **kwargs: Any) -> Any:
 
 def _person_credential(request: Request, user: Any) -> bool:
     return holds_person_credential(user, getattr(request.state, "token_payload", None))
+
+
+def _managed(user: Any, person_credential: bool) -> set[str] | None:
+    return owned_domain_ids(user) if person_credential else set()
 
 
 def _audit(user: dict, action: str, row: dict[str, Any], **params: Any) -> None:
@@ -168,17 +179,23 @@ def list_decisions(
 
     An agent or connector credential sees active decisions only, whatever its person could see.
     """
+    person_credential = _person_credential(request, user)
     rows, more = _run(
         service.list_decisions,
         user,
-        person_credential=_person_credential(request, user),
+        person_credential=person_credential,
         status=status,
         domain_id=domain_id,
         q=q,
         limit=limit,
         offset=offset,
     )
-    return CompanyDecisionListOut(items=[_out(r) for r in rows], has_more=more)
+    owned = _managed(user, person_credential)
+    return CompanyDecisionListOut(
+        items=[_out(r, owned) for r in rows],
+        has_more=more,
+        decision_domain_ids=None if owned is None else sorted(d for d in owned if domain_live(d)),
+    )
 
 
 @router.get("/{decision_id}", response_model=CompanyDecisionOut)
@@ -187,7 +204,9 @@ def get_decision(decision_id: str, request: Request, user: Any = Depends(get_cur
 
     An agent or connector credential sees active decisions only, whatever its person could see.
     """
-    return _out(_run(service.get_decision, user, decision_id, person_credential=_person_credential(request, user)))
+    person_credential = _person_credential(request, user)
+    row = _run(service.get_decision, user, decision_id, person_credential=person_credential)
+    return _out(row, _managed(user, person_credential))
 
 
 @router.post("", response_model=CompanyDecisionOut, status_code=201)
@@ -195,7 +214,7 @@ def record_decision(body: CompanyDecisionIn, user: dict = Depends(require_person
     """Record a company decision. Naming another decider makes it pending until that person confirms it."""
     row, _ = _run(service.record, user, body.model_dump())
     _audit(user, "decision.record", row)
-    return _out(row)
+    return _out(row, owned_domain_ids(user))
 
 
 @router.patch("/{decision_id}", response_model=CompanyDecisionOut)
@@ -210,7 +229,7 @@ def edit_decision(
     row = _run(service.edit, user, decision_id, fields)
     if fields:
         _audit(user, "decision.update", row, fields=sorted(fields))
-    return _out(row)
+    return _out(row, owned_domain_ids(user))
 
 
 @router.post("/{decision_id}/supersession", response_model=CompanyDecisionOut, status_code=201)
@@ -223,7 +242,7 @@ def supersede_decision(
         del payload["domain_id"]
     row, rejected_ids = _run(service.record, user, payload, supersedes_id=decision_id)
     _audit(user, "decision.supersede", row, supersedes_id=decision_id, rejected_successor_ids=rejected_ids)
-    return _out(row)
+    return _out(row, owned_domain_ids(user))
 
 
 @router.post("/{decision_id}/retirement", response_model=CompanyDecisionOut)
@@ -233,7 +252,7 @@ def retire_decision(
     """End a decision without a replacement. Any pending replacement of it is rejected."""
     row, rejected_ids = _run(service.retire, user, decision_id, body.reason)
     _audit(user, "decision.retire", row, rejected_successor_ids=rejected_ids)
-    return _out(row)
+    return _out(row, owned_domain_ids(user))
 
 
 @router.post("/{decision_id}/reaffirmation", response_model=CompanyDecisionOut)
@@ -243,7 +262,7 @@ def reaffirm_decision(
     """Confirm a decision still holds and set its next review date."""
     row = _run(service.reaffirm, user, decision_id, body.review_by)
     _audit(user, "decision.reaffirm", row)
-    return _out(row)
+    return _out(row, owned_domain_ids(user))
 
 
 @router.post("/{decision_id}/confirmation", response_model=CompanyDecisionOut)
@@ -256,7 +275,7 @@ def confirm_decision(decision_id: str, user: dict = Depends(require_person_crede
             _audit(user, "decision.reject", exc.refused, auto=True, reason=exc.code)
         raise HTTPException(status_code=exc.status, detail={"code": exc.code}) from exc
     _audit(user, "decision.confirm", row)
-    return _out(row)
+    return _out(row, owned_domain_ids(user))
 
 
 @router.post("/{decision_id}/rejection", response_model=CompanyDecisionOut)
@@ -266,4 +285,4 @@ def reject_decision(
     """Reject a pending decision recorded in your name, or withdraw one you recorded."""
     row = _run(service.reject, user, decision_id, body.note)
     _audit(user, "decision.reject", row)
-    return _out(row)
+    return _out(row, owned_domain_ids(user))

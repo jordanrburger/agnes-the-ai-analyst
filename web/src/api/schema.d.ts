@@ -36234,6 +36234,8 @@ export interface components {
         };
         /** CompanyDecisionListOut */
         CompanyDecisionListOut: {
+            /** Decision Domain Ids */
+            decision_domain_ids: string[] | null;
             /** Has More */
             has_more: boolean;
             /** Items */
@@ -36243,6 +36245,8 @@ export interface components {
         CompanyDecisionOut: {
             /** Binding */
             binding: boolean;
+            /** Can Manage */
+            can_manage: boolean;
             /** Confirmed At */
             confirmed_at: string | null;
             /**
