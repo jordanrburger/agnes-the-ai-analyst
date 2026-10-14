@@ -18,6 +18,8 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 LOCK_CLASS_ID = 0x4E43414D
+FILE_LOCK_CLASS_ID = 0x4E43414E
+FILE_LOCK_BUCKETS = 64
 
 _FUNCTIONS = (
     """
@@ -45,6 +47,21 @@ BEGIN
         ELSE
             PERFORM pg_advisory_xact_lock_shared({LOCK_CLASS_ID}, lock_key);
         END IF;
+    END LOOP;
+END
+$$
+""",
+    f"""
+CREATE FUNCTION ncam_lock_files(p_file_ids text[]) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+    lock_key integer;
+BEGIN
+    FOR lock_key IN
+        SELECT DISTINCT abs(hashtext(x) % {FILE_LOCK_BUCKETS}) FROM unnest(p_file_ids) AS x
+        WHERE x IS NOT NULL ORDER BY 1
+    LOOP
+        PERFORM pg_advisory_xact_lock({FILE_LOCK_CLASS_ID}, lock_key);
     END LOOP;
 END
 $$
@@ -82,6 +99,7 @@ BEGIN
         RETURN;
     END IF;
     PERFORM ncam_lock(p_corpus_ids, false);
+    PERFORM ncam_lock_files(p_file_ids);
     SELECT array_agg(s.corpus_id), array_agg(s.read_key), array_agg(s.fact_id), array_agg(s.doc_delta)
     INTO k_corpus, k_set, k_fact, k_delta
     FROM (
@@ -372,6 +390,7 @@ _FUNCTION_SIGNATURES = (
     "ncam_claims_changed()",
     "ncam_apply_claim_groups(text[], text[], text[], bigint[])",
     "ncam_apply(text[], bigint[], text[], bigint[])",
+    "ncam_lock_files(text[])",
     "ncam_lock(text[], boolean)",
     "ncam_read_key(text, text, bigint)",
 )

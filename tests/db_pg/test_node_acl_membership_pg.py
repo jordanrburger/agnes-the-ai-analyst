@@ -203,15 +203,28 @@ def _run_blocked(engine, sql: str, query_prefix: str) -> tuple[threading.Thread,
     return thread, errors
 
 
-@pytest.mark.parametrize("first", ["ingest", "set_change"])
-def test_an_ingest_and_a_set_change_on_the_same_file_serialize(engine, first):
-    _seed_claims(engine)
-    ingest = (
+def _ingest(claim_id: str, fact_id: str) -> str:
+    return (
         "INSERT INTO claims (id, fact_id, corpus_file_id, corpus_id, file_sha256, quote, quote_hash) "
-        "VALUES ('c_new', 'n4', 'f_s1', 'col_a', 's', 'q', 'c_new')"
+        f"VALUES ('{claim_id}', '{fact_id}', 'f_s1', 'col_a', 's', 'q', '{claim_id}')"
     )
-    set_change = "UPDATE sp_file_bindings SET acl_set_id = 2 WHERE corpus_file_id = 'f_s1'"
-    held_sql, waiting_sql = (ingest, set_change) if first == "ingest" else (set_change, ingest)
+
+
+SET_CHANGE = "UPDATE sp_file_bindings SET acl_set_id = 2 WHERE corpus_file_id = 'f_s1'"
+
+
+@pytest.mark.parametrize(
+    ("held_sql", "waiting_sql", "present", "absent"),
+    [
+        (_ingest("c_new", "n4"), SET_CHANGE, ("col_a", 2, "n4", 1), 1),
+        (SET_CHANGE, _ingest("c_new", "n4"), ("col_a", 2, "n4", 1), 1),
+        (_ingest("c_new", "n4"), _ingest("c_new2", "n4"), ("col_a", 1, "n4", 1), None),
+        ("DELETE FROM claims WHERE id = 'c5'", _ingest("c_new", "n2"), ("col_a", 1, "n2", 1), None),
+    ],
+    ids=["ingest-then-set-change", "set-change-then-ingest", "two-ingests", "delete-last-then-ingest"],
+)
+def test_concurrent_writes_on_the_same_file_serialize(engine, held_sql, waiting_sql, present, absent):
+    _seed_claims(engine)
     with engine.connect() as held:
         transaction = held.begin()
         held.execute(sa.text(held_sql))
@@ -221,8 +234,9 @@ def test_an_ingest_and_a_set_change_on_the_same_file_serialize(engine, first):
     assert not waiting.is_alive()
     assert not errors
     rows = _assert_consistent(engine)
-    assert ("col_a", 2, "n4", 1) in rows
-    assert not any(r[1] == 1 and r[2] == "n4" for r in rows)
+    assert present in rows
+    if absent is not None:
+        assert not any(r[1] == absent and r[2] == present[2] for r in rows)
 
 
 def test_a_write_under_repeatable_read_is_refused(engine):
