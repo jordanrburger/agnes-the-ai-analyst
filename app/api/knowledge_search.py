@@ -34,6 +34,7 @@ from app.file_response import DisconnectAwareFileResponse
 from app.library_model import LIBRARY_DISPATCH, library_file_href
 from app.resource_types import ResourceType
 from src.audit_helpers import client_kind_from_user
+from src.corporate_memory.usage import ANALYST_SOURCE, CHAT_SOURCE
 from src.ingest.retrieval import SearchQueryTooBroad, SearchResults, retrieval_mode, search_with_meta
 from src.rbac import get_accessible_tables
 from src.repositories import (
@@ -277,6 +278,14 @@ async def knowledge_search(
     request: Request,
     q: str = Query(..., min_length=1, max_length=2000, description="Search query, at most 2,000 characters"),
     k: int = Query(10, ge=1, le=50),
+    client_session_id: str | None = Query(
+        None,
+        pattern=r"^[A-Za-z0-9_\-]{1,150}$",
+        description=(
+            "The Claude Code session the search runs in, sent by the analyst CLI. Memory items in the results are "
+            "recorded as retrieved by that session, so they count toward its uploaded conversation's attribution."
+        ),
+    ),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
     scope: ReadScope = Depends(get_read_scope),
@@ -437,12 +446,16 @@ async def knowledge_search(
         knowledge_hits=memory_hits,
         k=k,
     )
-    if memory_hits and chat_session_id and not check_runner:
+    bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
+    analyst_thread = client_session_id if bearer else None
+    usage_thread = (CHAT_SOURCE, chat_session_id) if chat_session_id else (ANALYST_SOURCE, analyst_thread)
+    if memory_hits and usage_thread[1] and not check_runner:
         from src.audit_helpers import identity_for_audit
         from src.corporate_memory.usage import record_retrieved
 
         caller_id, _email = identity_for_audit(user)
-        await asyncio.to_thread(record_retrieved, chat_session_id, list(results), user_id=caller_id)
+        source, thread_id = usage_thread
+        await asyncio.to_thread(record_retrieved, thread_id, list(results), user_id=caller_id, source=source)
     # §5.9: every hit carries `open`, whether it opens natively (desktop) or
     # in the browser. A chunk hit's browser path needs its corpus's slug —
     # resolved ONCE per response (never per hit) over `corpus_ids`, which is

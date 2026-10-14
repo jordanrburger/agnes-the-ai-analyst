@@ -103,3 +103,15 @@ def make_due(issue_id: str | None = None) -> None:
     with get_engine().begin() as conn:
         conn.execute(sa.text(reports), params)
         conn.execute(sa.text(comments), params)
+
+
+def make_attachments_due(issue_id: str) -> None:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_comment_attachments SET next_attempt_at = current_timestamp WHERE issue_id = :id"),
+            {"id": issue_id},
+        )
