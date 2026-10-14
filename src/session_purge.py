@@ -200,7 +200,7 @@ def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_c
     report.memory_signals += _attempt(
         report, "memory_signals", lambda: memory_signals_repo().delete_threads(facet_keys)
     )
-    owners = sorted({owner for owner in (_dir_of(key) for key in keys) if owner})
+    owners = _owner_user_ids(keys)
     report.memory_usage += _attempt(
         report, "memory_item_usage", lambda: memory_item_usage_repo().delete_threads(facet_keys, user_ids=owners)
     )
@@ -362,6 +362,22 @@ def _split_key(session_file: str) -> tuple[str, str] | None:
 
 def _key(path: Path) -> str:
     return f"{path.parent.name}/{path.name}"
+
+
+def _owner_user_ids(keys: list[str]) -> list[str]:
+    from services.session_pipeline.runner import resolve_user_identity
+
+    owners: set[str] = set()
+    for directory in {d for d in (_dir_of(key) for key in keys) if d}:
+        owners.add(directory)
+        try:
+            user_id, _email = resolve_user_identity(directory)
+        except Exception:
+            logger.warning("session purge: could not resolve the owner of %s", directory, exc_info=True)
+            continue
+        if user_id:
+            owners.add(user_id)
+    return sorted(owners)
 
 
 def _dir_of(session_file: str) -> str | None:
