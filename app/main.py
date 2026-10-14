@@ -1056,11 +1056,18 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
     woken = True
     app.state.slack_socket_token_generation = getattr(app.state, "slack_socket_token_generation", 0) + 1
 
-    def _hand_off() -> None:
+    def _hand_off(backoff_s: float = deadline_s) -> None:
         if not getattr(app.state, "slack_socket_closed", False):
             app.state.slack_socket_handoff = asyncio.create_task(
-                _hand_off_slack_lease(app, backoff_s=deadline_s), name="slack-socket-handoff"
+                _hand_off_slack_lease(app, backoff_s=backoff_s), name="slack-socket-handoff"
             )
+
+    def _vault_unreadable(message: str) -> None:
+        if getattr(app.state, "slack_socket_vault_failing", False):
+            logger.debug(message)
+        else:
+            logger.error(message)
+        app.state.slack_socket_vault_failing = True
 
     try:
         while True:
@@ -1078,12 +1085,13 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
                         fresh = result
                         fresh_generation = pending[1]
                         next_read_at = loop.time() + recheck_s
+                        app.state.slack_socket_vault_failing = False
                 except Exception:
                     if current and app.state.slack_socket_dispatcher is None:
-                        logger.error("Slack Socket Mode: the vault could not be read; releasing the lease")
-                        _hand_off()
+                        _vault_unreadable("Slack Socket Mode: the vault could not be read; releasing the lease")
+                        _hand_off(max(deadline_s, recheck_s))
                         return
-                    logger.warning("Slack Socket Mode: the vault could not be read; keeping the current connection")
+                    _vault_unreadable("Slack Socket Mode: the vault could not be read; keeping the current connection")
                     if current:
                         next_read_at = loop.time() + recheck_s
                 if not current:
@@ -1092,7 +1100,7 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
             if read_task is None and (woken or loop.time() >= next_read_at):
                 read_task = asyncio.ensure_future(asyncio.to_thread(_read_slack_socket_tokens))
                 read_task.add_done_callback(lambda done: done.cancelled() or done.exception())
-                app.state.slack_socket_token_read = (read_task, app.state.slack_socket_token_generation)
+                app.state.slack_socket_token_read = (read_task, app.state.slack_socket_token_generation, loop.time())
                 woken = False
             if fresh is not None and fresh != connected_tokens:
                 ok, reason = socket_mode_preflight(
@@ -1134,6 +1142,13 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
             deadlines = []
             if app.state.slack_socket_dispatcher is not None:
                 deadlines.append(next_probe_at)
+            elif read_task is not None:
+                stalled_at = app.state.slack_socket_token_read[2] + deadline_s
+                if loop.time() >= stalled_at:
+                    _vault_unreadable("Slack Socket Mode: the vault read is not finishing; releasing the lease")
+                    _hand_off(max(deadline_s, recheck_s))
+                    return
+                deadlines.append(stalled_at)
             if read_task is None:
                 deadlines.append(next_read_at)
             timeout_s = max(0.0, min(deadlines) - loop.time()) if deadlines else None
@@ -2592,6 +2607,7 @@ async def lifespan(app):
     app.state.slack_socket_closed = False
     app.state.slack_socket_wake = asyncio.Event()
     app.state.slack_socket_token_read = None
+    app.state.slack_socket_vault_failing = False
     try:
         await _start_slack_socket_transport(app)
     except Exception:
