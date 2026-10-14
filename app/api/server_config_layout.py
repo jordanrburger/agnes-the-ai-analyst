@@ -856,6 +856,16 @@ FIELDS: dict[str, _Field] = {
         "control": "model",
         "essential": 26,
     },
+    "session_telemetry.required_for_groups": {
+        "label": "Groups that must send session telemetry",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "basic",
+        "help": "Members of these groups send their Claude Code and Codex sessions: agnes onboard "
+        "turns it on for them and agnes update turns it back on when it was switched off. Group "
+        "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
+        "under the organisation's device management.",
+    },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
         "area": "knowledge",

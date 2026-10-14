@@ -130,7 +130,18 @@ async def get_me(
         },
         "external_identity": _external_identity_for(auth.account_id),
         "conversations": _conversation_slots(request, auth.email),
+        "telemetry": {"required": _telemetry_required(auth.account_id)},
     }
+
+
+def _telemetry_required(account_id: str) -> bool | None:
+    from src.session_telemetry.policy import telemetry_required_for
+
+    try:
+        return telemetry_required_for(account_id)
+    except Exception:
+        logger.warning("telemetry policy lookup failed for %s", account_id, exc_info=True)
+        return None
 
 
 def _conversation_slots(request: Request, user_email: str) -> dict | None:
@@ -306,7 +317,7 @@ class DisplayNameResponse(BaseModel):
 
 
 @router.patch("/display-name", status_code=status.HTTP_200_OK, response_model=DisplayNameResponse)
-async def patch_display_name(
+def patch_display_name(
     body: DisplayNameRequest,
     user: dict = Depends(get_current_user),
 ):
@@ -348,7 +359,7 @@ class ElevationResponse(BaseModel):
 
 
 @router.post("/elevation", response_model=ElevationResponse)
-async def post_elevation(
+def post_elevation(
     body: ElevationRequest,
     response: Response,
     request: Request,
