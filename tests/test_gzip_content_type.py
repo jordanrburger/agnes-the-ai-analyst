@@ -116,14 +116,22 @@ def test_compressible_content_type_policy(content_type, expected):
 
 
 @pytest.mark.parametrize("accept_encoding", [b"gzip", b"identity"])
-def test_an_event_stream_sends_its_headers_before_the_first_event(accept_encoding):
+@pytest.mark.parametrize(
+    "last_message",
+    [
+        {"type": "http.response.body", "body": b"data: done\n\n", "more_body": False},
+        {"type": "http.response.pathsend", "path": "/var/empty/events"},
+    ],
+    ids=["body", "pathsend"],
+)
+def test_an_event_stream_sends_its_headers_before_the_first_event(accept_encoding, last_message):
     sent: list[dict] = []
     headers_out_before_first_event: list[bool] = []
 
     async def slow_stream(scope, receive, send):
         await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/event-stream")]})
         headers_out_before_first_event.append(any(m["type"] == "http.response.start" for m in sent))
-        await send({"type": "http.response.body", "body": b"data: done\n\n", "more_body": False})
+        await send(dict(last_message))
 
     async def receive():
         return {"type": "http.request", "body": b"", "more_body": False}
@@ -135,6 +143,6 @@ def test_an_event_stream_sends_its_headers_before_the_first_event(accept_encodin
     asyncio.run(ContentTypeGZipMiddleware(slow_stream, minimum_size=1024)(scope, receive, send))
 
     assert headers_out_before_first_event == [True]
-    assert [m["type"] for m in sent] == ["http.response.start", "http.response.body"]
+    assert [m["type"] for m in sent] == ["http.response.start", last_message["type"]]
     assert b"content-encoding" not in dict(sent[0]["headers"])
 

@@ -44,8 +44,17 @@ async def _send_start_now(responder: IdentityResponder) -> None:
     await responder.send(responder.initial_message)
 
 
+async def _sent_after_early_start(responder: IdentityResponder, message: Message) -> bool:
+    if message["type"] == "http.response.pathsend" and responder.started:
+        await responder.send(message)
+        return True
+    return False
+
+
 class _ContentTypeGZipResponder(GZipResponder):
     async def send_with_compression(self, message: Message) -> None:
+        if await _sent_after_early_start(self, message):
+            return
         await super().send_with_compression(message)
         if message["type"] == "http.response.start":
             headers = Headers(raw=message["headers"])
@@ -61,6 +70,8 @@ class _ContentTypeGZipResponder(GZipResponder):
 
 class _EventStreamIdentityResponder(IdentityResponder):
     async def send_with_compression(self, message: Message) -> None:
+        if await _sent_after_early_start(self, message):
+            return
         await super().send_with_compression(message)
         if message["type"] == "http.response.start" and _streams_events(Headers(raw=message["headers"])):
             await _send_start_now(self)
