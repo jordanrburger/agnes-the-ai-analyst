@@ -5,13 +5,13 @@ import {
   Note,
   type DetailHeader,
   type DetailSection,
+  Timestamp,
   type OverflowMenuItem,
 } from '../../patterns'
 import type { ImprovementApi } from './api'
 import { ChecksList, evaluationFacts } from './checks'
 import { EvidenceTable } from './evidence'
 import {
-  formatDay,
   label,
   nextStep,
   proposalChange,
@@ -66,8 +66,10 @@ export function proposalHeader(
     facts: [
       { label: 'Why', value: whyText(proposal) },
       { label: 'Shared with', value: sharedWithText(proposal.shared_with, domains) },
-      { label: 'Created', value: formatDay(proposal.created_at) },
-      ...(proposal.decided_at ? [{ label: 'Decided', value: formatDay(proposal.decided_at) }] : []),
+      { label: 'Created', value: <Timestamp value={proposal.created_at} /> },
+      ...(proposal.decided_at
+        ? [{ label: 'Decided', value: <Timestamp value={proposal.decided_at} /> }]
+        : []),
     ],
     primaryAction: !open ? undefined : gap ? (
       <Button onClick={handlers.promote}>Promote</Button>

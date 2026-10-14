@@ -1,8 +1,8 @@
 import { Badge, Link } from '@keboola/design'
 import type { MouseEvent } from 'react'
-import type { Column } from '../../patterns'
+import { Timestamp, type Column } from '../../patterns'
 import { metricPath } from '../metrics/url'
-import { fmtTime, stateBadge } from './state'
+import { stateBadge } from './state'
 import type { CertifiedQuery } from './types'
 import { certifiedQueryPath } from './url'
 
@@ -57,7 +57,7 @@ export function queryColumns(onOpen: (row: CertifiedQuery) => void): Column<Cert
     {
       id: 'certified',
       header: 'Certified at',
-      cell: (row) => fmtTime(row.certification.certified_at),
+      cell: (row) => <Timestamp value={row.certification.certified_at} />,
     },
   ]
 }

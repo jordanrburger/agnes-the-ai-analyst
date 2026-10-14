@@ -73,6 +73,8 @@ class CorpusFile(Base):
     # → path=NULL rows exempt); mirrors the DuckDB `_v96_to_v97` index.
     __table_args__ = (
         sa.Index("idx_corpus_files_corpus_path", "corpus_id", "path", unique=True),
+        sa.Index("ix_corpus_files_id_corpus", "id", "corpus_id", unique=True),
+        sa.Index("ix_corpus_files_non_sharepoint", "corpus_id", postgresql_where=sa.text("sp_origin <> 'sharepoint'")),
         sa.CheckConstraint("sp_origin IN ('non_sharepoint', 'sharepoint')", name="ck_corpus_files_sp_origin"),
     )
 
