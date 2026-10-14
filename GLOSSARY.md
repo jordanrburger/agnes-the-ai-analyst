@@ -337,7 +337,7 @@ _Avoid_: Widget, block, card (as the name)
 
 **Design system**:
 A versioned brand kit for Artifacts: design tokens, role aliases, components, and written guidance on how a document in that brand looks. An Artifact version records the design-system version it was authored against; a new version keeps its base version's design system unless the publish replaces or removes it.
-_Avoid_: Theme (that is the Agnes UI's colour scheme), brand kit, template (as the name)
+_Avoid_: Theme (that is the Agnes UI's colour scheme; a Conversation Theme groups conversation categories), brand kit, template (as the name)
 
 **Content system**:
 A versioned guide to how an Artifact is written, of one of two kinds: a Document type (structure) or a Writing style (sentences). Together with a Design system, which says how an Artifact looks, they are independent axes: an Artifact can carry one of each. Built-in ones are referenced as `agnes/<slug>@<n>`, Store ones as `<store item id>@<version>`. An Artifact version records the content system it follows, pinned by digest; a new version keeps its base version's content system unless the publish replaces or removes it. A content system authorises nothing: it shapes the document, never what the agent may do.
@@ -373,7 +373,7 @@ _Avoid_: Author filter (a person who only replied also matches), user filter
 
 **Topic**:
 A subject an Artifact is about, taken from the keywords of its latest version, lower-cased and tidied, with a few filler words ignored. A list row shows at most two Topics, and filtering by one narrows the list to the Artifacts that carry it.
-_Avoid_: Tag or Label (a Label is private to one person and set by them; a Topic comes from the document), keyword (as the name shown to users)
+_Avoid_: Tag or Label (a Label is private to one person and set by them; a Topic comes from the document), keyword (as the name shown to users), Conversation Topic (what a conversation is about, found by session analysis)
 
 **Made by my agents**:
 The Artifacts list view of everything that one of your own agents published. It appears only when you have at least one such Artifact.
@@ -421,7 +421,7 @@ _Avoid_: Moderator, knowledge admin
 
 **Memory Domain**:
 A named label an admin creates (Finance, Engineering) that a memory item or improvement proposal carries to say what it is about, and that also limits who receives the item: an item in a domain reaches only the groups the domain is shared with, through a `memory_domain` grant, and admins. An item in no domain reaches everyone its audience names. A domain shared with nobody keeps its items from everyone but admins, which the admin pages say in plain words ("Shared with: admins only").
-_Avoid_: Topic (session analysis's word for what a conversation is about), category, bucket, collection, memory collection
+_Avoid_: Conversation Topic (what a conversation is about), Topic, category, bucket, collection, memory collection
 
 **Improvement Agent**:
 The scheduled job that turns memory signals into improvement proposals: it compares each signal with the nearest memory items and open proposals and proposes the smallest change, or none. Its policy is the editable instructions of the seeded `memory-improvement` agent profile. It can never apply a proposal.
@@ -644,6 +644,34 @@ _Avoid_: duplicate session, combined session
 **Client OS**:
 The operating system a coding-agent client reports with its telemetry (`os.type`: `darwin`, `linux` or `windows`), kept on the session so sessions from one kind of machine can be told apart.
 _Avoid_: platform, device
+
+## Session Analysis
+
+Agnes reading its own conversations, chat and analyst sessions alike, to describe what each was about and how it went. The results stay on the instance.
+
+**Session Analysis**:
+The scheduled reading of an instance's conversations into Conversation Facets, grouped into Conversation Topics, and fed to Corporate Memory as Memory Signals.
+_Avoid_: Conversation analytics, observability (alone), session telemetry (that is how sessions arrive)
+
+**Conversation Facet**:
+One structured fact Session Analysis records about one conversation, such as what the person wanted, whether it succeeded, why it failed, or how the person reacted. It holds no names or literal data values.
+_Avoid_: Tag, label, annotation (a Semantic Annotation), metadata
+
+**Conversation Topic** _(not built yet)_:
+A recurring kind of request on one instance, found by grouping similar conversations, with a short name and description. It keeps its identity and name from one regrouping to the next unless the conversations behind it really change. Each conversation keeps its own short label beneath its Topic.
+_Avoid_: Topic (alone; an Artifact Topic is a different thing), cluster, intent, task category
+
+**Conversation Category** _(not built yet)_:
+A group of related Conversation Topics on one instance, named for the work they share.
+_Avoid_: Category (alone), task category, subtheme
+
+**Conversation Theme** _(not built yet)_:
+The broadest group on one instance: a set of related Conversation Categories. Themes, Categories and Topics differ from instance to instance and are never compared across instances.
+_Avoid_: Theme (alone; that is the Agnes UI's colour scheme), domain, area
+
+**Topic Finding** _(not built yet)_:
+A recorded observation that a Conversation Topic stands out: it fails more often than the instance as a whole, keeps running into missing knowledge, or keeps having people teach the agent the same things. It changes nothing by itself; it is evidence a reviewer or an improvement proposal can use.
+_Avoid_: Alert, insight, problem topic
 
 ## Notifications
 
