@@ -106,6 +106,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import ssl
 import sys
 import urllib.error
@@ -519,6 +520,10 @@ def _sweep_fact_graph(client: Client, p: Persona, fact_subjects: list, findings:
         _probe_library_typeahead(client, p, entry, subject_id, name, may_exist, findings)
 
 
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
 def _probe_library_typeahead(
     client: Client, p: Persona, entry: dict, subject_id: str, name: str, may_exist: bool, findings: list
 ) -> None:
@@ -527,14 +532,18 @@ def _probe_library_typeahead(
         return
     surface = "GET /library/facets/{facet}"
     p.probed.append(surface)
-    q = urllib.parse.urlencode({"q": name, "limit": 50})
-    status, body = client.call("GET", f"/library/facets/{urllib.parse.quote(str(facet), safe='')}?{q}", p.token)
-    if status != 200:
-        findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(body)}", subject_id))
-        return
-    values = body.get("values") if isinstance(body, dict) else None
-    labels = [str(v.get("label") or "") for v in values or [] if isinstance(v, dict)]
-    hit = any(name.lower() in label.lower() for label in labels)
+    path = f"/library/facets/{urllib.parse.quote(str(facet), safe='')}"
+    wanted = _slug(name)
+    labels: list[str] = []
+    for term in dict.fromkeys([name, wanted]):
+        q = urllib.parse.urlencode({"q": term, "limit": 50})
+        status, body = client.call("GET", f"{path}?{q}", p.token)
+        if status != 200:
+            findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(body)}", subject_id))
+            return
+        values = body.get("values") if isinstance(body, dict) else None
+        labels += [str(v.get("label") or "") for v in values or [] if isinstance(v, dict)]
+    hit = bool(wanted) and any(wanted in _slug(label) for label in labels)
     if hit and not may_exist:
         findings.append(
             Finding(LEAK, p.name, surface, f"the typeahead offered the name {name!r} of a hidden subject", subject_id)

@@ -3522,8 +3522,8 @@ export interface paths {
          * Alias Provenance Rebuild
          * @description Record which document each fact-graph alias came from, for aliases written before
          *     alias provenance was kept per document. An alias is attributed to a document when it is
-         *     the only alias of the entity that the document's collection established; the rest are
-         *     counted as ``unresolved``. Writes only the per-document provenance table, so it changes
+         *     the only alias of the entity that the document's collection established and every alias
+         *     of the entity has a recorded collection; the rest are counted as ``unresolved``. Writes only the per-document provenance table, so it changes
          *     nothing a reader sees under the Collection model. ``dry_run`` counts without writing.
          *     Response: ``{"collections": n, "rows_written": n, "unresolved": n, "dry_run": bool}``.
          */

@@ -72250,7 +72250,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -81709,7 +81709,7 @@
     },
     "/api/admin/graph/alias-provenance/rebuild": {
       "post": {
-        "description": "Record which document each fact-graph alias came from, for aliases written before\nalias provenance was kept per document. An alias is attributed to a document when it is\nthe only alias of the entity that the document's collection established; the rest are\ncounted as ``unresolved``. Writes only the per-document provenance table, so it changes\nnothing a reader sees under the Collection model. ``dry_run`` counts without writing.\nResponse: ``{\"collections\": n, \"rows_written\": n, \"unresolved\": n, \"dry_run\": bool}``.",
+        "description": "Record which document each fact-graph alias came from, for aliases written before\nalias provenance was kept per document. An alias is attributed to a document when it is\nthe only alias of the entity that the document's collection established and every alias\nof the entity has a recorded collection; the rest are counted as ``unresolved``. Writes only the per-document provenance table, so it changes\nnothing a reader sees under the Collection model. ``dry_run`` counts without writing.\nResponse: ``{\"collections\": n, \"rows_written\": n, \"unresolved\": n, \"dry_run\": bool}``.",
         "operationId": "alias_provenance_rebuild_api_admin_graph_alias_provenance_rebuild_post",
         "parameters": [
           {

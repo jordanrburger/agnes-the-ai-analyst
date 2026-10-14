@@ -96,23 +96,23 @@ def alias_provenance_rebuild(
 ) -> AliasProvenanceRebuildResult:
     """Record which document each fact-graph alias came from, for aliases written before
     alias provenance was kept per document. An alias is attributed to a document when it is
-    the only alias of the entity that the document's collection established; the rest are
-    counted as ``unresolved``. Writes only the per-document provenance table, so it changes
+    the only alias of the entity that the document's collection established and every alias
+    of the entity has a recorded collection; the rest are counted as ``unresolved``. Writes only the per-document provenance table, so it changes
     nothing a reader sees under the Collection model. ``dry_run`` counts without writing.
     Response: ``{"collections": n, "rows_written": n, "unresolved": n, "dry_run": bool}``.
     """
     request = body or AliasProvenanceRebuildRequest()
     result = graph_alias_provenance_repo().rebuild(request.corpus_ids, dry_run=request.dry_run)
-    if not request.dry_run:
-        user_id, _email = identity_for_audit(user)
-        log_safe(
-            user_id=user_id,
-            action="graph.alias_provenance.rebuild",
-            params={
-                "collections": result["collections"],
-                "rows_written": result["rows_written"],
-                "unresolved": result["unresolved"],
-                "scoped": request.corpus_ids is not None,
-            },
-        )
+    user_id, _email = identity_for_audit(user)
+    log_safe(
+        user_id=user_id,
+        action="graph.alias_provenance.rebuild",
+        params={
+            "collections": result["collections"],
+            "rows_written": result["rows_written"],
+            "unresolved": result["unresolved"],
+            "scoped": request.corpus_ids is not None,
+            "dry_run": request.dry_run,
+        },
+    )
     return AliasProvenanceRebuildResult(**result)

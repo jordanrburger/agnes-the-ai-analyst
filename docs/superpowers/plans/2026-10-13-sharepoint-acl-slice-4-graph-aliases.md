@@ -217,3 +217,7 @@ with `client`, alias-provenance rebuild run, `document` mode:
   measurable cost. A per-file membership table would not remove either cost.
 - No production path gives an entity a second alias (`merge_nodes` and `add_alias` have test callers only), so the
   backfill residue is about 0; the "alias only one deleted file carried" case was built by hand on the e2e instance.
+- Devin review: the backfill also skips an entity that has any alias with no recorded collection (an alias written
+  before collection provenance existed), because a document could have named the entity by that alias. Such pairs are
+  counted as `unresolved` and stay hidden in `document` mode. A dry run is audited like a real run, with `dry_run` in
+  the parameters, since the audit fallback middleware records the route either way.

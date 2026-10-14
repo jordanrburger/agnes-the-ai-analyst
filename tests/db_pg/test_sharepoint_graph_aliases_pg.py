@@ -148,12 +148,15 @@ def test_rebuild_attributes_an_alias_only_when_the_collection_established_one_al
     twin = repo.create_node(type="client", natural_key="client:twin-1", corpus_id="col_a")
     repo.add_alias(fact_id=twin, type="client", natural_key="client:twin-2", corpus_id="col_a")
     repo.add_claim(fact_id=twin, corpus_file_id="f_site_group", corpus_id="col_a", file_sha256="s", quote="twin")
+    half = repo.create_node(type="client", natural_key="client:half-sourced", corpus_id="col_a")
+    repo.add_alias(fact_id=half, type="client", natural_key="client:half-unsourced")
+    repo.add_claim(fact_id=half, corpus_file_id="f_direct", corpus_id="col_a", file_sha256="s", quote="half")
 
     dry = graph_alias_provenance_repo().rebuild(["col_a"], dry_run=True)
     result = graph_alias_provenance_repo().rebuild(["col_a"])
 
-    assert (dry["rows_written"], dry["unresolved"]) == (1, 1)
-    assert (result["rows_written"], result["unresolved"]) == (1, 1)
+    assert (dry["rows_written"], dry["unresolved"]) == (1, 2)
+    assert (result["rows_written"], result["unresolved"]) == (1, 2)
     with get_engine().connect() as conn:
         rows = conn.execute(sa.text("SELECT natural_key, corpus_file_id FROM node_alias_file_sources")).all()
     assert [tuple(r) for r in rows] == [("client:solo", "f_direct")]

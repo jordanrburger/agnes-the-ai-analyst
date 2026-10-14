@@ -25,7 +25,14 @@ _RESOLVABLE = """
         JOIN node_alias_sources s ON s.type = a.type AND s.natural_key = a.natural_key AND s.corpus_id = :cid
     ),
     resolvable AS (
-        SELECT DISTINCT file_id, node_id, type, natural_key FROM candidates WHERE k = 1
+        SELECT DISTINCT c.file_id, c.node_id, c.type, c.natural_key FROM candidates c
+        WHERE c.k = 1 AND NOT EXISTS (
+            SELECT 1 FROM node_aliases u
+            WHERE u.fact_id = c.node_id
+              AND NOT EXISTS (
+                  SELECT 1 FROM node_alias_sources us WHERE us.type = u.type AND us.natural_key = u.natural_key
+              )
+        )
     )
 """
 
