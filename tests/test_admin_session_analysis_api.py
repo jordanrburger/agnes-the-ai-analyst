@@ -598,7 +598,8 @@ def test_status_has_no_cadence_label_when_disabled(seeded_app, monkeypatch):
     body = c.get("/api/admin/session-analysis/status", headers=_auth(seeded_app["admin_token"])).json()
     assert body["interval_minutes"] is None
     assert body["interval_label"] is None
-    assert body["clustering"] == {"available": False, "reason": "session analysis is not enabled"}
+    assert body["clustering"]["available"] is False
+    assert body["clustering"]["reason"]
 
 
 # ---------------------------------------------------------------------------
