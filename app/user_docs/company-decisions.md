@@ -12,9 +12,11 @@ A company decision is authority, not knowledge. Notes in [corporate memory](/doc
 
 ## The Decisions page
 
-The [Decisions](/decisions) page lists the decisions you can see; switch between the active ones and the other statuses, or filter the list by typing. Open a decision to read its statement and rationale, who decided it, what it replaced and its history. The actions you may take on it, such as confirm, reject, withdraw, reaffirm, retire and supersede, are on that page.
+The [Decisions](/decisions) page lists the decisions you can see; switch between the active decisions, the ones waiting for confirmation and all of them, or filter the list by typing. Open a decision to read its statement and rationale, who decided it, what it replaced and when it was recorded, confirmed or reaffirmed. The actions you may take on it, such as confirm, reject, withdraw, reaffirm, retire and supersede, are on that page.
 
-Record a new decision on [Record a decision](/decisions/new). When you are not an admin, choose the memory domain you hold decision rights on.
+Record a new decision on [Record a decision](/decisions/new). When you are not an admin, choose the memory domain you hold decision rights on; only those domains are offered.
+
+Only people with decision rights see the Record a decision link and the owner actions: reaffirm, retire and supersede show on a decision only when you hold decision rights on its memory domain.
 
 ## What agents see
 
@@ -50,7 +52,7 @@ What was decided never changes in place, so an agent that followed a decision al
 
 - **Supersede** records a new decision that replaces an old one. When you are its decider it takes effect at once and the old one reads as superseded; when it names someone else, the old decision stays in force until they confirm the new one. The new decision keeps the old one's memory domain unless you choose another. Moving a decision to another domain needs decision rights on both, and a decider you name other than yourself needs them on both too.
 - **Retire** ends a decision without a replacement and needs a reason. A pending replacement of it is rejected.
-- **Reaffirm** says a decision still holds. You choose its next review date as part of reaffirming it, and an active decision past its review date is marked overdue.
+- **Reaffirm** says a decision still holds. You choose its next review date as part of reaffirming it; leaving the date empty clears it. An active decision past its review date is marked overdue.
 - **Edit** changes only the title, rationale or review date of an active decision.
 
 Nothing is ever deleted: superseded, retired and rejected decisions stay in the log with who did what and when.
