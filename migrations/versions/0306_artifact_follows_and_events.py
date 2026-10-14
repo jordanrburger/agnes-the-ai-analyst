@@ -1,7 +1,7 @@
 """artifact events, follows and personal agent settings
 
-Revision ID: 0301_artifact_follows_and_events
-Revises: 0300_agents_graph_mode
+Revision ID: 0306_artifact_follows_and_events
+Revises: 0305_sp_binding_corpus_id
 Create Date: 2026-10-13
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0301_artifact_follows_and_events"
-down_revision: str | Sequence[str] | None = "0300_agents_graph_mode"
+revision: str = "0306_artifact_follows_and_events"
+down_revision: str | Sequence[str] | None = "0305_sp_binding_corpus_id"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

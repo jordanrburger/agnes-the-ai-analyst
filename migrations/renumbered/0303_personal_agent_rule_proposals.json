@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0300_agents_graph_mode"
+    "0300_agents_graph_mode",
+    "0305_sp_binding_corpus_id"
   ],
-  "stamp": "0304_personal_agent_rule_proposals"
+  "stamp": "0309_personal_agent_rule_proposals"
 }

@@ -2,7 +2,8 @@
   "apply": [
     "0298_attachment_fetch_faults",
     "0299_source_gaps_off_review",
-    "0300_agents_graph_mode"
+    "0300_agents_graph_mode",
+    "0305_sp_binding_corpus_id"
   ],
-  "stamp": "0305_personal_agent_digests"
+  "stamp": "0310_personal_agent_digests"
 }

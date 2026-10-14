@@ -1,16 +1,7 @@
 import { Link } from '@keboola/design'
 import type { MouseEvent } from 'react'
-import type { Column } from '../../patterns'
+import { Timestamp, type Column } from '../../patterns'
 import type { IssueQueueRow } from './types'
-
-export function fmtTime(t: string | null | undefined): string {
-  if (!t) return ''
-  try {
-    return new Date(t).toLocaleString()
-  } catch {
-    return t
-  }
-}
 
 export function issueRef(row: IssueQueueRow): string {
   return row.external_key || '#' + row.number
@@ -95,8 +86,12 @@ export function issueColumns(
   }
   columns.push(
     { id: 'status', header: 'Status', cell: (r) => statusBadge(r, viewer) },
-    { id: 'updated', header: 'Updated', cell: (r) => fmtTime(r.last_activity_at || r.created_at) },
-    { id: 'created', header: 'Created', cell: (r) => fmtTime(r.created_at) },
+    {
+      id: 'updated',
+      header: 'Updated',
+      cell: (r) => <Timestamp value={r.last_activity_at || r.created_at} />,
+    },
+    { id: 'created', header: 'Created', cell: (r) => <Timestamp value={r.created_at} /> },
   )
   return columns
 }

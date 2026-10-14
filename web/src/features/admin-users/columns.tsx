@@ -1,6 +1,6 @@
 import { Avatar, Badge, Switch } from '@keboola/design'
-import type { Column, OverflowMenuItem, RowAction } from '../../patterns'
-import { ageInDays, formatDate, formatDateTime, formatRelative, plural } from './format'
+import { Timestamp, type Column, type OverflowMenuItem, type RowAction } from '../../patterns'
+import { ageInDays, plural } from './format'
 import type { AdminUser, GroupBrief, ServiceAccount } from './types'
 
 const STALE_PULL_DAYS = 7
@@ -78,11 +78,8 @@ function LastPull({ user, now }: { user: AdminUser; now: number }) {
   }
   const age = ageInDays(user.last_pull_at, now)
   return (
-    <span
-      title={`Last manifest fetch ${formatDateTime(user.last_pull_at)}`}
-      style={age !== null && age > STALE_PULL_DAYS ? WARN : undefined}
-    >
-      {formatRelative(user.last_pull_at, now)}
+    <span style={age !== null && age > STALE_PULL_DAYS ? WARN : undefined}>
+      <Timestamp value={user.last_pull_at} now={new Date(now)} />
     </span>
   )
 }
@@ -115,16 +112,12 @@ export function userColumns({ now, writing, onToggle }: UserColumnContext): Colu
     {
       id: 'created',
       header: 'Created',
-      cell: (user) => (
-        <span title={formatDateTime(user.created_at)}>{formatDate(user.created_at)}</span>
-      ),
+      cell: (user) => <Timestamp value={user.created_at} />,
     },
     {
       id: 'deactivated',
       header: 'Deactivated',
-      cell: (user) => (
-        <span title={formatDateTime(user.deactivated_at)}>{formatDate(user.deactivated_at)}</span>
-      ),
+      cell: (user) => <Timestamp value={user.deactivated_at} />,
     },
   ]
 }
@@ -168,11 +161,15 @@ export function serviceAccountColumns({
     { id: 'name', header: 'Name', cell: (account) => account.name || account.email },
     { id: 'email', header: 'Email', cell: (account) => account.email },
     { id: 'tokens', header: 'Tokens', cell: (account) => account.token_count ?? 0 },
-    { id: 'used', header: 'Last used', cell: (account) => formatDate(account.last_used_at) },
+    {
+      id: 'used',
+      header: 'Last used',
+      cell: (account) => <Timestamp value={account.last_used_at} />,
+    },
     {
       id: 'expiry',
       header: 'Soonest expiry',
-      cell: (account) => formatDate(account.soonest_expiry),
+      cell: (account) => <Timestamp value={account.soonest_expiry} />,
     },
     {
       id: 'audience',
