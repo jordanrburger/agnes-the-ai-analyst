@@ -63,6 +63,8 @@ Some lessons are not something a person taught but a **source gap**: a documente
 
 A proposal becomes a memory item only after an admin, or a curator of its memory domain, reviews and approves it. Nothing is applied without review unless your organization has chosen to approve some proposals automatically. Reviewers can edit the wording, the domains and who it is shared with before they approve, and they can retire an item that is no longer true. Review happens on [Improvement](/admin/improvement), from the command line or the API.
 
+A rejected lesson stays rejected. When a conversation teaches it again, even in other words, no new proposal is made: the conversation is added to the rejected proposal as evidence, so a reviewer can see that it came back. The lesson is proposed again only once two people who did not support it before teach it in conversations held after the rejection. A fact you suggest yourself with **Suggest for everyone** still reaches a reviewer. In both cases the new proposal says which proposal it reopens and repeats the reviewer's rejection note.
+
 To get a fact into corporate memory, state it in a chat conversation. That is how admins add knowledge too.
 
 If you want a fact shared, you can suggest it yourself while you chat: when the line under an answer reads **Remember for everyone**, press **Suggest for everyone**. The fact goes to your organization's reviewers as a proposal, usually within minutes, and nobody receives it until a reviewer approves it. See [What the chat remembers about you](/documentation/chat-memory).
