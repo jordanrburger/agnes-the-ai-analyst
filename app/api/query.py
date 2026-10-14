@@ -3726,7 +3726,7 @@ def _gate_principal(user, sys_conn, allowed):
         readable_views=readable,
         internal_readable=internal_readable,
         source_path_refusal=_source_path_refusal_for(user, sys_conn, allowed),
-        not_in_stack_message=lambda name: table_not_in_stack_message(name, user, sys_conn),
+        not_in_stack_message=lambda written, name: table_not_in_stack_message(written, user, sys_conn, lookup=name),
     )
     return principal, registry_rows
 

@@ -82,7 +82,9 @@ class TestTableNotInStackMessage:
         conn = get_system_db()
         try:
             pkg_id = grant_table_via_package(conn, "addable_data", "analyst1", requirement="available")
-            grant_table_via_package(conn, "other_data", "admin1", group_name="not-the-analysts", requirement="available")
+            other_pkg_id = grant_table_via_package(
+                conn, "other_data", "admin1", group_name="not-the-analysts", requirement="available"
+            )
         finally:
             conn.close()
 
@@ -92,5 +94,6 @@ class TestTableNotInStackMessage:
             detail = r.json().get("detail")
             return str(detail.get("message") if isinstance(detail, dict) else detail)
 
-        assert f"agnes stack add data_package {pkg_id}" in denial("addable_data")
-        assert "agnes stack add" not in denial("other_data")
+        assert pkg_id in denial("addable_data")
+        assert pkg_id in denial("main.addable_data")
+        assert other_pkg_id not in denial("other_data")

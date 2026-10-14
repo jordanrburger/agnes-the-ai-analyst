@@ -32,7 +32,9 @@ def _credential_surface(user) -> str:
     return "all" if value == "all" else "stack"
 
 
-def table_not_in_stack_message(table_id: str, user=None, conn: Optional[duckdb.DuckDBPyConnection] = None) -> str:
+def table_not_in_stack_message(
+    table_id: str, user=None, conn: Optional[duckdb.DuckDBPyConnection] = None, lookup: Optional[str] = None
+) -> str:
     """Standardized 403 detail string for table-access denial.
 
     All CLI surfaces (`agnes query`, `agnes snapshot create`,
@@ -74,7 +76,7 @@ def table_not_in_stack_message(table_id: str, user=None, conn: Optional[duckdb.D
             f"It is queryable server-side only (`agnes query`), never synced "
             f"to your laptop."
         )
-    addable = addable_packages_of_table(user, table_id, conn) if user is not None else []
+    addable = addable_packages_of_table(user, lookup or table_id, conn) if user is not None else []
     if addable:
         names = ", ".join(f"'{p['name']}'" for p in addable)
         return (
