@@ -2015,6 +2015,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /activity": "exempt:ui_support",
     "GET /activity-center": "exempt:ui_support",
     "GET /admin": "exempt:ui_support",
+    "GET /_legacy/admin": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",

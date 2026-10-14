@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0295_sharepoint_freshness"
+    "0295_sharepoint_freshness",
+    "0296_memory_signal_consumption"
   ],
-  "stamp": "0299_personal_agent_rule_proposals"
+  "stamp": "0300_personal_agent_rule_proposals"
 }

@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -330,7 +331,73 @@ def _mcp_tool_grants() -> dict:
     return out
 
 
-@router.get("/access-overview", response_model=dict)
+class AccessOverviewGroup(BaseModel):
+    id: str
+    name: str
+    description: str | None = None
+    is_system: bool
+    created_by: str | None = None
+    origin: Any = None
+    is_google_managed: bool
+    mapped_email: str | None = None
+    created_at: str | None = None
+    member_count: int
+    grant_count: int
+    is_everyone: bool
+
+
+class AccessOverviewAudience(BaseModel):
+    id: str
+    kind: str
+    name: str
+    reaches_all: bool
+    grant_count: int
+    member_count: int | None = None
+    origin: Any = None
+
+
+class AccessOverviewGrant(BaseModel):
+    id: str
+    group_id: str
+    resource_type: str
+    resource_id: str
+    dangling_status: str | None = None
+    requirement: str
+    assigned_by: str | None = None
+    assigned_by_name: str | None = None
+    source: str | None = None
+    managed_by: Any = None
+    section: Any = None
+    audience: str | None = None
+    scope: str | None = None
+
+
+class AccessOverviewResource(BaseModel):
+    type_key: str
+    type_display: str
+    type_description: str | None = None
+    family: str
+    family_display: str
+    blocks: list[dict[str, Any]]
+
+
+class AccessOverviewFamily(BaseModel):
+    key: str
+    display_name: str
+    blurb: str | None = None
+
+
+class AccessOverviewResponse(BaseModel):
+    groups: list[AccessOverviewGroup]
+    audiences: list[AccessOverviewAudience]
+    grants: list[AccessOverviewGrant]
+    resources: list[AccessOverviewResource]
+    mcp_tool_grants: dict[str, dict[str, Any]]
+    families: list[AccessOverviewFamily]
+    account_total: int
+
+
+@router.get("/access-overview", response_model=AccessOverviewResponse)
 def access_overview(
     user: dict = Depends(require_admin),
     scope: ReadScope = Depends(get_read_scope),
