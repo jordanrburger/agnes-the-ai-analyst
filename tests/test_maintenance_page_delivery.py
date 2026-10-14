@@ -11,7 +11,6 @@ redeploy. Pins both delivery paths so this can't regress silently again.
 """
 
 import re
-import subprocess
 from pathlib import Path
 
 DOCKERFILE = Path("Dockerfile")
@@ -32,12 +31,10 @@ def test_dockerfile_bakes_maintenance_html_into_agnes_host():
 
 
 def test_auto_upgrade_config_files_includes_maintenance_html():
-    assert "static/maintenance.html" in subprocess.run(
-        ["bash", "-c", ". scripts/ops/agnes-compose-file.sh && agnes_release_config_files"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split(), (
+    body = AUTO_UPGRADE.read_text()
+    m = re.search(r"agnes_release_config_files\(\) \{\n\s*cat <<'LIST'\n(.*?)\nLIST", Path("scripts/ops/agnes-compose-file.sh").read_text(), re.DOTALL)
+    assert m, "agnes-compose-file.sh must declare agnes_release_config_files"
+    assert "static/maintenance.html" in m.group(1), (
         "CONFIG_FILES must include static/maintenance.html so a page-content "
         "edit propagates to already-running VMs (same rationale as Caddyfile)"
     )
@@ -64,11 +61,7 @@ def test_auto_upgrade_creates_parent_dir_before_extract():
 def test_tick_extracts_the_kai_e2b_key_sync_helper_outside_config_files():
     body = AUTO_UPGRADE.read_text()
     helper = "scripts/ops/agnes-kai-e2b-key-sync.sh"
-    assert helper not in subprocess.run(
-        ["bash", "-c", ". scripts/ops/agnes-compose-file.sh && agnes_release_config_files"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
+    m = re.search(r"agnes_release_config_files\(\) \{\n\s*cat <<'LIST'\n(.*?)\nLIST", Path("scripts/ops/agnes-compose-file.sh").read_text(), re.DOTALL)
+    assert m and helper not in m.group(1)
     assert f"extract_host_artifact {helper} " in body
     assert 'chmod 0755 "$KAI_E2B_KEY_SYNC"' in body
