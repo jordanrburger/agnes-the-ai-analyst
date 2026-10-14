@@ -13,7 +13,6 @@ import duckdb
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
 from tests.helpers.read_scope import collection_scope
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -36,22 +35,15 @@ def _make_duckdb_repo(tmp_path):
     return CorpusFilesRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
     # seed parent corpus
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, :by)"),
             {"id": "col_test", "slug": "test", "name": "Test", "by": "u"},
         )
 
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -63,7 +55,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     """Yields a corpus_files repo bound to either DuckDB or PG."""
     backend = request.param
     if backend == "duckdb":
@@ -72,7 +64,8 @@ def repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo
 
 

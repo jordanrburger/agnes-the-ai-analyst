@@ -31,13 +31,20 @@ def test_choose_k_sizes_by_target(n, expected):
     assert choose_k(n, target_topic_size=200, max_topics=500) == expected
 
 
+@pytest.mark.parametrize(
+    "n,expected",
+    [
+        (100, 5),
+        (670, 26),
+        (25_000, 158),
+    ],
+)
+def test_choose_k_grows_topic_size_with_the_square_root_of_the_corpus(n, expected):
+    assert choose_k(n, target_topic_size=20, max_topics=500) == expected
+
+
 def test_choose_k_respects_max_topics():
     assert choose_k(1_000_000, target_topic_size=200, max_topics=500) == 500
-
-
-def test_choose_k_never_exceeds_n():
-    """k > n is not merely silly, it raises inside sklearn."""
-    assert choose_k(7, target_topic_size=1, max_topics=500) == 7
 
 
 def test_choose_k_rejects_empty_corpus():

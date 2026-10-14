@@ -158,9 +158,9 @@ hold both SharePoint-crawled files and user uploads (corpus_files with no `graph
 `graph:` anchors, or in a scope collection), and how many upload files `document` mode would hide; if any, decide
 with Tomáš before the switch.
 
-Doc task: programme plan §2 gains two residual mode checks with their reason: (4) `policy_decision` sends a memory
+Doc task: programme plan §2 gains two residual mode checks with their reason: (5) `policy_decision` sends a memory
 proposal with an unknown manifest to review only in `document` mode, so `collection` mode keeps today's approval
-rule (N6); (5) a digest regeneration drops the previous output across a removed dependency only in `document` mode,
+rule (N6); (6) a digest regeneration drops the previous output across a removed dependency only in `document` mode,
 in `collection` mode it carries the union of dependencies instead, so digest prompts on the customer instance do not
 change. Every written count ("three"/"four" residual checks) in the programme plan's slice sections becomes a
 reference to the §2 list.

@@ -52,6 +52,8 @@ function json(body: unknown, status = 200) {
   })
 }
 
+const CREATED_AT = new Date().toISOString()
+
 function item(id: string, title: string, extra: Partial<Item> = {}): Item {
   return {
     id,
@@ -62,7 +64,7 @@ function item(id: string, title: string, extra: Partial<Item> = {}): Item {
     reason: 'You were mentioned',
     target_type: null,
     target_id: null,
-    created_at: new Date().toISOString(),
+    created_at: CREATED_AT,
     read_at: null,
     resolved_at: null,
     needs_you: false,

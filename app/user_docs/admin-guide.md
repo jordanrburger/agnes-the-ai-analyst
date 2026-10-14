@@ -505,6 +505,26 @@ instance that does not run on Postgres. Switching back to `collection` is
 never refused, and saving other settings while `document` is already on is
 never refused.
 
+**What the switch to `document` starts** for every SharePoint library whose
+permissions have been walked (see
+[SharePoint document permissions](#sharepoint-document-permissions)),
+within about 5 minutes:
+
+- {{ brand }} starts reading the library's content changes itself from the
+  current moment, and runs one extraction of the connection to pick up
+  anything that changed just before, so nothing is missed;
+- the connection's notification subscriptions are deleted and created again
+  with permission changes included; a notification that arrives in those
+  seconds is picked up by the 5-minute check;
+- the connection's webhook secret moves into the vault; rotating it
+  afterwards no longer shows the new value.
+
+**Switching back to `collection`** returns content to the previous path: the
+subscriptions are created again without permission changes, and the first
+extraction after the switch may list each library in full once, because its
+place in the change list has expired by then. Documents that did not change
+are not downloaded again. The webhook secret stays in the vault, and rotating it afterwards still writes the vault and does not show the new value.
+
 ## SharePoint document permissions
 
 This applies only when you have connected SharePoint. To decide per document
@@ -543,8 +563,10 @@ Microsoft account through the SSO sign-in: their Entra groups, the Microsoft
 365 groups they own, whether their account is enabled, and the members of
 each SharePoint site group. A new person gets a snapshot within about 15
 minutes of their first sign-in, and each snapshot is renewed every
-`sharepoint.access.refresh_interval_hours`. If a refresh fails, the last
-complete snapshot is kept and the failure is shown.
+`sharepoint.access.refresh_interval_hours`. If a refresh fails, even when
+Microsoft cannot be reached at all, the last complete snapshot is kept and the
+failure is shown as `last_attempt_failed` under site groups and membership
+snapshots.
 
 **When the panel appears.** The *Document permissions* panel and its two
 buttons are on a SharePoint connection's card in
@@ -586,14 +608,94 @@ It also counts:
   a site scope that was never walked is not listed by name, but its
   documents are counted there.
 
+**How changes arrive.** Once a library's first walk has completed,
+{{ brand }} keeps its permissions current without another walk: every 5
+minutes it reads the library's permission changes and applies them to the
+ACL Sets and ACL Bindings, and re-reads the permissions of every ACL Set
+older than `sharepoint.access.refresh_interval_hours`, which catches what no
+change list reports. Membership snapshots are renewed on the same interval,
+which catches a change in a Microsoft 365 or Entra group's members. A read
+that failed is tried again after 10 minutes, so content hidden during a
+Microsoft outage returns within about 15 minutes of the outage ending. Every
+`sharepoint.access.reconcile_interval_hours` each library is also
+reconciled: missed content changes and failed files are read again, and
+files without a binding are looked up. This runs in either read model. Document content keeps arriving
+exactly as before (the connection's change notifications start an
+extraction) while the read model is `collection`.
+
+When the read model is `document`, {{ brand }} also takes over the content
+of every walked library and listens for permission changes: SharePoint's
+change notification then reports content and permission changes, and
+{{ brand }} applies both within minutes. A change of who may read a document
+(a permission changed, or the document moved under other permissions) is
+usually applied within a minute of the notification. A permission change on a
+folder, a library or the site makes Microsoft forget {{ brand }}'s place in the
+change list (see below); {{ brand }} then re-reads, first, only the
+permissions on the path of the documents it serves, so the change arrives
+within the notification time plus about (path sets × 5 ÷
+`sharepoint.access.rate_limit_ru_per_minute`) minutes plus 10 seconds. The
+connection's permission status shows the path sets of the last full refresh
+and how long they took. A folder that newly stops inheriting is found either
+by that refresh or by the background re-walk, whichever finishes first; when
+the documents you serve sit in more than about 9,000 folders at the default
+rate, the re-walk (about 45 minutes per million items) is the faster one, and
+{{ brand }} then leaves those folders to the re-walk. For example, a library of
+about a million items whose 330,000 served documents sit in 66,000 folders
+gets a change on an already known permission root within the notification time
+plus about 2 minutes, and a folder that newly stops inheriting within the
+re-walk, about 45 minutes. This is the limit of read-only consent to
+SharePoint.
+
+When the app also has read access to the site through the SharePoint API,
+{{ brand }} first reads SharePoint's own change log for that moment and
+re-reads only the folders and documents it names, so such a change usually
+arrives within a minute whatever the size of the library. It falls back to the
+re-read and the re-walk described above for a change on the whole library or
+site, for more than 120 changed items, or when the log cannot be read. Group
+membership on the site is not in that log and keeps arriving through the
+membership refresh. Every library is also re-walked once a day, which takes
+about 45 minutes per million items in the background. A change of the content
+itself (an edit, a new document, a document moved out of every scoped folder)
+waits until `extraction.webhook_min_interval_s` (default 300 seconds) has
+passed since the previous content read, so it arrives within that interval
+plus about 15 seconds. The 5-minute check stays as the
+backstop, so a lost notification, or a notification subscription that has
+lapsed, delays a change by about 5 minutes instead of losing it. What the
+switch starts is described under
+[SharePoint read model](#sharepoint-read-model).
+
+**When Microsoft forgets the position.** If Microsoft answers that
+{{ brand }}'s place in a library's change list is gone (for example after a
+change to the library's own settings), {{ brand }} re-reads the permissions
+of every ACL Set it knows right away and starts a permission re-walk of the
+library in the background. Content changes keep arriving while the re-walk
+runs; a permission change that only the re-walk can find waits for it, so for
+a large library it can take as long as the first walk.
+
+**When Microsoft cannot reach the instance.** Change notifications need
+Microsoft to reach the instance's public address. An instance Microsoft
+cannot reach (for example one on a private network) gets no notifications and
+runs on the 5-minute check; its permission changes arrive within 5 minutes.
+
+**Refreshing by hand.** *Refresh permissions now* on the connection's card
+re-reads the permissions of every ACL Set of every walked library at once
+(`agnes admin sharepoint access acl-refresh <connection>`). *Document
+permissions* also shows, per walked library, the change generation
+requested and applied, when permissions and content were last read, the
+time since which a permission read has been failing, and the last reconcile.
+
 **Settings** (under Privacy in [Server config](/admin/server-config)):
 `sharepoint.access.rate_limit_ru_per_minute` (default 1,000) caps how much
 of the tenant's Microsoft Graph budget {{ brand }} uses per minute, and is
 lowered automatically for a while after Microsoft answers "too many
 requests" — across every process only when the instance runs Redis
 coordination, otherwise per process; `refresh_interval_hours` (default 2)
-is how often a snapshot is renewed; `max_age_hours` (default 24) is how old
-permission data may be before it counts as stale.
+is how often a snapshot and the permissions of the known ACL Sets are
+renewed; `reconcile_interval_hours` (default 3) is how often a full
+reconcile runs; `max_age_hours` (default 24) is how old permission data may
+be before it counts as stale. A save is refused when
+`refresh_interval_hours` plus 20 % jitter and the 5-minute check is not less
+than `max_age_hours`.
 
 **Relinking a Microsoft identity.** A person's account is linked to one
 Microsoft identity at their first SSO sign-in. A sign-in to the same account

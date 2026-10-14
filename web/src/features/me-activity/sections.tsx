@@ -549,13 +549,7 @@ const sessionColumns: Column<SelfSessionRow>[] = [
   {
     id: 'processing',
     header: 'Processing',
-    cell: (row) => (row.pipeline_status === 'pending' ? 'waiting' : 'processed'),
-  },
-  {
-    id: 'facts',
-    header: 'Facts kept',
-    cell: (row) =>
-      row.pipeline_status === 'pending' ? '—' : number.format(row.items_extracted ?? 0),
+    cell: (row) => (row.processed ? 'processed' : 'waiting'),
   },
   {
     id: 'download',
@@ -606,9 +600,8 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
         }
       />
       <Lead>
-        Waiting means the session is on the server but has not been read yet (it runs every 15
-        minutes). 0 facts after processing is normal for sessions that were mostly tool calls or
-        coding.
+        Waiting means the session is on the server but its usage has not been counted yet. That
+        happens within a few minutes, and its tokens fill in then.
       </Lead>
     </>
   )

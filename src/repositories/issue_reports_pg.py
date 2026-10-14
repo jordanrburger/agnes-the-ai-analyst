@@ -664,9 +664,22 @@ class IssueReportsPgRepository:
             # Locked, so no unlink or refile can land between this read and
             # the removals; the report first, the order every writer of these
             # rows takes (`clear_external_link`, `mark_upload_external`).
-            prior_key = conn.execute(
-                sa.text("SELECT external_key FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
-            ).scalar()
+            prior = (
+                conn.execute(
+                    sa.text(
+                        "SELECT external_key, status, external_replies_closed FROM issue_reports "
+                        "WHERE id = :id FOR UPDATE"
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            prior_key = prior["external_key"] if prior else None
+            previous = (
+                {"status": prior["status"], "replies_closed": prior["external_replies_closed"]} if prior else None
+            )
+            current = {"status": status, "replies_closed": external_replies_closed, "changed_at": external_updated_at}
             applied = conn.execute(
                 sa.text(
                     """
@@ -734,7 +747,7 @@ class IssueReportsPgRepository:
             ).rowcount
             if not applied:
                 exists = conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id"), {"id": issue_id}).scalar()
-                outcome = {
+                outcome: dict[str, Any] = {
                     "applied": False,
                     "reason": "stale" if exists else "unknown_issue",
                     "comments_added": 0,
@@ -742,7 +755,11 @@ class IssueReportsPgRepository:
                     "last_new_support_comment_id": None,
                 }
             else:
-                outcome = self._apply_snapshot_comments(conn, issue_id, comments)
+                outcome = {
+                    **self._apply_snapshot_comments(conn, issue_id, comments),
+                    "previous": previous,
+                    "current": current,
+                }
             outcome["attachments_removed"], files = self._apply_removals(
                 conn, issue_id, removed_attachments, external_key, prior_key
             )
@@ -1038,14 +1055,16 @@ class IssueReportsPgRepository:
                 conn.execute(
                     sa.text(
                         "UPDATE issue_comment_attachments "
-                        "SET stored_path = :path, attempts = 0, fetch_error = NULL "
+                        "SET stored_path = :path, attempts = 0, fetch_faults = 0, fetch_error = NULL "
                         "WHERE id = :id AND removed_at IS NULL"
                     ),
                     {"id": attachment_id, "path": stored_path},
                 ).rowcount
             )
 
-    def record_failed_attachment_fetch(self, attachment_id: str, *, base_seconds: int, max_seconds: int) -> int:
+    def record_failed_attachment_fetch(
+        self, attachment_id: str, *, base_seconds: int, max_seconds: int, file_fault: bool = False
+    ) -> tuple[int, int]:
         """A transient fetch failure: back off, and leave the row fetchable.
 
         The same exponential shape as :meth:`record_failed_comment_send`, for
@@ -1055,39 +1074,32 @@ class IssueReportsPgRepository:
         never be attempted.
         """
         with self._engine.begin() as conn:
-            return int(
-                conn.execute(
-                    sa.text(
-                        """
-                        UPDATE issue_comment_attachments
-                           SET attempts = attempts + 1,
-                               next_attempt_at = current_timestamp + make_interval(
-                                   secs => LEAST(
-                                       :max_seconds,
-                                       :base_seconds * (2 ^ LEAST(attempts, 12))
-                                   )
+            row = conn.execute(
+                sa.text(
+                    """
+                    UPDATE issue_comment_attachments
+                       SET attempts = attempts + 1,
+                           fetch_faults = fetch_faults + CASE WHEN :file_fault THEN 1 ELSE 0 END,
+                           next_attempt_at = current_timestamp + make_interval(
+                               secs => LEAST(
+                                   :max_seconds,
+                                   :base_seconds * (2 ^ LEAST(attempts, 12))
                                )
-                         WHERE id = :id
-                        RETURNING attempts
-                        """
-                    ),
-                    {
-                        "id": attachment_id,
-                        "base_seconds": max(1, int(base_seconds)),
-                        "max_seconds": max(1, int(max_seconds)),
-                    },
-                ).scalar()
-                or 0
-            )
+                           )
+                     WHERE id = :id
+                    RETURNING attempts, fetch_faults
+                    """
+                ),
+                {
+                    "id": attachment_id,
+                    "base_seconds": max(1, int(base_seconds)),
+                    "max_seconds": max(1, int(max_seconds)),
+                    "file_fault": bool(file_fault),
+                },
+            ).first()
+        return (int(row[0]), int(row[1])) if row else (0, 0)
 
     def mark_attachment_error(self, attachment_id: str, *, error: str | None) -> None:
-        """Stamp a NON-retryable fetch failure, and stay clearable.
-
-        For a file the tracker will never hand over: one past its response
-        ceiling, or one deleted over there. Everything else backs off
-        instead — stamp a blip here and that file is stranded for ever, which
-        is the contract ``external_error`` already carries one level up.
-        """
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE issue_comment_attachments SET fetch_error = :err WHERE id = :id"),

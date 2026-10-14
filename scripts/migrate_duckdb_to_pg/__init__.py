@@ -240,6 +240,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_job_bindings": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
     "sp_drives": ["connection_id", "drive_id"],
+    "sp_drive_folders": ["connection_id", "drive_id", "item_id"],
     "sp_acl_set_principals": ["acl_set_id", "version", "principal_kind", "principal_ref"],
     "sp_acl_entry_exclusions": ["acl_set_id", "version", "permission_id"],
     "sp_file_bindings": ["corpus_file_id"],

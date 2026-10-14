@@ -282,6 +282,9 @@ POSTURE: dict[str, str] = {
     # (Re)generates the Graph change-notification receiver's shared secret.
     # Handler writes its own row (log_safe), same as scope_confirm above.
     "POST /api/admin/sharepoint/connections/{connection_id}/webhook": "sharepoint_connection.webhook_secret_rotate",
+    "DELETE /api/admin/sharepoint/connections/{connection_id}/webhook/secret": (
+        "sharepoint_connection.webhook_secret_delete"
+    ),
     # Graph subscription lifecycle (connectors/sharepoint/subscriptions.py) —
     # the half that tells Graph to push at all. Both connection-scoped
     # handlers write their OWN row (log_safe, on the success AND the typed-
@@ -313,6 +316,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
         "sharepoint.membership_refresh_requested"
     ),
+    "POST /api/admin/sharepoint/connections/{connection_id}/access/acl-refresh": "sharepoint.acl_refresh_requested",
     "POST /api/admin/sharepoint/connections/{connection_id}/access/consent-check": "sharepoint.consent_checked",
     # SharePoint subtree sweep (2026-08-31 plan, Task 8) — admin "re-check
     # subtrees now" trigger. Same "handler writes nothing itself; fallback
@@ -1338,6 +1342,9 @@ READ_POSTURE: dict[str, str] = {
     # data" class as an admin cross-user read.
     "GET /api/admin/sharepoint/connections/{connection_id}/acl-snapshot": "sharepoint_connection.acl_snapshot_read",
     "GET /api/admin/sharepoint/connections/{connection_id}/access": "sharepoint.access_status_read",
+    "GET /api/admin/sharepoint/connections/{connection_id}/webhook/secret": (
+        "sharepoint_connection.webhook_secret_status_read"
+    ),
     "GET /api/admin/sharepoint/connections/{connection_id}/certificate": "sharepoint_connection.certificate_read",
     "GET /api/admin/sharepoint/connections/{connection_id}/changes": "sharepoint_connection.changes_read",
     # The source card's "Facts → graph" cell, fetched lazily per connection
@@ -1687,6 +1694,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/graph/{subject_id}/claims": "graph.claims",
     # -- app.api.documentation --
     "GET /api/documentation": "exempt:static",
+    "GET /api/documentation/api-reference": "exempt:static",
     "GET /api/documentation/{slug}": "exempt:static",
     "GET /api/setup-advanced": "exempt:static",
     "GET /api/mcp-connect": "exempt:ui_support",
@@ -2000,10 +2008,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /activity": "exempt:ui_support",
     "GET /activity-center": "exempt:ui_support",
     "GET /admin": "exempt:ui_support",
+    "GET /_legacy/admin": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
     "GET /_legacy/admin/adoption": "exempt:ui_support",
+    "GET /_legacy/admin/telemetry": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/sessions/{username}/{session_file}": "exempt:ui_support",
@@ -2034,6 +2044,7 @@ READ_POSTURE: dict[str, str] = {
     # table itself is fetched client-side from the already-exempt
     # `GET /api/admin/sharepoint/extraction/runs` above.
     "GET /admin/extraction": "exempt:ui_support",
+    "GET /_legacy/admin/extraction": "exempt:ui_support",
     "GET /admin/grants": "exempt:ui_support",
     "GET /admin/groups": "exempt:ui_support",
     "GET /admin/groups/{group_id}": "exempt:ui_support",
@@ -2119,6 +2130,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /home": "exempt:ui_support",
     "GET /how-it-works": "exempt:ui_support",
     "GET /whats-new": "exempt:static",
+    "GET /_legacy/whats-new": "exempt:static",
     "GET /install": "exempt:ui_support",
     "GET /library": "exempt:ui_support",
     # The "search facets" typeahead JSON endpoint (round 3 of the 2026-09-03
@@ -2190,6 +2202,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /inbox": "exempt:ui_support",
     "GET /notifications": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
+    "GET /_legacy/me/profile": "exempt:ui_support",
     "GET /me/stats": "exempt:ui_support",
     # Memory — its own named destination when `named_browse_destinations` is
     # on, folded into the Library (302) when it is off; unconditionally
@@ -2207,6 +2220,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /profile/sessions/{filename}": "session_download",
     "GET /semantic-layer": "exempt:ui_support",
     "GET /_legacy/semantic-layer": "exempt:ui_support",
+    "GET /_legacy/semantic-layer/new": "exempt:ui_support",
     # The builder page renders a blank draft and reads nothing about the
     # caller; the WRITE it leads to is POST /api/semantic-models/apply,
     # which carries its own audit action.
@@ -2687,6 +2701,11 @@ JOB_POSTURE: dict[str, str] = {
     "sharepoint-origin-classify": "job.run",
     "sp-acl-walk": "job.run",
     "sp-membership-refresh": "job.run",
+    "sp-delta": "job.run",
+    "sp-content-delta": "job.run",
+    "sp-acl-refresh": "job.run",
+    "sp-reconcile": "job.run",
+    "sp-freshness-dispatch": "job.run",
     "sp-membership-part": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",

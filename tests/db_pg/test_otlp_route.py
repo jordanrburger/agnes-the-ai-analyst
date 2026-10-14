@@ -264,3 +264,18 @@ def test_a_failing_queue_never_fails_the_request(monkeypatch, otlp_client, telem
     for signal, body in batches("codex_basic"):
         assert _post(otlp_client, signal, body, telemetry_token).status_code == 200
     assert _projection_jobs() == 0
+
+
+def test_a_client_that_leaves_mid_body_is_a_400_not_a_traceback(monkeypatch, caplog, otlp_client, telemetry_token):
+    from starlette.requests import ClientDisconnect, Request
+
+    async def _gone(self):
+        raise ClientDisconnect()
+        yield b""
+
+    monkeypatch.setattr(Request, "stream", _gone)
+    signal, body = _logs_body()
+    with caplog.at_level("WARNING"):
+        r = _post(otlp_client, signal, body, telemetry_token)
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "otlp_client_disconnected"
+    assert [rec.levelname for rec in caplog.records if "otlp ingest" in rec.getMessage()] == ["WARNING"]
