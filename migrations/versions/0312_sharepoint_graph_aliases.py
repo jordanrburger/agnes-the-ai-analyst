@@ -1,7 +1,7 @@
 """sharepoint graph aliases: alias provenance by document
 
-Revision ID: 0306_sharepoint_graph_aliases
-Revises: 0305_sp_binding_corpus_id
+Revision ID: 0312_sharepoint_graph_aliases
+Revises: 0306_artifact_follows_and_events
 Create Date: 2026-10-13
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0306_sharepoint_graph_aliases"
-down_revision: str | Sequence[str] | None = "0305_sp_binding_corpus_id"
+revision: str = "0312_sharepoint_graph_aliases"
+down_revision: str | Sequence[str] | None = "0306_artifact_follows_and_events"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

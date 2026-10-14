@@ -2685,7 +2685,7 @@ def run_catalog_query(
         analytics.close()
 
 
-def _query_timeout_s() -> float:
+def query_timeout_s() -> float:
     try:
         value = float(get_value("query", "timeout_s", default=600))
     except (TypeError, ValueError):
@@ -2719,7 +2719,7 @@ def execute_query(
         request.sql,
         user=user,
         max_rows=request.limit,
-        timeout_s=_query_timeout_s(),
+        timeout_s=query_timeout_s(),
         http_request=http_request,
         conn=conn,
     )
