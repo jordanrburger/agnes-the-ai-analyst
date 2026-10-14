@@ -22,6 +22,7 @@
   - **`OWNER_READS` already exists** (M11 creates it with the owner's notebook-route read); M12 extends it with the owner's own `knowledge_search` and bundle reads, and does not create it.
   - **`observed_at` is M11's.** M11's `create` takes `observed_at` and defaults it to the creation time, so Ruling 11's fallback and Task 5 Step 3 (adding `observed_at` again) are dropped; Task 5's not-null assertion holds through M11's default. The renderer prints `observed_at`.
   - **Stale notes:** Ruling 4's "spec §14 says none" is out of date (§14 now says small, for this migration); self-review gap 3 (default-agent notes between M11 and M12) is handled by M11's amendment.
+  - **Devin review of 2026-10-14:** `agent_bundle` selects from the already-ranked list with `within_budget` (allocation without a second sort), so support and recent use still decide what fits; `core_set` keeps its interface for callers that pass their own counts. `build_personal_bundle` keeps the request context's `organisation_subject`: a narrowed session (an agent PAT, a scoped agent) gets organisation items through its own scope, never the user's wider grants; only `agent_id` is cleared, because the bundle is the person's laptop copy.
   - **M14 depends on this plan** for the personal budget (`within_share`); keep `within_share` and `quota` public.
 
 - **Order.** Build after M11 is merged; M8, M9, M9a and M10 are under it. This plan uses the names M11's Produces blocks define, unchanged: `MemoryReader.notebook_of_user`, `.notebook_of_agent`, `.agent_run`, `.agent_shared`, `memory_notes_repo()` and its `list_active(*, reader)` and `create(...)`, `notebook_reader`, `notebook_scope` (`src/corporate_memory/notebook.py`), `personal_mode` (`app/chat/user_memory.py`), `user_memory_settings_repo()` with `get_mode` and `set_mode`, and M11's `active_memories_for_readers(agent_row, reader_ids)`. Before you start, `git grep` each one on `main`. If a name differs, use `main`'s and list the difference in the PR.
@@ -401,6 +402,13 @@ def core_set(
     return allocate({ORGANISATION: ranked}, {ORGANISATION: token_estimate}, budget)[ORGANISATION]
 
 
+def within_budget(ranked: Sequence[Mapping], *, budget_tokens: int) -> list[Mapping]:
+    from src.corporate_memory.allocation import DEFAULT_SHARES, ORGANISATION, RulesBudget, allocate
+
+    budget = RulesBudget(total_tokens=budget_tokens, shares=DEFAULT_SHARES)
+    return allocate({ORGANISATION: list(ranked)}, {ORGANISATION: token_estimate}, budget)[ORGANISATION]
+
+
 def ranked_items(
     audience: DeliveryAudience, *, now: datetime | None = None, overlay: CandidateOverlay | None = None
 ) -> list[Mapping]:
@@ -423,7 +431,7 @@ def agent_bundle(
 ) -> dict:
     audience = delivery.audience if delivery else audience_for(subject)
     ranked = ranked_items(audience, now=now, overlay=delivery.overlay if delivery else None)
-    chosen = core_set(ranked, support={}, recent_use={}, budget_tokens=budget_tokens)
+    chosen = within_budget(ranked, budget_tokens=budget_tokens)
     return {
         "mandatory": [],
         "approved": [bundle_item(item) for item in chosen],
@@ -2162,7 +2170,7 @@ def build_personal_bundle(user, request) -> dict:
     context = context_for_request(request, user)
     if context is None or context.personal_user_id is None:
         return {**build_agent_bundle(user), "personal": []}
-    memory = select_session_memory(replace(context, organisation_subject=user, agent_id=None))
+    memory = select_session_memory(replace(context, agent_id=None))
     return {
         "mandatory": [],
         "approved": memory.organisation,

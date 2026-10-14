@@ -31,6 +31,10 @@
   - **Task 1 carries only the hold.** `AUTO_APPLY_HELD` drives `always_pending=True` in M9's router and nothing else: there is no `auto_apply_allowed`, M9's `_store` takes no `quote`, and M9's routing test asserts every captured note is `pending` under `auto`. The gates of spec §5.4.1 (first-person and instruction checks, the next-chat notice, the "added automatically" mark) are milestone M9b, planned after the U5 re-review; M14 neither builds nor tests them. `automatic_capture_state()` returns `off` or `held` until M9b exists.
   - **The budget comes from M12.** M14 builds after M12: it imports neither `_MEMORY_BUDGET_CHARS` (M12 deletes it) nor `_in_budget_ids(reader)` (M12 changes its signature). The page's "in use" count and character figure read M12's `within_share` for the personal share (`quota(PERSONAL) × CHARS_PER_TOKEN`), the same number delivery uses.
   - **"Your agents" lists only the agent's own lessons.** The view reads the owner's agents' notes at `agent:<id>` with `status=pending` (M9a's router writes them shared), never a caller's `agent:<id>/user:<caller>` notes, and its rows carry no `written_by_user_id` or `source_session_id` (U18, spec §11).
+  - **Devin review of 2026-10-14:**
+    - **"Your agents" never fetches a caller's note.** The façade's list route gains `shared: bool | None = None`; with `shared=true` the owner's read uses `MemoryReader.agent_shared(agent_id)` (M11), which admits `agent:<id>` and no `agent:<id>/user:*` note, so a caller's private notes never leave the server. `agentLessons` passes `shared: true`. Task 2's route test adds one case: an owner's `shared=true` list of an agent with one caller-private and one shared pending note returns only the shared one (exception 2).
+    - **The view loads with agent capture, not personal memory.** `GET /api/me/memory/settings` returns `agent_lessons_available` (corporate memory, agent profiles and `agent_memory_capture` on), and the owned-agents and lessons queries are enabled by it, so an owner on an instance with personal memory off still sees and decides their agents' lessons.
+    - **The setting's copy names only typed chats** (spec §18 Q5, reversed 2026-10-14).
   - **The isolation sweep covers the new routes.** Add `/api/me/memory` to the sweep's `PREFIXES`; the owner's own reads of `/api/me/memory/notes*` go on M11's `OWNER_READS` allow-list.
 
 **From the spec, verbatim:**
@@ -654,7 +658,7 @@ git commit -m "feat(memory): a person approves, edits, removes, restores, erases
   - `src.corporate_memory.delivery.delivery_enabled()` and `app.chat.agent_profile._MEMORY_BUDGET_CHARS`;
   - from M13: `PromotionDraftOut`, `_PROMOTION_REFUSALS`, `promotion.draft_statement` and `promotion.promotion_available`, and the scripted-extractor test pattern of `tests/db_pg/test_memory_promotion_route_pg.py`.
 - Produces:
-  - `class MemorySettingsOut`: `mode: Literal["off", "propose", "auto"] | None`, `personal_available: bool`, `organisation_available: bool`, `automatic_capture: Literal["off", "held", "gated"]`, `budget_chars: int`;
+  - `class MemorySettingsOut`: `mode: Literal["off", "propose", "auto"] | None`, `personal_available: bool`, `organisation_available: bool`, `agent_lessons_available: bool` (corporate memory, agent profiles and `agent_memory_capture` on), `automatic_capture: Literal["off", "held", "gated"]`, `budget_chars: int`;
   - `class MemorySettingsIn` (`mode: Literal["off", "propose", "auto"]`);
   - the routes:
     - `GET /api/me/memory/settings` → `MemorySettingsOut`;
@@ -1660,7 +1664,7 @@ export function userMemoryApi(api: ApiClient) {
       (
         await unwrap(
           api.GET('/api/v1/agents/{agent_id}/memories', {
-            params: { path: { agent_id: agentId }, query: { status: 'pending' } },
+            params: { path: { agent_id: agentId }, query: { status: 'pending', shared: true } },
           }),
         )
       ).data,
@@ -1777,7 +1781,7 @@ import { Button, Label, RadioGroup, Textarea } from '@keboola/design'
 import { useId, useState } from 'react'
 import type { CaptureState, WriteMode } from './api'
 
-const FROM_FINISHED = ' Agnes also proposes notes from your finished conversations and the Claude Code sessions you upload; each one waits for you here.'
+const FROM_FINISHED = ' Agnes also proposes notes from the chats you type; each one waits for you here.'
 
 function choices(capture: CaptureState): { value: WriteMode; label: string; description: string }[] {
   return [
@@ -1959,7 +1963,7 @@ function WhatAgnesRemembersRoute() {
   const agents = useQuery({
     queryKey: [...KEY, 'agents', userId],
     queryFn: () => client.ownedAgents(userId),
-    enabled: personal,
+    enabled: settings.data?.agent_lessons_available === true,
   })
   const lessonQueries = useQueries({
     queries: (agents.data ?? []).map((agent) => ({

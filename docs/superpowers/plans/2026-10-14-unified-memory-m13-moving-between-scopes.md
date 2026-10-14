@@ -1010,15 +1010,23 @@ Rulings:
 In `src/corporate_memory/promotion.py`:
 
 ```python
+RECONCILE_BATCH = 500
+
+
 def settle_promotions(*, proposal_id: str | None = None) -> int:
     from src.corporate_memory.improvement_agent import DIRECT_MAX_ATTEMPTS
     from src.corporate_memory.retarget import RETARGETED
     from src.corporate_memory.source_gap_promotion import PROMOTED
 
     try:
-        return memory_item_links_repo().reconcile(
-            max_attempts=DIRECT_MAX_ATTEMPTS, moved_decisions=(RETARGETED, PROMOTED), proposal_id=proposal_id
-        )
+        settled = 0
+        while True:
+            done = memory_item_links_repo().reconcile(
+                max_attempts=DIRECT_MAX_ATTEMPTS, moved_decisions=(RETARGETED, PROMOTED), proposal_id=proposal_id
+            )
+            settled += done
+            if done < RECONCILE_BATCH:
+                return settled
     except Exception:
         logger.exception("promotion links: settling failed; the next improvement run settles them")
         return 0
