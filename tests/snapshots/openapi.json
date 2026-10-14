@@ -28668,6 +28668,17 @@
             "title": "Abandonment Risk Score",
             "type": "number"
           },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
           "assistant_responded_after_last_tool": {
             "default": true,
             "title": "Assistant Responded After Last Tool",
@@ -29090,6 +29101,17 @@
             "default": false,
             "title": "User Acknowledgment",
             "type": "boolean"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
           },
           "user_sentiment": {
             "anyOf": [
@@ -95849,6 +95871,25 @@
               ],
               "description": "One conversation by id \u2014 what the sessions browser deep-links to when an operator clicks a verdict there and wants the rest of the facets.",
               "title": "Thread Id"
+            }
+          },
+          {
+            "description": "Only conversations driven by this agent profile (`agents.id`).",
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations driven by this agent profile (`agents.id`).",
+              "title": "Agent Id"
             }
           },
           {

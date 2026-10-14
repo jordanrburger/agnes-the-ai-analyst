@@ -751,6 +751,7 @@ class SessionFacetsPgRepository:
         since: datetime | None,
         flag: str | None,
         thread_id: str | None = None,
+        agent_id: str | None = None,
     ) -> list[Any]:
         """The WHERE terms shared by `list_facets` and `count_facets`.
 
@@ -761,6 +762,8 @@ class SessionFacetsPgRepository:
         terms: list[Any] = []
         if thread_id:
             terms.append(table.c.thread_id == thread_id)
+        if agent_id:
+            terms.append(table.c.agent_id == agent_id)
         if source:
             terms.append(table.c.source == source)
         if category == self.UNCLASSIFIED:
@@ -805,6 +808,7 @@ class SessionFacetsPgRepository:
         since: datetime | None = None,
         flag: str | None = None,
         thread_id: str | None = None,
+        agent_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -827,6 +831,7 @@ class SessionFacetsPgRepository:
             since=since,
             flag=flag,
             thread_id=thread_id,
+            agent_id=agent_id,
         ):
             stmt = stmt.where(term)
         stmt = (
@@ -857,6 +862,7 @@ class SessionFacetsPgRepository:
         since: datetime | None = None,
         flag: str | None = None,
         thread_id: str | None = None,
+        agent_id: str | None = None,
     ) -> int:
         """How many rows the same filters match, for paging."""
         stmt = sa.select(sa.func.count()).select_from(SessionFacet.__table__)
@@ -869,6 +875,7 @@ class SessionFacetsPgRepository:
             since=since,
             flag=flag,
             thread_id=thread_id,
+            agent_id=agent_id,
         ):
             stmt = stmt.where(term)
         with self._engine.connect() as conn:

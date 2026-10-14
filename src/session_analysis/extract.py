@@ -126,6 +126,8 @@ class Facets:
         return {
             "source": rec.source,
             "thread_id": rec.thread_id,
+            "user_id": rec.user_id,
+            "agent_id": rec.agent_id,
             "conversation_start": rec.conversation_start,
             "conversation_end": rec.conversation_end,
             "extracted_at": self.extracted_at,

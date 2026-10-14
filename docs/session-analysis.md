@@ -327,6 +327,28 @@ endpoint answers `enabled: false` with zeroed aggregates rather than an
 error whenever the feature (or backend) isn't available, so the page shows
 an explanatory empty state instead of a red box.
 
+### Who and which agent
+
+Each row records two identities (migration `0301`), both nullable and both
+outside the cache key:
+
+- `user_id` — the internal id of the person whose conversation it is: the
+  chat session's owner, the analyst who uploaded the session, or the
+  telemetry session's `owner_user_id`. NULL when the owner's email resolves to
+  no user.
+- `agent_id` — the agent profile that drove the conversation
+  (`chat_sessions.agent_id`). A chat's agent is fixed when the session is
+  created and never changes, so the value is unambiguous. NULL for a plain
+  chat with no agent profile, and always NULL for analyst and telemetry
+  sessions.
+
+The same two values travel on `ConversationRecord`, which is where memory
+capture reads them to scope a lesson to its agent. Neither changes what the
+conversation is, so neither enters `(conversation_end, prompt_version)`.
+Rows extracted before `0301` carry NULL until the conversation is
+re-extracted. `GET /api/admin/session-analysis/facets?agent_id=<id>` narrows
+the list to one agent.
+
 ## Content policy: full transcripts reach the LLM
 
 Facet extraction sends each conversation's transcript to the LLM provider
@@ -342,7 +364,7 @@ attributable in the `llm_calls` ledger.
 
 Nothing else leaves the instance: the stored facets are structured and
 PII-free by construction (the prompt asks for categories and summaries, not
-quotes), and the aggregate is served from the local `session_facets` table.
+quotes; `user_id` is an internal id, not content), and the aggregate is served from the local `session_facets` table.
 The one exception is memory: with `corporate_memory_v2.enabled` on, a `knowledge_signals`
 lesson's evidence is a verbatim quote, stored in `memory_signals` rather than
 `session_facets` (see [Memory signals](#memory-signals) below) and surfaced

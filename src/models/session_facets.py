@@ -36,6 +36,8 @@ class SessionFacet(Base):
 
     source: Mapped[str] = mapped_column(String, primary_key=True)
     thread_id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     conversation_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     conversation_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
