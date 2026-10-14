@@ -68,6 +68,7 @@ from src.session_analysis.record import (
     FAILURE_TYPES,
     OUTCOME_TYPES,
     SENTIMENTS,
+    SIGNALS_PROMPT_VERSION,
     SOURCES,
     TASK_CATEGORIES,
     ConversationRecord,
@@ -1006,16 +1007,17 @@ def extraction(
     record = _locate_record(source, thread_id)
     if record is None:
         return {"state": "gone", "row": row}
-    knowledge_signals = get_memory_config() is not None
-    current_version = facets_prompt_version(knowledge_signals=knowledge_signals)
-    if row.get("prompt_version") != current_version:
+    current_version = facets_prompt_version(knowledge_signals=get_memory_config() is not None)
+    stored_version = row.get("prompt_version")
+    if stored_version not in (current_version, SIGNALS_PROMPT_VERSION):
         return {"state": "stale", "row": row, "current_prompt_version": current_version}
+    knowledge_signals = stored_version == SIGNALS_PROMPT_VERSION
     transcript, _truncated = transcript_for_extraction(record, knowledge_signals=knowledge_signals)
     return {
         "state": "faithful",
         "row": row,
         "transcript": transcript,
-        "prompt_version": current_version,
+        "prompt_version": stored_version,
     }
 
 
@@ -1059,7 +1061,14 @@ def reextract(
         knowledge_signals=get_memory_config() is not None,
     )
     repo = _repo()
-    repo.upsert(facets.to_row())
+    if not repo.upsert(facets.to_row()):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "a newer prompt version's facets are already stored for this conversation state; "
+                "nothing was rewritten"
+            ),
+        )
     return {"row": _facet_row(source, thread_id)}
 
 
