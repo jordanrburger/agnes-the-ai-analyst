@@ -1385,6 +1385,16 @@ def _graph_scope(headers_fn: Callable[[], dict[str, str]]) -> Any:
     return read_scope_for_request(caller)
 
 
+async def _graph_marked(
+    headers_fn: Callable[[], dict[str, str]], scope: Any, call: Callable[..., Any], *args, **kwargs
+):
+    from src.sharepoint_access import turn_marks
+
+    auth_header = headers_fn().get("Authorization", "")
+    token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
+    return await turn_marks.run_graph_marked(turn_marks.session_for_token(token), scope, call, *args, **kwargs)
+
+
 #: The fact-graph query tools — every one of them 404s (``facts_disabled``)
 #: while the ``facts`` feature switch is off, so ``tools/list`` must not offer
 #: them then: each tool's own description tells the agent to reach for it
@@ -4000,9 +4010,10 @@ def register_foundation_tools(
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
         try:
-            return await asyncio.to_thread(
-                graph_repo().search,
+            return await _graph_marked(
+                headers_fn,
                 scope,
+                graph_repo().search,
                 type=type,
                 filters=filters or {},
                 q=q,
@@ -4082,8 +4093,8 @@ def register_foundation_tools(
         scope = _graph_scope(headers_fn)
         wanted = list(types) if types else list(DEFAULT_FACET_TYPES)
         return {
-            "facets": await asyncio.to_thread(
-                graph_repo().facet_values, scope, types=wanted, limit_per_type=limit_per_type
+            "facets": await _graph_marked(
+                headers_fn, scope, graph_repo().facet_values, types=wanted, limit_per_type=limit_per_type
             )
         }
 
@@ -4150,9 +4161,10 @@ def register_foundation_tools(
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
         try:
-            result = await asyncio.to_thread(
-                graph_repo().neighbors,
+            result = await _graph_marked(
+                headers_fn,
                 scope,
+                graph_repo().neighbors,
                 subject_id,
                 edge_types=edge_types,
                 depth=depth,
@@ -4247,9 +4259,10 @@ def register_foundation_tools(
 
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
-        result = await asyncio.to_thread(
-            graph_repo().edges,
+        result = await _graph_marked(
+            headers_fn,
             scope,
+            graph_repo().edges,
             edge_type=edge_type,
             src_type=src_type,
             dst_type=dst_type,
@@ -4308,7 +4321,7 @@ def register_foundation_tools(
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
         try:
-            result = await asyncio.to_thread(graph_repo().claims, scope, subject_id, limit=limit)
+            result = await _graph_marked(headers_fn, scope, graph_repo().claims, subject_id, limit=limit)
         except SubjectNotFound:
             raise ValueError(_GRAPH_NOT_FOUND_HINT.format(subject_id=subject_id)) from None
         return compact_listing(

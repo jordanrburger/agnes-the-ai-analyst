@@ -15,7 +15,8 @@
     "0306_artifact_follows_and_events",
     "0312_sharepoint_graph_aliases",
     "0313_session_last_telemetry",
-    "0314_company_decisions"
+    "0314_company_decisions",
+    "0311_sharepoint_chat_marks"
   ],
-  "stamp": "0315_data_app_files_deployments"
+  "stamp": "0316_data_app_files_deployments"
 }
