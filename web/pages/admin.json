@@ -1,15 +1,17 @@
 {
   "path": "/admin",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Overview",
     "chrome": "admin",
     "admin": true
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/admin",
+    "flipped": "2026-10-14",
     "heads": {
       "jinja": [
         "app/web/templates/admin_hub.html",

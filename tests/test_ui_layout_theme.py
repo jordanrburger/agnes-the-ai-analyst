@@ -3441,7 +3441,7 @@ class TestSidebarShortcutsMenusAndCounts:
             lambda: {"done": 2, "total": 6, "remaining": 4, "complete": False, "steps": []},
         )
         assert 'id="railSetupChain"' in self._rail(self._page(web_client, admin_cookie, "/admin/users"))
-        overview = self._page(web_client, admin_cookie, "/admin")
+        overview = self._page(web_client, admin_cookie, "/_legacy/admin")
         rail = self._rail(overview)
         assert 'id="railSetupChain"' not in rail
         assert 'id="rail-show-setup" aria-controls="admin-setup"' in rail
