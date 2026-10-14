@@ -603,9 +603,8 @@ def _restore_silenced_logger_levels():
         logger.setLevel(level)
 
 
-@pytest.fixture(autouse=True)
-def _settle_setup_rail_refresh(monkeypatch):
-    yield
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_teardown(item):
     dashboard = sys.modules.get("app.services.admin_dashboard")
     if dashboard is not None and dashboard._setup_rail_refreshing.acquire(timeout=30):
         dashboard._setup_rail_refreshing.release()
