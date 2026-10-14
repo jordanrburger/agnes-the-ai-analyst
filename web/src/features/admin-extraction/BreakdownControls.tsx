@@ -11,11 +11,10 @@ interface Props {
 
 export function BreakdownControls({ connections, connection, since, until, onChange }: Props) {
   return (
-    <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+    <div className="tw:grid tw:w-full tw:grid-cols-2 tw:items-center tw:gap-2 tw:sm:w-80">
       <Select
         aria-label="Connection"
-        sizing="small"
-        className="tw:min-w-56"
+        className="tw:min-w-0 tw:whitespace-nowrap"
         placeholder={connections.length ? 'Choose a connection…' : 'No connections'}
         disabled={connections.length === 0}
         items={connections}
