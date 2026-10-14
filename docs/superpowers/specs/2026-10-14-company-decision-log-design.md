@@ -1,6 +1,7 @@
 # Company decision log and decision requests — design
 
-Status: draft for review, 2026-10-14. Not approved; no code until it is.
+Status: for review, 2026-10-14. Jordan's rulings of 2026-10-14 are folded in
+(§17). No code until the spec is approved.
 Part of the Company Brain effort: Blueprint v3 §01 (Decisions), §04 (the
 "missing decision" failure class) and §07 (invariants 1, 2, 4, 5). Vision:
 [#3412](https://github.com/keboola/agnes-the-ai-analyst/issues/3412) (open
@@ -10,8 +11,35 @@ TEAG-293. Session analysis v2:
 [#4330](https://github.com/keboola/agnes-the-ai-analyst/issues/4330) (slice
 SA2-15, repeated questions).
 
-Decisions still open are batched for Jordan in §16. Each has a recommended
-default, and the rest of this document is written against those defaults.
+## In plain words
+
+**A Company Decision is a rule the company has settled, with who settled it
+and when.** For example: "An active customer is one with a paid invoice in the
+last 90 days", decided by the head of finance on 3 October.
+- Every agent follows it and cites it.
+- Nothing an agent finds in memory or in documents overrides it.
+- It changes only when someone with the right to decide replaces it with a
+  newer decision, or retires it.
+
+**A Decision Request is a question the company keeps running into but hasn't
+settled.** For example: "Do trainee hours count toward utilization?"
+- Instead of each agent guessing, the question goes once to the person who
+  owns that area.
+- Their answer becomes a Company Decision.
+- After that the question shouldn't come up again, and we measure whether it
+  does.
+
+**How this differs from memory.** Memory is what the company *knows*, such as
+"the CRM export lags by a day". It is evidence, learned from conversations and
+reviewed, and the improvement loop may update it. A decision is what the
+company has *chosen*. It is binding, only a person with the right to decide
+makes one, and no agent or automatic loop can create or change it.
+
+**Two safety rules:**
+- A decision recorded on someone else's behalf ("Pavel decided X") binds
+  nothing until that person confirms it themselves.
+- An agent may draft a Decision Request, but it reaches the owner only after
+  the person the agent works for confirms it.
 
 ## 1. Problem
 
@@ -61,28 +89,30 @@ Pieces exist, but none of them is a company decision:
   shown similar active decisions and chooses whether to supersede one.
 - Automatic decisions of any kind. No policy, threshold or agent ever records a
   Company Decision (§7.1).
-- Merging with per-artifact decisions (§15, alternative A).
+- Merging with per-artifact decisions (§16, alternative A).
 - Durable work items and ask-and-wait. The Work Loop coordinator owns those;
   §6.6 defines the one bridge between the two.
 
 ## 4. Terms
 
 New entries go in a new `## Decisions` area of `GLOSSARY.md`, marked _(not built
-yet)_. They are proposed in this PR and depend on Jordan's naming ruling (§16
-J1).
+yet)_. The names were ruled on 2026-10-14 (§17).
 
 - **Company Decision.** A choice the organization has made that every agent
   must follow, such as a policy, a definition or a standard. It records who
   decided, when, why, and which domain it governs. It stays in force until a
   later Company Decision supersedes it or a Decision Owner retires it. It is
-  authority, not evidence: memory and documents never override it.
+  authority, not evidence: memory and documents never override it. One recorded
+  on someone else's behalf binds nothing until that person confirms it.
 - **Decision Log.** The record of every Company Decision, including superseded
   and retired ones, so the history of what the organization decided is never
   lost.
 - **Decision Request.** A question the organization has not decided, routed to
   the people with decision rights for it. People and agents who ask the same
-  question again join it rather than opening another. It ends in a Company
-  Decision, or is declined or withdrawn with a reason.
+  question again join it rather than opening another. An agent may draft one,
+  but it reaches the Decision Owners only after the person the agent works for
+  confirms it. It ends in a Company Decision, or is declined or withdrawn with a
+  reason.
 - **Decision Owner.** A person who may record, supersede and retire Company
   Decisions, and answer Decision Requests, for a memory domain. Being in a group
   that holds decision rights on that domain is what makes someone an owner.
@@ -116,11 +146,14 @@ PG-only in `_REGISTRY`; reached through `company_decisions_repo()`).
 | `statement` | ≤ 2,000 chars, required. What was decided, phrased so an agent can follow it |
 | `rationale` | ≤ 4,000 chars, optional. Why |
 | `domain_id` | memory domain the decision governs. `NULL` means organization-wide, which only an admin may record |
-| `status` | `active` · `superseded` · `retired`, stored rather than derived (unlike artifact decisions), because retirement exists |
-| `decided_by_user_id`, `decided_by_name` | who made the decision. Defaults to the recorder; may name another person (§16 J3) |
+| `status` | `pending` · `active` · `superseded` · `retired` · `rejected`. Stored rather than derived (unlike artifact decisions), because confirmation and retirement exist |
+| `decided_by_user_id` | required: the user account of the person who made the decision. Defaults to the recorder. When it names someone else, the record starts `pending` (§5.2). There is no free-text decider, so a decision can never be attributed to someone who cannot confirm it |
+| `decided_by_name` | display only, copied from the decider's account |
 | `decided_at` | when it was decided; may predate recording |
 | `recorded_by`, `recorded_at` | always the caller |
-| `supersedes_id` | self-FK, partial unique index (one successor per decision, as for artifact decisions) |
+| `confirmed_at` | when a `pending` record was confirmed by its decider; equals `recorded_at` when the decider recorded it |
+| `rejected_at`, `rejected_by`, `reject_note` | a `pending` record the decider rejected, the recorder withdrew, or that expired unconfirmed |
+| `supersedes_id` | self-FK, with a unique index over rows that are not `rejected` (one successor per decision, pending or confirmed, as for artifact decisions) |
 | `superseded_at` | set on the old row when its successor is recorded |
 | `retired_at`, `retired_by`, `retire_reason` | the reason is required |
 | `review_by` | optional date (§5.3) |
@@ -133,35 +166,67 @@ PG-only in `_REGISTRY`; reached through `company_decisions_repo()`).
 ### 5.2 Lifecycle
 
 ```
-          record                      supersede (new row)
-(request) ──────────▶  active  ──────────────────────────▶  superseded
-                         │  ▲ reaffirm (review date reset)
-                         │  └──────────
-                         └──── retire (reason) ──────────▶  retired
+ record by the decider ─────────────────────────────┐
+                                                    ▼          supersede (new row)
+ record for someone else ──▶ pending ──confirm──▶ active ─────────────────────────▶ superseded
+                               │   (named decider)   │  ▲ reaffirm (review date reset)
+                               │                     │  └──────────
+                               │                     └──── retire (reason) ───────▶ retired
+                               └── reject (decider) / withdraw (recorder) / expire ─▶ rejected
 ```
 
-- **Propose.** A decision is proposed through a Decision Request (§6), never as a
-  draft `company_decisions` row. The table holds only authority.
-- **Record** creates an `active` row. A request may be decided by recording a new
-  decision, or by pointing at an existing active one ("already decided").
-- **Supersede** records a new active decision with `supersedes_id`. In the same
-  transaction the old row becomes `superseded`. The caller must be an owner of
-  *both* domains. Only an `active` decision can be superseded, and cycles are
-  refused. The supersede and cycle checks follow `src/artifacts/decisions.py`.
+- **Propose.** A question is put forward through a Decision Request (§6). It is
+  never a draft `company_decisions` row.
+- **Record by the decider.** When the caller is the decider
+  (`decided_by_user_id` = caller), the row is `active` at once. A request may be
+  decided by recording a new decision, or by pointing at an existing active one
+  ("already decided").
+- **Record for someone else (pending).** Anyone with Decision Rights may write
+  "Pavel decided X", naming Pavel's account. The rules:
+  - The named decider must themselves hold Decision Rights on the domain. This
+    is checked at record time and again at confirm time.
+  - The row is `pending` until the decider confirms it. A pending row is **not
+    binding, not delivered, and not shown as a Company Decision**. It is absent
+    from the bundle, from `knowledge_search`, from `decisions_list` and from the
+    log's default view. Only its recorder, its named decider, and the domain's
+    owners and admins see it, in a "Waiting for confirmation" list labelled "not
+    binding".
+  - The decider gets a `decision_confirmation_requested` inbox item.
+- **Confirm.** Only the named decider can confirm, with their own person
+  credential. Neither an admin nor the recorder can confirm for them. On
+  confirm, everything that recording an active decision would have done happens
+  then:
+  - the row becomes `active`;
+  - a supersession it carries takes effect, and the old decision stays active
+    until this moment;
+  - the request it answers closes (§6.4).
+- **Reject.** The named decider rejects with a note, or the recorder withdraws.
+  Either makes the row `rejected`. A pending row unconfirmed after
+  `company_decisions.pending_confirmation_days` (default 30) expires to
+  `rejected` with the note "not confirmed", and the recorder is told. Rejected
+  rows stay in the log's history and never bind anything.
+- **Supersede** records a new decision with `supersedes_id`. If the caller is
+  its decider, it is active at once, and in the same transaction the old row
+  becomes `superseded`. If it names someone else, it starts `pending`, and
+  supersession happens on confirm. The caller must be an owner of *both*
+  domains. Only an `active` decision can be superseded, and cycles are refused.
+  The supersede and cycle checks follow `src/artifacts/decisions.py`.
   They are extracted into a small shared helper only if that stays trivial;
   otherwise they are duplicated deliberately.
 - **Retire** ends a decision without a replacement ("we no longer have a policy
   on this"), and needs a reason. A decision recorded in error is retired with
-  that reason. There is no hard delete, because the log is the history.
+  that reason. Retiring removes authority and never adds any, so any owner of
+  the domain may do it; the decider and the recorder are notified. There is no
+  hard delete, because the log is the history.
 - **What can change after recording.** Only `title`, `rationale` and `review_by`
   are editable, and every edit is audited. Changing what was decided means
-  superseding it (§16 J8). An agent following decision `dec_x` therefore always
+  superseding it. An agent following decision `dec_x` therefore always
   followed the same statement.
 
 ### 5.3 Bounded (invariant 5)
 
 Decisions are authority, not learned material, so they do not lapse on their
-own (§16 J5). An authority that silently disappears is worse than a stale one
+own. An authority that silently disappears is worse than a stale one
 that someone can see.
 
 - `review_by` is optional. Once it passes, the decision's owners get one
@@ -182,17 +247,19 @@ New Postgres-only table `decision_requests`, plus `decision_request_votes`.
 |---|---|
 | `id` | text, prefix `drq` |
 | `question` | ≤ 500 chars, required |
-| `question_key` | normalized question (§6.2). Partial unique index where `status = 'open'` |
+| `question_key` | normalized question (§6.2). Partial unique index where `status = 'open'`; drafts are not in it |
 | `context` | ≤ 4,000 chars, optional. What is at stake and where it came up |
 | `readings` | JSONB, optional, at most 5: `{label, statement, implies}`. The competing answers, following the knowledge-eval spec's decision-request shape |
 | `domain_id` | optional. Routing key (§7.3) |
 | `origin` | `open_question` · `memory_conflict` · `decision_review` · `person` · `agent` |
 | `origin_ref` | typed reference, e.g. the open question id or the decision under review |
-| `status` | `open` · `decided` · `declined` · `withdrawn` |
+| `status` | `draft` · `open` · `decided` · `declined` · `withdrawn` |
+| `pending_decision_id` | set while an answer recorded on someone else's behalf waits for confirmation. The request stays `open` until it is confirmed |
 | `requested_by`, `requested_at`, `requested_via` | `requested_via` ∈ `web`, `cli`, `mcp`, `chat`. For an agent this records the human the run acts for, never the agent alone |
 | `decision_id`, `decided_at` | set on `decided` |
 | `closed_by`, `closed_at`, `close_note` | set on `declined`/`withdrawn`; the note is required |
 | `escalated_at` | set once the overdue notice has gone to admins (§6.5) |
+| `confirmed_at` | when a `draft` was confirmed by its person and became `open` |
 
 `decision_request_votes(request_id, user_id, created_at, via)`, with primary key
 `(request_id, user_id)`.
@@ -219,38 +286,64 @@ New Postgres-only table `decision_requests`, plus `decision_request_votes`.
    is the main path. It replaces M6's interim "the Questions page is the
    decision request" (memory M6 plan, open question 2).
 2. **A person** files one directly (web, CLI).
-3. **An agent** files one through MCP `decision_request_file`. In web chat this
-   goes through the chat approval preview, so the person confirms before anyone
-   is notified (§16 J6). Rate-limited per user.
-4. **Memory conflict.** A memory signal contradicts an active decision (§8, seam 3), or two teams' readings collide in a `resolve_conflict` proposal that a
-   reviewer judges to be a policy question rather than a fact.
-5. **Decision review.** A decision past `review_by`, or contradicted by new
-   evidence, gets a request with `origin = decision_review` addressed to its
-   owners. Deciding it means reaffirming or superseding.
+3. **An agent drafts one** through MCP `decision_request_file` when it hits an
+   unsettled question.
+   - Every request filed through MCP or by an agent session lands as `draft`,
+     whatever the client. It is visible only to the person the agent works for
+     (`requested_by`). It is not routed, not counted and not visible to owners.
+   - The person confirms the draft with their own person credential. They can do
+     it in the web chat approval preview, where confirming the preview *is* the
+     confirmation; on `/decisions` → Requests → Drafts; or with
+     `agnes decision-request confirm`. Outside chat they get a
+     `decision_request_draft` inbox item.
+   - On confirm, the draft becomes `open` and is routed. If an open request with
+     the same key exists by then, the draft folds into it as the person's vote
+     instead.
+   - A draft unconfirmed after `company_decisions.draft_retention_days` (default
+     14) is deleted.
+   - Drafts are rate-limited per user.
+4. **Memory conflict.** A memory reviewer (a curator or an admin) turns a
+   finding into a request, so a person vets it first. There are two cases:
+   - the improvement agent found a signal that contradicts an active decision
+     (§8, seam 3);
+   - two teams' readings collide in a `resolve_conflict` proposal that the
+     reviewer judges to be a policy question rather than a fact.
 
-No path raises a request without a person in the loop, except an agent's file
-in a non-chat MCP client. There the human driving the client approves the tool
-call itself. Raising requests automatically from Open Knowledge Questions above
-a threshold is autonomy that has to be earned first (invariant 4; §16 J7).
+   The request carries `origin = memory_conflict` or `decision_review`.
+5. **Decision review.** A decision past `review_by` is not a request. Its owners
+   get a reminder (§5.3) and reaffirm, supersede or retire it themselves. Anyone
+   may also file a `decision_review` request against a decision, the same way as
+   any other request.
+
+Nothing reaches an owner without a person's confirmation: every path either
+starts with a person or passes through the draft step. Raising requests
+automatically from Open Knowledge Questions above a threshold is autonomy that
+has to be earned first (invariant 4).
 
 ### 6.4 Lifecycle and actions
 
 ```
-file ──▶ open ──decide──▶ decided   (creates or links a Company Decision)
+agent ──▶ draft ──confirm (its person)──▶ open   (or folds into an open request as a vote)
+person ─────────────────────────────────▶ open
+          open ──decide──▶ decided   (creates or links a Company Decision)
           │ ├─decline──▶ declined  (note: "no decision needed" / "not ours")
           │ ├─withdraw─▶ withdrawn (requester or admin)
           │ └─move─────▶ open, under another domain (owner of either domain, or admin)
           └─ vote (anyone who may see it; idempotent)
 ```
 
-**Decide** runs in one transaction:
+**Decide.** When the decider is the caller, this runs in one transaction. When
+the decision is recorded on someone else's behalf, only step 1 runs: the
+decision is `pending`, the request stays `open` with `pending_decision_id` set,
+and steps 2–4 run in the confirm transaction. A rejection clears
+`pending_decision_id`, and the request is open again.
 
 1. Insert the `company_decisions` row with `request_id`, `question_key` and
    `source_refs`, plus the request's `origin_ref`. Alternatively, link an
    existing active decision.
-2. Close the request.
+2. Close the request as `decided`.
 3. Upsert `memory_open_questions` for the key: status `decided`, `decision_id`,
-   `decided_by`, and `considered_threads` = the key's current threads (§8, item
+   `decided_by`, and `considered_threads` = the key's current threads (§8, seam
    1).
 4. Enqueue the `decision_request_decided` job (§6.6).
 
@@ -267,7 +360,8 @@ A request never expires, because the organization still lacks the decision.
   `decision_request_overdue` inbox item for each open request older than
   `company_decisions.request_escalate_after_days` (default 14). The event key is
   unique, so each request is notified once, and the job sets `escalated_at`.
-- The same job sends the `decision_review_due` notices (§5.3).
+- The same job sends the `decision_review_due` notices (§5.3), expires
+  unconfirmed pending decisions (§5.2), and deletes stale drafts (§6.3).
 
 ### 6.6 Bridge to durable work items (agreed with the Work Loop coordinator)
 
@@ -280,11 +374,13 @@ The two are different records.
 
 The bridge:
 
-- When a run needs a policy answer, it files (or votes on) a Decision Request,
-  and its work item waits on a `work_item_waits` row with
+- When a run needs a policy answer, it drafts a Decision Request. Its person
+  confirms the draft, which opens the request or adds a vote to an existing one.
+  The work item waits on a `work_item_waits` row with
   `kind = 'decision_request'` and `ref_id = <decision_request_id>`. That table is
   owned by the Work Loop.
-- Deciding a request enqueues the durable worker job `decision_request_decided`
+- Deciding a request (on confirm, when it was recorded on someone else's behalf)
+  enqueues the durable worker job `decision_request_decided`
   with payload `{decision_request_id, decision_id}`. The Work Loop's waiter
   matches on (`kind = 'decision_request'`, `ref_id`) and starts a new run with
   `decision_id` as its evidence reference. Re-authorization stays with the Work
@@ -298,8 +394,8 @@ The bridge:
 
 ### 7.1 Who may record (invariant 1)
 
-Recording, superseding, retiring, reaffirming, deciding or declining requires
-all of the following:
+Recording, confirming, superseding, retiring, reaffirming, deciding or declining
+requires all of the following:
 
 - **A person credential** (`require_person_credential`). Agent PATs, agent
   sessions, service principals and co-sessions are refused with
@@ -309,7 +405,9 @@ all of the following:
   group holding a `decision_domain` grant on it, or being an admin. A
   domain-less (organization-wide) decision is admin only. Moving or superseding
   across domains needs rights on both.
-- A curator grant (`memory_domain_curation`) is **not** decision rights (§16 J2).
+- **Confirming** additionally requires being the named decider. No admin or
+  recorder override exists (§14).
+- A curator grant (`memory_domain_curation`) is **not** decision rights.
   Curating what the organization knows is not the same as deciding what it
   does.
 
@@ -344,7 +442,7 @@ it from:
    every call;
 2. if there are none, or there is no domain: admins, with `unowned = true`. The
    log and request list show "No Decision Owner for this domain", and admins see
-   the unowned count on the Health tab (§16 J4).
+   the unowned count on the Health tab.
 
 Later sources plug in behind the same function, each a separate change:
 
@@ -361,8 +459,8 @@ notified.
 ## 8. Relation to the memory pipeline (agreed with the Memory Coordinator, 2026-10-14)
 
 The memory pipeline is the Memory Coordinator's. These five seams were agreed
-with them. Seams 3 and 5 are technically agreed but wait on Jordan for timing
-and the authority model (§16 J10, J11).
+with them, and Jordan confirmed the defaults for seams 3 and 5 on 2026-10-14
+(§17).
 
 1. **`memory_open_questions` stays the one home of question state** (agreed).
    - It gains a third status, `decided` (`QUESTION_DECIDED` in
@@ -389,13 +487,15 @@ and the authority model (§16 J10, J11).
    equivalent of `memory_item_usage`). The "never asked twice" measure (§10)
    counts on it.
 3. **The improvement agent reads active decisions** (technically agreed; the
-   memory track's slice; timing is Jordan's, J11).
+   memory track's slice; built after the phase-1 memory pilot, §17).
    - Decisions are read-only retrieval candidates. A signal that agrees with one
      leads to `no_change`.
    - A signal that contradicts one never becomes an `update` or
      `resolve_conflict` against it. It gets a new decision action in
-     `improvement_decision.py` that files a `decision_review` request to the
-     decision's owners, with the signal as evidence.
+     `improvement_decision.py` that puts a "contradicts decision X" proposal,
+     with the signal as evidence, in the memory review queue. A reviewer who
+     agrees turns it into a `decision_review` request (§6.3, item 4). The
+     improvement agent never reaches a Decision Owner directly.
    - A proposal whose statement restates an active decision is held with a
      finding.
    - The memory work is focused on proving phase 1 on the dev instance, and the
@@ -406,7 +506,8 @@ and the authority model (§16 J10, J11).
      decision id as evidence.
    - The curator of the *item's* domain approves them, not the decider, so a
      decision never silently removes knowledge.
-5. **Scope key** (technically agreed; the authority model is Jordan's, J10).
+5. **Scope key** (agreed; Jordan confirmed decision authority sits on memory
+   domains, §17).
    - Decision scope is the memory domain, with a new `decision_domain` grant
      separate from `memory_domain_curation`. Who receives and who decides then
      sit on one axis, since memory domains already scope delivery through group
@@ -418,8 +519,8 @@ and the authority model (§16 J10, J11).
 
 ### 9.1 Rules file
 
-- **Endpoint.** `GET /api/decisions/bundle` returns the active decisions the
-  caller receives. Audience follows memory's domain rule: a decision in a domain
+- **Endpoint.** `GET /api/decisions/bundle` returns the `active` decisions the
+  caller receives. Pending, rejected, superseded and retired rows never appear. Audience follows memory's domain rule: a decision in a domain
   reaches the groups that domain is shared with (`memory_domain` grant) and
   admins; a domain-less decision reaches everyone.
 - **One writer.** `src/memory_rules.py`, today the only writer of `km_*.md`
@@ -448,13 +549,16 @@ and the authority model (§16 J10, J11).
 
 ### 9.2 Search and tools
 
-- `knowledge_search` gains a `decision` leg: lexical over title and statement,
-  with the same audience filter as the bundle. Results are typed `decision`.
+- `knowledge_search` gains a `decision` leg: lexical over the title and
+  statement of `active` decisions only, with the same audience filter as the
+  bundle. Results are typed `decision`.
   A decision hit ranks above a `knowledge` hit of equal score, so authority
   wins ties.
 - Two read-only MCP tools: `decisions_list` (filters: domain, status, `q`) and
   `decision_get` (one decision, with its rationale, sources and supersession
-  chain).
+  chain). Neither returns a `pending` or `rejected` row, even to its recorder or
+  decider; those are seen on the web, in the CLI and over REST, labelled "not
+  binding".
 
 ### 9.3 Usage
 
@@ -497,9 +601,14 @@ The measurement consumes session analysis and builds no detector of its own.
 
 | action | gate |
 |---|---|
-| read the log / a decision | authenticated; filtered to decisions the caller receives (§9.1); owners and admins also see every decision in their domains, including superseded and retired |
-| record · edit · supersede · retire · reaffirm | `require_person_credential`, then decision rights on the domain (both domains for supersede/move) in the service, as `src/corporate_memory/curation.py` does for curators; domain-less: `require_admin` |
-| file a request · vote | authenticated (people and agents); rate-limited; votes need visibility of the request |
+| read the log / a decision | authenticated; filtered to active decisions the caller receives (§9.1); owners and admins also see every decision in their domains, including superseded and retired |
+| see a pending or rejected record | its recorder, its named decider, owners of its domain, admins; always labelled "not binding" |
+| record · edit · supersede · retire · reaffirm | `require_person_credential`, then decision rights on the domain (both domains for supersede/move) in the service, as `src/corporate_memory/curation.py` does for curators; domain-less: `require_admin`. Recording for someone else also requires the named decider to hold decision rights on the domain |
+| confirm a pending record | `require_person_credential` and caller = the named decider, who still holds decision rights; no admin override |
+| reject a pending record | the named decider, or the recorder (as a withdrawal) |
+| file a request | authenticated. A person credential files it `open`; an agent session or an MCP call files a `draft`. Rate-limited |
+| confirm a draft request | `require_person_credential` and caller = the draft's `requested_by` |
+| vote | person credential; needs visibility of the request (an agent's vote arrives only through a confirmed draft) |
 | see a request | the requester and voters; owners of its domain; admins |
 | decide · decline · move a request | as for record |
 | withdraw a request | requester (person credential) or admin |
@@ -527,12 +636,15 @@ not in the path.
 | POST | `/api/decisions/{id}/supersession` | owner of both domains |
 | POST | `/api/decisions/{id}/retirement` | owner |
 | POST | `/api/decisions/{id}/reaffirmation` | owner |
+| POST | `/api/decisions/{id}/confirmation` | the named decider only |
+| POST | `/api/decisions/{id}/rejection` | the named decider; the recorder (withdraw) |
 | GET | `/api/decisions/bundle` | authenticated |
 | GET | `/api/decisions/recurrence` | owner, admin |
 | GET | `/api/decision-requests` (`status`, `domain_id`, `scope=mine\|routed\|all`) | scoped (§11) |
-| POST | `/api/decision-requests` (accepts `open_question_id`) | authenticated |
+| POST | `/api/decision-requests` (accepts `open_question_id`) | authenticated (agents → `draft`) |
 | GET | `/api/decision-requests/{id}` | scoped |
-| POST | `/api/decision-requests/{id}/votes` | authenticated |
+| POST | `/api/decision-requests/{id}/confirmation` | the draft's person |
+| POST | `/api/decision-requests/{id}/votes` | person credential |
 | PATCH | `/api/decision-requests/{id}` (context, readings; domain = move) | requester for text while open; owner/admin to move |
 | POST | `/api/decision-requests/{id}/decision` | owner |
 | POST | `/api/decision-requests/{id}/declination` | owner |
@@ -545,16 +657,18 @@ audit posture in `src/audit_posture.py`.
 
 **Audit actions** (registered in `src/audit_events.py`, written via `log_safe`):
 
-- `decision.record`, `decision.update`, `decision.supersede`, `decision.retire`,
-  `decision.reaffirm`;
-- `decision_request.file`, `decision_request.vote`, `decision_request.update`,
+- `decision.record`, `decision.confirm`, `decision.reject`, `decision.update`,
+  `decision.supersede`, `decision.retire`, `decision.reaffirm`. `decision.record`
+  carries both `recorded_by` and `decided_by`;
+- `decision_request.file`, `decision_request.confirm`, `decision_request.vote`,
+  `decision_request.update`,
   `decision_request.decide`, `decision_request.decline`,
   `decision_request.withdraw`.
 
 ### 12.2 CLI
 
-- `agnes decision list|show|record|edit|supersede|retire|reaffirm|recurrence`
-- `agnes decision-request list|show|file|vote|decide|decline|move|withdraw`
+- `agnes decision list|show|record|confirm|reject|edit|supersede|retire|reaffirm|recurrence`
+- `agnes decision-request list|show|file|confirm|vote|decide|decline|move|withdraw`
 
 These follow the command-UX standard: a positional search term on `list`,
 `--limit`, `--json`, and "not found" errors that hint the next step.
@@ -564,10 +678,12 @@ These follow the command-UX standard: a positional search term on `list`,
 - **Read:** `decisions_list`, `decision_get`, `decision_requests_list` (the
   caller's own requests and those routed to them), plus the new `decision` type
   in `knowledge_search`.
-- **Write:** `decision_request_file`. When called again with the same key it
-  becomes a vote. It has a chat approval preview in `app/chat/approval_actions.py`.
-- **Exempt, with no MCP tool:** record, edit, supersede, retire, reaffirm,
-  decide, decline, move and withdraw. These go in `_EXEMPT` in
+- **Write:** `decision_request_file`, which always creates a `draft` (§6.3). Its
+  chat approval preview in `app/chat/approval_actions.py` is the person's
+  confirmation in web chat.
+- **Exempt, with no MCP tool:**
+  - on decisions: record, confirm, reject, edit, supersede, retire and reaffirm;
+  - on requests: confirm a draft, vote, decide, decline, move and withdraw. These go in `_EXEMPT` in
   `tests/test_documentation_api_triple_surface.py` with the reason "person
   credential only: an agent never records or decides a Company Decision
   (invariant 1)". This mirrors memory curation's exemption.
@@ -588,7 +704,13 @@ These follow the command-UX standard: a positional search term on `list`,
   - `decision_request_routed`: "needs you", for owners;
   - `decision_request_resolved`: for the requester and voters;
   - `decision_request_overdue`: "needs you", for admins;
-  - `decision_review_due`: "needs you", for owners.
+  - `decision_review_due`: "needs you", for owners;
+  - `decision_confirmation_requested`: "needs you", for the named decider of a
+    pending record;
+  - `decision_rejected`: for the recorder of a pending record that was rejected
+    or expired;
+  - `decision_request_draft`: "needs you", for the person an agent drafted a
+    request for (outside web chat).
 
 ### 12.5 Docs that change with the code
 
@@ -609,7 +731,9 @@ These follow the command-UX standard: a positional search term on `list`,
   Each is read on every call with `get_value`:
   - `company_decisions.request_escalate_after_days` (int, 14);
   - `company_decisions.bundle_token_budget` (int, 4000);
-  - `company_decisions.request_file_per_minute` (int, 6).
+  - `company_decisions.request_file_per_minute` (int, 6);
+  - `company_decisions.pending_confirmation_days` (int, 30);
+  - `company_decisions.draft_retention_days` (int, 14).
 - **No new secrets.** No environment variable, Terraform or Secret Manager
   entry.
 - **On-prem parity.** The same code path everywhere: Postgres, the existing
@@ -619,14 +743,33 @@ These follow the command-UX standard: a positional search term on `list`,
 - **PG-only** under the A3 ratchet. There is no DuckDB sibling, and every
   repository is registered PG-only.
 
-## 14. Verification and tests
+## 14. Security and threats
+
+Invariant 1 (evidence is never authority) is enforced as follows.
+
+| threat | how it is stopped |
+|---|---|
+| **Words in someone else's mouth.** A person with decision rights records "Pavel decided X", and agents then obey X as Pavel's decision | A record whose decider is not the caller is `pending`: not binding, not delivered, absent from search and MCP (§5.2). It binds only when the named decider confirms it with their *own* person credential. There is no admin, recorder or API override. The decider must be a real account with decision rights on the domain (no free-text decider), is notified, and the record expires unconfirmed. Every step is audited with both identities |
+| An agent, schedule or the improvement loop grants itself authority | Recording, confirming and deciding require a person credential. Agent PATs, agent sessions, service principals and co-sessions are refused (§7.1). These actions have no MCP tool. The improvement pipeline reads decisions only |
+| An agent floods owners with requests, or slips a request past its person | Agent filings are always `draft`, visible only to their person, until that person confirms them. They are rate-limited per user, expire, and are never routed or counted while in draft (§6.3) |
+| A request's text (question, context, readings) carries instructions that agents later obey | Request text is never delivered to agents as a decision. Only a confirmed Company Decision's statement is, and a person wrote or confirmed it. Request text is shown as escaped, untrusted text on the web |
+| A decision leaks to people outside its domain | The bundle, search, MCP and log apply memory's domain audience rule on every read. A security test covers each surface (§15) |
+| A memory item or document overrides a decision | Precedence comes from the separate delivery channel, the binding preamble and the behavior rule (§7.2). A contradicting memory signal goes to a reviewer, who may open a review request, instead of changing anything (§8, seam 3) |
+| A curator silently removes knowledge by recording a decision | Contradicted memory items are only *proposed* for retirement, and the curator of the item's domain approves (§8, seam 4) |
+| Lost history | No hard delete. Superseded, retired and rejected rows stay in the log with who and when |
+
+## 15. Verification and tests
 
 Following the repo rule: each stage is verified by running it, with basic
 coverage for the new feature (its main use case, one refusal, one boundary).
 Beyond that, only the named exceptions apply:
 
 - **Security (exception 2).**
-  - An agent PAT and an agent session are refused on record and decide.
+  - An agent PAT and an agent session are refused on record, confirm and decide.
+  - A pending record is in no bundle, search result or MCP read, and only its
+    named decider can confirm it: the recorder and an admin are refused.
+  - An agent's filing is a draft that no owner can see until its person
+    confirms it.
   - A curator without decision rights is refused.
   - A supersede across domains without rights on both is refused.
   - A reader outside a domain's audience never sees its decisions in the log,
@@ -640,7 +783,7 @@ Beyond that, only the named exceptions apply:
 `test_documentation_api_triple_surface` and the `docs/api-reference.md`
 inventory run by hand for each surface stage, because the lanes deselect them.
 
-## 15. Alternatives considered
+## 16. Alternatives considered
 
 - **A. Generalize `artifact_decisions`** (nullable `artifact_id` plus a scope).
   Rejected:
@@ -660,39 +803,45 @@ inventory run by hand for each surface stage, because the lanes deselect them.
   stays in `memory_open_questions`, so recurrence has one home, and the
   improvement pipeline only reads decisions.
 
-## 16. Open decisions for Jordan
+## 17. Rulings (Jordan, 2026-10-14)
 
-Each has a default; the spec is written against the defaults.
+Relayed by the brain coordinator. The spec above is written against them.
 
-| # | Question | Default (recommended) | Alternatives |
-|---|---|---|---|
-| J1 | Names | **Company Decision**, Decision Log, Decision Request, Decision Owner, Decision Rights; the glossary's artifact "Decision" becomes **Artifact Decision** | "Corporate Decision", to pair with Corporate Memory; "Organization Decision" |
-| J2 | Who holds decision rights | A new `decision_domain` grant on memory domains, separate from curation | Reuse memory curators; admins only in v1 |
-| J3 | Recording on someone else's behalf (the CEO decided, an admin records it) | Allowed: `decided_by` names the decider, `recorded_by` is the caller; both are shown and audited | The recorder must be the decider |
-| J4 | Domain with no Decision Owner | Route to admins, flagged "unowned" | The request waits, flagged, with nobody notified |
-| J5 | Review dates | Optional; reminders only; a decision never lapses on its own | Required review date; an overdue decision stops being delivered |
-| J6 | Agents filing requests | Allowed, deduped on `question_key`, rate-limited, confirmed by the person in chat | People only |
-| J7 | Raising requests from Open Knowledge Questions automatically | Off; a person escalates. Earned later (invariant 4) | Above a threshold of distinct users |
-| J8 | Changing a decision | Only by superseding; title, rationale and review date are editable | Editable statement with immutable revisions, like memory items |
-| J9 | Relation to artifact decisions | Separate tables; promotion later via `source_refs` | Generalize `artifact_decisions` |
-| J10 | Does decision authority sit on memory domains? | Yes: Decision Rights is a grant on a Memory Domain, so who receives and who decides share one axis | A separate decision scope (e.g. per group or business unit), independent of memory domains |
-| J11 | When the improvement agent learns about decisions (§8, seam 3; stage D6) | After the phase-1 memory pilot on the dev instance shows results | Build alongside D3 |
+- **Names:** Company Decision, Decision Log, Decision Request, Decision Owner and
+  Decision Rights. The glossary's artifact "Decision" becomes Artifact Decision.
+- **Decision rights:** a separate `decision_domain` grant on memory domains, not
+  memory curation. Decision authority sits on memory domains.
+- **On someone else's behalf:** allowed only as a *pending* record. It is not
+  binding, not delivered, and not shown as a Company Decision until the named
+  decider confirms it. A decision recorded by its decider binds at once (§5.2,
+  §14).
+- **Agents and requests:** an agent may draft a request when it hits an
+  unsettled question. The person it works for confirms before it reaches an
+  owner. Nothing reaches an owner unvetted (§6.3).
+- **No owner for a domain:** route to admins, flagged "unowned".
+- **Review dates:** optional, with reminders only. A decision never lapses on
+  its own.
+- **No automatic requests** from Open Knowledge Questions. A person escalates.
+- **Changing a decision:** only by superseding it.
+- **Artifact decisions:** separate tables; promotion later via `source_refs`.
+- **Improvement-agent integration** (stage D6): after the phase-1 memory pilot
+  on the dev instance shows results.
 
-## 17. Staged build plan
+## 18. Staged build plan
 
 Each stage is one PR (or a small stack) behind the `company_decisions` switch.
 `→` marks a dependency.
 
 | stage | what | depends on | done when |
 |---|---|---|---|
-| **D0** | This spec plus the glossary entries | — | Jordan approves §16 (§8 is agreed with the Memory Coordinator) |
-| **D1** Decision Log | Alembic `company_decisions`; repository; `decision_domain` resource type; service (record, edit, supersede, retire, reaffirm); REST, CLI, MCP read tools; audit; switch and config keys; React `/decisions` log, detail and record form; user doc; C4 | D0 | An owner records "Travel policy: economy under 6 h" in Finance and supersedes it; a non-owner, a curator and an agent PAT are refused; a reader outside Finance's audience can't see it |
+| **D0** | This spec plus the glossary entries | — | Jordan approves the spec (rulings in §17; §8 agreed with the Memory Coordinator) |
+| **D1** Decision Log | Alembic `company_decisions`; repository; `decision_domain` resource type; service (record, pending → confirm/reject, edit, supersede, retire, reaffirm); REST, CLI, MCP read tools; audit; switch and config keys; React `/decisions` log, detail and record form; user doc; C4 | D0 | An owner records "Travel policy: economy under 6 h" in Finance and supersedes it; a non-owner, a curator and an agent PAT are refused; a reader outside Finance's audience can't see it; a decision recorded for the head of Finance stays pending and invisible to agents until they confirm it, and an admin cannot confirm it for them |
 | **D2** Delivery | `/api/decisions/bundle`; `km_decisions.md` via `src/memory_rules.py` (pull, chat sandbox, Kai tarball); `decision` leg in `knowledge_search`; `company_decision_usage`; the behavior-instruction PR (person-approved) | D1 | A fresh chat answers the travel question citing `dec_…`; with a contradicting memory item delivered, the agent follows the decision and names the conflict |
-| **D3** Decision Requests | `decision_requests` and votes; file, vote, decide, decline, move, withdraw; `DecisionRouter`; inbox kinds; MCP `decision_request_file` with chat preview; "Request a decision" on the Questions tab; the `memory_open_questions` extension (`decided`, `decision_id`), keeping decided questions listed across versions with SA2-6; retire proposals for contradicted items (§8, seam 4); the `decision_request_decided` worker job (§6.6) | D1 | An Open Knowledge Question becomes a request; the owner is notified and decides; the question shows "Decided"; asking the same question again adds a vote rather than a new request |
+| **D3** Decision Requests | `decision_requests` and votes; file (agents → draft), confirm draft, vote, decide, decline, move, withdraw; `DecisionRouter`; inbox kinds; MCP `decision_request_file` with chat preview; "Request a decision" on the Questions tab; the `memory_open_questions` extension (`decided`, `decision_id`), keeping decided questions listed across versions with SA2-6; retire proposals for contradicted items (§8, seam 4); the `decision_request_decided` worker job (§6.6) | D1 | An Open Knowledge Question becomes a request; the owner is notified and decides; the question shows "Decided"; asking the same question again adds a vote rather than a new request; an agent's request reaches no owner until its person confirms the draft |
 | **D4** Never asked twice, v1 | Asked-again per decision from `reopened`; asked-twice rate; time to decision; unowned count; usage-based diagnosis; Health tab and log | D2, D3 | A decided question re-asked in a new conversation shows as asked again, with its diagnosis |
 | **D5** Never asked twice, v2 | Read recurrence from SA2-15's per-`question_key` API: cross-version history, Topic-merged keys, "asked again, answered" | D4, **SA2-15** (→ SA2-3) | The KPI survives a signals prompt-version change |
-| **D6** Memory interplay | The improvement agent reads decisions; contradiction → `decision_review` request; restatement held. Retire proposals for contradicted items at record time ship in D3, not here | D2, D3; the memory track's slice, timed by Jordan (J11) | A signal contradicting an active decision yields a review request, never a memory change to the decision's subject |
-| **D7** Reminders | `decision_reminders` scheduler job: overdue requests to admins, review-due decisions to owners | D3 | Each notice is sent once per request or decision |
+| **D6** Memory interplay | The improvement agent reads decisions; contradiction → a reviewed "contradicts decision X" proposal → `decision_review` request; restatement held. Retire proposals for contradicted items at record time ship in D3, not here | D2, D3; the memory track's slice, after the phase-1 memory pilot (§17) | A signal contradicting an active decision reaches the owner only through a reviewer, never as a memory change to the decision's subject |
+| **D7** Reminders | `decision_reminders` scheduler job: overdue requests to admins, review-due decisions to owners, expiry of unconfirmed pending records and stale drafts | D3 | Each notice is sent once per request or decision; an unconfirmed pending record expires to `rejected` and its recorder is told |
 
 D2 and D3 can run in parallel after D1; D6 can run in parallel with D4.
 

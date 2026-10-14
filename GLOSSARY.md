@@ -468,7 +468,7 @@ _Avoid_: Incognito chat, private chat (it is saved like any other), temporary ch
 What the organization has decided and every agent must follow, and the questions it has not decided yet. A Company Decision is authority, not evidence: Corporate Memory, documents and conversations never change or outrank it, and no agent or automatic policy ever records one.
 
 **Company Decision** _(not built yet)_:
-A choice the organization has made that every agent must follow, such as a policy, a definition or a standard, with who decided it, when, why, and which Memory Domain it governs. It stays in force until a later Company Decision supersedes it or a Decision Owner retires it, and only a Decision Owner, never an agent, records one.
+A choice the organization has made that every agent must follow, such as a policy, a definition or a standard, with who decided it, when, why, and which Memory Domain it governs. It stays in force until a later Company Decision supersedes it or a Decision Owner retires it, and only a Decision Owner, never an agent, records one. One recorded on someone else's behalf binds nothing until that person confirms it.
 _Avoid_: Decision (alone), policy (the memory approval policy and Action Policy are different things), ruling, resolution, rule, Memory Item (evidence, not authority)
 
 **Decision Log** _(not built yet)_:
@@ -476,7 +476,7 @@ Every Company Decision the organization has recorded, including superseded and r
 _Avoid_: Decision register, policy library, ADR (a design record in this repository, not an organization's decision)
 
 **Decision Request** _(not built yet)_:
-A question the organization has not decided, routed to the Decision Owners who may decide it. People and agents who ask the same question again join it rather than opening another; it ends in a Company Decision, or is declined or withdrawn with a reason, and never expires on its own.
+A question the organization has not decided, routed to the Decision Owners who may decide it. People who ask the same question again join it rather than opening another, and an agent may only draft one, which reaches the Decision Owners once the person it works for confirms it; it ends in a Company Decision, or is declined or withdrawn with a reason, and never expires on its own.
 _Avoid_: Escalation, ticket, approval request, open question (alone; an Open Knowledge Question is where many of them start)
 
 **Decision Owner** _(not built yet)_:
