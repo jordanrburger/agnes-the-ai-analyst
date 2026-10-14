@@ -263,7 +263,10 @@ describe('EditableRows add, remove, select and toggle', () => {
     await user.type(screen.getByRole('textbox', { name: 'Name for new_2' }), 'contains')
     await user.click(screen.getByRole('button', { name: 'Remove placed' }))
     await user.click(screen.getByRole('button', { name: 'Save draft' }))
-    expect(screen.getByText('Pick a type.')).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: 'From for new_2' })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    )
     expect(onSubmit).not.toHaveBeenCalled()
 
     await user.type(screen.getByRole('combobox', { name: 'From for new_2' }), 'ord')

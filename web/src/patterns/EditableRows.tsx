@@ -73,6 +73,15 @@ function optionsOf(
   return typeof column.options === 'function' ? column.options(values) : column.options
 }
 
+function cellValue(column: EditableColumn, values: RowValues): string {
+  if (!isEnabled(column, values)) return ''
+  const value = values[column.id] ?? ''
+  if (column.kind === 'toggle') return value === TOGGLE_ON ? TOGGLE_ON : TOGGLE_OFF
+  if (column.kind === 'select')
+    return optionsOf(column, values).some((option) => option.value === value) ? value : ''
+  return value
+}
+
 function errorsOf<R>(
   columns: EditableColumn[],
   entries: EditableRowEntry<R>[],
@@ -84,7 +93,7 @@ function errorsOf<R>(
     for (const column of columns) {
       if (column.kind === 'choice' || column.kind === 'toggle') continue
       if (!column.validate || !isEnabled(column, values)) continue
-      const error = column.validate(values[column.id] ?? '', values, all)
+      const error = column.validate(cellValue(column, values), values, all)
       if (error) errors[rowKey(row)] = { ...errors[rowKey(row)], [column.id]: error }
     }
   }
@@ -96,12 +105,7 @@ function submitted<R>(columns: EditableColumn[], entries: EditableRowEntry<R>[])
     row,
     values: {
       ...values,
-      ...Object.fromEntries(
-        columns.map((column) => [
-          column.id,
-          isEnabled(column, values) ? (values[column.id] ?? '') : '',
-        ]),
-      ),
+      ...Object.fromEntries(columns.map((column) => [column.id, cellValue(column, values)])),
     },
   }))
 }
@@ -201,6 +205,9 @@ export function EditableRows<R>({
   const remove = (row: R) => {
     const key = rowKey(row)
     setAdded((prev) => prev.filter((other) => rowKey(other) !== key))
+    setEdits((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([edited]) => edited !== key)),
+    )
     if (rows.some((other) => rowKey(other) === key)) setRemoved((prev) => new Set(prev).add(key))
     setSubmitError(null)
   }
