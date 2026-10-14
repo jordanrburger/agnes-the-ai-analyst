@@ -865,6 +865,7 @@ def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
 
     from app.api.admin_sessions import _resolve_session_target
     from services.session_pipeline.lib import parse_jsonl
+    from services.session_pipeline.runner import resolve_user_id
     from services.session_processors.facets import record_from_turns
     from src.repositories import usage_repo
 
@@ -878,13 +879,13 @@ def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
         basename = session_file.rsplit("/", 1)[-1]
         username = row.get("username") or session_file.rsplit("/", 1)[0]
         try:
-            _dir, path = _resolve_session_target(username, basename)
+            dir_name, path = _resolve_session_target(username, basename)
         except HTTPException:
             continue
         turns = parse_jsonl(path)
         if not turns:
             continue
-        return record_from_turns(turns, thread_id=thread_id)
+        return record_from_turns(turns, thread_id=thread_id, user_id=resolve_user_id(dir_name))
     return None
 
 

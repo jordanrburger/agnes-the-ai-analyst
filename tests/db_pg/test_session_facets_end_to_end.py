@@ -105,11 +105,15 @@ def test_the_analyst_driver_produces_rows_through_the_real_runner(
     db_pg.dispose()
 
     sessions = tmp_path / "user_sessions"
+    monkeypatch.setenv("SESSION_DATA_DIR", str(sessions))
     _write_analyst_session(sessions, "alice", "real-work.jsonl", "sess-analyst-1")
 
     from services.session_pipeline.runner import run_processor
     from services.session_processors.facets import FacetsProcessor
-    from src.repositories import session_facets_repo
+    from services.session_processors.usage import UsageProcessor
+    from src.repositories import session_facets_repo, users_repo
+
+    users_repo().create(id="alice", email="alice@test.com", name="Alice")
 
     extractor = ScriptedExtractor()
     proc = FacetsProcessor(
@@ -132,6 +136,14 @@ def test_the_analyst_driver_produces_rows_through_the_real_runner(
     # Provenance names the model that actually ran.
     assert row["model"] == "scripted-test-model"
     assert extractor.calls, "the LLM was never reached"
+    assert row["user_id"] == "alice"
+
+    from app.api.admin_session_analysis import _locate_analyst_record
+
+    run_processor(None, UsageProcessor(), session_data_dir=sessions)
+    relocated = _locate_analyst_record("sess-analyst-1")
+    assert relocated is not None
+    assert relocated.user_id == "alice"
 
 
 def test_an_exported_chat_session_is_not_also_analysed_as_analyst(

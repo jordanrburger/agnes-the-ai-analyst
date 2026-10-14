@@ -333,14 +333,13 @@ Each row records two identities (migration `0301`), both nullable and both
 outside the cache key:
 
 - `user_id` — the internal id of the person whose conversation it is: the
-  chat session's owner, the analyst who uploaded the session, or the
-  telemetry session's `owner_user_id`. NULL when the owner's email resolves to
-  no user.
+  chat session's owner, or the analyst who uploaded the session. NULL when
+  the owner resolves to no user. Every driver fills it from
+  `ConversationRecord.user_id`, so a new corpus gets it by setting that field.
 - `agent_id` — the agent profile that drove the conversation
   (`chat_sessions.agent_id`). A chat's agent is fixed when the session is
   created and never changes, so the value is unambiguous. NULL for a plain
-  chat with no agent profile, and always NULL for analyst and telemetry
-  sessions.
+  chat with no agent profile, and always NULL for analyst sessions.
 
 The same two values travel on `ConversationRecord`, which is where memory
 capture reads them to scope a lesson to its agent. Neither changes what the
