@@ -391,14 +391,6 @@ class MigrationInProgressError(RuntimeError):
 
 
 class MigrationLock:
-    """Non-blocking flock at ``_lock_path()``.
-
-    Usage:
-        with MigrationLock():
-            # exclusive section
-            ...
-    """
-
     def __init__(self) -> None:
         self.held = False
         self._fd: int | None = None
