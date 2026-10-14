@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
-import { IndexBody, Note, SidePanel, StateView, type Column } from '../../patterns'
+import { IndexBody, Note, SidePanel, StateView, Timestamp, type Column } from '../../patterns'
 import { extractionApi } from './api'
-import { fmtAgo, fmtNum, shardAgeSeconds } from './format'
+import { fmtNum } from './format'
 import type { CompletenessRow, FleetRow, ShardInfo } from './types'
 
 const COMPLETENESS_COLUMNS: Column<CompletenessRow>[] = [
@@ -31,7 +31,12 @@ const SHARD_COLUMNS: Column<ShardInfo>[] = [
   {
     id: 'checkpoint',
     header: 'Checkpoint',
-    cell: (row) => fmtAgo(shardAgeSeconds(row.checkpoint_at)) + (row.stuck ? ' · stuck?' : ''),
+    cell: (row) => (
+      <>
+        <Timestamp value={row.checkpoint_at} />
+        {row.stuck ? ' · stuck?' : ''}
+      </>
+    ),
   },
   { id: 'error', header: 'Error', cell: (row) => row.error || '—' },
 ]

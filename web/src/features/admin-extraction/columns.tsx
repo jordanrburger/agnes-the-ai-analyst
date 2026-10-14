@@ -1,12 +1,10 @@
 import { Badge } from '@keboola/design'
-import type { Column } from '../../patterns'
+import { Timestamp, type Column } from '../../patterns'
 import {
   errorText,
   factsText,
-  fmtAgo,
   fmtBytes,
   fmtCost,
-  fmtNextRun,
   fmtNum,
   fmtRate,
   phaseText,
@@ -93,8 +91,21 @@ export const FLEET_COLUMNS: Column<FleetRow>[] = [
       </>
     ),
   },
-  { id: 'checkpoint', header: 'Checkpoint', cell: (row) => fmtAgo(row.checkpoint_age_s) },
-  { id: 'next', header: 'Next run', cell: (row) => fmtNextRun(row.next_run_at) },
+  {
+    id: 'checkpoint',
+    header: 'Checkpoint',
+    cell: (row) => (
+      <Timestamp
+        value={row.checkpoint_age_s == null ? null : Date.now() - row.checkpoint_age_s * 1000}
+      />
+    ),
+  },
+  {
+    id: 'next',
+    header: 'Next run',
+    cell: (row) =>
+      row.next_run_at ? <Timestamp value={row.next_run_at} mode="absolute" /> : 'not scheduled',
+  },
   { id: 'error', header: 'Notes', cell: (row) => errorText(row.run) || '—' },
 ]
 
