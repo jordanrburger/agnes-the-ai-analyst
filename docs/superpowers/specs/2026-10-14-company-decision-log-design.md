@@ -609,7 +609,9 @@ The measurement consumes session analysis and builds no detector of its own.
     analysis ran, so only a conversation that began after the decision proves
     the question came back.
   - A conversation that spans the decision (started before, ended after), or
-    whose start is unknown, is reported separately as **possibly asked again**.
+    whose start is unknown and whose end is after the decision or unknown, is
+    reported separately as **possibly asked again**. A conversation that ended
+    before the decision is neither.
     It is never in the KPI, so the rate is a floor rather than an
     overestimate.
   - Memory's `reopened` flag checks only the snapshot, so a signal newly
