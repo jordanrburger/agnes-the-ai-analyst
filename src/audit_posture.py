@@ -2756,6 +2756,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "certification_request_list": "exempt:ui_support",
     "certified_queries_list": "exempt:ui_support",
     "certified_query_get": "exempt:ui_support",
+    "decisions_list": "exempt:ui_support",
+    "decision_get": "exempt:ui_support",
     "wallet_overview": "wallet.overview.read",
     "wallet_purchases": "wallet.purchases.read",
     "wallet_purchase": "wallet.purchase.read",
