@@ -54,7 +54,9 @@ def local_scope(sql: str, workspace: Path | None) -> tuple[bool, str | None]:
 def _referenced_relations(sql: str) -> set[str] | None:
     import duckdb
 
-    con = duckdb.connect()
+    from src.duckdb_conn import _open_duckdb
+
+    con = _open_duckdb(":memory:")
     try:
         tree = json.loads(con.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()[0])
     except (duckdb.Error, TypeError, ValueError):
@@ -101,8 +103,10 @@ def _collect_relations(node: object, visible_ctes: frozenset[str], names: set[st
 def _local_relations(db_path: Path) -> set[str]:
     import duckdb
 
+    from src.duckdb_conn import _open_duckdb
+
     try:
-        con = duckdb.connect(str(db_path), read_only=True)
+        con = _open_duckdb(str(db_path), read_only=True)
     except duckdb.Error:
         return set()
     try:
