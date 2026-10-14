@@ -192,7 +192,7 @@ apiKnowledgeApi -> appState "memory_items with their usage and dismissals, propo
 
 apiCollectionsApi -> apiCollectionsIngest "Ingests uploads when the process holds the worker role" "in-process"
 apiCollectionsApi -> gwFileIntake "Upload type allowlists" "in-process"
-apiCollectionsApi -> wkRuntime "Queues collections-purge, corpus-extraction and facts jobs" "job queue"
+apiCollectionsApi -> wkRuntime "Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs" "job queue"
 apiCollectionsApi -> wkLlmClient "Ontology drafting" "in-process"
 apiCollectionsApi -> sharepoint "Site and drive listing; change subscriptions" "Microsoft Graph"
 apiCollectionsApi -> analytics "Purges and rebuilds derived tables when the process holds the worker role" "DuckDB"
@@ -488,6 +488,7 @@ apiWebAssets -> apiInstanceAdmin "Page scripts call the JSON API with the sessio
 apiSharepointAccess -> appState "corpus_files origin, content dependencies and the read model's inputs" "SQL"
 apiSharepointAccess -> apiConfig "Reads sharepoint.read_model on every call" "in-process"
 apiSharepointAccess -> apiPatResolver "Takes the human caller and the admin bypass from the authenticated request" "in-process"
+apiSharepointAccess -> coordination "Clears every replica's readable-ACL-Set cache on sp-readability-invalidate" "Redis"
 apiCollectionsApi -> apiSharepointAccess "Scopes file lists, previews and search to what the caller may read" "in-process"
 apiKnowledgeSearch -> apiSharepointAccess "Scopes chunk search and digest reads" "in-process"
 apiKnowledgeApi -> apiSharepointAccess "Gates memory and digest delivery on their sources" "in-process"

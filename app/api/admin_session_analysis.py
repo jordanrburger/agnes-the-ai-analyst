@@ -362,8 +362,10 @@ def status(_user: dict = Depends(require_admin)) -> dict:
         # Never let an observability read break the page that reports it.
         logger.debug("session-analysis: could not read the last processor run", exc_info=True)
     interval_minutes = (cfg or {}).get("interval_minutes")
+    clustering_cfg, clustering_reason = _clustering_availability()
     return {
         "enabled": cfg is not None,
+        "clustering": {"available": clustering_cfg is not None, "reason": clustering_reason},
         "corpora": list((cfg or {}).get("corpora") or []),
         "interval_minutes": interval_minutes,
         # The same words the operator typed into `session_analysis.interval`,

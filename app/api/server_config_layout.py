@@ -423,7 +423,14 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Document permissions",
         "tier": "advanced",
-        "help": "Hours between permission refreshes. Must be shorter than the staleness limit.",
+        "help": "Hours between permission refreshes. With its jitter it must stay shorter than the staleness limit.",
+    },
+    "sharepoint.access.reconcile_interval_hours": {
+        "label": "How often SharePoint permissions are fully reconciled",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Hours between full reconciliations of stored document permissions against SharePoint.",
     },
     "sharepoint.access.max_age_hours": {
         "label": "When SharePoint permissions count as stale",
@@ -856,6 +863,16 @@ FIELDS: dict[str, _Field] = {
         "control": "model",
         "essential": 26,
     },
+    "session_telemetry.required_for_groups": {
+        "label": "Groups that must send session telemetry",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "basic",
+        "help": "Members of these groups send their Claude Code and Codex sessions: agnes onboard "
+        "turns it on for them and agnes update turns it back on when it was switched off. Group "
+        "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
+        "under the organisation's device management.",
+    },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
         "area": "knowledge",
@@ -905,7 +922,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "Groups analysed conversations into topics. Off by default. "
+        "help": "Groups analysed conversations into topics. On by default. "
         "It needs the embeddings add-on installed, or the page just "
         "says so.",
     },
@@ -1168,13 +1185,22 @@ FIELDS: dict[str, _Field] = {
         "group": "Document permissions",
         "tier": "advanced",
         "help": "Under the collection model SharePoint content is shown to the readers of the collection it "
-        "sits in. The document model will judge each document by its own SharePoint permissions; until "
-        "those checks ship it hides SharePoint content from everyone except an admin with full access. "
+        "sits in. The document model judges each document by its own SharePoint permissions, on top of the "
+        "collection grant; a library whose permissions were not read recently is hidden. "
+        "Agnes does not enforce SharePoint's restricted site access or restricted content discovery: a file "
+        "on such a site is readable in Agnes by everyone its own permissions name. Confirm with the tenant's "
+        "IT that neither policy is used before you switch to document. "
+        "A site that defines a custom permission level without Open Items is not hidden: SharePoint may report "
+        "that level as read, and Agnes may then let its holders read the content. The connection panel lists "
+        "such sites; discuss how the level is used with the tenant's IT before you switch. "
         "Switching to the document model is refused until every document's origin has been classified.",
         "control": "radio",
         "option_labels": {
             "collection": ["Collection model", "The current behavior. Keep it until the document model is complete"],
-            "document": ["Document model", "Not complete yet: hides SharePoint content from everyone except full-access admins"],
+            "document": [
+                "Document model",
+                "Each SharePoint document is shown to the people its SharePoint permissions name",
+            ],
         },
     },
     "acl_sync.guarantee_mode": {

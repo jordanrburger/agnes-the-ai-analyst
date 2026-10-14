@@ -191,6 +191,9 @@ To follow up, open [My reports](/me/issues). It shows each report's status,
 any replies and the full comment thread, where you can add more details and attach up to five
 files to a comment: browse for them, drop them anywhere on the comment box
 (the text you are writing included), or paste a screenshot.
+Click any picture in a report (its screenshot, an attached image or one in a
+reply) to see it at its full size, shrunk only as far as your screen needs;
+press Esc, click outside it or use its close button to go back.
 A comment can be formatted: the comment box's formatting toolbar offers bold,
 italic, code, links, headings, lists, quotes and code blocks; Cmd/Ctrl+B and I
 work too, as does Markdown you type (`**bold**`, `- ` for a list). Text you paste is
@@ -206,8 +209,16 @@ stays put. Each file can be up to 50 MB. A file over 3.5 MB reaches support as a
 download link instead of an attachment: the link works for 30 days and needs
 no sign-in, so anyone who has it can download the file in that time. An
 instance with no public https address set takes files up to 3.5 MB only.
+Files support attaches to a reply appear in the thread with it. One that
+could not be brought over, such as one larger than 50 MB, shows by its name
+only.
 When support replies, you also get a notification in your [Inbox](/inbox) that
 opens the report.
+If your instance sends reports to a support team, you also get one when that
+team resolves your report, waits for your answer or closes it to replies. A
+reply that comes with one of those changes is one notification, named after
+the change, and reopening a report sends none. A report an admin of
+{{ brand }} resolves without a support team sends no notification.
 Once support closes a report for good, the report is marked **Replies
 closed** and takes no more comments: report a new problem instead, with
 **Report a new problem** on that report or the **Report a problem** button.

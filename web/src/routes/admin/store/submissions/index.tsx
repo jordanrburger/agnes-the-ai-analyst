@@ -99,23 +99,24 @@ function StoreSubmissionsRoute() {
         eyebrow: 'Agent experience',
         title: 'Submissions',
         subtitle: SUBTITLE,
-        actions: (
-          <a className="btn btn-secondary" href="/admin/store/lint">
-            Store lint
-          </a>
-        ),
+      }}
+      secondaryAction={{ label: 'Store lint', href: '/admin/store/lint' }}
+      search={{
+        label: 'Name contains',
+        placeholder: 'Name contains…',
+        value: filters.name,
+        onChange: (name) => setFilters({ name }),
+        server: true,
       }}
       filter={
         <SubmissionsFilterBar
           status={filters.status}
           type={filters.type}
-          name={filters.name}
           version={filters.version}
           submitter={filters.submitter}
           submitterLabel={submitterLabel}
           onStatusChange={(status) => setFilters({ status })}
           onTypeChange={(type) => setFilters({ type })}
-          onNameChange={(name) => setFilters({ name })}
           onVersionChange={(version) => setFilters({ version })}
           onClearSubmitter={() => setFilters({ submitter: '' })}
         />

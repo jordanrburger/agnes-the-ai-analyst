@@ -1,10 +1,37 @@
 {
   "path": "/semantic-layer/new",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "New semantic model",
+    "chrome": "app",
+    "admin": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": []
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/semantic_model_builder.html",
+        "app/web/static/css/builder.css",
+        "app/web/static/css/markdown.css",
+        "app/web/static/js/components/builder_shell.js",
+        "app/web/static/js/components/markdown_safe.js"
+      ],
+      "react": [
+        "web/src/routes/semantic-layer/new.tsx",
+        "web/src/features/semantic-model-builder/"
+      ]
+    },
+    "shared": [
+      {
+        "path": "web/src/features/semantic-layer/",
+        "note": "the overview client and its can_author_model flag; the list page and this builder both read it, so a change there reaches both React heads"
+      }
+    ]
   }
 }

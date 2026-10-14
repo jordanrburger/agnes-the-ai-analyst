@@ -1493,6 +1493,17 @@ async def lifespan(app):
         logger.exception("env-overlay-changed subscribe failed (non-fatal)")
         app.state.env_overlay_unsubscribe = None
 
+    try:
+        from app.coordination.factory import coordination
+        from src.sharepoint_access import readability_cache
+
+        app.state.sp_readability_unsubscribe = coordination().subscribe(
+            readability_cache.INVALIDATE_CHANNEL, lambda _message: readability_cache.invalidate()
+        )
+    except Exception:
+        logger.exception("sp-readability-invalidate subscribe failed (non-fatal)")
+        app.state.sp_readability_unsubscribe = None
+
     # Baked-data images (no scheduler) need master views built at boot.
     if role_enabled(Role.WORKER):
         _maybe_rebuild_on_boot()
@@ -2501,6 +2512,12 @@ async def lifespan(app):
                 _env_overlay_unsubscribe()
             except Exception:
                 logger.exception("env-overlay-changed unsubscribe failed (non-fatal)")
+        _sp_readability_unsubscribe = getattr(app.state, "sp_readability_unsubscribe", None)
+        if _sp_readability_unsubscribe is not None:
+            try:
+                _sp_readability_unsubscribe()
+            except Exception:
+                logger.exception("sp-readability-invalidate unsubscribe failed (non-fatal)")
         # Flush any buffered llm_usage rows (broker Task 8 — batched ledger
         # writes) BEFORE the system DB closes, so a graceful shutdown doesn't
         # drop the tail of usage the accumulator hadn't hit a size/age
@@ -2539,15 +2556,14 @@ async def lifespan(app):
             shutdown_otel()
         except Exception:
             logger.exception("otel shutdown failed (non-fatal)")
+        from app.api.health_probes import drain_budget_s
+        from app.services.admin_dashboard import setup_rail_refresh_barred
         from src.db import close_analytics_db, close_operational_db, close_system_db
 
-        close_system_db()
-        close_analytics_db()
-        # operational.duckdb (CLI-auth / Slack-binding codes) is a separate
-        # long-lived DuckDB singleton — CHECKPOINT + close it too so its WAL is
-        # folded on graceful shutdown (on Postgres it is the only written DuckDB
-        # file; the checkpoint loop folds it periodically, and this closes it
-        # cleanly on the way out).
+        with setup_rail_refresh_barred(drain_budget_s()) as refresh_barred:
+            if refresh_barred:
+                close_system_db()
+                close_analytics_db()
         close_operational_db()
         # DuckLake reader/writer singletons (wave-2G Task 5) — mirrors the
         # subprocess-handoff path (src.db.close_singleton_connections(), used

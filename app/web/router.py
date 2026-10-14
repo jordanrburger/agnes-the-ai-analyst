@@ -681,9 +681,9 @@ def _admin_setup_rail() -> object:
     chain claiming zero progress.
     """
     try:
-        from app.services.admin_dashboard import resolve_setup_rail
+        from app.services.admin_dashboard import setup_rail_without_waiting
 
-        return resolve_setup_rail()
+        return setup_rail_without_waiting()
     except Exception:
         logger.warning("rail: admin setup chain unavailable", exc_info=True)
         return None
@@ -2097,8 +2097,9 @@ async def news_page(
     return templates.TemplateResponse(request, "news.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/whats-new", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/whats-new", response_class=HTMLResponse)
-async def whats_new_page(
+def whats_new_page(
     request: Request,
     page: int = 1,
     user: dict = Depends(get_current_user),
@@ -2126,12 +2127,14 @@ async def whats_new_page(
         running_build=running.partition("+")[2],
         has_build=bool(versions) and versions[0].is_build,
         preview=whats_new.PREVIEW_ENTRIES,
+        pager_path=request.url.path,
     )
     return templates.TemplateResponse(request, "whats_new.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/news", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/news", response_class=HTMLResponse)
-async def admin_news_editor(
+def admin_news_editor(
     request: Request,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -3738,8 +3741,9 @@ async def semantic_layer_list(
 #: is not swallowed by the model-detail route — the same ordering
 #: ``/admin/studio/suggestions`` needs above, and
 #: ``tests/test_web_semantic_model_builder.py`` is what notices a reorder.
+@router.get(f"{LEGACY_MIRROR_PREFIX}/semantic-layer/new", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/semantic-layer/new", response_class=HTMLResponse)
-async def semantic_model_builder_page(
+def semantic_model_builder_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -4220,7 +4224,9 @@ def library_folder_peek_rows(
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     files = corpus_files_repo().list_for_corpus(col["id"], limit=_LIBRARY_FOLDER_PEEK, scope=scope)
@@ -4270,7 +4276,9 @@ async def library_matching_file_rows(
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     files = corpus_files_repo().list_for_corpus(
@@ -4308,7 +4316,9 @@ def library_detail(
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
     # Owner-aware: the creator can open their private upload without a grant.
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     cf_repo = corpus_files_repo()
@@ -4547,7 +4557,9 @@ def library_graph_section(
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     facts_repo_ = _facts_repo_if_available()
@@ -6396,6 +6408,7 @@ async def documentation_api(
     )
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin", response_class=HTMLResponse)
 async def admin_hub(
     request: Request,
@@ -8715,7 +8728,7 @@ async def admin_adoption_page(
     f"{LEGACY_MIRROR_PREFIX}/admin/adoption/users/{{user_id}}", response_class=HTMLResponse, include_in_schema=False
 )
 @router.get("/admin/adoption/users/{user_id}", response_class=HTMLResponse)
-async def admin_adoption_user_page(
+def admin_adoption_user_page(
     user_id: str,
     request: Request,
     user: dict = Depends(require_admin),
@@ -9515,8 +9528,9 @@ async def admin_workspace_prompt_page(request: Request):
     return RedirectResponse(url="/admin/prompts", status_code=308)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/me/profile", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/me/profile", response_class=HTMLResponse)
-async def profile_page(
+def profile_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

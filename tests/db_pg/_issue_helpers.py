@@ -30,6 +30,13 @@ def repo() -> Any:
     return issue_reports_repo()
 
 
+def store_attachment_bytes(issue_id: str, attachment_id: str, data: bytes) -> str:
+    from app.api.issues import attachment_dir, attachment_rel_path, publish_bytes
+
+    publish_bytes(attachment_dir(issue_id), attachment_id, data)
+    return attachment_rel_path(issue_id, attachment_id)
+
+
 def file_report(client, token: str, *, title: str = "Tables render raw", **body) -> dict:
     """POST one report and return it. Extra kwargs go on the request body."""
     r = client.post("/api/issues", json={"title": title, **body}, headers=auth(token))

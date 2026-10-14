@@ -2,7 +2,9 @@
   "apply": [
     "0280_memory_audience_group_ids",
     "0286_sharepoint_permission_store",
-    "0287_sharepoint_walk_staging"
+    "0287_sharepoint_walk_staging",
+    "0288_drop_empty_analyst_facets",
+    "0295_sharepoint_freshness"
   ],
-  "stamp": "0288_client_sessions_os_type"
+  "stamp": "0296_client_sessions_os_type"
 }
