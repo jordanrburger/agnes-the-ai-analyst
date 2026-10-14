@@ -106,6 +106,9 @@ class TestRegisterAllKinds:
         "artifacts-reserved-expire",
         "artifacts-reconcile",
         "artifacts-index",
+        "artifact-event-sequence",
+        "artifact-follow-backfill",
+        "artifact-follow-maintenance",
         "artifacts-expiry-reminders",
         "certified-queries-check",
         "artifacts-usage-telemetry-flush",
@@ -893,8 +896,12 @@ def test_a_folder_reindex_an_agent_asked_for_is_rechecked_against_the_agents_own
         lambda agent_id, caller_id: {"collection": frozenset({"col1"})} if caller_id == "caller1" else {},
     )
 
-    def _run(payload, *, can_access):
+    scope = object()
+    monkeypatch.setattr("connectors.sharepoint.folder_reindex.read_scope_for_job", lambda _payload: scope)
+
+    def _run(payload, *, can_access, read_scope):
         seen["col1"], seen["col2"] = can_access("col1"), can_access("col2")
+        seen["scope"] = read_scope
         return {}
 
     monkeypatch.setattr("connectors.sharepoint.folder_reindex.run_folder_reindex", _run)
@@ -903,4 +910,4 @@ def test_a_folder_reindex_an_agent_asked_for_is_rechecked_against_the_agents_own
         {"requested_by": "u1", "requested_by_agent": "agent_1", "requested_by_caller": "caller1"}
     )
 
-    assert seen == {"col1": True, "col2": False}
+    assert seen == {"col1": True, "col2": False, "scope": scope}

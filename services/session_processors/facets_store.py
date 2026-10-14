@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
+from services.session_pipeline.runner import _DEFAULT_TIME_BUDGET_SECONDS, run_processor
+from services.session_processors.facets import FacetsProcessor, record_from_turns
+from src.repositories import client_sessions_repo, session_processor_state_repo, use_pg, users_repo
+from src.service_accounts import is_system_identity
+from src.session_analysis.record import ConversationRecord
+from src.session_telemetry.legacy_turns import legacy_turns
+
+logger = logging.getLogger(__name__)
+
+LEDGER_NAME = "facets-store"
+QUIET_PERIOD = timedelta(minutes=30)
+_FAILED_PREFIX = "failed:"
+_COUNTERS = ("scanned", "processed", "skipped", "capped", "errors", "items_extracted")
+
+
+def record_from_store(session: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> ConversationRecord:
+    turns = legacy_turns(
+        rows,
+        client_session_id=session["client_session_id"],
+        include_agents=False,
+        client=session["client"],
+    )
+    return record_from_turns(turns, thread_id=session["client_session_id"], user_id=session["owner_user_id"])
+
+
+def _fingerprint(session: Mapping[str, Any]) -> str:
+    return f"r{session['revision']}:{session['owner_user_id']}"
+
+
+def _empty_stats() -> dict[str, Any]:
+    return {**dict.fromkeys(_COUNTERS, 0), "errors_detail": []}
+
+
+def run_store_sessions(
+    processor: FacetsProcessor,
+    *,
+    max_sessions_per_run: int | None,
+    deadline: float | None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    stats = _empty_stats()
+    store = client_sessions_repo()
+    ledger = session_processor_state_repo()
+    candidates = store.analysis_candidates(
+        (now or datetime.now(UTC)) - QUIET_PERIOD, ledger=LEDGER_NAME, version=processor.version
+    )
+    stats["scanned"] = len(candidates)
+    users = users_repo()
+    attempts = 0
+    for index, session in enumerate(candidates):
+        if max_sessions_per_run is not None and attempts >= max_sessions_per_run:
+            stats["capped"] = len(candidates) - index
+            break
+        if deadline is not None and time.monotonic() > deadline:
+            stats["capped"] = len(candidates) - index
+            break
+        key = session["legacy_key"]
+        fingerprint = _fingerprint(session)
+        if ledger.is_processed(LEDGER_NAME, key, fingerprint, version=processor.version, accept_newer=True):
+            stats["skipped"] += 1
+            continue
+        owner = users.get_by_id(session["owner_user_id"])
+        username = owner["email"] if owner else session["owner_user_id"]
+        charged = not is_system_identity(owner)
+        if not charged:
+            result = ProcessorResult(items_count=0, free=True)
+        else:
+            attempts += 1
+            token = TICK_DEADLINE.set(deadline)
+            try:
+                result = processor.analyse(record_from_store(session, store.events(session["id"])), force=True)
+            except Exception as exc:
+                logger.exception("facets: store session %s failed, leaving it for the next tick", session["id"])
+                stats["errors"] += 1
+                stats["errors_detail"].append({"session": key, "error": str(exc)})
+                ledger.mark_processed(
+                    processor_name=LEDGER_NAME,
+                    session_file=key,
+                    username=username,
+                    items_count=0,
+                    file_hash=f"{_FAILED_PREFIX}{fingerprint}",
+                    version=processor.version,
+                )
+                continue
+            finally:
+                TICK_DEADLINE.reset(token)
+        ledger.mark_processed(
+            processor_name=LEDGER_NAME,
+            session_file=key,
+            username=username,
+            items_count=result.items_count,
+            file_hash=fingerprint,
+            version=processor.version,
+        )
+        if result.free:
+            attempts -= int(charged)
+            stats["skipped"] += 1
+            continue
+        stats["processed"] += 1
+        stats["items_extracted"] += result.items_count
+    return stats
+
+
+def _shares(cap: int | None, budget: float | None) -> tuple[int | None, float | None]:
+    store_cap = None if cap is None else (cap + 1) // 2
+    store_budget = None if budget is None else budget / 2
+    return store_cap, store_budget
+
+
+def run_facets_tick(
+    conn: Any,
+    processor: FacetsProcessor,
+    *,
+    max_sessions_per_run: int | None,
+    time_budget_seconds: float | None = _DEFAULT_TIME_BUDGET_SECONDS,
+    session_data_dir: Path | None = None,
+) -> dict[str, Any]:
+    started = time.monotonic()
+    store_stats = _empty_stats()
+    if use_pg():
+        store_cap, store_budget = _shares(max_sessions_per_run, time_budget_seconds)
+        deadline = None if store_budget is None else started + store_budget
+        try:
+            store_stats = run_store_sessions(processor, max_sessions_per_run=store_cap, deadline=deadline)
+        except Exception as exc:
+            logger.exception("facets: the session-store pass failed; analysing uploaded files only this tick")
+            store_stats["errors"] += 1
+            store_stats["errors_detail"].append({"session": "session-store", "error": str(exc)})
+    used = store_stats["processed"] + store_stats["errors"]
+    file_cap = None if max_sessions_per_run is None else max(max_sessions_per_run - used, 0)
+    file_budget = None if time_budget_seconds is None else max(time_budget_seconds - (time.monotonic() - started), 0.0)
+    file_stats = run_processor(
+        conn,
+        processor,
+        session_data_dir=session_data_dir,
+        max_sessions_per_run=file_cap,
+        time_budget_seconds=file_budget,
+    )
+    combined = dict(file_stats)
+    for counter in _COUNTERS:
+        combined[counter] = file_stats.get(counter, 0) + store_stats[counter]
+    combined["errors_detail"] = [*file_stats.get("errors_detail", []), *store_stats["errors_detail"]]
+    combined["store"] = {counter: store_stats[counter] for counter in _COUNTERS}
+    return combined
