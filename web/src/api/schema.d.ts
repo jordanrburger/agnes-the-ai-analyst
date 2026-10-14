@@ -21191,6 +21191,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/proposals/{proposal_id}/promotion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Promote Source Gap
+         * @description Promote an open source gap into a proposal reviewers decide. Admins only.
+         *
+         *     `to: "memory"` (the default) turns the gap into a memory proposal in Review, keeping its id, evidence and rule
+         *     statement, and queues its memory checks; `statement` and `domain_ids` replace the gap's own when given.
+         *     `to: "semantic_model"` opens a semantic-layer proposal at `address` with `op` and `new_text`, copies the gap's
+         *     evidence onto it and closes the gap (`policy_decision` `promoted`). Answers with the proposal that now waits
+         *     for review.
+         */
+        post: operations["promote_source_gap_api_memory_proposals__proposal_id__promotion_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/proposals/{proposal_id}/retargeting": {
         parameters: {
             query?: never;
@@ -42939,6 +42965,11 @@ export interface components {
             id: string;
             /** Policy Decision */
             policy_decision: string | null;
+            /**
+             * Promoted From Source Gap
+             * @default false
+             */
+            promoted_from_source_gap: boolean;
             /** Retargeted From */
             retargeted_from?: string | null;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
@@ -42997,6 +43028,11 @@ export interface components {
             id: string;
             /** Policy Decision */
             policy_decision: string | null;
+            /**
+             * Promoted From Source Gap
+             * @default false
+             */
+            promoted_from_source_gap: boolean;
             /** Retargeted From */
             retargeted_from?: string | null;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
@@ -43163,6 +43199,25 @@ export interface components {
             };
             /** Signals */
             signals: components["schemas"]["MemorySignalOut"][];
+        };
+        /** MemorySourceGapPromotionIn */
+        MemorySourceGapPromotionIn: {
+            /** Address */
+            address?: string | null;
+            /** Domain Ids */
+            domain_ids?: string[] | null;
+            /** New Text */
+            new_text?: string | null;
+            /** Op */
+            op?: ("append_caveat" | "replace_text") | null;
+            /** Statement */
+            statement?: string | null;
+            /**
+             * To
+             * @default memory
+             * @enum {string}
+             */
+            to: "memory" | "semantic_model";
         };
         /** MemoryVerificationOut */
         MemoryVerificationOut: {
@@ -93613,6 +93668,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryEvaluationQueuedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    promote_source_gap_api_memory_proposals__proposal_id__promotion_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemorySourceGapPromotionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryProposalOut"];
                 };
             };
             /** @description Not authenticated */

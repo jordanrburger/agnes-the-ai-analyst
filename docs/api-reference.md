@@ -7596,6 +7596,7 @@ the page is `/me/profile`.
 - /api/memory/proposals
 - /api/memory/proposals/{proposal_id}
 - /api/memory/proposals/{proposal_id}/evaluations
+- /api/memory/proposals/{proposal_id}/promotion
 - /api/memory/proposals/{proposal_id}/retargeting
 - /api/memory/received
 - /api/memory/received/{item_id}/dismissal
@@ -7777,6 +7778,25 @@ from a `source_gap` signal there, never as a memory proposal, so `GET
 (admin-only; a curator gets `403 not_a_curator`). A source gap is never checked
 and never auto-applied. A PATCH may reject (dismiss) it; an approval answers
 `409 source_gap_needs_promotion`.
+
+`POST /api/memory/proposals/{proposal_id}/promotion` promotes an open source gap
+into a proposal reviewers decide, for an admin only (a curator gets
+`403 not_a_curator`). Body: `{"to": "memory" | "semantic_model", "statement"?,
+"domain_ids"?, "address"?, "op"?, "new_text"?}`. With `to: "memory"` (the
+default) the gap itself becomes a memory proposal: same id, its evidence and its
+rule statement kept (`statement` and `domain_ids` replace them when given),
+status `drafted` so its memory checks run, and `promoted_from_source_gap: true`
+on the summary. With `to: "semantic_model"`, `address` and `op`
+(`append_caveat` or `replace_text`) are required (`422
+address_and_op_required`) and `new_text` is the proposed text: a semantic-layer
+proposal opens as `POST /api/admin/semantic-findings` would open it, with the
+gap's live evidence copied onto it, and the gap closes as `rejected` with
+`policy_decision` `promoted`; the semantic finding's own errors apply
+(`409 feature_disabled`, `404 model_not_found`, `422 model_not_source_owned`,
+`422 volatile_count`, …). Answers `200` with the proposal that now waits for
+review. Errors: `404 proposal_not_found`, `422 not_a_source_gap`, `409
+proposal_not_open`, `422 empty_statement`. Audited as
+`memory.source_gap_promoted`.
 
 The same queue also holds semantic-layer findings (`target_kind=semantic_model`,
 opened by `POST /api/admin/semantic-findings` above). `GET /api/memory/proposals`

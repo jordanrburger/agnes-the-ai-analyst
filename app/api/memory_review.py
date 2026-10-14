@@ -14,6 +14,12 @@ from app.auth.elevation import elevation_paused
 from src.audit_helpers import log_safe
 from src.corporate_memory.curation import curated_domain_ids, sees_domains, sees_proposal
 from src.corporate_memory.retarget import retarget_to_memory
+from src.corporate_memory.source_gap_promotion import (
+    TO_MEMORY,
+    SemanticEdit,
+    promote_to_memory,
+    promote_to_semantic_model,
+)
 from src.corporate_memory.review import ReviewError, decide, retire_item
 from src.corporate_memory.sharing import DomainSharing
 from src.repositories import (
@@ -106,6 +112,7 @@ class MemoryProposalSummaryOut(BaseModel):
     semantic: SemanticEditOut | None = None
     evaluation: MemoryEvaluationSummaryOut | None = None
     retargeted_from: str | None = None
+    promoted_from_source_gap: bool = False
 
 
 class MemoryVerificationOut(BaseModel):
@@ -261,6 +268,17 @@ class MemoryRetargetIn(BaseModel):
     domain_ids: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=50)
 
 
+class MemorySourceGapPromotionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    to: Literal["memory", "semantic_model"] = "memory"
+    statement: str | None = Field(None, max_length=4000)
+    domain_ids: list[Annotated[str, Field(max_length=200)]] | None = Field(None, max_length=50)
+    address: str | None = Field(None, min_length=3, max_length=1000)
+    op: Literal["append_caveat", "replace_text"] | None = None
+    new_text: str | None = Field(None, max_length=4000)
+
+
 class _Reviewer:
     def __init__(self, user: dict, curated: set[str] | None) -> None:
         self.user = user
@@ -341,6 +359,7 @@ def _summary(
         "semantic": _semantic(payload) if row["target_kind"] == SEMANTIC_TARGET_KIND else None,
         "evaluation": _evaluation(evaluation),
         "retargeted_from": payload.get("retargeted_from"),
+        "promoted_from_source_gap": payload.get("promoted_from_source_gap") is True,
     }
 
 
@@ -746,3 +765,43 @@ def retarget_memory_proposal(
         result="success",
     )
     return _proposal(created)
+
+
+@router.post("/proposals/{proposal_id}/promotion", response_model=MemoryProposalOut)
+def promote_source_gap(
+    proposal_id: str,
+    body: MemorySourceGapPromotionIn,
+    reviewer: _Reviewer = Depends(_reviewer),
+    _admin: dict = Depends(require_admin),
+) -> MemoryProposalOut:
+    """Promote an open source gap into a proposal reviewers decide. Admins only.
+
+    `to: "memory"` (the default) turns the gap into a memory proposal in Review, keeping its id, evidence and rule
+    statement, and queues its memory checks; `statement` and `domain_ids` replace the gap's own when given.
+    `to: "semantic_model"` opens a semantic-layer proposal at `address` with `op` and `new_text`, copies the gap's
+    evidence onto it and closes the gap (`policy_decision` `promoted`). Answers with the proposal that now waits
+    for review.
+    """
+    try:
+        if body.to == TO_MEMORY:
+            promoted = promote_to_memory(
+                proposal_id, actor_id=reviewer.id, statement=body.statement, domain_ids=body.domain_ids
+            )
+        else:
+            if not body.address or body.op is None:
+                raise HTTPException(status_code=422, detail={"error": "address_and_op_required"})
+            promoted = promote_to_semantic_model(
+                proposal_id,
+                actor_id=reviewer.id,
+                edit=SemanticEdit(address=body.address, op=body.op, new_text=body.new_text or ""),
+            )
+    except ReviewError as exc:
+        raise _review_error(exc) from exc
+    log_safe(
+        user_id=reviewer.id,
+        action="memory.source_gap_promoted",
+        resource=f"improvement_proposal:{proposal_id}",
+        params={"to": body.to, "proposal_id": promoted["id"], "statement_edited": bool(body.statement)},
+        result="success",
+    )
+    return _proposal(promoted)

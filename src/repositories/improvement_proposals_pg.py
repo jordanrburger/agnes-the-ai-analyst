@@ -511,6 +511,21 @@ class ImprovementProposalsPgRepository:
             )
         )
 
+    def move_to_memory(
+        self, proposal_id: str, *, payload: dict[str, Any], directive_findings: list[dict], conn: Connection
+    ) -> None:
+        conn.execute(
+            sa.update(self._proposals)
+            .where(self._proposals.c.id == proposal_id)
+            .values(
+                target_kind=TARGET_KIND_MEMORY,
+                status=STATUS_DRAFTED,
+                payload=payload,
+                directive_findings=directive_findings,
+                updated_at=sa.func.now(),
+            )
+        )
+
     def claim_for_evaluation(self, *, limit: int, proposal_ids: Sequence[str] | None = None) -> list[dict]:
         proposals = self._proposals
         select = sa.select(proposals.c.id).where(
