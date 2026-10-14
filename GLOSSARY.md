@@ -694,7 +694,7 @@ One structured fact Session Analysis records about one conversation, such as wha
 _Avoid_: Tag, label, annotation (a Semantic Annotation), metadata
 
 **User Sentiment**:
-The Conversation Facet for how the person reacted to the answers, judged only from what they wrote after their first request: no reaction, positive, neutral, negative or frustrated. **No reaction** means they wrote nothing after the request, or nothing that shows how they took it; it is the default and is never counted as neutral. Sentiment is reported over conversations with more than one turn, where there is a reaction to read.
+The Conversation Facet for how the person reacted to the answers, judged only from what they wrote after their first request: no reaction, positive, neutral, negative or frustrated. **No reaction** means they wrote nothing after the request, or nothing that shows how they took it; it is the default and is never counted as neutral. Sentiment is reported over conversations with more than one turn, and no reaction is one of the levels counted there.
 _Avoid_: Satisfaction, mood, tone
 
 **Conversation Topic** _(not built yet)_:

@@ -728,14 +728,13 @@ def test_extraction_is_faithful_when_transcript_found_and_prompt_current(seeded_
     assert body["row"]["thread_id"] == "th-1"
 
 
-@pytest.mark.parametrize("memory_config", [{"enabled": True}, None], ids=["memory_on", "memory_turned_off"])
-def test_extraction_is_faithful_against_the_signals_version_it_was_stored_at(seeded_app, monkeypatch, memory_config):
+def test_extraction_is_faithful_against_the_signals_version_when_memory_is_enabled(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
     from src.session_analysis.record import SIGNALS_PROMPT_VERSION, Message
 
     row = _facet_row(prompt_version=SIGNALS_PROMPT_VERSION)
     record = _fake_record(messages=(Message(role="user", content="hi"), Message(role="assistant", content="hello")))
-    monkeypatch.setattr(mod, "get_memory_config", lambda: memory_config)
+    monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
     monkeypatch.setattr(mod, "_repo", lambda: _FakeExtractionRepo(row))
     monkeypatch.setattr(mod, "_locate_record", lambda source, thread_id: record)
     resp = seeded_app["client"].get(
@@ -972,6 +971,13 @@ def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch)
     assert upserted[0]["thread_id"] == "th-1"
     assert resp.json()["row"]["thread_id"] == "th-1"
     assert received_knowledge_signals == [False]
+
+    repo.upsert = lambda row: False
+    refused = seeded_app["client"].post(
+        "/api/admin/session-analysis/facets/analyst/th-1/reextract",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert refused.status_code == 409
 
 
 def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seeded_app, monkeypatch):
