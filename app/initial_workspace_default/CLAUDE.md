@@ -335,13 +335,17 @@ SVG inside your reply**.
         plt.rcParams["svg.fonttype"] = "none"  # keep text as text — much smaller SVG
         fig, ax = plt.subplots(figsize=(7, 3.2))
         ...
-        fig.savefig("chart.svg", format="svg", bbox_inches="tight", facecolor="white")
+        fig.savefig("chart.svg", format="svg", bbox_inches="tight", transparent=True)
+        svg = open("chart.svg").read()
+        svg = svg.replace("<svg ", '<svg fill="currentColor" ', 1).replace("#000000", "currentColor")
+        open("chart.svg", "w").write(svg)
 
 Then read `chart.svg` and paste its `<svg>…</svg>` verbatim into your reply. The
-chat renders it on a dark page in some themes, and matplotlib text is black with
-no `fill`: the opaque white background is what keeps it readable. Never strip
-the background `<path>` patches or the `style` attributes to shrink the SVG —
-the chart goes transparent and its black text vanishes. The chat renders it; keep it under roughly 20 KB (modest `figsize`, aggregate before
+chat has light and dark themes, so the chart must not hardcode black text or a
+white box: the lines after `savefig` make text and axes `currentColor`, which
+follows the theme. Pick series and grid colours readable on both (mid-tone, e.g.
+`ax.grid(color="#888888", alpha=0.3)`), and never strip `style` or `fill`
+attributes to shrink the SVG. The chat renders it; keep it under roughly 20 KB (modest `figsize`, aggregate before
 plotting, no dense scatter) and fall back to a markdown table when the data
 won't compress to that.
 

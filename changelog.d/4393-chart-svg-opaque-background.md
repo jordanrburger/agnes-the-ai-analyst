@@ -1,2 +1,2 @@
 ### Fixed
-- Charts in chat answers no longer lose their background, which left black axis and label text unreadable on the dark page.
+- Charts in chat answers now follow the light/dark theme, so axis and label text stays readable on the dark page.
