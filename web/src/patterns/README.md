@@ -28,16 +28,16 @@ every pattern has a story in the published Storybook
 
 ## Page types
 
-| The page shows                                          | Use                                                                                                                                                           | Import from             | Reference page                            |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ----------------------------------------- |
-| A searchable, filterable list of records                | `IndexPage` (single list)                                                                                                                                     | `patterns`              | `patterns/ListToolbar.stories.tsx`        |
-| Several lists of different kinds on one page            | `IndexPage` with `sections` of `IndexSection`                                                                                                                 | `patterns`              | `routes/admin/data-packages/index.tsx`    |
-| One record: header, facts, sections, related records    | `DetailPage` (rules in its `Rules` story)                                                                                                                     | `patterns`              | `routes/catalog/p/$slug.tsx`              |
-| A settings or edit page that is not a modal over a list | `FormPage`                                                                                                                                                    | `patterns/FormPage`     | `routes/admin/datasource-credentials.tsx` |
-| One Markdown document (guide, policy, changelog)        | `ProseView`                                                                                                                                                   | `patterns/ProseView`    | `routes/documentation/$slug.tsx`          |
-| An LLM builder: a conversation that fills a live draft  | `BuilderShell` with `useBuilderConversation` (chat pane + `config` pane; the config is numbered `BuilderSection` cards holding fields and `BuilderItem` rows) | `patterns/BuilderShell` | `patterns/BuilderShell.stories.tsx`       |
-| A large settings surface split into areas               | `SettingsOverview` + `SettingsArea` (they render `SideNavPage` themselves)                                                                                    | their own files         | `routes/admin/server-config/`             |
-| Headline numbers and charts of one subject (dashboard)  | `DetailPage` `wide`, sections of `KpiTiles` and `Chart`                                                                                                       | `patterns`              | `routes/me/activity.tsx`                  |
+| The page shows                                          | Use                                                                                                                                                                                                                                                                                                                                                                                                 | Import from             | Reference page                            |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ----------------------------------------- |
+| A searchable, filterable list of records                | `IndexPage` (single list)                                                                                                                                                                                                                                                                                                                                                                           | `patterns`              | `patterns/ListToolbar.stories.tsx`        |
+| Several lists of different kinds on one page            | `IndexPage` with `sections` of `IndexSection`                                                                                                                                                                                                                                                                                                                                                       | `patterns`              | `routes/admin/data-packages/index.tsx`    |
+| One record: header, facts, sections, related records    | `DetailPage` (rules in its `Rules` story)                                                                                                                                                                                                                                                                                                                                                           | `patterns`              | `routes/catalog/p/$slug.tsx`              |
+| A settings or edit page that is not a modal over a list | `FormPage`                                                                                                                                                                                                                                                                                                                                                                                          | `patterns/FormPage`     | `routes/admin/datasource-credentials.tsx` |
+| One Markdown document (guide, policy, changelog)        | `ProseView`                                                                                                                                                                                                                                                                                                                                                                                         | `patterns/ProseView`    | `routes/documentation/$slug.tsx`          |
+| An LLM builder: a conversation that fills a live draft  | `BuilderShell` with `useBuilderConversation` (chat pane + `config` pane; the config is numbered `BuilderSection` cards holding fields and `BuilderItem` rows; `blocked` swaps both panes for one explanation when the person cannot build here; `BuilderLink` is the step after a save that attaches the result to another record, starting over when its `subject` names a different saved result) | `patterns/BuilderShell` | `patterns/BuilderShell.stories.tsx`       |
+| A large settings surface split into areas               | `SettingsOverview` + `SettingsArea` (they render `SideNavPage` themselves)                                                                                                                                                                                                                                                                                                                          | their own files         | `routes/admin/server-config/`             |
+| Headline numbers and charts of one subject (dashboard)  | `DetailPage` `wide`, sections of `KpiTiles` and `Chart`                                                                                                                                                                                                                                                                                                                                             | `patterns`              | `routes/me/activity.tsx`                  |
 
 A page none of these can produce is bespoke: listed in `bespoke.json` with a
 reason. The list is meant to stay around five entries.
@@ -46,22 +46,22 @@ reason. The list is meant to stay around five entries.
 
 ### Lists and tables
 
-| Need                                                                   | Use                                                                                                  |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Saved views of a list (tabs with counts) above its toolbar             | `ViewTabs` (via `IndexPage` `views`)                                                                 |
-| Layout, ordering, grouping and shown fields of a list                  | `DisplayMenu` (via `IndexPage` `display`)                                                            |
-| The table or card grid of a list                                       | `IndexBody` (via `IndexPage`/`IndexSection` `body`)                                                  |
-| A card that opens a record                                             | `IndexCardLink` + `onRowActivate`                                                                    |
-| Actions on a row                                                       | `RowActions` (`actionsColumn` in `IndexBody`)                                                        |
-| Choose rows and act on them together (archive, delete)                 | `IndexBody` `selection` (checkbox column, "Select all shown") + `BulkBar` with the count and actions |
-| A short list behind "Show N more", or rows that expand to their detail | `CollapsibleList` (`group` on an item draws a visible sub-heading where a run starts)                |
-| Server-paged results (older/newer pages), chosen by `?page=`           | `Pager` (`page`, `totalPages`, `param`, `previousLabel`, `nextLabel`)                                |
-| A long list inside a section, with its own search                      | `LongList` + `ListSearch`                                                                            |
-| Pick one item from a vertical list beside its detail                   | `ChoiceList`                                                                                         |
-| Rows edited in place and saved together, rows added and removed        | `EditableRows` (`add`, `removable`; `select` and `toggle` columns)                                   |
-| A form section whose body is another pattern (rows, a list)            | `FormPage` section with `body` (gets `onDirtyChange` for the leave warning)                          |
-| Related records (rows, chips or inline)                                | `RelatedList`                                                                                        |
-| A row's title cell: the link, an optional badge, one line of its text  | `TitleCell`                                                                                          |
+| Need                                                                   | Use                                                                                                                                   |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Saved views of a list (tabs with counts) above its toolbar             | `ViewTabs` (via `IndexPage` `views`)                                                                                                  |
+| Layout, ordering, grouping and shown fields of a list                  | `DisplayMenu` (via `IndexPage` `display`)                                                                                             |
+| The table or card grid of a list                                       | `IndexBody` (via `IndexPage`/`IndexSection` `body`)                                                                                   |
+| A card that opens a record                                             | `IndexCardLink` + `onRowActivate`                                                                                                     |
+| Actions on a row                                                       | `RowActions` (`actionsColumn` in `IndexBody`)                                                                                         |
+| Choose rows and act on them together (archive, delete)                 | `IndexBody` `selection` (checkbox column, "Select all shown") + `BulkBar` with the count and actions                                  |
+| A short list behind "Show N more", or rows that expand to their detail | `CollapsibleList` (`group` on an item draws a visible sub-heading where a run starts)                                                 |
+| Server-paged results (older/newer pages), chosen by `?page=`           | `Pager` (`page`, `totalPages` or `range` for a server total read as "201–300 of 1,204 events", `param`, `previousLabel`, `nextLabel`) |
+| A long list inside a section, with its own search                      | `LongList` + `ListSearch`                                                                                                             |
+| Pick one item from a vertical list beside its detail                   | `ChoiceList`                                                                                                                          |
+| Rows edited in place and saved together, rows added and removed        | `EditableRows` (`add`, `removable`; `select` and `toggle` columns)                                                                    |
+| A form section whose body is another pattern (rows, a list)            | `FormPage` section with `body` (gets `onDirtyChange` for the leave warning)                                                           |
+| Related records (rows, chips or inline)                                | `RelatedList`                                                                                                                         |
+| A row's title cell: the link, an optional badge, one line of its text  | `TitleCell`                                                                                                                           |
 
 ### Search and filters
 
@@ -70,14 +70,15 @@ search, Filter and Display grouped on the left. Actions live in the page
 header, never the toolbar. Never build a feature-specific filter bar or use a
 `Select` as a list filter:
 
-| Need                                                               | Use                                                                                                                                              |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Pick which set of records (All / Open / Failing, stat-card counts) | `ViewTabs` in `IndexPage` `views`, each tab a named preset, with a count when the list already knows it                                          |
-| Search the list                                                    | `IndexPage` `search`                                                                                                                             |
-| Any number of optional filters                                     | `IndexPage` `facets` (renders `FacetFilter`): one Filter menu, the applied `FacetChips` with "Clear all" and an "N of M" count under the toolbar |
-| Sort, table or cards, grouping, fields shown                       | `DisplayMenu` in `IndexPage` `display` (ordering, layout, grouping, fields); no sort `Select`, no clickable column headers                       |
-| Several kinds of record on one page                                | `IndexPage` `sharedToolbar` with an `IndexSection` per kind: one list grouped by kind, one toolbar                                               |
-| Legacy, frozen (do not add)                                        | the `IndexPage` `filter` slot and `ExclusiveFacetFilter`; `list-toolbar-guard.test.ts` lets their current users only shrink                      |
+| Need                                                                       | Use                                                                                                                                                                                                          |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Pick which set of records (All / Open / Failing, stat-card counts)         | `ViewTabs` in `IndexPage` `views`, each tab a named preset, with a count when the list already knows it                                                                                                      |
+| Search the list                                                            | `IndexPage` `search`                                                                                                                                                                                         |
+| Any number of optional filters                                             | `IndexPage` `facets` (renders `FacetFilter`): one Filter menu, the applied `FacetChips` with "Clear all" and an "N of M" count under the toolbar                                                             |
+| Sort, table or cards, grouping, fields shown                               | `DisplayMenu` in `IndexPage` `display` (ordering, layout, grouping, fields); no sort `Select`, no clickable column headers                                                                                   |
+| Several kinds of record on one page                                        | `IndexPage` `sharedToolbar` with an `IndexSection` per kind: one list grouped by kind, one toolbar                                                                                                           |
+| Filter a server-paged list (counts over every record, not the loaded page) | each `Facet` takes `counts` from the API and the menu shows those totals (no counts otherwise); values the server knows appear even when the page holds none, a zero is hidden unless picked or in `options` |
+| Legacy, frozen (do not add)                                                | the `IndexPage` `filter` slot and `ExclusiveFacetFilter`; `list-toolbar-guard.test.ts` lets their current users only shrink                                                                                  |
 
 The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`.
 
@@ -111,13 +112,14 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 Decision D13: charts come from `@keboola/design/charts`, never a hand-drawn
 SVG or a second chart library.
 
-| Need                                               | Use                                              |
-| -------------------------------------------------- | ------------------------------------------------ |
-| Two to four headline numbers (KPI tiles)           | `KpiTiles`                                       |
-| A chart inside a section that already has a title  | `Chart` (bar, line or area, with an empty state) |
-| A chart standing on its own with title and toolbar | `ChartTile`                                      |
-| The time range a dashboard section shows           | `TimeRange` in the section's `actions`           |
-| A from–to date window a section is filtered by     | `DateRangeFilter` in the section's `actions`     |
+| Need                                                                     | Use                                              |
+| ------------------------------------------------------------------------ | ------------------------------------------------ |
+| Two to four headline numbers (KPI tiles)                                 | `KpiTiles`                                       |
+| Headline numbers that filter the list (a click sets a filter in the URL) | `KpiTiles` with `href` + `current` per tile      |
+| A chart inside a section that already has a title                        | `Chart` (bar, line or area, with an empty state) |
+| A chart standing on its own with title and toolbar                       | `ChartTile`                                      |
+| The time range a dashboard section shows                                 | `TimeRange` in the section's `actions`           |
+| A from–to date window a section is filtered by                           | `DateRangeFilter` in the section's `actions`     |
 
 ### Actions, menus and dialogs
 

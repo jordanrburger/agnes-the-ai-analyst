@@ -84,7 +84,7 @@ function SourceGapsRoute() {
               onChange: setFoundFilter,
               searchText: (row) => [row.title, row.statement],
             }}
-            nothingFound={<p>No gap found in conversations matches the filter.</p>}
+            nothingFound="No gap found in conversations matches the filter."
             empty={<StateView state="empty" message="No gap found in conversations is waiting." />}
             body={{
               columns: CONVERSATION_GAP_COLUMNS,
@@ -122,7 +122,7 @@ function SourceGapsRoute() {
                 row.statement,
               ],
             }}
-            nothingFound={<p>No source gap matches the filter.</p>}
+            nothingFound="No source gap matches the filter."
             empty={<StateView state="empty" message="No source gap is waiting." />}
             body={{
               columns: GAP_COLUMNS,
@@ -145,7 +145,7 @@ function SourceGapsRoute() {
               onChange: setAnnotationFilter,
               searchText: (row) => [row.address, row.model_id, row.status_reason ?? ''],
             }}
-            nothingFound={<p>No annotation matches the filter.</p>}
+            nothingFound="No annotation matches the filter."
             empty={
               <StateView
                 state="empty"
