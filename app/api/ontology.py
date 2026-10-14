@@ -38,6 +38,7 @@ from typing import Any, Dict, List, Optional
 import yaml
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import require_admin, require_graph_enabled
 from app.auth.read_scope import get_read_scope
@@ -141,18 +142,18 @@ class OntologyDryRunOut(BaseModel):
 
 
 @router.post("/drafts", status_code=201, response_model=OntologyDraftOut)
-async def create_draft(body: OntologyDraftCreate, user: dict = Depends(require_admin)):
+def create_draft(body: OntologyDraftCreate, user: dict = Depends(require_admin)):
     created_by = user.get("id") if isinstance(user, dict) else None
     return ontology_drafts_repo().create(name=body.name, created_by=created_by)
 
 
 @router.get("/drafts", response_model=List[OntologyDraftOut])
-async def list_drafts(user: dict = Depends(require_admin)):
+def list_drafts(user: dict = Depends(require_admin)):
     return ontology_drafts_repo().list()
 
 
 @router.get("/drafts/{draft_id}", response_model=OntologyDraftOut)
-async def get_draft(draft_id: str, user: dict = Depends(require_admin)):
+def get_draft(draft_id: str, user: dict = Depends(require_admin)):
     row = ontology_drafts_repo().get(draft_id)
     if row is None:
         raise HTTPException(status_code=404, detail="draft_not_found")
@@ -160,7 +161,7 @@ async def get_draft(draft_id: str, user: dict = Depends(require_admin)):
 
 
 @router.put("/drafts/{draft_id}", response_model=OntologyDraftOut)
-async def update_draft(draft_id: str, body: OntologyDraftUpdate, user: dict = Depends(require_admin)):
+def update_draft(draft_id: str, body: OntologyDraftUpdate, user: dict = Depends(require_admin)):
     """Section edits land here. Whatever the client sends — a paste import,
     a conversation proposal, a manual attribute tweak — this is the ONLY
     thing that happens: the draft row changes. Nothing here ever reaches
@@ -184,7 +185,7 @@ async def delete_draft(draft_id: str, user: dict = Depends(require_admin)):
 
 
 @router.post("/drafts/{draft_id}/import", response_model=OntologyImportOut)
-async def import_ontology_text(draft_id: str, body: OntologyImportRequest, user: dict = Depends(require_admin)):
+def import_ontology_text(draft_id: str, body: OntologyImportRequest, user: dict = Depends(require_admin)):
     """Paste-a-finished-ontology / file upload (spec §13.2 "source" section).
 
     Runs the SAME translator Save uses, but only to render the leftover
@@ -250,11 +251,19 @@ def _draft_to_ontology_dict(draft: dict) -> dict:
     }
 
 
+def _load_draft(draft_id: str) -> Optional[Dict[str, Any]]:
+    return ontology_drafts_repo().get(draft_id)
+
+
+def _mark_saved(draft_id: str, slug: str) -> None:
+    ontology_drafts_repo().mark_saved(draft_id, saved_model_slug=slug)
+
+
 @router.post("/drafts/{draft_id}/save", response_model=OntologySaveOut)
 async def save_draft(draft_id: str, user: dict = Depends(require_admin)):
     """The one write. Translate -> validate -> POST through the exact path
     ``import_ontology.py --server`` uses (in-process, not a self-HTTP-call)."""
-    row = ontology_drafts_repo().get(draft_id)
+    row = await run_in_threadpool(_load_draft, draft_id)
     if row is None:
         raise HTTPException(status_code=404, detail="draft_not_found")
     if not (row.get("node_types") or row.get("edge_types")):
@@ -279,7 +288,7 @@ async def save_draft(draft_id: str, user: dict = Depends(require_admin)):
         SemanticModelCreate(document=document_text, description=f"Ontology builder draft {draft_id}"),
         user,
     )
-    ontology_drafts_repo().mark_saved(draft_id, saved_model_slug=model["slug"])
+    await run_in_threadpool(_mark_saved, draft_id, model["slug"])
     return {"model": model, "report": report.render()}
 
 

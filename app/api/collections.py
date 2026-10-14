@@ -405,7 +405,7 @@ def _accessible_corpus_ids(user) -> list[str]:
 
 
 @router.get("", response_model=CollectionListOut)
-async def list_collections(
+def list_collections(
     user=Depends(get_current_user),
 ):
     """List collections accessible to the caller (fail-closed)."""
@@ -2083,7 +2083,7 @@ async def upload_files(
 
 
 @router.get("/{collection_id}/files", response_model=CollectionFileListOut)
-async def list_files(
+def list_files(
     collection_id: str,
     limit: int = DEFAULT_FILE_LIST_LIMIT,
     offset: int = 0,
