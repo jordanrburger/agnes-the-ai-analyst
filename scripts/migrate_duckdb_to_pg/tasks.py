@@ -590,7 +590,7 @@ class GenericCopyTask:
 #     ForeignKeyViolation. Still a plain GenericCopyTask otherwise.
 #
 #   - corpus_chunks: a plain copy PLUS the stored-tsvector backfill. The
-#     cutover runs ``alembic upgrade heads`` on an EMPTY target first, so
+#     cutover runs ``alembic upgrade head`` on an EMPTY target first, so
 #     ``0114_corpus_chunks_tsv``'s row-count gate sees nothing to backfill
 #     and warns about nothing — and the copy that follows carries only the
 #     DuckDB columns, so every migrated chunk would land with ``tsv`` NULL:

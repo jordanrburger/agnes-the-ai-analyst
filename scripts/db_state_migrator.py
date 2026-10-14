@@ -5,7 +5,7 @@ status to /data/state/db-jobs/<job_id>.json so the API endpoint can
 poll. Steps for duckdb → side_car:
 
   1. validate connectivity
-  2. alembic upgrade heads on target
+  2. alembic upgrade head on target
   3. backup DuckDB snapshot (recovery point BEFORE any destructive write)
   4. data copy DuckDB → target (reuses scripts/migrate_duckdb_to_pg)
   5. verify row counts
@@ -256,7 +256,7 @@ def _check_cancel_before_flip(job_path: Path, target_state: "BackendState") -> N
                 raise JobCancelled(step="flip_backend")
 
 
-#: Bound for the ``alembic upgrade heads`` subprocess. Schema migrations
+#: Bound for the ``alembic upgrade head`` subprocess. Schema migrations
 #: are bound to PG-side ``statement_timeout`` already (set by
 #: ``_bounded_engine``), but the alembic process itself — script
 #: discovery, file load, version-graph computation — also needs a
@@ -290,7 +290,7 @@ def _format_alembic_timeout_message(target_url: str, timeout_sec: int) -> str:
 
 
 def alembic_upgrade_head(target_url: str) -> None:
-    """Run ``alembic upgrade heads`` against ``target_url``.
+    """Run ``alembic upgrade head`` against ``target_url``.
 
     Idempotent — alembic itself is a no-op when already at head.
     Raises ``RuntimeError`` on non-zero exit or on subprocess timeout.
