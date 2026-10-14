@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any
 
 from src.sharepoint_access.scope import sp_enforced_now
 
@@ -16,6 +17,35 @@ def sharepoint_collections_in_reach(collection_ids: Iterable[str] | None) -> lis
         return []
     documents = DOCUMENTS_READABLE if sp_enforced_now() else DOCUMENTS_ALL
     return [{**c, "documents": documents} for c in sp_origin_repo().sharepoint_collections(ids)]
+
+
+def agent_sharepoint_collections_for(
+    agent_rows: Iterable[dict[str, Any]], scope_by_agent: dict[str, list[dict[str, Any]]]
+) -> dict[str, list[dict[str, str]]]:
+    from app.resource_types import ResourceType
+    from src.agent_scope_intersection import reach_resolver, resolve_agent_authority
+    from src.repositories import sp_origin_repo, use_pg
+
+    rows = [r for r in agent_rows if r.get("id")]
+    if not rows or not use_pg():
+        return {}
+    reach = reach_resolver()
+    ids_by_agent = {
+        r["id"]: resolve_agent_authority(
+            r["id"], agent_row=r, scope_rows=scope_by_agent.get(r["id"], []), reach=reach
+        ).get(ResourceType.COLLECTION.value, frozenset())
+        for r in rows
+    }
+    wanted = set().union(*ids_by_agent.values())
+    if not wanted:
+        return {}
+    documents = DOCUMENTS_READABLE if sp_enforced_now() else DOCUMENTS_ALL
+    named = sp_origin_repo().sharepoint_collections(wanted)
+    return {
+        agent_id: [{**c, "documents": documents} for c in named if c["id"] in ids]
+        for agent_id, ids in ids_by_agent.items()
+        if ids
+    }
 
 
 def agent_sharepoint_collections(agent_id: str | None) -> list[dict[str, str]]:
