@@ -703,24 +703,21 @@ class WorkdirManager:
         A failure must never deny someone their chat session — they lose their
         corporate memory for this spawn, not the session.
         """
+        from app.chat.turn_record import mark_user_delivery_pending, record_user_delivery, record_user_delivery_failed
+
         materialize = self._materialize_memory_rules
         if materialize is None:
-            from app.chat.turn_record import record_user_delivery
-
-            record_user_delivery(user_email, delivered=False)
+            record_user_delivery_failed(user_email)
             return
+        mark_user_delivery_pending(user_email)
         try:
             written = materialize(user_email, ws)
             if written:
                 logger.info("workdir: materialized %d corporate-memory rule file(s) for %s", written, user_email)
         except Exception:
             logger.warning("workdir: corporate-memory reconcile failed for %s", user_email, exc_info=True)
-            from app.chat.turn_record import record_user_delivery_failed
-
             record_user_delivery_failed(user_email)
             return
-        from app.chat.turn_record import record_user_delivery
-
         record_user_delivery(user_email)
 
     def run_init(self, user_email: str, workspace: Path | None = None) -> None:

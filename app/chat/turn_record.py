@@ -111,9 +111,27 @@ def record_delivery(session: Any) -> None:
 
 
 def _user_session_ids(user_email: str) -> list[str]:
+    from datetime import UTC, datetime, timedelta
+
+    from app.chat.turn_context import TURN_TTL_SECONDS
     from src.repositories import chat_session_repo
 
-    return [str(s.id) for s in chat_session_repo().list_sessions(user_email, include_profiled=True, limit=50)]
+    since = datetime.now(UTC) - timedelta(seconds=TURN_TTL_SECONDS + 3600)
+    ids = []
+    for session in chat_session_repo().list_sessions(user_email, include_archived=True, include_profiled=True):
+        active = getattr(session, "last_message_at", None) or getattr(session, "started_at", None)
+        if active is None or active.tzinfo is None or active >= since:
+            ids.append(str(session.id))
+    return ids
+
+
+def mark_user_delivery_pending(user_email: str) -> None:
+    if not _postgres() or not user_email:
+        return
+    try:
+        turn_marks.fail_subject(SubjectKind.CHAT_DELIVERY, user_delivery_id(user_email))
+    except Exception:
+        logger.warning("sharepoint turn record: user delivery %s not marked pending", user_email, exc_info=True)
 
 
 def record_user_delivery_failed(user_email: str) -> None:
