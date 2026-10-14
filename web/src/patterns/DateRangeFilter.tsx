@@ -25,6 +25,12 @@ function formatDay(date: Date | undefined): string {
   return `${date.getFullYear()}-${month}-${day}`
 }
 
+export function dayAfter(day: string): string {
+  const date = parseDay(day)
+  if (!date) return day
+  return formatDay(new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1))
+}
+
 function daysAgo(days: number): DateRange {
   const to = new Date()
   const from = new Date(to.getFullYear(), to.getMonth(), to.getDate() - days)
@@ -40,12 +46,14 @@ function shortDay(date: Date): string {
   })
 }
 
-const PRESETS = [
-  { label: 'Last 7 days', range: daysAgo(7) },
-  { label: 'Last 30 days', range: daysAgo(30) },
-  { label: 'Last 90 days', range: daysAgo(90) },
-  { label: 'All time' },
-]
+function presets() {
+  return [
+    { label: 'Last 7 days', range: daysAgo(7) },
+    { label: 'Last 30 days', range: daysAgo(30) },
+    { label: 'Last 90 days', range: daysAgo(90) },
+    { label: 'All time' },
+  ]
+}
 
 export function DateRangeFilter({
   value,
@@ -56,7 +64,8 @@ export function DateRangeFilter({
   const from = parseDay(value.since)
   const to = parseDay(value.until)
   const range: DateRange | undefined = from ? { from, to } : undefined
-  const preset = PRESETS.find(
+  const options = presets()
+  const preset = options.find(
     (candidate) =>
       candidate.range &&
       formatDay(candidate.range.from) === value.since &&
@@ -66,7 +75,7 @@ export function DateRangeFilter({
     <DateRangePicker
       value={range}
       onChange={(next) => onChange({ since: formatDay(next?.from), until: formatDay(next?.to) })}
-      presets={PRESETS}
+      presets={options}
       label={preset?.label}
       formatDate={shortDay}
       placeholder={placeholder}

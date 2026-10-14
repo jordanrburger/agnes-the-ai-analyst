@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
 import {
   ConfirmAction,
+  dayAfter,
   FactStrip,
   IndexPage,
   IndexSection,
@@ -30,6 +31,7 @@ import { fmtCost, fmtNum, fmtRate } from '../../features/admin-extraction/format
 import type { FleetRow, ProviderCondition, Scope } from '../../features/admin-extraction/types'
 
 const FLEET_KEY = ['admin-extraction', 'fleet'] as const
+const BREAKDOWN_KEY = ['admin-extraction', 'breakdown'] as const
 const REFRESH_MS = 5000
 
 interface ExtractionSearch {
@@ -37,6 +39,9 @@ interface ExtractionSearch {
   connection?: string
   since?: string
   until?: string
+  q?: string
+  type?: string
+  reason?: string
 }
 
 function validateSearch(raw: Record<string, unknown>): ExtractionSearch {
@@ -44,11 +49,17 @@ function validateSearch(raw: Record<string, unknown>): ExtractionSearch {
   const connection = text(raw.connection)
   const since = text(raw.since)
   const until = text(raw.until)
+  const q = text(raw.q)
+  const type = text(raw.type)
+  const reason = text(raw.reason)
   return {
     ...(raw.scope === 'all' && { scope: 'all' as const }),
     ...(connection && { connection }),
     ...(since && { since }),
     ...(until && { until }),
+    ...(q && { q }),
+    ...(type && { type }),
+    ...(reason && { reason }),
   }
 }
 
@@ -81,9 +92,9 @@ function AdminExtractionRoute() {
   const connection = search.connection ?? null
   const since = search.since ?? ''
   const until = search.until ?? ''
-  const [fleetFilter, setFleetFilter] = useState('')
-  const [typeFilter, setTypeFilter] = useState('')
-  const [reasonFilter, setReasonFilter] = useState('')
+  const fleetFilter = search.q ?? ''
+  const typeFilter = search.type ?? ''
+  const reasonFilter = search.reason ?? ''
   const [panelRow, setPanelRow] = useState<FleetRow | null>(null)
   const [cancelling, setCancelling] = useState<FleetRow | null>(null)
 
@@ -101,12 +112,17 @@ function AdminExtractionRoute() {
     queryFn: () => client.fleet('all'),
   })
   const breakdown = useQuery({
-    queryKey: ['admin-extraction', 'breakdown', connection, since, until],
-    queryFn: () => client.breakdown(connection as string, since, until),
+    queryKey: [...BREAKDOWN_KEY, connection, since, until],
+    queryFn: () => client.breakdown(connection as string, since, until && dayAfter(until)),
     enabled: connection !== null,
+    refetchInterval: REFRESH_MS,
   })
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: FLEET_KEY })
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: FLEET_KEY }),
+      queryClient.invalidateQueries({ queryKey: BREAKDOWN_KEY }),
+    ])
   const act = useMutation({
     mutationFn: ({ run }: { label: string; run: () => Promise<ActionResult | void> }) => run(),
     onSuccess: (result, { label }) => {
@@ -153,26 +169,28 @@ function AdminExtractionRoute() {
       { label: 'Completeness', onClick: () => setPanelRow(row) },
       { label: 'Breakdown', onClick: () => setSearch({ connection: id }) },
     ]
-    if (row.run?.outcome === 'running' && row.run.id) {
+    const live = row.run?.stored_status === 'running'
+    const outcome = row.run?.outcome
+    if ((outcome === 'running' || outcome === 'stalled') && row.run?.id) {
       actions.push({ label: 'Cancel', tone: 'danger', onClick: () => setCancelling(row) })
     } else {
       actions.push({
         label: 'Re-run',
-        disabled: act.isPending,
+        disabled: live || act.isPending,
         onClick: () => act.mutate({ label: 'Re-run', run: () => client.rerun(id) }),
       })
     }
     if (row.failed_items_count) {
       actions.push({
         label: `Retry failed (${row.failed_items_count})`,
-        disabled: act.isPending,
+        disabled: live || act.isPending,
         onClick: () => act.mutate({ label: 'Retry failed', run: () => client.retryFailed(id) }),
       })
     }
     if (row.empty_items_count) {
       actions.push({
         label: `Retry empty (${row.empty_items_count})`,
-        disabled: act.isPending,
+        disabled: live || act.isPending,
         onClick: () => act.mutate({ label: 'Retry empty', run: () => client.retryEmpty(id) }),
       })
     }
@@ -258,7 +276,7 @@ function AdminExtractionRoute() {
               label: 'Filter connections',
               placeholder: 'Filter connections…',
               value: fleetFilter,
-              onChange: setFleetFilter,
+              onChange: (value: string) => setSearch({ q: value }),
               searchText: fleetSearchText,
             }}
             count={{ noun: 'connection' }}
@@ -328,7 +346,7 @@ function AdminExtractionRoute() {
                   label: 'Filter file types',
                   placeholder: 'Filter file types…',
                   value: typeFilter,
-                  onChange: setTypeFilter,
+                  onChange: (value: string) => setSearch({ type: value }),
                   searchText: extensionSearchText,
                 }}
                 count={{ noun: 'type' }}
@@ -356,7 +374,7 @@ function AdminExtractionRoute() {
                   label: 'Filter failure reasons',
                   placeholder: 'Filter reasons…',
                   value: reasonFilter,
-                  onChange: setReasonFilter,
+                  onChange: (value: string) => setSearch({ reason: value }),
                   searchText: reasonSearchText,
                 }}
                 count={{ noun: 'reason' }}
