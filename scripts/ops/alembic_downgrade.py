@@ -1,22 +1,5 @@
 #!/usr/bin/env python3
-"""Take a Postgres app-state database back to the revision set of a release.
-
-``alembic downgrade -1`` and ``<rev>-1`` are not safe on a revision graph:
-with several heads they revert an arbitrary branch, fail with "Ambiguous
-walk", or revert more than one revision. This helper reverts exactly one
-revision per step, always one that no other applied revision still depends
-on, until everything the database has applied is part of the target.
-
-The target is the closure of a release's heads, given either as a git ref
-(``--target-ref v1.6.0``: ``migrations/versions`` at that ref is parsed
-statically with ``ast``, never imported) or as explicit head ids
-(``--target-rev``). A target whose closure names a revision the source does
-not define is refused. A database revision the current migrations directory
-does not know is refused too, and so is a target revision the database
-has not applied (a downgrade cannot install it).
-
-Stop every app process before running it; it does not take a lock.
-"""
+"""Take a Postgres app-state database back to the revision set of a release."""
 
 from __future__ import annotations
 

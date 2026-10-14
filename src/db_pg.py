@@ -813,8 +813,7 @@ def ensure_pg_at_head() -> None:
                 assert_pg_at_head()
                 return
             repairable = sorted(revisions.current & RENUMBERED_REVISION_REPAIRS.keys())
-            if repairable:
-                current = repairable[0]
+            for current in repairable:
                 try:
                     _apply_renumbered_revision_repair(engine, current)
                 except Exception as exc:
@@ -827,6 +826,7 @@ def ensure_pg_at_head() -> None:
                         "recipe. Set AGNES_SKIP_PG_REVISION_CHECK=1 to boot "
                         "anyway (emergency only)."
                     ) from exc
+            if repairable:
                 # The repair re-stamped alembic_version to a real, known
                 # id (the map's "stamp") — recompute so the ordinary
                 # behind-head branch below picks up from there.

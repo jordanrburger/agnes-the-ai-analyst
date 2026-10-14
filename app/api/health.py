@@ -25,7 +25,6 @@ import os
 import re
 import time
 from datetime import UTC, datetime
-from pathlib import Path
 
 import duckdb
 from fastapi import APIRouter, Depends, Query
@@ -464,7 +463,9 @@ def _delivery_channel() -> str:
 
 def _config_hash() -> str:
     try:
-        raw = (Path(os.environ.get("DATA_DIR", "data")) / "state" / "config-hash").read_text(encoding="utf-8").strip()
+        from app.secrets import _state_dir
+
+        raw = (_state_dir() / "config-hash").read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError):
         return "unknown"
     return raw if re.fullmatch(r"[0-9a-f]{64}", raw) else "unknown"
