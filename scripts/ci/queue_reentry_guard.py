@@ -148,8 +148,8 @@ def rerun_plan(run: dict | None, since: str) -> str:
     return "running" if run["created_at"] >= since else "cancel"
 
 
-def _ci_run(repo: str, run_id: int) -> dict:
-    return json.loads(_gh("api", f"repos/{repo}/actions/runs/{run_id}", "--jq", "{id, status, created_at, html_url}"))
+def _ci_run_status(repo: str, run_id: int) -> str:
+    return json.loads(_gh("api", f"repos/{repo}/actions/runs/{run_id}"))["status"]
 
 
 def _rerun_ci(repo: str, head: str, since: str) -> str | None:
@@ -171,7 +171,7 @@ def _rerun_ci(repo: str, head: str, since: str) -> str | None:
     if step == "cancel":
         _gh("api", "-X", "POST", f"repos/{repo}/actions/runs/{run['id']}/cancel")
         deadline = time.monotonic() + CANCEL_WAIT_SECONDS
-        while _ci_run(repo, run["id"])["status"] != "completed":
+        while _ci_run_status(repo, run["id"]) != "completed":
             if time.monotonic() > deadline:
                 return None
             time.sleep(CANCEL_POLL_SECONDS)
