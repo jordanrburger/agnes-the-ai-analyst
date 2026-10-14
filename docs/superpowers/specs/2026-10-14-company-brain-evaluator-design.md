@@ -222,7 +222,10 @@ Agreed with the Corporate Memory coordinator on 2026-10-14. The CBB stays the in
   - `recall(question, as_user) -> context`;
   - `erase(item)`.
 
-  The current Agnes path in `cbb_agnes.py` becomes the first adapter.
+  The current Agnes path in `cbb_agnes.py` becomes the first adapter, unchanged in two respects: it provisions only
+  through the Agnes API, never by direct database writes, and it keeps #4131's handling of refused calls. #4131's CBB
+  results are our store's baseline, so the refactor must reproduce them (§11 check 9).
+- **Ownership.** The evaluator track builds the seam; the Corporate Memory track does not take a card for it.
 - **Scoring.** `recall`'s context feeds one pinned answerer and judge for every candidate, as LoCoMo's A0–B1 arms do.
   The CBB's A0 floor and A1 ceiling, its leak, personal and PII probes, latest-approved-wins, and cost per correct
   answer carry over. Agnes's end-to-end answer is reported for our store only, as a side figure.
