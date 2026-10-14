@@ -79,6 +79,8 @@ def main() -> None:
     parser.add_argument("--page", default="/me/activity", help="an SPA page that embeds the bootstrap")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
+    for stale in args.out.glob("routes.*.json"):
+        stale.unlink()
     base_url = os.environ["AGNES_RC_URL"].rstrip("/")
     with httpx.Client(
         base_url=base_url, headers={"Authorization": f"Bearer {os.environ['AGNES_RC_TOKEN']}"}, timeout=60
@@ -94,7 +96,6 @@ def main() -> None:
         missing = []
         for key, persona in sorted(state["personas"].items()):
             target = args.out / f"routes.{key}.json"
-            target.unlink(missing_ok=True)
             routes = bootstrap_routes(base_url, persona["session_token"], args.page)
             if routes is None:
                 missing.append(key)

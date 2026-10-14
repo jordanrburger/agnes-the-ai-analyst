@@ -284,6 +284,10 @@ is still blocked.
 python -I .claude/skills/agnes-rc-regression/scripts/coverage_final.py --run-dir $RUN
 ```
 
+In patch mode, `--patch` records every row outside C1's slice that no agent
+touched as `n/a:patch mode, outside the diff`; a row an agent recorded keeps
+its status.
+
 Rows left `blocked` because a check only ran `--help` or never executed get a
 second-pass agent (`C6b` for CLI rows); checks blocked because a flag was OFF
 go to `C7b`, which runs them in short flag windows. Their add-ons are in
@@ -492,8 +496,12 @@ metric and semantic-model names. Issue reports cannot be deleted; the tests
 resolve them. It lists the prefix again and exits 1 when anything is left. The lead then
 restores flags to
 `server-config.before.json`, deletes `$RUN/state.json`,
-`$RUN/state.baseline-instance.json`, `$RUN/rc.env` and `$RUN/baseline.env`
-(the admin tokens), and records the result in `$RUN/triage/final_cleanup.md`.
-The admin PATs themselves stay in the operator's CLI profiles until the
-operator removes them (`agnes profile remove <profile>`, which also revokes
-the sign-in); the lead says so in the final message.
+`$RUN/state.baseline-instance.json`, `$RUN/rc.env`, `$RUN/baseline.env` and
+every CLI credential store the agents created under the run (`find "$RUN"
+-path '*/.config/agnes' -prune -exec rm -rf {} +`), checks that
+`find "$RUN" -name token.json` prints nothing, and records the result in
+`$RUN/triage/final_cleanup.md`. The admin PATs themselves stay in the
+operator's CLI profiles until the operator removes them: `agnes profile remove
+<profile>` deletes the profile and attempts to revoke the token; when it
+reports that the server-side token was not revoked, the operator revokes it on
+`/me/profile` of that instance. The lead says so in the final message.

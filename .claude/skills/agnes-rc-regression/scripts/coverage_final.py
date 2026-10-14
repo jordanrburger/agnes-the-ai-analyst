@@ -42,10 +42,19 @@ def main() -> None:
         "status is blocked; rows outside the inventory (NEW-*, checklist ids) are kept with an empty owner."
     )
     parser.add_argument("--run-dir", required=True, type=Path)
+    parser.add_argument(
+        "--patch",
+        action="store_true",
+        help="patch mode: a row no agent recorded and not owned by C1 becomes 'n/a:patch mode, outside the diff'",
+    )
     args = parser.parse_args()
     run = args.run_dir
     inventory = {r["id"]: r for r in csv.DictReader((run / "coverage" / "coverage.csv").open())}
     final = merge(run)
+    if args.patch:
+        for row_id, row in inventory.items():
+            if row_id not in final and row["owner"] != "C1":
+                final[row_id] = ("n/a:patch mode, outside the diff", "lead")
     out = run / "triage" / "coverage_final.csv"
     out.parent.mkdir(exist_ok=True)
     with out.open("w", newline="") as handle:
