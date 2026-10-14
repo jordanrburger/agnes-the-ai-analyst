@@ -266,10 +266,13 @@ class _Run:
 
     def _conversation(self, signals_repo, conversation: dict, signals: list[dict]) -> bool:
         source, thread_id = conversation["source"], conversation["thread_id"]
+        proposal_ids: dict[str, str | None] = {}
         try:
             handled = self.proposals.handled_statements(source=source, thread_id=thread_id, include_unconfirmed=False)
             for signal in signals:
-                self.handle({**signal, "conversation_end": conversation["conversation_end"]}, handled)
+                proposal_ids[signal["id"]] = self.handle(
+                    {**signal, "conversation_end": conversation["conversation_end"]}, handled
+                )
         except (_Stop, *ACCOUNT_LEVEL_LLM_ERRORS):
             raise
         except Exception:
@@ -282,6 +285,7 @@ class _Run:
             thread_id=thread_id,
             prompt_version=SIGNALS_PROMPT_VERSION,
             updated_at=conversation["updated_at"],
+            proposal_ids=proposal_ids,
         )
         self.stats["conversations"] += 1
         return consumed

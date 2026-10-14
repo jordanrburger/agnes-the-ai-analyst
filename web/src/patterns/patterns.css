@@ -80,6 +80,43 @@
   margin-top: auto;
 }
 
+.expandable-image {
+  display: inline-flex;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-md);
+  background: none;
+}
+
+.expandable-image:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+.expandable-image__dialog {
+  width: max-content;
+  min-width: min(20rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100dvh - 2rem);
+}
+
+.expandable-image__name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  contain: inline-size;
+}
+
+.expandable-image__full {
+  display: block;
+  margin-inline: auto;
+  max-width: 100%;
+  max-height: calc(100dvh - 9rem);
+}
+
 .title-cell {
   display: flex;
   flex-direction: column;
@@ -816,6 +853,15 @@ tr.is-expired,
   display: inline-flex;
   align-items: center;
   gap: 12px;
+}
+
+#agnes-spa .cm-editor .cm-gutters {
+  background: var(--ds-surface);
+}
+
+#agnes-spa .cm-editor .cm-gutters,
+#agnes-spa .cm-editor .cm-gutterElement {
+  color: var(--ds-text-muted);
 }
 
 .form-page__counter {
