@@ -690,8 +690,9 @@ with `audience_not_checkable`, without drafting a check or spending anything,
 and waits for a person. The same holds for a proposal that names memory
 domains none of which is granted to everyone: the runner would never receive
 the item, so both arms would see the same bundle and the change could only
-show no lift. A check session sees only the memory domains the
-runner's everyone scope reaches, the same in both arms.
+show no lift. A check session sees only the memory domains the runner
+reaches, granted to the `Everyone` group or with the everyone scope, the same
+in both arms.
 
 ### Settings
 
@@ -734,7 +735,10 @@ moving on to the next proposal.
 ### The runner
 
 Checks run as `memory-check-runner@system.local`, a system identity with the
-everyone scope, the access every person has and never Admin. A question that
+access every person has and never Admin: it reaches everyone-scoped grants,
+and every check or re-check tick puts it back in the seeded `Everyone` group,
+so whatever an admin shares with `Everyone` (a memory domain, a data package)
+reaches the checks too. A question that
 needs a restricted table therefore fails in both arms and leaves the proposal
 to a person. The runner's sessions never appear in session analysis, memory
 signals, usage (`memory_item_usage`) or anyone's history, and a check
