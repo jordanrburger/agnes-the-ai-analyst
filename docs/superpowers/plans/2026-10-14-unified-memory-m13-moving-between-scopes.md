@@ -968,7 +968,7 @@ _RECONCILE = sa.text(
         FROM pending p
         LEFT JOIN held h ON h.link_id = p.id
         LEFT JOIN memory_signals s ON s.id = p.signal_id
-    )
+    ),
     changed AS (
         UPDATE memory_item_links l
         SET status = o.status, target_kind = o.target_kind, target_action = o.target_action,
