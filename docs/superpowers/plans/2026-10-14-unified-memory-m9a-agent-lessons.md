@@ -20,7 +20,7 @@
 - **Every captured note waits** (U5 hold): `write_memory(..., always_pending=True)`; the agent's `memory_write_mode = off` refuses.
 - **Switch:** `agent_memory_capture`, default off, requires corporate memory and agent profiles (§18 Q13). Off: today's behaviour exactly.
 - **The organisation reads filter on origin, not on `agent_id`:** a promoted signal keeps `agent_id` as provenance and must still reach review (§5.5 point 2).
-- **Session-analysis seam** (agreed 2026-10-14): the session-analysis slice SA2-18 owns `ConversationRecord.agent_id` (after `user_id`, default `None`), `record_from_conversation` mapping the export's `agent_id`, and a nullable `session_facets.agent_id`. Capture reads `record.agent_id`, never the facet row. Task 1 is the fallback if SA2-18 has not landed when M9a is built.
+- **Session-analysis seam** (agreed 2026-10-14): the session-analysis slice SA2-18 (#4479) owns `ConversationRecord.agent_id` (after `user_id`, default `None`), `record_from_conversation` mapping the export's `agent_id`, and a nullable `session_facets.agent_id`. Capture reads `record.agent_id`, never the facet row. Task 1 is the fallback if SA2-18 has not landed when M9a is built.
 - **Prompt version:** M9a changes no prompt. The `user_stated_self` kind and its capture guard ride the combined v5 bump (commit `ae89380d18` on `memory/m9-prompt-hunk`); M9a needs only the organisation kinds, which exist today.
 - **Postgres only.** One Alembic revision with a `migrations/shipped/<revision>` marker, numbered by `scripts/dev/renumber_migration.py` at build time (never hard-code a number). No `src/db.py` step, no DuckDB sibling.
 - **No comments in code; tests only under the named exceptions.** The PR description names each test's exception. Copy is not tested.
