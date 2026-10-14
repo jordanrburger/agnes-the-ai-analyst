@@ -64,6 +64,7 @@ from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
 from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
+from src.models.company_decisions import CompanyDecision
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_deployments import DataAppDeployment
@@ -299,6 +300,7 @@ __all__ = [
     "ClientSession",
     "ClientSessionEvent",
     "ColumnMetadata",
+    "CompanyDecision",
     "ConnectionSecret",
     "CorpusChunk",
     "CorpusFile",

@@ -2747,6 +2747,10 @@ def get_metric_governance_enabled() -> bool:
     return feature_enabled("features", "metric_governance_enabled", default=False)
 
 
+def get_company_decisions_enabled() -> bool:
+    return feature_enabled("company_decisions", "enabled", default=False)
+
+
 def get_mcp_source_url_runtime_enforce() -> bool:
     return feature_enabled(
         "mcp",

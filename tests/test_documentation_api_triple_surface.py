@@ -50,6 +50,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/certification-requests": ("certification-request list", "certification_request_list"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
+    "/api/decisions": ("decision list", "decisions_list"),
+    "/api/decisions/{decision_id}": ("decision show", "decision_get"),
     "/api/notifications": ("notifications list", "notifications_list"),
     "/api/notifications/unread-count": ("notifications list", "notifications_list"),
     "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
@@ -1212,6 +1214,25 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/decisions/{decision_id}/supersession": (
+        "person credential only: reached by `agnes decision supersede`; an agent never records or changes a "
+        "company decision (invariant 1), so there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/retirement": (
+        "person credential only: reached by `agnes decision retire`; an agent never ends a company decision, "
+        "so there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/reaffirmation": (
+        "person credential only: reached by `agnes decision reaffirm`; an agent never vouches for a company "
+        "decision, so there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/confirmation": (
+        "only the named decider confirms, with their own credential: reached by `agnes decision confirm`; "
+        "there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/rejection": (
+        "person credential only: reached by `agnes decision reject`; there is no MCP tool"
+    ),
     "/api/admin/semantic-layer/page-context": (
         "the /admin/semantic-layer page's own form vocabulary and sync status strip; the data it labels is "
         "already reachable as `agnes admin semantic coverage|health|mutes` and their MCP tools, so it is REST-only"

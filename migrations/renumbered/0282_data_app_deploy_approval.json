@@ -12,7 +12,8 @@
     "0305_sp_binding_corpus_id",
     "0306_artifact_follows_and_events",
     "0312_sharepoint_graph_aliases",
-    "0313_session_last_telemetry"
+    "0313_session_last_telemetry",
+    "0314_company_decisions"
   ],
-  "stamp": "0315_data_app_deploy_approval"
+  "stamp": "0316_data_app_deploy_approval"
 }
