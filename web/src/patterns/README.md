@@ -111,13 +111,14 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 Decision D13: charts come from `@keboola/design/charts`, never a hand-drawn
 SVG or a second chart library.
 
-| Need                                               | Use                                              |
-| -------------------------------------------------- | ------------------------------------------------ |
-| Two to four headline numbers (KPI tiles)           | `KpiTiles`                                       |
-| A chart inside a section that already has a title  | `Chart` (bar, line or area, with an empty state) |
-| A chart standing on its own with title and toolbar | `ChartTile`                                      |
-| The time range a dashboard section shows           | `TimeRange` in the section's `actions`           |
-| A from–to date window a section is filtered by     | `DateRangeFilter` in the section's `actions`     |
+| Need                                                                     | Use                                              |
+| ------------------------------------------------------------------------ | ------------------------------------------------ |
+| Two to four headline numbers (KPI tiles)                                 | `KpiTiles`                                       |
+| Headline numbers that filter the list (a click sets a filter in the URL) | `KpiTiles` with `href` + `current` per tile      |
+| A chart inside a section that already has a title                        | `Chart` (bar, line or area, with an empty state) |
+| A chart standing on its own with title and toolbar                       | `ChartTile`                                      |
+| The time range a dashboard section shows                                 | `TimeRange` in the section's `actions`           |
+| A from–to date window a section is filtered by                           | `DateRangeFilter` in the section's `actions`     |
 
 ### Actions, menus and dialogs
 
