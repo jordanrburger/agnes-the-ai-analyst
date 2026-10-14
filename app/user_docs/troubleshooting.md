@@ -199,8 +199,13 @@ italic, code, links, headings, lists, quotes and code blocks; Cmd/Ctrl+B and I
 work too, as does Markdown you type (`**bold**`, `- ` for a list). Text you paste is
 read as Markdown, so a pasted list, table or code block keeps its shape; paste
 a log inside a code block to keep it exactly as copied. A web address is sent
-as you typed it. The box shows the formatting as you write, and Cmd/Ctrl+Enter
-sends the comment. A comment
+as you typed it. Quotes, lists and emphasis nested more than 32 levels deep
+are flattened into the 32nd level. When more than 4,096 emphasis,
+strikethrough or link markers run together with no blank line between them
+(code blocks included), the whole comment shows those markers as plain
+characters. A comment that still cannot be displayed with formatting is shown
+as plain text, marked "Shown without formatting". The box shows the formatting
+as you write, and Cmd/Ctrl+Enter sends the comment. A comment
 holds up to 8,000 characters; the counter under the box shows how many are
 used, and a longer comment cannot be sent.
 While a report is open and the page is in front, it checks for new replies
@@ -211,7 +216,9 @@ no sign-in, so anyone who has it can download the file in that time. An
 instance with no public https address set takes files up to 3.5 MB only.
 Files support attaches to a reply appear in the thread with it. One that
 could not be brought over, such as one larger than 50 MB, shows by its name
-only.
+only. {{ brand }} keeps trying a file that fails to arrive, and stops
+trying one that has kept failing for about two days. If a file still does
+not show after two days, ask support to attach it to a new reply.
 When support replies, you also get a notification in your [Inbox](/inbox) that
 opens the report.
 If your instance sends reports to a support team, you also get one when that

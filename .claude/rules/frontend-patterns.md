@@ -50,9 +50,14 @@ one-line summary to their detail (what `<details>` would do in HTML), is
 chosen item filled, opening its description; arrow keys move the choice) is
 `ChoiceList` from the barrel. A table whose
 rows are edited in place and saved together (a mode per row, a name, a
-schedule only some rows use) is `EditableRows` from the barrel: `choice` and
-`text` columns, `enabledWhen` per cell, and a `validate` that sees every row so
-a clash between rows is caught before `onSubmit`; a disabled cell is sent
+schedule only some rows use) is `EditableRows` from the barrel: `choice`
+(a few options as a toggle group), `select` (a filterable option list, whose
+options can depend on the row), `toggle` (a checkbox sent as `'true'`/`'false'`)
+and `text` columns, `enabledWhen` per cell, and a `validate` on `text` and
+`select` columns that sees every row so a clash between rows is caught before
+`onSubmit`; `add` appends rows the page creates (with a unique `rowKey`),
+`removable` gives each row a Remove button and drops removed rows from the
+submit, `describe` is optional; a disabled cell is sent
 as an empty string, edits reset when `rows` changes (pass query data, not a
 fresh array per render), and `onDirtyChange` feeds the page's leave warning. A list whose rows are chosen and then acted on together (archive, delete) passes `selection` to
 `IndexBody` (a checkbox column, "Select all shown", `selectable` per row)

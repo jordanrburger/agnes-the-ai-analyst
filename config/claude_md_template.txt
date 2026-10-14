@@ -556,12 +556,20 @@ terminal reply is unreadable markup, not a picture.
 
     if plt is not None:
         plt.rcParams["svg.fonttype"] = "none"  # keep text as text — much smaller SVG
+        plt.rcParams["legend.frameon"] = False
         fig, ax = plt.subplots(figsize=(7, 3.2))
         ...
-        fig.savefig("chart.svg", format="svg", bbox_inches="tight")
+        fig.savefig("chart.svg", format="svg", bbox_inches="tight", transparent=True)
+        svg = open("chart.svg").read()
+        svg = svg.replace("<svg ", '<svg fill="currentColor" ', 1).replace("#000000", "currentColor")
+        open("chart.svg", "w").write(svg)
 {% if is_sandbox %}
 Then read `chart.svg` and paste its `<svg>…</svg>` verbatim into your reply. The
-chat renders it; keep it under roughly 20 KB (modest `figsize`, aggregate before
+chat has light and dark themes, so the chart must not hardcode black text or a
+white box: the lines after `savefig` make text and axes `currentColor`, which
+follows the theme. Pick series and grid colours readable on both (mid-tone, e.g.
+`ax.grid(color="#888888", alpha=0.3)`), and never strip `style` or `fill`
+attributes to shrink the SVG. The chat renders it; keep it under roughly 20 KB (modest `figsize`, aggregate before
 plotting, no dense scatter) and fall back to a markdown table when the data
 won't compress to that.
 
