@@ -3509,6 +3509,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/graph/alias-provenance/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Alias Provenance Rebuild
+         * @description Record which document each fact-graph alias came from, for aliases written before
+         *     alias provenance was kept per document. An alias is attributed to a document when it is
+         *     the only alias of the entity that the document's collection established and every alias
+         *     of the entity has a recorded collection; the rest are counted as ``unresolved``. Writes only the per-document provenance table, so it changes
+         *     nothing a reader sees under the Collection model. ``dry_run`` counts without writing.
+         *     Response: ``{"collections": n, "rows_written": n, "unresolved": n, "dry_run": bool}``.
+         */
+        post: operations["alias_provenance_rebuild_api_admin_graph_alias_provenance_rebuild_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/graph/stats/rebuild": {
         parameters: {
             query?: never;
@@ -21889,6 +21914,14 @@ export interface paths {
          *
          *     The body lives in :func:`run_catalog_query`, which the artifacts
          *     live-data runner calls too.
+         *
+         *     ``dry_run: true`` answers what a real run would do instead of doing it:
+         *     the same checks run, nothing executes, and the response
+         *     (``QueryDryRunResponse``) names the engine, the BigQuery scan estimate,
+         *     whether the scan cap would refuse the statement, and the statement as it
+         *     would be sent. A statement a real run refuses is refused the same way.
+         *     ``rewritten_sql`` is withheld when a table the statement touches carries
+         *     an access policy.
          */
         post: operations["execute_query_api_query_post"];
         delete?: never;
@@ -32304,6 +32337,27 @@ export interface components {
         AiKeyStatus: {
             /** Set */
             set: boolean;
+        };
+        /** AliasProvenanceRebuildRequest */
+        AliasProvenanceRebuildRequest: {
+            /** Corpus Ids */
+            corpus_ids?: string[] | null;
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+        };
+        /** AliasProvenanceRebuildResult */
+        AliasProvenanceRebuildResult: {
+            /** Collections */
+            collections: number;
+            /** Dry Run */
+            dry_run: boolean;
+            /** Rows Written */
+            rows_written: number;
+            /** Unresolved */
+            unresolved: number;
         };
         /** AllowanceBody */
         AllowanceBody: {
@@ -46849,8 +46903,59 @@ export interface components {
             /** Valid Before */
             valid_before: string | null;
         };
+        /**
+         * QueryDryRunResponse
+         * @description What ``POST /api/query`` answers when ``dry_run`` is true.
+         *
+         *     The statement went through every check a real run applies and nothing was
+         *     executed. ``engine`` is where a real run would execute it.
+         *     ``estimated_bytes`` is BigQuery's dry-run estimate and is ``null``
+         *     elsewhere, with ``estimated_bytes_note`` saying why.
+         *     ``would_exceed_scan_cap`` is the verdict of the same scan cap a real run
+         *     enforces, reported here instead of refused so the estimate stays readable.
+         *     ``rewritten_sql`` is the statement as it would be sent to the engine,
+         *     without the row-limit wrapper; it is omitted, with
+         *     ``rewritten_sql_withheld`` naming the reason, whenever a table the
+         *     statement touches carries an access policy.
+         */
+        QueryDryRunResponse: {
+            /**
+             * Dry Run
+             * @default true
+             * @constant
+             */
+            dry_run: true;
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "duckdb" | "bigquery" | "databricks";
+            /** Estimated Bytes */
+            estimated_bytes?: number | null;
+            /** Estimated Bytes Note */
+            estimated_bytes_note?: string | null;
+            /** Rewritten Sql */
+            rewritten_sql?: string | null;
+            /** Rewritten Sql Withheld */
+            rewritten_sql_withheld?: string | null;
+            /** Row Scope */
+            row_scope?: {
+                [key: string]: unknown;
+            } | null;
+            /** Scan Cap Bytes */
+            scan_cap_bytes?: number | null;
+            /** Scan Cap Suggestion */
+            scan_cap_suggestion?: string | null;
+            /** Would Exceed Scan Cap */
+            would_exceed_scan_cap?: boolean | null;
+        };
         /** QueryRequest */
         QueryRequest: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
             /**
              * Limit
              * @default 1000
@@ -60815,6 +60920,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    alias_provenance_rebuild_api_admin_graph_alias_provenance_rebuild_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AliasProvenanceRebuildRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AliasProvenanceRebuildResult"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -97178,7 +97332,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["QueryResponse"];
+                    "application/json": components["schemas"]["QueryResponse"] | components["schemas"]["QueryDryRunResponse"];
                 };
             };
             /** @description Not authenticated */
