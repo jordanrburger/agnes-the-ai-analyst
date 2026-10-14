@@ -2585,6 +2585,7 @@ async def lifespan(app):
     # Boot-safety boundary: a Slack misconfig (bad transport value, preflight
     # raising, etc.) must NEVER crash app startup. The helper self-guards
     # start(); this covers everything before it.
+    app.state.slack_socket_closed = False
     try:
         await _start_slack_socket_transport(app)
     except Exception:
