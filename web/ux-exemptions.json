@@ -36,10 +36,6 @@
       "kind": "debt",
       "reason": "Lint findings are not capped at 6; only a dismissed toggle exists."
     },
-    "routes/admin/store/submissions/index.tsx": {
-      "kind": "debt",
-      "reason": "Skip/limit paginated by the server; needs a server-side search (server: true)."
-    },
     "routes/admin/studio/index.tsx": {
       "kind": "debt",
       "reason": "Seven Studio domains are registered in code today, already past 6, and the set grows."

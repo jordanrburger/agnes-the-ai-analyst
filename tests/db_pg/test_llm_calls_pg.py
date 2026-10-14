@@ -19,7 +19,6 @@ import pytest
 
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import build_record
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -43,17 +42,10 @@ def _row(**kw):
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.llm_calls_pg import LlmCallsPgRepository
 
-    return LlmCallsPgRepository(pg_engine)
+    return LlmCallsPgRepository(pg_engine_at_head)
 
 
 def test_insert_batch_is_idempotent_on_id(repo):
@@ -136,8 +128,8 @@ class TestLedgerEndToEndOnPostgres:
     the active backend is this Postgres instance."""
 
     @pytest.fixture(autouse=True)
-    def _point_at_pg(self, repo, pg_engine, monkeypatch):
-        monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    def _point_at_pg(self, repo, pg_engine_at_head, monkeypatch):
+        monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
         from src import db_pg
 
         db_pg.dispose()
