@@ -6,8 +6,9 @@
   environment value. An instance that sets them in `.env` or through Terraform
   `runtime_secret_env` stores each value in the vault before upgrading with
   `PUT /api/admin/slack-secrets/{name}` (admin token, requires
-  `AGNES_VAULT_KEY`); the previous release's admin pages lock a field the
-  environment sets and keep showing it as `env` until the upgrade. Without a
+  `AGNES_VAULT_KEY`) or the classic settings page; the previous release's
+  React settings page locks a field the environment sets, and both pages keep
+  showing it as `env` until the upgrade. Without a
   vault row the Slack bot treats the token as unset. The admin status, the
   server-config overview and the support bundle now report a token present
   only when its vault row can be read. `SLACK_TRANSPORT` is unchanged.
