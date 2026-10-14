@@ -45,7 +45,7 @@ export function SectionCard({
   const mark = icon ? (
     <span
       aria-hidden
-      style={{ display: 'inline-flex', marginRight: 10, color: 'var(--ds-text-muted)' }}
+      style={{ display: 'inline-flex', marginRight: 6, color: 'var(--ds-text-muted)' }}
     >
       {icon}
     </span>
@@ -65,7 +65,11 @@ export function SectionCard({
     </Card.Title>
   )
   const header = (
-    <Card.Header divider={divider} className="pattern-section__header">
+    <Card.Header
+      divider={divider}
+      className="pattern-section__header"
+      style={icon ? { paddingLeft: 10 } : undefined}
+    >
       <div className="pattern-section__heading">
         {badges ? (
           <div className="pattern-section__title-row">

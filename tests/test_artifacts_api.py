@@ -431,6 +431,8 @@ class FakeCommentsRepo:
         author_user_id=None,
         mention_user_ids=(),
         origin="comment",
+        events=None,
+        in_transaction=None,
     ) -> dict:
         thread_id = self._new_id("pct_")
         row = {
@@ -480,7 +482,15 @@ class FakeCommentsRepo:
         return out
 
     def set_status(
-        self, thread_id, *, status, addressed_in_version=None, status_note=None, by=None, expected_status=None
+        self,
+        thread_id,
+        *,
+        status,
+        addressed_in_version=None,
+        status_note=None,
+        by=None,
+        expected_status=None,
+        events=None,
     ):
         row = self._threads[thread_id]
         if expected_status is not None and row["status"] != expected_status:
@@ -494,7 +504,7 @@ class FakeCommentsRepo:
         )
         return dict(row)
 
-    def delete_thread(self, thread_id: str) -> bool:
+    def delete_thread(self, thread_id: str, *, events=None) -> bool:
         return self._threads.pop(thread_id, None) is not None
 
     def count_threads_referencing(self, artifact_id: str, version_number: int, *, open_only=True) -> int:
@@ -507,7 +517,9 @@ class FakeCommentsRepo:
             and (not open_only or t["status"] == "open")
         )
 
-    def add_reply(self, thread_id: str, *, body, author_user_id=None, mention_user_ids=()) -> dict:
+    def add_reply(
+        self, thread_id: str, *, body, author_user_id=None, mention_user_ids=(), events=None, in_transaction=None
+    ) -> dict:
         reply = {
             "id": self._new_id("pcr_"),
             "thread_id": thread_id,

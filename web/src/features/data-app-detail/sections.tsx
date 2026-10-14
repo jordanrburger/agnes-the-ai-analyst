@@ -1221,7 +1221,7 @@ export function asideSections(app: DataAppDetail, ctx: AsideContext): DetailSect
   return [
     {
       id: 'who-sees',
-      icon: <Share2 aria-hidden size={18} />,
+      icon: <Share2 aria-hidden size={16} />,
       title: 'Who sees what',
       frame: true,
       body: <WhoSeesWhat app={app} ctx={ctx} />,
@@ -1234,7 +1234,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
   if (app.kind === 'hosted' && ctx.canManage) {
     sections.push({
       id: 'access',
-      icon: <Users aria-hidden size={18} />,
+      icon: <Users aria-hidden size={16} />,
       title: 'People & access',
       meta: 'Who can open it and who can change sharing',
       collapsible: 'closed',
@@ -1251,7 +1251,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
   if (app.kind === 'hosted') {
     sections.push({
       id: 'identity',
-      icon: <Database aria-hidden size={18} />,
+      icon: <Database aria-hidden size={16} />,
       title: 'Data identity',
       meta: 'Whose data the app shows its viewers',
       collapsible: 'closed',
@@ -1268,7 +1268,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
   if (ctx.canManage && app.kind === 'hosted') {
     sections.push({
       id: 'settings',
-      icon: <Settings aria-hidden size={18} />,
+      icon: <Settings aria-hidden size={16} />,
       title: 'Runtime settings',
       meta: 'Sleep time, size and environment variables',
       collapsible: 'closed',
@@ -1277,7 +1277,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
     if (!app.is_draft) {
       sections.push({
         id: 'environment',
-        icon: <KeyRound aria-hidden size={18} />,
+        icon: <KeyRound aria-hidden size={16} />,
         title: 'Variables & secrets',
         meta: 'Values the app reads; secrets are encrypted and write-only',
         collapsible: 'closed',
@@ -1286,7 +1286,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
     }
     sections.push({
       id: 'deployments',
-      icon: <History aria-hidden size={18} />,
+      icon: <History aria-hidden size={16} />,
       title: 'Deployments',
       meta: 'Versions: approve one, or roll back to it',
       collapsible: 'closed',
@@ -1295,7 +1295,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
     if (!app.is_draft) {
       sections.push({
         id: 'data-tables',
-        icon: <Table aria-hidden size={18} />,
+        icon: <Table aria-hidden size={16} />,
         title: 'App-owned tables',
         meta: 'Tables the app writes its own data to',
         collapsible: 'closed',
@@ -1304,7 +1304,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
     }
     sections.push({
       id: 'files',
-      icon: <FileText aria-hidden size={18} />,
+      icon: <FileText aria-hidden size={16} />,
       title: 'Files',
       meta: 'Uploads the app can read at runtime',
       collapsible: 'closed',
@@ -1312,7 +1312,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
     })
     sections.push({
       id: 'logs',
-      icon: <Terminal aria-hidden size={18} />,
+      icon: <Terminal aria-hidden size={16} />,
       title: 'Logs',
       meta: 'What the app prints while it runs',
       collapsible: 'closed',

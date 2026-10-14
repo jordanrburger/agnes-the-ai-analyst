@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -183,7 +184,7 @@ def test_the_built_archive_swaps_the_inert_notebook_file_for_the_rule_file(seede
 
     monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: True)
     with_memory = _archive_members(session, owner)
-    assert b"- [m1] Answer in Czech." in with_memory[ARCNAME]
+    assert re.search(rb"^- \[m1\] \(\d{4}-\d{2}-\d{2}\) Answer in Czech\.$", with_memory[ARCNAME], re.MULTILINE)
     assert ".claude/agent-memory.md" not in with_memory
 
     without = _archive_members(dataclasses.replace(session, memory_off=True), owner)

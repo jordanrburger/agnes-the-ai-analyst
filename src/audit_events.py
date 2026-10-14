@@ -2909,6 +2909,17 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.watch.delete": AuditEvent(
         "artifact.watch.delete", "mutation", "A user stopped watching an artifact through one of their channels."
     ),
+    "artifact.follow.add": AuditEvent(
+        "artifact.follow.add", "mutation", "A user followed an artifact by hand, clearing any earlier unfollow."
+    ),
+    "artifact.follow.remove": AuditEvent(
+        "artifact.follow.remove", "mutation", "A user unfollowed an artifact, cancelling its undelivered events."
+    ),
+    "personal_agent.settings.update": AuditEvent(
+        "personal_agent.settings.update",
+        "mutation",
+        "A user changed their personal artifact agent settings (automatic following, digest time, time zone).",
+    ),
     "artifact.watch.list_all": AuditEvent(
         "artifact.watch.list_all", "read", "An admin listed every user's watches on an artifact (support)."
     ),

@@ -684,6 +684,44 @@ FIELDS: dict[str, _Field] = {
             "full": ["Full bar", "Always open across the top"],
         },
     },
+    "artifacts.follows.max_per_user": {
+        "label": "Most artifacts one person follows",
+        "area": "integrations",
+        "group": "Artifact follows",
+        "tier": "advanced",
+        "help": "Above this many, new automatic follows are recorded as skipped; existing ones are never removed.",
+    },
+    "artifacts.follows.open_expiry_days": {
+        "label": "Forget a follow from opening after",
+        "area": "integrations",
+        "group": "Artifact follows",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "A follow created only by opening an artifact ends after this many days without another interaction.",
+    },
+    "artifacts.follows.backfill_days": {
+        "label": "Follow past interactions from the last",
+        "area": "integrations",
+        "group": "Artifact follows",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "When a person is first followed for, their comments, replies, mentions and shares from this many days back are followed too.",
+    },
+    "artifacts.follows.events_retention_days": {
+        "label": "Keep artifact events for",
+        "area": "integrations",
+        "group": "Artifact follows",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Older artifact events are deleted; a reader further behind sees a gap.",
+    },
+    "artifacts.follows.feed_scan_limit": {
+        "label": "Events scanned per feed request",
+        "area": "integrations",
+        "group": "Artifact follows",
+        "tier": "advanced",
+        "help": "Upper bound on candidate events one feed request looks at before it returns.",
+    },
     "artifacts.expiry_reminders.default_days": {
         "label": "Remind owners before expiry",
         "area": "integrations",
@@ -2906,6 +2944,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Whoever started a run, the agent's owner and admins can stop it. Turn on only "
         "after every server process runs a release that supports it.",
+    },
+    "features.personal_artifact_agent_enabled": {
+        "label": "Follow artifacts and record their events",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Agnes follows the artifacts each person interacts with and records every change, for the person's artifact feed and personal agent. Off by default.",
     },
     "features.report_actions_enabled": {
         "label": "Let reports start an agent action",
