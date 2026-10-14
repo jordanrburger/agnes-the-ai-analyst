@@ -1,9 +1,23 @@
 import type { ReactNode } from 'react'
 import { render, within } from '@testing-library/react'
 import { Markdown, TooltipProvider, getChatInlineIconName } from '@keboola/design'
-import { describe, expect, it } from 'vitest'
-import { IssueMarkdown } from './IssueMarkdown'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { IssueMarkdown, type Components } from './IssueMarkdown'
+import { MAX_NESTING, limitMarkdown } from './markdownLimits'
 import { useRemovedAttachmentComponents } from './removedAttachments'
+
+const reportError = vi.fn()
+
+beforeEach(() => {
+  reportError.mockClear()
+  vi.stubGlobal('reportError', reportError)
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  expect(reportError).not.toHaveBeenCalled()
+})
 
 function mount(ui: ReactNode) {
   return render(<TooltipProvider>{ui}</TooltipProvider>).container
@@ -246,5 +260,134 @@ describe('IssueMarkdown with removed attachments', () => {
     expect(within(container).getByRole('button', { name: /new\.png/ })).toBeInTheDocument()
     expect(container.querySelectorAll('br')).toHaveLength(2)
     expect(container.querySelector('pre code')?.textContent).toBe('graph TD\n')
+  })
+})
+
+const PROSE = Array.from(
+  { length: 400 },
+  (_, i) =>
+    `Paragraph ${i} with **bold**, _italic_, ~~gone~~ and [a link](https://example.com/${i}).`,
+)
+
+const NORMAL_COMMENTS = [
+  Array.from({ length: 12 }, (_, depth) => '> '.repeat(depth) + 'On Monday someone wrote:').join(
+    '\n',
+  ),
+  '```python\n>>> print("**not bold**")\n* not a list\n```\n\nand `inline **code**`',
+  '| level | note |\n| --- | --- |\n' +
+    '| 1 | **fine** [link](https://example.com) |\n'.repeat(200),
+  '- one\n  - two\n    1. three\n       - [x] four\n         > quoted\n',
+  '[docs](https://example.com) ![shot.png](/api/issues/i1/attachments/a1) www.example.com',
+  '- **item** with [a link](https://example.com) and ~~old~~ text\n'.repeat(2000).slice(0, 65_536),
+  'customer_id and order__total\n\n* * *\n\n---\n\n___',
+  PROSE.join('\n\n').slice(0, 65_536),
+  PROSE.join('\r\n\r\n').slice(0, 65_536),
+]
+
+describe('IssueMarkdown normal comments', () => {
+  it('render through the formatter untouched by the limits', () => {
+    for (const body of NORMAL_COMMENTS) {
+      expect(limitMarkdown(body)).toEqual({ source: body, literalInline: false })
+      const container = renderIssue(body)
+      expect(
+        container.querySelector('blockquote, ul, ol, table, pre, a, img, strong, hr'),
+      ).not.toBeNull()
+    }
+  })
+
+  it('keeps every level of a quote at the nesting limit', () => {
+    const container = renderIssue('>'.repeat(MAX_NESTING) + ' deepest')
+    expect(container.querySelectorAll('blockquote')).toHaveLength(MAX_NESTING)
+  })
+
+  it('keeps a long starred thematic break a rule', () => {
+    expect(renderIssue('* '.repeat(MAX_NESTING + 8)).querySelector('hr')).not.toBeNull()
+  })
+})
+
+function deepest(container: HTMLElement, selector: string) {
+  let max = 0
+  for (const leaf of container.querySelectorAll('*')) {
+    let depth = 0
+    for (let node: Element | null = leaf; node; node = node.parentElement) {
+      if (node.matches(selector)) depth++
+    }
+    max = Math.max(max, depth)
+  }
+  return max
+}
+
+const wrap = (open: string, close: string, length: number) => {
+  const levels = Math.floor(length / (open.length + close.length))
+  return open.repeat(levels) + 'x' + close.repeat(levels)
+}
+
+const indented = (item: string, length: number) => {
+  const lines: string[] = []
+  for (let level = 0, used = 0; used < length; level++) {
+    lines.push(' '.repeat(level * 2) + item)
+    used += level * 2 + item.length + 1
+  }
+  return lines.join('\n')
+}
+
+const RUNAWAY_BODIES = [
+  (length: number) => '>'.repeat(length) + ' x',
+  (length: number) => '```\r\ncode\r\n```\r\n' + '>'.repeat(length - 20) + ' x',
+  (length: number) => '- ```\n' + '- '.repeat(length / 2 - 4) + 'x',
+  (length: number) => '- '.repeat(length / 2) + 'x',
+  (length: number) => indented('- x', length),
+  (length: number) => indented('- [x] x', length),
+  (length: number) => '> - '.repeat(length / 4) + 'x',
+  (length: number) => 'x[^a]\n\n' + '[^a]: '.repeat(length / 6 - 2) + 'x',
+  (length: number) => wrap('*', '*', length),
+  (length: number) => '```x`\n' + wrap('*a _', '_ a*', length - 6),
+  (length: number) => wrap('**a ', ' a**', length),
+  (length: number) => wrap('~~a ', ' a~~', length),
+  (length: number) => wrap('[a ', '](u)', length),
+]
+
+describe('IssueMarkdown runaway nesting', () => {
+  it('flattens every kind of nesting past the limit', () => {
+    for (const make of RUNAWAY_BODIES) {
+      for (const length of [8000, 65_536]) {
+        const container = renderIssue(make(length))
+        expect(container.textContent).toContain('x')
+        expect(deepest(container, 'blockquote, li')).toBeLessThanOrEqual(MAX_NESTING)
+        expect(deepest(container, 'em, strong, del')).toBeLessThanOrEqual(MAX_NESTING)
+      }
+    }
+  }, 60_000)
+})
+
+const THROW_ON_STRONG: Components = {
+  strong() {
+    throw new Error('renderer failed')
+  },
+}
+
+describe('IssueMarkdown when a comment cannot be rendered', () => {
+  it('shows only that comment as plain text and keeps its neighbours formatted', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const broken = '**bold** and <b>tag</b>\nsecond line'
+    const { container, rerender } = render(
+      <TooltipProvider>
+        <IssueMarkdown components={THROW_ON_STRONG}>{broken}</IssueMarkdown>
+        <IssueMarkdown>{'**neighbour**'}</IssueMarkdown>
+      </TooltipProvider>,
+    )
+    expect(container.textContent).toContain(broken)
+    expect(container.querySelector('b')).toBeNull()
+    expect(container.querySelectorAll('strong')).toHaveLength(1)
+    expect(reportError).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <TooltipProvider>
+        <IssueMarkdown components={THROW_ON_STRONG}>{'*edited*'}</IssueMarkdown>
+        <IssueMarkdown>{'**neighbour**'}</IssueMarkdown>
+      </TooltipProvider>,
+    )
+    expect(container.querySelector('em')).toHaveTextContent('edited')
+    reportError.mockClear()
   })
 })
