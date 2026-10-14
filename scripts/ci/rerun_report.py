@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 _rerun: set[str] = set()
+_call_passed_after_rerun: set[str] = set()
 _passed_after_rerun: list[str] = []
 
 
@@ -20,8 +21,15 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     if report.outcome == "rerun":
         _rerun.add(report.nodeid)
-    elif report.when == "call" and report.passed and report.nodeid in _rerun:
-        _passed_after_rerun.append(report.nodeid)
+        _call_passed_after_rerun.discard(report.nodeid)
+    elif report.nodeid not in _rerun:
+        return
+    elif report.when == "call" and report.passed:
+        _call_passed_after_rerun.add(report.nodeid)
+    elif report.when == "teardown" and report.nodeid in _call_passed_after_rerun:
+        _call_passed_after_rerun.discard(report.nodeid)
+        if report.passed:
+            _passed_after_rerun.append(report.nodeid)
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
