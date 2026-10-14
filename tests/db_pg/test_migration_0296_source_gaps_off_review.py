@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import sqlalchemy as sa
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+_PREV = "0295_sharepoint_freshness"
+_THIS = "0296_source_gaps_off_review"
+
+
+def _cfg(db_url: str):
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = db_url
+    return cfg
+
+
+def _proposal(conn, pid: str, *, status: str, created_by: str, kinds: list[str]) -> None:
+    conn.execute(
+        sa.text(
+            "INSERT INTO improvement_proposals (id, target_kind, action, status, subject, payload, created_by)"
+            " VALUES (:id, 'memory', 'create', :status, 's', '{}'::jsonb, :by)"
+        ),
+        {"id": pid, "status": status, "by": created_by},
+    )
+    for n, kind in enumerate(kinds):
+        conn.execute(
+            sa.text(
+                "INSERT INTO improvement_proposal_evidence (id, proposal_id, evidence_kind, evidence_key, signal_kind,"
+                " statement, evidence_quote) VALUES (:id, :pid, 'signal', :key, :kind, 's', 'q')"
+            ),
+            {"id": f"{pid}_e{n}", "pid": pid, "key": f"{pid}_{n}", "kind": kind},
+        )
+
+
+def test_upgrade_moves_only_open_gap_only_agent_proposals(pg_engine):
+    from alembic import command
+
+    cfg = _cfg(str(pg_engine.url))
+    command.upgrade(cfg, _PREV)
+    with pg_engine.begin() as conn:
+        _proposal(conn, "gap", status="drafted", created_by="improvement-agent", kinds=["source_gap", "source_gap"])
+        _proposal(conn, "gap_verified", status="verified", created_by="improvement-agent", kinds=["source_gap"])
+        _proposal(conn, "mixed", status="unverified", created_by="improvement-agent", kinds=["source_gap", "user_taught"])
+        _proposal(conn, "decided", status="rejected", created_by="improvement-agent", kinds=["source_gap"])
+        _proposal(conn, "taught", status="drafted", created_by="improvement-agent", kinds=["user_taught"])
+        _proposal(conn, "by_admin", status="drafted", created_by="admin1", kinds=["source_gap"])
+    command.upgrade(cfg, _THIS)
+    with pg_engine.connect() as conn:
+        rows = {
+            r.id: (r.target_kind, r.status)
+            for r in conn.execute(sa.text("SELECT id, target_kind, status FROM improvement_proposals"))
+        }
+    assert rows == {
+        "gap": ("source_gap", "unverified"),
+        "gap_verified": ("source_gap", "verified"),
+        "mixed": ("memory", "unverified"),
+        "decided": ("memory", "rejected"),
+        "taught": ("memory", "drafted"),
+        "by_admin": ("memory", "drafted"),
+    }

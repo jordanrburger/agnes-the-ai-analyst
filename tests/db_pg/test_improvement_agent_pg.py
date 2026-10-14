@@ -170,22 +170,29 @@ def test_knowledge_missing_and_empty_statements_are_skipped_but_consumed(store):
     assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
 
 
-def test_a_source_gap_becomes_a_memory_proposal_only_when_it_states_a_rule(store):
+def test_a_source_gap_lands_on_source_gaps_only_when_it_states_a_rule(store):
     signals, proposals, _ = store
     rule = "Exclude stages matching Closed Lost% when counting won deals, because is_won is set wrongly. " + "x " * 60
     _capture(signals, "c1", [_signal(0, kind="source_gap")])
     _capture(signals, "c2", [_signal(0, kind="source_gap", statement="The graph holds a duplicate client.")])
     _capture(signals, "c3", [_signal(0, kind="source_gap", statement="The preview reads the wrong table.")])
     _capture(signals, "c4", [_signal(0, kind="source_gap", user="u2")])
+    _capture(signals, "c5", [_signal(0, statement="Fiscal year starts in July.")])
     extractor = Scripted(
-        _create(rule), {**_create("Duplicate client."), "statement_kind": "finding"}, {"action": "unusable"}
+        _create(rule),
+        {**_create("Duplicate client."), "statement_kind": "finding"},
+        {"action": "unusable"},
+        _create("Fiscal year starts in July."),
     )
     stats = _run(extractor)
-    assert extractor.calls == 3 and stats["created"] == 1 and stats["held_findings"] == 2
-    assert stats["attached"] == 1
-    [proposal] = proposals.list()
-    stored = proposals.get(proposal["id"])
-    assert stored["evidence"][0]["signal_kind"] == "source_gap"
+    assert extractor.calls == 4 and stats["source_gaps"] == 1 and stats["held_findings"] == 2
+    assert stats["attached"] == 1 and stats["created"] == 1
+    [taught] = proposals.list()
+    assert proposals.get(taught["id"])["evidence"][0]["signal_kind"] == "user_taught"
+    [gap] = proposals.list(target_kind="source_gap")
+    stored = proposals.get(gap["id"])
+    assert stored["status"] == "unverified"
+    assert [e["signal_kind"] for e in stored["evidence"]] == ["source_gap", "source_gap"]
     assert stored["payload"]["statement"].endswith("is set wrongly.")
     assert _unconsumed(signals) == []
 
@@ -365,7 +372,7 @@ def test_a_closed_proposal_from_the_identical_statement_lookup_falls_through_to_
     )
     review.decide(closed["id"], decision="reject", actor_id=None)
     monkeypatch.setattr(
-        ImprovementProposalsPgRepository, "open_proposal_with_statement", lambda self, norm: closed["id"]
+        ImprovementProposalsPgRepository, "open_proposal_with_statement", lambda self, norm, **_: closed["id"]
     )
     _capture(signals, "c1", [_signal(0)])
     extractor = Scripted(_create())

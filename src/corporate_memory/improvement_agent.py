@@ -28,7 +28,11 @@ from src.repositories import (
     user_group_members_repo,
     user_groups_repo,
 )
-from src.repositories.improvement_proposals_pg import normalise_statement
+from src.repositories.improvement_proposals_pg import (
+    TARGET_KIND_MEMORY,
+    TARGET_KIND_SOURCE_GAP,
+    normalise_statement,
+)
 from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
@@ -90,6 +94,10 @@ def _offered_domains() -> list[dict[str, Any]]:
     ]
 
 
+def _target_kind(signal: dict) -> str:
+    return TARGET_KIND_SOURCE_GAP if signal.get("signal_kind") == SOURCE_GAP else TARGET_KIND_MEMORY
+
+
 def _connection_domain_ids(connection_id: str) -> list[str]:
     tags = resource_source_tags_repo().list_for_source(connection_id)
     return [t["resource_id"] for t in tags if t["resource_type"] == MEMORY_DOMAIN_RESOURCE]
@@ -110,6 +118,7 @@ class _Run:
             "conversations": 0,
             "signals": 0,
             "created": 0,
+            "source_gaps": 0,
             "attached": 0,
             "no_change": 0,
             "skipped": 0,
@@ -173,6 +182,7 @@ class _Run:
         if signal.get("approved_upstream"):
             payload["approved_upstream"] = True
         findings = [f.to_dict() for f in scan_for_agent_directives(decision.statement)] if decision.statement else []
+        target_kind = _target_kind(signal)
         proposal = self.proposals.create(
             action=decision.action,
             subject=redact_contact_details(signal.get("subject") or decision.title),
@@ -181,12 +191,16 @@ class _Run:
             created_by=IMPROVEMENT_AGENT_ACTOR,
             directive_findings=findings,
             evidence=[_evidence(signal)],
+            target_kind=target_kind,
         )
-        self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids)))
-        self.stats["created"] += 1
         self._touch(proposal["id"])
         if decision.fallback:
             self.stats["fallbacks"] += 1
+        if target_kind == TARGET_KIND_SOURCE_GAP:
+            self.stats["source_gaps"] += 1
+            return
+        self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids)))
+        self.stats["created"] += 1
         self._after_write(proposal["id"])
 
     def _states_a_rule(self, proposal_id: str) -> bool:
@@ -213,7 +227,7 @@ class _Run:
         if belongs_to_semantic_layer(signal, self.semantic_coverage):
             self.stats["held_source_gaps"] += 1
             return None
-        existing = self.proposals.open_proposal_with_statement(norm)
+        existing = self.proposals.open_proposal_with_statement(norm, target_kind=_target_kind(signal))
         if existing is not None and signal.get("signal_kind") == SOURCE_GAP and not self._states_a_rule(existing):
             existing = None
         if existing is not None and self._attach(existing, signal):
@@ -237,7 +251,7 @@ class _Run:
         self.stats["signals"] += 1
         if decision.statement_kind == STATEMENT_FINDING:
             self.stats["held_findings"] += 1
-        elif decision.action == "no_change":
+        elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):
             self.stats["no_change"] += 1
         elif decision.action == "attach" and decision.target_id:
             if not self._attach(decision.target_id, signal):

@@ -927,3 +927,45 @@ def test_a_decided_proposal_cannot_be_retargeted(api):
         f"/api/memory/proposals/{old['id']}/retargeting", json={"to": "memory"}, headers=api["admin"]
     )
     assert (response.status_code, response.json()["detail"]["error"]) == (409, "proposal_not_open")
+
+
+def _source_gap_proposal():
+    from src.repositories import improvement_proposals_repo
+
+    return improvement_proposals_repo().create(
+        action="create",
+        subject="won deals",
+        target_kind="source_gap",
+        payload={
+            "title": "won deals",
+            "statement": "Exclude Closed Lost stages when counting won deals.",
+            "domain_ids": ["md_finance"],
+        },
+        created_by="improvement-agent",
+        evidence=[
+            {
+                "evidence_kind": "signal",
+                "source": "chat",
+                "thread_id": "c1",
+                "user_id": "u1",
+                "signal_kind": "source_gap",
+                "statement": "is_won is set on Closed Lost stages",
+                "evidence_quote": "quote",
+            }
+        ],
+    )
+
+
+def test_a_source_gap_waits_outside_review_and_can_only_be_dismissed(api):
+    gap = _source_gap_proposal()
+    c = api["client"]
+    review = c.get("/api/memory/proposals", headers=api["admin"]).json()["proposals"]
+    assert gap["id"] not in [p["id"] for p in review]
+    gaps = c.get("/api/memory/proposals", params={"target_kind": "source_gap"}, headers=api["admin"])
+    assert [p["id"] for p in gaps.json()["proposals"]] == [gap["id"]]
+    curator = c.get("/api/memory/proposals", params={"target_kind": "source_gap"}, headers=api["curator"])
+    assert curator.status_code == 403
+    approved = c.patch(f"/api/memory/proposals/{gap['id']}", json={"decision": "approve"}, headers=api["admin"])
+    assert (approved.status_code, approved.json()["detail"]["error"]) == (409, "source_gap_needs_promotion")
+    dismissed = c.patch(f"/api/memory/proposals/{gap['id']}", json={"decision": "reject"}, headers=api["admin"])
+    assert dismissed.json()["proposal"]["status"] == "rejected"

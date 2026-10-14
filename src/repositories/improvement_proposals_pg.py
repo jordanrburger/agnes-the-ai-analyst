@@ -17,6 +17,8 @@ from src.models.memory_checks import MemoryCheckEvaluation
 from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
 
 TARGET_KIND_MEMORY = "memory"
+TARGET_KIND_SOURCE_GAP = "source_gap"
+SIGNAL_TARGET_KINDS = (TARGET_KIND_MEMORY, TARGET_KIND_SOURCE_GAP)
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 EVIDENCE_KIND_WITHDRAWAL = "withdrawal"
 EVIDENCE_KIND_RECHECK = "recheck"
@@ -349,7 +351,7 @@ class ImprovementProposalsPgRepository:
                 evidence.c.source == source,
                 evidence.c.thread_id == thread_id,
                 evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
-                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.target_kind.in_(SIGNAL_TARGET_KINDS),
             )
         )
         if not include_unconfirmed:
@@ -357,7 +359,7 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return {normalise_statement(row[0]) for row in conn.execute(stmt)}
 
-    def open_proposal_with_statement(self, statement_norm: str) -> str | None:
+    def open_proposal_with_statement(self, statement_norm: str, *, target_kind: str = TARGET_KIND_MEMORY) -> str | None:
         evidence, proposals = self._evidence, self._proposals
         stmt = (
             sa.select(evidence.c.proposal_id)
@@ -365,7 +367,7 @@ class ImprovementProposalsPgRepository:
             .where(
                 _normalised(evidence.c.statement) == statement_norm,
                 evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
-                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.target_kind == target_kind,
                 proposals.c.status.in_(OPEN_STATUSES),
             )
             .order_by(proposals.c.created_at, proposals.c.id)

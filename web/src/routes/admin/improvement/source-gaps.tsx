@@ -5,6 +5,7 @@ import { IndexPage, IndexSection, SectionTabs, StateView } from '../../../patter
 import { improvementApi } from '../../../features/improvement/api'
 import {
   ANNOTATION_COLUMNS,
+  CONVERSATION_GAP_COLUMNS,
   GAP_COLUMNS,
   openGaps,
 } from '../../../features/improvement/gap-columns'
@@ -16,7 +17,7 @@ import {
 import type { ProposalSummary } from '../../../features/improvement/types'
 
 const SUBTITLE =
-  'Where a documented data source is wrong or silent, as people found out in conversation, and the annotations already layered over the semantic layer.'
+  'Where a documented data source is wrong or silent, as people found out in conversation, and the annotations already layered over the semantic layer. Source gaps never enter Review on their own.'
 
 export const Route = createFileRoute('/admin/improvement/source-gaps')({
   component: SourceGapsRoute,
@@ -31,10 +32,15 @@ function SourceGapsRoute() {
     queryKey: ['improvement', 'proposals', 'semantic'],
     queryFn: () => client.proposals({ target_kind: 'semantic_model' }),
   })
+  const found = useQuery({
+    queryKey: ['improvement', 'proposals', 'source_gap'],
+    queryFn: () => client.proposals({ target_kind: 'source_gap' }),
+  })
   const annotations = useQuery({
     queryKey: ['improvement', 'annotations'],
     queryFn: client.annotations,
   })
+  const [foundFilter, setFoundFilter] = useState('')
   const [gapFilter, setGapFilter] = useState('')
   const [annotationFilter, setAnnotationFilter] = useState('')
   const annotationsOff = annotations.data === null
@@ -47,7 +53,30 @@ function SourceGapsRoute() {
       sections={
         <>
           <IndexSection
-            title="Open gaps"
+            title="Found in conversations"
+            query={{ ...found, data: openGaps(found.data) }}
+            count={{ noun: 'gap' }}
+            search={{
+              label: 'Filter gaps found in conversations',
+              value: foundFilter,
+              onChange: setFoundFilter,
+              searchText: (row) => [row.title, row.statement],
+            }}
+            nothingFound={<p>No gap found in conversations matches the filter.</p>}
+            empty={<StateView state="empty" message="No gap found in conversations is waiting." />}
+            body={{
+              columns: CONVERSATION_GAP_COLUMNS,
+              rowKey: (row) => row.id,
+              onRowActivate: open,
+              messages: {
+                loading: 'Loading gaps found in conversations',
+                empty: '',
+                failed: found.error ? 'Failed to load: ' + found.error.message : undefined,
+              },
+            }}
+          />
+          <IndexSection
+            title="Semantic-layer findings"
             query={{ ...gaps, data: openGaps(gaps.data) }}
             count={{ noun: 'gap' }}
             search={{
