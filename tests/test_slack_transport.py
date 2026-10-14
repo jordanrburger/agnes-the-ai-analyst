@@ -396,6 +396,68 @@ def test_start_slack_socket_transport_happy(monkeypatch, slack_vault):
     reset_coordination_for_tests()
 
 
+def test_slack_secret_change_restarts_socket_mode_with_fresh_tokens(monkeypatch, slack_vault):
+    import time
+    from types import SimpleNamespace
+
+    from app.coordination.factory import reset_coordination_for_tests
+    from services.slack_bot.secrets import announce_slack_secrets_changed
+
+    reset_coordination_for_tests()
+    seen: list[tuple[str, str]] = []
+
+    class FakeDispatcher:
+        def __init__(self, *, app, app_token, bot_token):
+            self.app_token = app_token
+
+        async def start(self):
+            seen.append(("start", self.app_token))
+
+        async def stop(self):
+            seen.append(("stop", self.app_token))
+
+    monkeypatch.setattr(main_mod, "get_slack_transport", lambda: "socket")
+    monkeypatch.setattr(main_mod, "SocketModeDispatcher", FakeDispatcher)
+    monkeypatch.setattr(
+        main_mod,
+        "socket_mode_preflight",
+        lambda *, app_token, bot_token, **_: (bool(app_token and bot_token), "token missing"),
+    )
+    monkeypatch.setenv("UVICORN_WORKERS", "1")
+    app = SimpleNamespace(state=SimpleNamespace())
+
+    async def _until(predicate):
+        deadline = time.monotonic() + 5
+        while not predicate():
+            assert time.monotonic() < deadline, seen
+            await asyncio.sleep(0)
+
+    async def _run():
+        await main_mod._start_slack_socket_transport(app)
+        main_mod._follow_slack_secret_changes(app)
+        assert app.state.slack_socket_lease_task is None
+
+        slack_vault(SLACK_APP_TOKEN="xapp-first", SLACK_BOT_TOKEN="xoxb-bot")
+        announce_slack_secrets_changed()
+        await _until(lambda: seen == [("start", "xapp-first")])
+
+        slack_vault(SLACK_APP_TOKEN="xapp-second", SLACK_BOT_TOKEN="xoxb-bot")
+        announce_slack_secrets_changed()
+        await _until(lambda: seen[1:] == [("stop", "xapp-first"), ("start", "xapp-second")])
+
+        await main_mod._close_slack_socket_transport(app)
+        assert seen[-1] == ("stop", "xapp-second")
+        announce_slack_secrets_changed()
+        await asyncio.sleep(0)
+        await _until(lambda: not app.state.slack_socket_refreshes)
+        assert len(seen) == 4
+        assert app.state.slack_socket_lease_task is None
+
+    try:
+        asyncio.run(_run())
+    finally:
+        reset_coordination_for_tests()
+
 def test_start_slack_socket_transport_http_is_noop(monkeypatch):
     from types import SimpleNamespace
 

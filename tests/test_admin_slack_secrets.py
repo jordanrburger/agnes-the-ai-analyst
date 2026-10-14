@@ -83,14 +83,23 @@ def test_environment_is_not_a_source_in_status(seeded_app, monkeypatch):
 
 
 def test_delete_clears(seeded_app):
+    from app.coordination.factory import coordination
+    from services.slack_bot.secrets import SLACK_SECRETS_CHANGED_CHANNEL
+
+    announced: list[str] = []
+    unsubscribe = coordination().subscribe(SLACK_SECRETS_CHANGED_CHANNEL, announced.append)
     client = seeded_app["client"]
     admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
-    client.put(
-        "/api/admin/slack-secrets/SLACK_SIGNING_SECRET", headers=admin,
-        json={"value": "shh"},
-    )
-    r = client.delete("/api/admin/slack-secrets/SLACK_SIGNING_SECRET", headers=admin)
+    try:
+        client.put(
+            "/api/admin/slack-secrets/SLACK_SIGNING_SECRET", headers=admin,
+            json={"value": "shh"},
+        )
+        r = client.delete("/api/admin/slack-secrets/SLACK_SIGNING_SECRET", headers=admin)
+    finally:
+        unsubscribe()
     assert r.status_code == 204
+    assert len(announced) == 2
     r = client.get("/api/admin/slack-secrets", headers=admin)
     by_name = {s["name"]: s for s in r.json()["secrets"]}
     assert by_name["SLACK_SIGNING_SECRET"]["source"] == "unset"

@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.secrets_vault import VaultKeyNotConfiguredError
-from services.slack_bot.secrets import SLACK_SECRET_NAMES, slack_secret
+from services.slack_bot.secrets import SLACK_SECRET_NAMES, announce_slack_secrets_changed, slack_secret
 from src.audit_helpers import log_safe
 from src.repositories import audit_repo, system_secrets_repo
 
@@ -89,6 +89,7 @@ async def set_slack_secret(
             detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
         ) from exc
     _audit(user["id"], "slack.secret.set", f"slack_secret:{name}")
+    announce_slack_secrets_changed()
 
 
 @router.delete("/slack-secrets/{name}", status_code=204)
@@ -101,3 +102,4 @@ async def delete_slack_secret(
         raise HTTPException(status_code=400, detail="unknown_slack_secret")
     system_secrets_repo().delete(name)
     _audit(user["id"], "slack.secret.clear", f"slack_secret:{name}")
+    announce_slack_secrets_changed()

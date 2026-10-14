@@ -65,7 +65,7 @@ After creating the app, generate an **app-level token** (`xapp-…`) with the
 - `SLACK_SIGNING_SECRET`
 - `chat.slack.transport: socket` in `instance.yaml` (or `SLACK_TRANSPORT=socket`)
 - Install the optional dependency: `pip install '.[slack-socket]'`
-- The tokens above are set in the admin UI (`/admin/server-config` → Slack bot), stored encrypted in the vault (`AGNES_VAULT_KEY` required). The three token environment variables are not read. The gateway reads `SLACK_APP_TOKEN` and `SLACK_BOT_TOKEN` when it starts Socket Mode, so restart it after saving, rotating or removing either token.
+- The tokens above are set in the admin UI (`/admin/server-config` → Slack bot), stored encrypted in the vault (`AGNES_VAULT_KEY` required). The three token environment variables are not read. Saving, rotating or removing a token there restarts the gateway's Socket Mode connection with the current tokens; no restart is needed.
 
 ## Constraints
 

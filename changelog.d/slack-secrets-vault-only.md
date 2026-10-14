@@ -12,3 +12,11 @@
   vault row the Slack bot treats the token as unset. The admin status, the
   server-config overview and the support bundle now report a token present
   only when its vault row can be read. `SLACK_TRANSPORT` is unchanged.
+
+### Fixed
+- **Saving or rotating a Slack token now reaches Socket Mode without a
+  restart.** Saving, replacing or removing a Slack bot secret in
+  `/admin/server-config` restarts the gateway's Socket Mode connection with
+  the current tokens, so a first save turns Socket Mode on and a rotated
+  `SLACK_APP_TOKEN` replaces the old one. Previously the gateway kept the
+  tokens it read at start until it was restarted.

@@ -11,14 +11,31 @@ SLACK_SECRET_NAMES = (
     "SLACK_SIGNING_SECRET",
 )
 
+SLACK_SECRETS_CHANGED_CHANNEL = "slack-secrets-changed"
+
+
+def announce_slack_secrets_changed() -> None:
+    try:
+        from app.coordination.factory import coordination
+
+        coordination().publish(SLACK_SECRETS_CHANGED_CHANNEL, "")
+    except Exception:
+        logger.warning("could not announce a Slack secret change; Socket Mode keeps its current tokens")
+
+
+def read_slack_secret(name: str) -> Optional[str]:
+    if name not in SLACK_SECRET_NAMES:
+        raise ValueError(f"{name!r} is not a Slack secret name")
+    from src.repositories import system_secrets_repo
+
+    return system_secrets_repo().get(name)
+
 
 def slack_secret(name: str) -> Optional[str]:
     if name not in SLACK_SECRET_NAMES:
         raise ValueError(f"{name!r} is not a Slack secret name")
     try:
-        from src.repositories import system_secrets_repo
-
-        return system_secrets_repo().get(name)
+        return read_slack_secret(name)
     except Exception:
         logger.warning("vault lookup for %s failed; treating as unset", name)
         return None
