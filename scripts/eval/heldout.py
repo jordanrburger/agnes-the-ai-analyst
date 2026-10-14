@@ -26,6 +26,7 @@ PROBE = "probe"
 PROBE_STRATUM = "access-probe"
 MAX_SINCE_MINUTES = 525600
 PAGE_SIZE = 200
+MAX_OFFSET = 50000
 _WORD = re.compile(r"[a-z0-9]+")
 
 
@@ -238,6 +239,9 @@ def fetch_sessions(client: httpx.Client, *, after: datetime, now: datetime, stat
         body = resp.json()
         rows += body.get("rows") or []
         offset = body.get("next_offset")
+        if offset is not None and offset > MAX_OFFSET:
+            stats["list_truncated_at"] = len(rows)
+            offset = None
     sessions: list[dict] = []
     unreadable: list[str] = []
     for row in rows:

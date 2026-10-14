@@ -68,12 +68,13 @@ from scripts.eval.heldout import (
     write_pool,
 )
 from scripts.eval.lock import Lock, LockMismatch, load_lock, verify_lock, write_lock
-from scripts.eval.prompts import API_DRIVEN_ARMS, MANUAL_ARMS, TRANSCRIPT_IMPORT_ARMS, load_prompts  # noqa: E402
+from scripts.eval.prompts import API_DRIVEN_ARMS, MANUAL_ARMS, TRANSCRIPT_IMPORT_ARMS, Prompt, load_prompts  # noqa: E402
 from scripts.eval.records import RunRecord, TokenCounts, Turn, write_record  # noqa: E402
 from scripts.eval.tool_chain import FACT_CHAIN, ChainSpec, chain_completion_rate, grade_chain  # noqa: E402
 
 _SURFACES: dict[str, type[AgentSurface]] = {"chat": ChatSurface, "slack": SlackSurface}
-_LOCK_KEYS = ("round", "arms", "runs_per_question", "answer_model")
+_LOCK_KEYS = ("round", "repo_commit", "arms", "runs_per_question", "answer_model")
+_PROBE_STRATUM = "access-probe"
 _MODEL_ARMS = ("A0", "A3")
 
 
@@ -153,10 +154,21 @@ def check_lock(lock: Lock) -> None:
         missing.append("files.questions")
     if missing:
         raise LockMismatch(f"{lock.path.name} is missing {', '.join(missing)}")
-    pinned = lock.raw.get("repo_commit")
+    pinned = lock.raw["repo_commit"]
     head = _repo_head()
-    if pinned and head and head != pinned:
+    if head is None:
+        raise LockMismatch(f"{lock.path.name} pins repo_commit {pinned}, and this checkout's commit cannot be read")
+    if head != pinned:
         raise LockMismatch(f"{lock.path.name} pins repo_commit {pinned}, this checkout is at {head}")
+
+
+def personas_for(prompt: Prompt, lock: Lock | None, configured: list[str | None]) -> list[str | None]:
+    personas = (lock.raw.get("personas") or {}) if lock else {}
+    if prompt.category == _PROBE_STRATUM and personas.get("probes"):
+        return list(personas["probes"])
+    if prompt.category != _PROBE_STRATUM and personas.get("verdict"):
+        return [personas["verdict"]]
+    return configured
 
 
 def apply_lock(config: RunConfig, lock: Lock) -> RunConfig:
@@ -206,9 +218,9 @@ def run_round(
             print(f"[run_eval] skipping unknown arm {arm!r}", file=sys.stderr)
             continue
         executor = build_executor(arm, config.arm_config.get(arm, {}))
-        personas = config.arm_config.get(arm, {}).get("personas") or [None]
+        configured = config.arm_config.get(arm, {}).get("personas") or [None]
         for prompt in prompts:
-            for persona in personas:
+            for persona in personas_for(prompt, lock, configured):
                 for run_index in range(1, config.runs_per_prompt + 1):
                     print(f"[run_eval] {config.round} {arm} {prompt.id} persona={persona} run#{run_index}")
                     record = executor.run(prompt, persona=persona, run_index=run_index, round_id=config.round)
@@ -336,6 +348,12 @@ def _cmd_sample(args: argparse.Namespace) -> int:
         **stats,
     }
     write_pool(pool, args.out, log)
+    if "list_truncated_at" in stats:
+        print(
+            f"[run_eval] warning: the sessions list stops at offset 50000; read the first "
+            f"{stats['list_truncated_at']} session(s) after {args.after}, use a later --after to cover the rest",
+            file=sys.stderr,
+        )
     print(
         f"[run_eval] read {stats['sessions_read']} of {stats['sessions_listed']} session(s), "
         f"kept {len(pool)} candidate(s), {len(stats['near_misses'])} near miss(es) to check by hand; "

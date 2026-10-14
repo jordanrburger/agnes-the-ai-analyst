@@ -84,7 +84,9 @@ python -m scripts.eval.run_eval sample \
   four words, follow-ups such as "and for last year?", questions within 0.6 word-overlap similarity of an excluded
   question, and near-duplicates of a question already kept.
 - `sampling_log.json` records the instance, `D`, each exclusion file with its sha256, how many sessions were read,
-  and how many were dropped at each filter. `unreadable` lists sessions whose transcript could not be read.
+  and how many were dropped at each filter. `unreadable` lists sessions whose transcript could not be read. The
+  sessions list stops at offset 50 000. When a window holds more sessions than that, the log records
+  `list_truncated_at` and the command prints a warning.
 - The sampler refuses to overwrite an existing `pool.yaml`, because that file holds your labels. Pass `--force` only
   to start the pool over.
 
@@ -211,11 +213,12 @@ round, and the earlier round keeps its results under the earlier version.
 when:
 
 - any pinned file differs from the lock;
-- the checkout is not at the lock's `repo_commit`;
+- the checkout is not at the lock's `repo_commit`, or its commit cannot be read;
 - the run config sets a model other than `answer_model`.
 
 The run takes the round, the arms, the runs per question, the answer model and the questions from the lock, never
-from the run config. Every record carries the lock's own sha256 in `raw.lock_sha256`.
+from the run config. Verdict questions run as `personas.verdict` only. Access probes (`stratum: access-probe`) run as
+every persona in `personas.probes`. Every record carries the lock's own sha256 in `raw.lock_sha256`.
 
 ## 9. Write the run config
 
