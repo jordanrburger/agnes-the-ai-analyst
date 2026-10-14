@@ -1228,6 +1228,10 @@ _EXEMPT: dict[str, str] = {
         "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
         "reject`) and never an MCP tool, on the same reasoning as confirm"
     ),
+    "/api/admin/semantic-layer/page-context": (
+        "the /admin/semantic-layer page's own form vocabulary and sync status strip; the data it labels is "
+        "already reachable as `agnes admin semantic coverage|health|mutes` and their MCP tools, so it is REST-only"
+    ),
     "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": (
         "preparing a report action freezes the reader's own results into a task and shows them on the trusted page; "
         "it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has no CLI command "
@@ -3336,6 +3340,11 @@ _EXEMPT: dict[str, str] = {
         "summary — CLI-reachable (agnes admin graph stats rebuild) but "
         "deliberately not MCP-exposed: an unscoped call recomputes every "
         "collection in the graph, an operator decision no analyst query needs"
+    ),
+    "/api/admin/graph/alias-provenance/rebuild": (
+        "admin/ops maintenance trigger for per-document alias provenance — "
+        "CLI-reachable (agnes admin graph alias-provenance rebuild) but not "
+        "MCP-exposed: a one-off operator backfill no analyst query needs"
     ),
     # TCRD-296 gap #62's recovery surface: one-time backlog fix for a facts
     # ledger entry a PRE-fix pass wrote as done despite carrying no claims —

@@ -502,6 +502,44 @@ class ClientSessionsPgRepository:
             )
         return dict(row) if row else None
 
+    def analysis_candidates(self, settled_before: datetime, *, ledger: str, version: int) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "select s.id, s.client, s.client_session_id, s.legacy_key, s.owner_user_id, s.revision "
+                        "from client_sessions s left join session_processor_state p "
+                        "on p.processor_name = :ledger and p.session_file = s.legacy_key "
+                        "where s.has_telemetry and s.legacy_key is not null and s.owner_user_id is not null "
+                        "and s.last_received_at < :settled and not coalesce("
+                        "substring(p.file_hash from '^v[0-9]+:(.*)$') = ('r' || s.revision || ':' || s.owner_user_id) "
+                        "and cast(substring(p.file_hash from '^v([0-9]+):') as integer) >= :version, false) "
+                        "order by greatest(s.last_received_at, coalesce(p.processed_at, s.last_received_at)), s.id"
+                    ),
+                    {"settled": settled_before, "ledger": ledger, "version": version},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def owners_by_client_session_id(self, client_session_ids: Sequence[str]) -> dict[str, set[str | None]]:
+        ids = [i for i in dict.fromkeys(client_session_ids) if i]
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "select client_session_id, owner_user_id from client_sessions "
+                    "where client = any(:clients) and client_session_id = any(:ids)"
+                ),
+                {"clients": ["claude_code", "codex"], "ids": ids},
+            ).all()
+        owners: dict[str, set[str | None]] = {}
+        for client_session_id, owner in rows:
+            owners.setdefault(client_session_id, set()).add(owner)
+        return owners
+
     def find(self, client: str, client_session_id: str) -> dict | None:
         with self._engine.connect() as conn:
             row = (

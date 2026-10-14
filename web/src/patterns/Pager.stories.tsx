@@ -21,3 +21,12 @@ export const CustomLabels: Story = {
 }
 
 export const SinglePageDrawsNothing: Story = { args: { totalPages: 1 } }
+
+export const ServerRange: Story = {
+  args: {
+    label: 'Event pages',
+    page: 3,
+    totalPages: undefined,
+    range: { total: 1204, pageSize: 100, noun: 'events' },
+  },
+}

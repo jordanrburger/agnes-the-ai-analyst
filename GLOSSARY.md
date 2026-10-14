@@ -56,7 +56,7 @@ Something the Knowledge Graph asserts to a given caller because at least one Cla
 _Avoid_: Using "fact" for a Node, a table, or the extraction stage
 
 **Alias**:
-An identifier an Entity is known by and searched by; one Entity can have several, gathered by Entity Resolution. A caller sees only the Aliases that came from Collections they may read. An Alias is for matching, not for display: a name to show is an Attribute's job.
+An identifier an Entity is known by and searched by; one Entity can have several, gathered by Entity Resolution. A caller sees only the Aliases that came from Collections they may read; under the Document model, an Alias from a SharePoint Collection only through a Document they may read that it came from. An Alias is for matching, not for display: a name to show is an Attribute's job.
 _Avoid_: Natural key, slug, producer id, label, name
 
 **Correction**:
@@ -72,7 +72,7 @@ A Correction saying something is true but must not be shown, such as a legal hol
 _Avoid_: Hidden, private, confidential
 
 **Revealed**:
-A Correction publishing knowledge that is not itself restricted, even though the Documents it came from are: the Entity or Relationship and its Aliases are shown to every signed-in user, while its Quotes and Documents stay withheld.
+A Correction publishing knowledge that is not itself restricted, even though the Documents it came from are: the Entity or Relationship and its Aliases are shown to every signed-in user, while its Quotes and Documents stay withheld. Under the Document model, Revealed does not show knowledge that only SharePoint Documents the caller cannot open support.
 _Avoid_: Public, published, unrestricted
 
 **Graph Review Item**:
@@ -234,7 +234,7 @@ One slice of a Crawl that covers one drive or folder, run in parallel with its s
 _Avoid_: Split, child run, parallel crawl
 
 **Folder Reindex**:
-An update of one folder of a Collection fed by a Scope, asked for by any reader of the Collection and run apart from the Connection's Crawl: new and changed Documents in the folder and its subfolders are indexed, and Documents whose files are gone are removed. Not a re-ingest, which processes one Document again from the content Agnes already stores.
+An update of one folder of a Collection fed by a Scope, asked for by a reader of the Collection (under the Document model, one who can also open the folder in SharePoint) and run apart from the Connection's Crawl: new and changed Documents in the folder and its subfolders are indexed, and Documents whose files are gone are removed. Under the Document model, reindexed Documents wait for a Permission Check before anyone can read them, and its counts cover only Documents the reader may read. Not a re-ingest, which processes one Document again from the content Agnes already stores.
 _Avoid_: Resync, refresh, re-crawl, folder sync
 
 ### SharePoint Access
@@ -254,6 +254,10 @@ _Avoid_: Permission set, access list, ACL (unqualified)
 **ACL Binding**:
 The link from one Document to the ACL Set that applies to it. A Document with no current ACL Binding is hidden from everyone while the Document model is on.
 _Avoid_: Binding (unqualified, it also means a person's linked Entra identity), permission link
+
+**Permission Check**:
+The background step that links a Document written outside the regular sync, such as by a Folder Reindex, to its ACL Set and marks its ACL Binding current. Until it runs, the Document is hidden under the Document model.
+_Avoid_: Approval, content verification
 
 **Permission Walk**:
 One full listing of a SharePoint library that finds every folder and file with its own permissions, reads their ACL Sets and links every held Document to its ACL Set. An admin starts it.

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
+import { ApiError } from '../../api/errors'
 import { sectionTabsFor } from '../../bootstrap'
 import {
   ConfirmAction,
@@ -33,6 +34,9 @@ import type { FleetRow, ProviderCondition, Scope } from '../../features/admin-ex
 const FLEET_KEY = ['admin-extraction', 'fleet'] as const
 const BREAKDOWN_KEY = ['admin-extraction', 'breakdown'] as const
 const REFRESH_MS = 5000
+
+const retryUnlessRefused = (failures: number, error: unknown) =>
+  failures < 1 && !(error instanceof ApiError && error.status >= 400 && error.status < 500)
 
 interface ExtractionSearch {
   scope?: 'all'
@@ -106,16 +110,19 @@ function AdminExtractionRoute() {
     queryKey: [...FLEET_KEY, scope],
     queryFn: () => client.fleet(scope),
     refetchInterval: REFRESH_MS,
+    retry: retryUnlessRefused,
   })
   const allConnections = useQuery({
     queryKey: [...FLEET_KEY, 'all'],
     queryFn: () => client.fleet('all'),
+    retry: retryUnlessRefused,
   })
   const breakdown = useQuery({
     queryKey: [...BREAKDOWN_KEY, connection, since, until],
     queryFn: () => client.breakdown(connection as string, since, until && dayAfter(until)),
     enabled: connection !== null,
     refetchInterval: REFRESH_MS,
+    retry: retryUnlessRefused,
   })
 
   const refresh = () =>

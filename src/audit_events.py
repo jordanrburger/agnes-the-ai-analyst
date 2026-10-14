@@ -117,6 +117,11 @@ CATALOG: dict[str, AuditEvent] = {
         "knowledge.digest_download", "read", "A knowledge digest bundle was downloaded."
     ),
     "manifest.fetch": AuditEvent("manifest.fetch", "read", "An `agnes pull` manifest was fetched."),
+    "query.dry_run": AuditEvent(
+        "query.dry_run",
+        "read",
+        "A query was dry-run: checked, planned and estimated without being executed.",
+    ),
     "query.hybrid": AuditEvent("query.hybrid", "read", "A hybrid (BigQuery + local) query ran."),
     "query.internal": AuditEvent("query.internal", "read", "An internal/server-side query ran."),
     "query.local": AuditEvent("query.local", "read", "A local-scope query ran."),
@@ -316,6 +321,11 @@ CATALOG: dict[str, AuditEvent] = {
     "graph.split": AuditEvent("graph.split", "mutation", "A graph node was split."),
     "graph.stats.rebuild": AuditEvent(
         "graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."
+    ),
+    "graph.alias_provenance.rebuild": AuditEvent(
+        "graph.alias_provenance.rebuild",
+        "mutation",
+        "Per-document provenance of fact-graph aliases was rebuilt from existing claims.",
     ),
     "graph.search": AuditEvent("graph.search", "read", "The node graph was searched by type/attribute filters."),
     "graph.neighbors": AuditEvent("graph.neighbors", "read", "The node graph was traversed from one subject."),
