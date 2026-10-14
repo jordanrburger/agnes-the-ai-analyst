@@ -33,6 +33,7 @@ path, which is worth knowing on its own.
 | `GET /api/graph/type-map` | whether ANY graph subject is visible to a persona declaring no readable collection |
 | `POST /api/graph/search` | whether a restricted subject's **existence** is disclosed by a name lookup |
 | `GET /api/graph/facets` | the same question through the facet values of the subject's type |
+| `GET /library/facets/{facet}` | the same question through the Library entity typeahead, matching the subject's name in the offered labels (`facet`, default: the subject's `type`) |
 | `GET /api/graph/{id}/claims` | whether its **findings** and document quotes are readable |
 | `POST /api/graph/neighbors` | the same question through traversal |
 | `GET /api/v1/agents` | reachability for an agent-PAT persona |
@@ -163,7 +164,9 @@ The graph probes run in this profile through `fact_subjects`: the three
 fixture entities (`Orvantis Holdings`, `Brenmoor Ltd`, `Kelvenna Ltd`) with
 `visible_to` per mode. In `collection` mode `p-a-only` reaches the Orvantis
 subject through the claims of `A/unique.xlsx` (validation Run A); in `document`
-mode no persona reaches any of them. Subject ids are opaque: read them off
+mode a persona reaches a subject only through a document it can open in
+SharePoint (Orvantis: `p-full`, `p-a-only`, `p-direct`; Brenmoor and Kelvenna:
+`p-full`), and `p-admin` reads all three through the admin bypass. Subject ids are opaque: read them off
 `POST /api/graph/search` as an admin.
 
 ## Findings
