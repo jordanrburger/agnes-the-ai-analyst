@@ -1,7 +1,7 @@
 """artifact events, follows and personal agent settings
 
-Revision ID: 0297_artifact_follows_and_events
-Revises: 0296_memory_signal_consumption
+Revision ID: 0298_artifact_follows_and_events
+Revises: 0297_client_sessions_os_type
 Create Date: 2026-10-13
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0297_artifact_follows_and_events"
-down_revision: str | Sequence[str] | None = "0296_memory_signal_consumption"
+revision: str = "0298_artifact_follows_and_events"
+down_revision: str | Sequence[str] | None = "0297_client_sessions_os_type"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

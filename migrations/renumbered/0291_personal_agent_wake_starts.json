@@ -1,7 +1,8 @@
 {
   "apply": [
     "0295_sharepoint_freshness",
-    "0296_memory_signal_consumption"
+    "0296_memory_signal_consumption",
+    "0297_client_sessions_os_type"
   ],
-  "stamp": "0299_personal_agent_wake_starts"
+  "stamp": "0300_personal_agent_wake_starts"
 }
