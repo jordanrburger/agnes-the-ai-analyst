@@ -20,4 +20,4 @@
   the delegating turn. A turn whose record could not be written is marked `unknown` and stays so. While SharePoint
   document-level access is on, a chat request whose SharePoint content cannot be recorded at all answers
   `503 turn_marks_unavailable`, and such a delegation answers `degraded` (`sp_marks_unavailable`). Alembic revision
-  `0307_sharepoint_chat_marks` widens the record kinds with `unknown`.
+  `0311_sharepoint_chat_marks` widens the record kinds with `unknown`.
