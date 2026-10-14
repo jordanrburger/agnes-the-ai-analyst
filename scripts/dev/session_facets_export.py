@@ -70,6 +70,7 @@ SCRUBBERS = (
     (re.compile(r"\b[0-9a-f]{12,}\b", re.IGNORECASE), "<id>"),
     (re.compile(r"\+\d{1,3}[ .-]?\(?\d{1,4}\)?(?:[ .-]?\d{2,4}){2,4}\b"), "<phone>"),
     (re.compile(r"\(\d{3}\)\s?\d{3}[ .-]\d{4}\b"), "<phone>"),
+    (re.compile(r"\b\d{3}([ .-])\d{3}\1\d{4}\b"), "<phone>"),
     (re.compile(r"\b\d{7,}\b"), "<num>"),
     (re.compile(r"\b(?:sk|pat|ghp|xox[bp])[-_][A-Za-z0-9_-]{8,}"), "<token>"),
 )
