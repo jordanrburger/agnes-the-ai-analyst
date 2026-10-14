@@ -32,7 +32,8 @@ surface 404s when the ``facts`` feature flag is off, matching
 from __future__ import annotations
 
 import secrets
-from typing import Any, Dict, Optional
+from datetime import datetime
+from typing import Any, Dict, List, Optional
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -86,23 +87,71 @@ class OntologyDryRunRequest(BaseModel):
     file_id: str
 
 
+class OntologyDraftOut(BaseModel):
+    id: str
+    name: str
+    node_types: Dict[str, Any] = Field(default_factory=dict)
+    edge_types: Dict[str, Any] = Field(default_factory=dict)
+    document_sample: List[Any] = Field(default_factory=list)
+    leftover_report: Optional[str] = None
+    dry_run_results: Optional[Any] = None
+    saved_model_slug: Optional[str] = None
+    created_by: Optional[str] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class OntologyImportOut(BaseModel):
+    draft: OntologyDraftOut
+    report: str
+
+
+class OntologySaveOut(BaseModel):
+    model: Dict[str, Any]
+    report: str
+
+
+class OntologyDryRunFact(BaseModel):
+    type: str
+    attrs: Optional[Dict[str, Any]] = None
+    quote: Optional[str] = None
+
+
+class OntologyDryRunEdge(BaseModel):
+    type: str
+    src_type: Optional[str] = None
+    dst_type: Optional[str] = None
+    quote: Optional[str] = None
+
+
+class OntologyDryRunMiss(BaseModel):
+    sentence: str
+    reason: Optional[str] = None
+
+
+class OntologyDryRunOut(BaseModel):
+    facts: List[OntologyDryRunFact]
+    edges: List[OntologyDryRunEdge]
+    not_captured: List[OntologyDryRunMiss]
+
+
 # ---------------------------------------------------------------------------
 # Draft CRUD — pure draft mutation, never a semantic-model write
 # ---------------------------------------------------------------------------
 
 
-@router.post("/drafts", status_code=201)
+@router.post("/drafts", status_code=201, response_model=OntologyDraftOut)
 async def create_draft(body: OntologyDraftCreate, user: dict = Depends(require_admin)):
     created_by = user.get("id") if isinstance(user, dict) else None
     return ontology_drafts_repo().create(name=body.name, created_by=created_by)
 
 
-@router.get("/drafts")
+@router.get("/drafts", response_model=List[OntologyDraftOut])
 async def list_drafts(user: dict = Depends(require_admin)):
     return ontology_drafts_repo().list()
 
 
-@router.get("/drafts/{draft_id}")
+@router.get("/drafts/{draft_id}", response_model=OntologyDraftOut)
 async def get_draft(draft_id: str, user: dict = Depends(require_admin)):
     row = ontology_drafts_repo().get(draft_id)
     if row is None:
@@ -110,7 +159,7 @@ async def get_draft(draft_id: str, user: dict = Depends(require_admin)):
     return row
 
 
-@router.put("/drafts/{draft_id}")
+@router.put("/drafts/{draft_id}", response_model=OntologyDraftOut)
 async def update_draft(draft_id: str, body: OntologyDraftUpdate, user: dict = Depends(require_admin)):
     """Section edits land here. Whatever the client sends — a paste import,
     a conversation proposal, a manual attribute tweak — this is the ONLY
@@ -134,7 +183,7 @@ async def delete_draft(draft_id: str, user: dict = Depends(require_admin)):
     return Response(status_code=204)
 
 
-@router.post("/drafts/{draft_id}/import")
+@router.post("/drafts/{draft_id}/import", response_model=OntologyImportOut)
 async def import_ontology_text(draft_id: str, body: OntologyImportRequest, user: dict = Depends(require_admin)):
     """Paste-a-finished-ontology / file upload (spec §13.2 "source" section).
 
@@ -201,7 +250,7 @@ def _draft_to_ontology_dict(draft: dict) -> dict:
     }
 
 
-@router.post("/drafts/{draft_id}/save")
+@router.post("/drafts/{draft_id}/save", response_model=OntologySaveOut)
 async def save_draft(draft_id: str, user: dict = Depends(require_admin)):
     """The one write. Translate -> validate -> POST through the exact path
     ``import_ontology.py --server`` uses (in-process, not a self-HTTP-call)."""
@@ -381,7 +430,7 @@ def _make_extractor():
     return create_extractor_from_env_or_config(ai_config)
 
 
-@router.post("/dry-run")
+@router.post("/dry-run", response_model=OntologyDryRunOut)
 async def ontology_dry_run(
     body: OntologyDryRunRequest,
     user: dict = Depends(require_admin),

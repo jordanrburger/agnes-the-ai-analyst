@@ -143,6 +143,42 @@ class UpdateCollectionRequest(BaseModel):
     description: str | None = None
 
 
+class CollectionOut(BaseModel):
+    id: str
+    slug: str
+    name: str
+    description: str | None = None
+    source: dict[str, Any] | None = None
+    created_by: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class CollectionListOut(BaseModel):
+    items: list[CollectionOut]
+
+
+class CollectionFileOut(BaseModel):
+    file_id: str
+    corpus_id: str
+    filename: str
+    sha256: str | None = None
+    file_type: str | None = None
+    size_bytes: int | None = None
+    parent_file_id: str | None = None
+    path: str | None = None
+    processing_status: str
+    processing_detail: dict[str, Any] | None = None
+    created_at: str | None = None
+
+
+class CollectionFileListOut(BaseModel):
+    files: list[CollectionFileOut]
+    total: int
+    limit: int
+    offset: int
+
+
 # ---------------------------------------------------------------------------
 # Slug helpers
 # ---------------------------------------------------------------------------
@@ -368,7 +404,7 @@ def _accessible_corpus_ids(user) -> list[str]:
     return [r["id"] for r in rows if r["id"] in allowed]
 
 
-@router.get("")
+@router.get("", response_model=CollectionListOut)
 async def list_collections(
     user=Depends(get_current_user),
 ):
@@ -2046,7 +2082,7 @@ async def upload_files(
     return results
 
 
-@router.get("/{collection_id}/files")
+@router.get("/{collection_id}/files", response_model=CollectionFileListOut)
 async def list_files(
     collection_id: str,
     limit: int = DEFAULT_FILE_LIST_LIMIT,

@@ -18447,6 +18447,238 @@
         "title": "CodeReviewRerun",
         "type": "object"
       },
+      "CollectionFileListOut": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionFileOut"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "files",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "CollectionFileListOut",
+        "type": "object"
+      },
+      "CollectionFileOut": {
+        "properties": {
+          "corpus_id": {
+            "title": "Corpus Id",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "string"
+          },
+          "file_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Type"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "parent_file_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent File Id"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "processing_detail": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Processing Detail"
+          },
+          "processing_status": {
+            "title": "Processing Status",
+            "type": "string"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "file_id",
+          "corpus_id",
+          "filename",
+          "processing_status"
+        ],
+        "title": "CollectionFileOut",
+        "type": "object"
+      },
+      "CollectionListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CollectionListOut",
+        "type": "object"
+      },
+      "CollectionOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name"
+        ],
+        "title": "CollectionOut",
+        "type": "object"
+      },
       "ColumnMetadataItem": {
         "properties": {
           "basetype": {
@@ -30862,6 +31094,53 @@
           }
         },
         "title": "GraphSearchRequest",
+        "type": "object"
+      },
+      "GraphTypeCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "count"
+        ],
+        "title": "GraphTypeCount",
+        "type": "object"
+      },
+      "GraphTypeMapOut": {
+        "properties": {
+          "edge_types": {
+            "items": {
+              "$ref": "#/components/schemas/GraphTypeCount"
+            },
+            "title": "Edge Types",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/GraphTypeCount"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "types",
+          "total",
+          "edge_types"
+        ],
+        "title": "GraphTypeMapOut",
         "type": "object"
       },
       "GroupBrief": {
@@ -44033,6 +44312,105 @@
         "title": "OntologyDraftCreate",
         "type": "object"
       },
+      "OntologyDraftOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "document_sample": {
+            "items": {},
+            "title": "Document Sample",
+            "type": "array"
+          },
+          "dry_run_results": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dry Run Results"
+          },
+          "edge_types": {
+            "additionalProperties": true,
+            "title": "Edge Types",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "leftover_report": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leftover Report"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "node_types": {
+            "additionalProperties": true,
+            "title": "Node Types",
+            "type": "object"
+          },
+          "saved_model_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved Model Slug"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "OntologyDraftOut",
+        "type": "object"
+      },
       "OntologyDraftUpdate": {
         "properties": {
           "document_sample": {
@@ -44086,6 +44464,144 @@
         "title": "OntologyDraftUpdate",
         "type": "object"
       },
+      "OntologyDryRunEdge": {
+        "properties": {
+          "dst_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dst Type"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote"
+          },
+          "src_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Src Type"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "OntologyDryRunEdge",
+        "type": "object"
+      },
+      "OntologyDryRunFact": {
+        "properties": {
+          "attrs": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attrs"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "OntologyDryRunFact",
+        "type": "object"
+      },
+      "OntologyDryRunMiss": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sentence": {
+            "title": "Sentence",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sentence"
+        ],
+        "title": "OntologyDryRunMiss",
+        "type": "object"
+      },
+      "OntologyDryRunOut": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/OntologyDryRunEdge"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/OntologyDryRunFact"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "not_captured": {
+            "items": {
+              "$ref": "#/components/schemas/OntologyDryRunMiss"
+            },
+            "title": "Not Captured",
+            "type": "array"
+          }
+        },
+        "required": [
+          "facts",
+          "edges",
+          "not_captured"
+        ],
+        "title": "OntologyDryRunOut",
+        "type": "object"
+      },
       "OntologyDryRunRequest": {
         "properties": {
           "collection_id": {
@@ -44114,6 +44630,23 @@
         "title": "OntologyDryRunRequest",
         "type": "object"
       },
+      "OntologyImportOut": {
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/OntologyDraftOut"
+          },
+          "report": {
+            "title": "Report",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft",
+          "report"
+        ],
+        "title": "OntologyImportOut",
+        "type": "object"
+      },
       "OntologyImportRequest": {
         "properties": {
           "text": {
@@ -44125,6 +44658,25 @@
           "text"
         ],
         "title": "OntologyImportRequest",
+        "type": "object"
+      },
+      "OntologySaveOut": {
+        "properties": {
+          "model": {
+            "additionalProperties": true,
+            "title": "Model",
+            "type": "object"
+          },
+          "report": {
+            "title": "Report",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "report"
+        ],
+        "title": "OntologySaveOut",
         "type": "object"
       },
       "OpenInFullChatResponse": {
@@ -87424,7 +87976,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OntologyDraftOut"
+                  },
+                  "title": "Response List Drafts Api Admin Ontology Drafts Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -87485,7 +88043,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyDraftOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -87602,7 +88162,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyDraftOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -87673,7 +88235,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyDraftOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -87746,7 +88310,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyImportOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -87809,7 +88375,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OntologySaveOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -87873,7 +88441,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyDryRunOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -116570,7 +117140,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionListOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -117055,7 +117627,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionFileListOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -121688,9 +122262,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Facts Type Map Api Graph Type Map Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/GraphTypeMapOut"
                 }
               }
             },
