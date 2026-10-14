@@ -141,7 +141,7 @@ export function AccessBody({
           message="No resource access yet — resources are granted to groups; ask an admin to add you to one with the access you need."
         />
       }
-      nothingFound={<StateView state="nothing_found" message="No resources match this search." />}
+      nothingFound="No resources match this search."
       body={{
         columns: accessColumns,
         rowKey: (item) => `${item.resource_type}:${item.resource_id}`,

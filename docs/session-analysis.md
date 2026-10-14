@@ -391,7 +391,7 @@ an explanatory empty state instead of a red box.
 
 ### Who and which agent
 
-Each row records two identities (migration `0313`), both nullable and both
+Each row records two identities (migration `0314`), both nullable and both
 outside the cache key:
 
 - `user_id` — the internal id of the person whose conversation it is: the
@@ -406,7 +406,7 @@ outside the cache key:
 The same two values travel on `ConversationRecord`, which is where memory
 capture reads them to scope a lesson to its agent. Neither changes what the
 conversation is, so neither enters `(conversation_end, prompt_version)`.
-Rows extracted before `0313` carry NULL until the conversation is
+Rows extracted before `0314` carry NULL until the conversation is
 re-extracted. `GET /api/admin/session-analysis/facets?agent_id=<id>` narrows
 the list to one agent.
 
@@ -443,7 +443,7 @@ is delivered.
 
 With `corporate_memory_v2.enabled` on (`instance.yaml`, off by default,
 Postgres-only), facet extraction runs the signals prompt version
-(`SIGNALS_PROMPT_VERSION`, currently 3), which also asks the model for
+(`SIGNALS_PROMPT_VERSION`, currently 4), which also asks the model for
 `knowledge_signals` of four kinds: `user_taught` and `user_corrected` (a person
 taught or corrected knowledge about the organization), `source_gap` (the
 assistant found that what is written down about the data, such as a semantic
@@ -464,7 +464,7 @@ so a signal can cite which turn it came from. With the switch off, extraction
 keeps prompt version 1, unchanged, with no `knowledge_signals` and no turn
 markers. The version is part of the facet cache key, so turning the switch on
 re-analyzes both corpora once (the chat walk restarts under its
-`session_facets:v3` watermark; the analyst processor's `version` moves to 3 and
+`session_facets:v4` watermark; the analyst processor's `version` moves to 4 and
 the runner re-offers every file), and turning it off re-analyzes nothing,
 because a signals-version row counts as current for version 1. The analyst
 processor declares `accepts_newer_versions`, so the runner's state check
