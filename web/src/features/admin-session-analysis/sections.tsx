@@ -9,7 +9,7 @@ import {
   type DetailHeader,
   type DetailSection,
   type TimeRangeOption,
-  formatTimestamp,
+  Timestamp,
 } from '../../patterns'
 import {
   CORPORA,
@@ -130,7 +130,11 @@ export function sessionAnalysisHeader(ctx: PageContext): DetailHeader {
           },
           {
             label: 'Last analyst run',
-            value: status.last_analyst_run ? formatTimestamp(status.last_analyst_run) : 'never',
+            value: status.last_analyst_run ? (
+              <Timestamp value={status.last_analyst_run} />
+            ) : (
+              'never'
+            ),
           },
         ]
       : undefined,

@@ -10,7 +10,7 @@ import {
   Note,
   SidePanel,
   StateView,
-  formatTimestamp,
+  Timestamp,
   type Fact,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -51,6 +51,18 @@ function FactSection({ title, pairs }: { title: string; pairs: [string, Value][]
   if (list.length === 0) return null
   return (
     <Section title={title}>
+      <FactList facts={list} />
+    </Section>
+  )
+}
+
+function TimingSection({ pairs }: { pairs: [string, string | null | undefined][] }) {
+  const list = pairs.flatMap(([label, value]) =>
+    value ? [{ label, value: <Timestamp value={value} /> }] : [],
+  )
+  if (list.length === 0) return null
+  return (
+    <Section title="Timing">
       <FactList facts={list} />
     </Section>
   )
@@ -208,12 +220,11 @@ export function ConversationPanel({
               ['Prompt version', row.prompt_version],
             ]}
           />
-          <FactSection
-            title="Timing"
+          <TimingSection
             pairs={[
-              ['Started', formatTimestamp(row.conversation_start)],
-              ['Ended', formatTimestamp(row.conversation_end)],
-              ['Extracted', formatTimestamp(row.extracted_at)],
+              ['Started', row.conversation_start],
+              ['Ended', row.conversation_end],
+              ['Extracted', row.extracted_at],
             ]}
           />
           <Section title="Identity">

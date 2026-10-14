@@ -3,11 +3,11 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { errorDetail } from '../../api/errors'
 import {
   FactList,
-  formatTimestamp,
   IndexBody,
   Note,
   SidePanel,
   StateView,
+  Timestamp,
   type Column,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -66,7 +66,7 @@ function topicColumns(total: number): Column<Topic>[] {
 function runFacts(data: TopicsOverview) {
   const { run, drift } = data
   return [
-    { label: 'Fitted', value: run ? formatTimestamp(run.completed_at) || '—' : 'never' },
+    { label: 'Fitted', value: run ? <Timestamp value={run.completed_at} /> : 'never' },
     { label: 'Topics (k)', value: run?.k != null ? fmtN(run.k) : '—' },
     {
       label: 'Conversations',
