@@ -62,10 +62,10 @@ export function recipeSection(recipe: AdminRecipe, deps: RecipeSectionDeps): For
         help: 'Only a published recipe reaches analysts who have it shared with them.',
       },
       {
-        kind: 'multiline',
+        kind: 'code',
         name: 'sql_template',
         label: 'SQL',
-        minRows: 10,
+        mode: 'text/x-sql',
         help: 'The query analysts copy or adapt in chat.',
       },
       { kind: 'readonly', name: 'slug', label: 'Address', value: `/catalog/r/${recipe.slug}` },

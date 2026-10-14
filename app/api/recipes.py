@@ -348,7 +348,7 @@ async def admin_list_recipes(
 
 
 @admin_router.get("/{recipe_id}", response_model=RecipeOut)
-async def admin_get_recipe(
+def admin_get_recipe(
     recipe_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -360,7 +360,7 @@ async def admin_get_recipe(
 
 
 @admin_router.put("/{recipe_id}", response_model=RecipeOut)
-async def update_recipe(
+def update_recipe(
     recipe_id: str,
     payload: UpdateRecipeRequest,
     user: dict = Depends(require_admin),
