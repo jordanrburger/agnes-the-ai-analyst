@@ -95,7 +95,7 @@ def _relation_refusal(relation: ResolvedRelation, principal: GatePrincipal) -> R
         return None if principal.internal_readable(relation.name) else _not_in_stack(relation.name, principal)
     if relation.schema == "main" and relation.name in principal.readable_views:
         return None
-    return _not_in_stack(relation.ref.written, principal, relation.name)
+    return _not_in_stack(relation.ref.written, principal, relation.name if relation.schema == "main" else None)
 
 
 def authorize(parsed: ParsedSql, resolved: Sequence[ResolvedRelation], principal: GatePrincipal) -> Refusal | None:
