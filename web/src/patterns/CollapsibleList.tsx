@@ -21,16 +21,21 @@ function hasDetail(item: CollapsibleListItem) {
   return item.detail != null && item.detail !== false && item.detail !== true && item.detail !== ''
 }
 
-function groupOf(item: CollapsibleListItem) {
-  return item.groupKey ?? (typeof item.group === 'string' ? item.group : undefined)
+function groupOf(item: CollapsibleListItem): unknown {
+  if (item.group == null || item.group === false || item.group === true || item.group === '') {
+    return null
+  }
+  if (item.groupKey != null) return item.groupKey
+  return typeof item.group === 'string' || typeof item.group === 'number' ? item.group : item
 }
 
 function startsGroup(items: CollapsibleListItem[], index: number) {
   const item = items[index]
   if (!item) return false
+  const group = groupOf(item)
+  if (group === null) return false
   const previous = items[index - 1]
-  if (item.group == null || item.group === false || item.group === '') return false
-  return !previous || groupOf(previous) !== groupOf(item)
+  return !previous || groupOf(previous) !== group
 }
 
 export function CollapsibleList({

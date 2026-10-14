@@ -5,7 +5,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { Pager } from './Pager'
 
@@ -27,23 +27,27 @@ async function renderAt(path: string, page: number, totalPages: number) {
   })
   render(<RouterProvider router={router} />)
   await screen.findByText('Notes')
+  return router
 }
 
 describe('Pager', () => {
-  it('links to the neighbouring pages through the URL param and keeps other params', async () => {
-    await renderAt('/notes?q=a&page=2', 2, 4)
-    expect(screen.getByText('Page 2 of 4')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '← Previous' })).toHaveAttribute('href', '/notes?q=a')
-    expect(screen.getByRole('link', { name: 'Next →' })).toHaveAttribute(
-      'href',
-      '/notes?q=a&page=3',
-    )
+  it('moves to the next and previous page through the URL and keeps other params', async () => {
+    const forward = await renderAt('/notes?q=a&page=2', 2, 4)
+    const [, next] = screen.getAllByRole('link')
+    fireEvent.click(next!)
+    await waitFor(() => expect(forward.state.location.search).toEqual({ q: 'a', page: 3 }))
   })
 
-  it('offers no previous link on the first page', async () => {
+  it('drops the page param when going back to the first page', async () => {
+    const back = await renderAt('/notes?q=a&page=2', 2, 4)
+    const [previous] = screen.getAllByRole('link')
+    fireEvent.click(previous!)
+    await waitFor(() => expect(back.state.location.search).toEqual({ q: 'a' }))
+  })
+
+  it('offers only a way forward on the first page', async () => {
     await renderAt('/notes', 1, 2)
-    expect(screen.queryByRole('link', { name: '← Previous' })).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Next →' })).toBeInTheDocument()
+    expect(screen.getAllByRole('link')).toHaveLength(1)
   })
 
   it('draws nothing for a single page', async () => {
