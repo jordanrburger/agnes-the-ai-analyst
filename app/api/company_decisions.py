@@ -31,12 +31,12 @@ RefType = Literal[
 ListStatus = Literal["active", "pending", "superseded", "retired", "rejected", "all"]
 
 
-class SourceRef(BaseModel):
+class CompanyDecisionSourceRef(BaseModel):
     type: RefType
     id: str = Field(min_length=1, max_length=500)
 
 
-class DecisionIn(BaseModel):
+class CompanyDecisionIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     statement: str = Field(min_length=1, max_length=2000)
     rationale: str | None = Field(default=None, max_length=4000)
@@ -44,10 +44,10 @@ class DecisionIn(BaseModel):
     decided_by_user_id: str | None = None
     decided_at: datetime | None = None
     review_by: date | None = None
-    source_refs: list[SourceRef] = Field(default_factory=list, max_length=20)
+    source_refs: list[CompanyDecisionSourceRef] = Field(default_factory=list, max_length=20)
 
 
-class DecisionPatch(BaseModel):
+class CompanyDecisionPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str | None = Field(default=None, min_length=1, max_length=200)
     rationale: str | None = Field(default=None, max_length=4000)
@@ -61,19 +61,19 @@ class DecisionPatch(BaseModel):
         return value
 
 
-class RetireIn(BaseModel):
+class CompanyDecisionRetireIn(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
 
 
-class RejectIn(BaseModel):
+class CompanyDecisionRejectIn(BaseModel):
     note: str = Field(min_length=1, max_length=1000)
 
 
-class ReaffirmIn(BaseModel):
+class CompanyDecisionReaffirmIn(BaseModel):
     review_by: date | None = None
 
 
-class DecisionOut(BaseModel):
+class CompanyDecisionOut(BaseModel):
     id: str
     title: str
     statement: str
@@ -101,19 +101,19 @@ class DecisionOut(BaseModel):
     reaffirmed_by: str | None
     request_id: str | None
     question_key: str | None
-    source_refs: list[SourceRef]
+    source_refs: list[CompanyDecisionSourceRef]
 
 
-class DecisionListOut(BaseModel):
-    items: list[DecisionOut]
+class CompanyDecisionListOut(BaseModel):
+    items: list[CompanyDecisionOut]
     has_more: bool
 
 
-def _out(row: dict[str, Any]) -> DecisionOut:
+def _out(row: dict[str, Any]) -> CompanyDecisionOut:
     today = datetime.now(UTC).date()
     overdue = row["status"] == ACTIVE and row["review_by"] is not None and row["review_by"] < today
-    fields = {k: row[k] for k in DecisionOut.model_fields if k in row}
-    return DecisionOut(**fields, binding=row["status"] == ACTIVE, review_overdue=overdue)
+    fields = {k: row[k] for k in CompanyDecisionOut.model_fields if k in row}
+    return CompanyDecisionOut(**fields, binding=row["status"] == ACTIVE, review_overdue=overdue)
 
 
 def _run(fn: Any, *args: Any, **kwargs: Any) -> Any:
@@ -138,7 +138,7 @@ def _parties(row: dict[str, Any]) -> dict[str, Any]:
     return {"recorded_by": row["recorded_by"], "decided_by_user_id": row["decided_by_user_id"]}
 
 
-@router.get("", response_model=DecisionListOut)
+@router.get("", response_model=CompanyDecisionListOut)
 def list_decisions(
     status: ListStatus = "active",
     domain_id: str | None = None,
@@ -146,30 +146,30 @@ def list_decisions(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     user: Any = Depends(get_current_user),
-) -> DecisionListOut:
+) -> CompanyDecisionListOut:
     """List company decisions you can see: active ones in domains you receive, and every status in domains you own."""
     rows, more = _run(service.list_decisions, user, status=status, domain_id=domain_id, q=q, limit=limit, offset=offset)
-    return DecisionListOut(items=[_out(r) for r in rows], has_more=more)
+    return CompanyDecisionListOut(items=[_out(r) for r in rows], has_more=more)
 
 
-@router.get("/{decision_id}", response_model=DecisionOut)
-def get_decision(decision_id: str, user: Any = Depends(get_current_user)) -> DecisionOut:
+@router.get("/{decision_id}", response_model=CompanyDecisionOut)
+def get_decision(decision_id: str, user: Any = Depends(get_current_user)) -> CompanyDecisionOut:
     """Read one company decision. A decision you cannot see answers 404."""
     return _out(_run(service.get_decision, user, decision_id))
 
 
-@router.post("", response_model=DecisionOut, status_code=201)
-def record_decision(body: DecisionIn, user: dict = Depends(require_person_credential)) -> DecisionOut:
+@router.post("", response_model=CompanyDecisionOut, status_code=201)
+def record_decision(body: CompanyDecisionIn, user: dict = Depends(require_person_credential)) -> CompanyDecisionOut:
     """Record a company decision. Naming another decider makes it pending until that person confirms it."""
     row, _ = _run(service.record, user, body.model_dump())
     _audit(user, "decision.record", row, decided_by_user_id=row["decided_by_user_id"])
     return _out(row)
 
 
-@router.patch("/{decision_id}", response_model=DecisionOut)
+@router.patch("/{decision_id}", response_model=CompanyDecisionOut)
 def edit_decision(
-    decision_id: str, body: DecisionPatch, user: dict = Depends(require_person_credential)
-) -> DecisionOut:
+    decision_id: str, body: CompanyDecisionPatch, user: dict = Depends(require_person_credential)
+) -> CompanyDecisionOut:
     """Edit a decision's title, rationale or review date. What was decided changes only by superseding it."""
     fields = body.model_dump(include=body.model_fields_set)
     row = _run(service.edit, user, decision_id, fields)
@@ -178,10 +178,10 @@ def edit_decision(
     return _out(row)
 
 
-@router.post("/{decision_id}/supersession", response_model=DecisionOut, status_code=201)
+@router.post("/{decision_id}/supersession", response_model=CompanyDecisionOut, status_code=201)
 def supersede_decision(
-    decision_id: str, body: DecisionIn, user: dict = Depends(require_person_credential)
-) -> DecisionOut:
+    decision_id: str, body: CompanyDecisionIn, user: dict = Depends(require_person_credential)
+) -> CompanyDecisionOut:
     """Record a decision that replaces this one; it takes effect at once, or on confirmation when another person decided it."""
     payload = body.model_dump()
     if "domain_id" not in body.model_fields_set:
@@ -191,34 +191,38 @@ def supersede_decision(
     return _out(row)
 
 
-@router.post("/{decision_id}/retirement", response_model=DecisionOut)
-def retire_decision(decision_id: str, body: RetireIn, user: dict = Depends(require_person_credential)) -> DecisionOut:
+@router.post("/{decision_id}/retirement", response_model=CompanyDecisionOut)
+def retire_decision(
+    decision_id: str, body: CompanyDecisionRetireIn, user: dict = Depends(require_person_credential)
+) -> CompanyDecisionOut:
     """End a decision without a replacement. Any pending replacement of it is rejected."""
     row, rejected_ids = _run(service.retire, user, decision_id, body.reason)
     _audit(user, "decision.retire", row, rejected_successor_ids=rejected_ids)
     return _out(row)
 
 
-@router.post("/{decision_id}/reaffirmation", response_model=DecisionOut)
+@router.post("/{decision_id}/reaffirmation", response_model=CompanyDecisionOut)
 def reaffirm_decision(
-    decision_id: str, body: ReaffirmIn, user: dict = Depends(require_person_credential)
-) -> DecisionOut:
+    decision_id: str, body: CompanyDecisionReaffirmIn, user: dict = Depends(require_person_credential)
+) -> CompanyDecisionOut:
     """Confirm a decision still holds and set its next review date."""
     row = _run(service.reaffirm, user, decision_id, body.review_by)
     _audit(user, "decision.reaffirm", row)
     return _out(row)
 
 
-@router.post("/{decision_id}/confirmation", response_model=DecisionOut)
-def confirm_decision(decision_id: str, user: dict = Depends(require_person_credential)) -> DecisionOut:
+@router.post("/{decision_id}/confirmation", response_model=CompanyDecisionOut)
+def confirm_decision(decision_id: str, user: dict = Depends(require_person_credential)) -> CompanyDecisionOut:
     """Confirm a decision recorded in your name. Only the named decider can confirm it."""
     row = _run(service.confirm, user, decision_id)
     _audit(user, "decision.confirm", row, **_parties(row))
     return _out(row)
 
 
-@router.post("/{decision_id}/rejection", response_model=DecisionOut)
-def reject_decision(decision_id: str, body: RejectIn, user: dict = Depends(require_person_credential)) -> DecisionOut:
+@router.post("/{decision_id}/rejection", response_model=CompanyDecisionOut)
+def reject_decision(
+    decision_id: str, body: CompanyDecisionRejectIn, user: dict = Depends(require_person_credential)
+) -> CompanyDecisionOut:
     """Reject a pending decision recorded in your name, or withdraw one you recorded."""
     row = _run(service.reject, user, decision_id, body.note)
     _audit(user, "decision.reject", row, **_parties(row))

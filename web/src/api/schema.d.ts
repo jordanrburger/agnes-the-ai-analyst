@@ -36142,6 +36142,131 @@ export interface components {
              */
             status: "open" | "addressed" | "dismissed";
         };
+        /** CompanyDecisionIn */
+        CompanyDecisionIn: {
+            /** Decided At */
+            decided_at?: string | null;
+            /** Decided By User Id */
+            decided_by_user_id?: string | null;
+            /** Domain Id */
+            domain_id?: string | null;
+            /** Rationale */
+            rationale?: string | null;
+            /** Review By */
+            review_by?: string | null;
+            /** Source Refs */
+            source_refs?: components["schemas"]["CompanyDecisionSourceRef"][];
+            /** Statement */
+            statement: string;
+            /** Title */
+            title: string;
+        };
+        /** CompanyDecisionListOut */
+        CompanyDecisionListOut: {
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["CompanyDecisionOut"][];
+        };
+        /** CompanyDecisionOut */
+        CompanyDecisionOut: {
+            /** Binding */
+            binding: boolean;
+            /** Confirmed At */
+            confirmed_at: string | null;
+            /**
+             * Decided At
+             * Format: date-time
+             */
+            decided_at: string;
+            /** Decided By Name */
+            decided_by_name: string;
+            /** Decided By User Id */
+            decided_by_user_id: string | null;
+            /** Domain Id */
+            domain_id: string | null;
+            /** Id */
+            id: string;
+            /** Question Key */
+            question_key: string | null;
+            /** Rationale */
+            rationale: string | null;
+            /** Reaffirmed At */
+            reaffirmed_at: string | null;
+            /** Reaffirmed By */
+            reaffirmed_by: string | null;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+            /** Recorded By */
+            recorded_by: string | null;
+            /** Reject Note */
+            reject_note: string | null;
+            /** Rejected At */
+            rejected_at: string | null;
+            /** Rejected By */
+            rejected_by: string | null;
+            /** Request Id */
+            request_id: string | null;
+            /** Retire Reason */
+            retire_reason: string | null;
+            /** Retired At */
+            retired_at: string | null;
+            /** Retired By */
+            retired_by: string | null;
+            /** Review By */
+            review_by: string | null;
+            /** Review Overdue */
+            review_overdue: boolean;
+            /** Source Refs */
+            source_refs: components["schemas"]["CompanyDecisionSourceRef"][];
+            /** Statement */
+            statement: string;
+            /** Status */
+            status: string;
+            /** Superseded At */
+            superseded_at: string | null;
+            /** Supersedes Id */
+            supersedes_id: string | null;
+            /** Title */
+            title: string;
+        };
+        /** CompanyDecisionPatch */
+        CompanyDecisionPatch: {
+            /** Rationale */
+            rationale?: string | null;
+            /** Review By */
+            review_by?: string | null;
+            /** Title */
+            title?: string | null;
+        };
+        /** CompanyDecisionReaffirmIn */
+        CompanyDecisionReaffirmIn: {
+            /** Review By */
+            review_by?: string | null;
+        };
+        /** CompanyDecisionRejectIn */
+        CompanyDecisionRejectIn: {
+            /** Note */
+            note: string;
+        };
+        /** CompanyDecisionRetireIn */
+        CompanyDecisionRetireIn: {
+            /** Reason */
+            reason: string;
+        };
+        /** CompanyDecisionSourceRef */
+        CompanyDecisionSourceRef: {
+            /** Id */
+            id: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "open_question" | "decision_request" | "memory_item" | "memory_proposal" | "artifact_decision" | "conversation" | "url";
+        };
         /** ConfigSurfaceResponse */
         ConfigSurfaceResponse: {
             /** Infra Repo Url */
@@ -38151,40 +38276,56 @@ export interface components {
             /** Title */
             title: string;
         };
-        /** DecisionIn */
-        DecisionIn: {
-            /** Decided At */
-            decided_at?: string | null;
+        /** DecisionOut */
+        DecisionOut: {
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Decided At
+             * Format: date-time
+             */
+            decided_at: string;
+            /** Decided By Name */
+            decided_by_name?: string | null;
             /** Decided By User Id */
             decided_by_user_id?: string | null;
-            /** Domain Id */
-            domain_id?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "accepted" | "rejected" | "deferred";
             /** Rationale */
-            rationale?: string | null;
-            /** Review By */
-            review_by?: string | null;
-            /** Source Refs */
-            source_refs?: components["schemas"]["SourceRef"][];
+            rationale: string;
+            /** Recorded By */
+            recorded_by?: string | null;
+            /** Recorded By Name */
+            recorded_by_name?: string | null;
+            /** Source Threads */
+            source_threads: components["schemas"]["DecisionSource"][];
             /** Statement */
             statement: string;
+            /** Superseded */
+            superseded: boolean;
+            /** Superseded By Id */
+            superseded_by_id?: string | null;
+            /** Supersedes Id */
+            supersedes_id?: string | null;
             /** Title */
             title: string;
-        };
-        /** DecisionListOut */
-        DecisionListOut: {
-            /** Has More */
-            has_more: boolean;
-            /** Items */
-            items: components["schemas"]["app__api__company_decisions__DecisionOut"][];
-        };
-        /** DecisionPatch */
-        DecisionPatch: {
-            /** Rationale */
-            rationale?: string | null;
-            /** Review By */
-            review_by?: string | null;
-            /** Title */
-            title?: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version Number */
+            version_number?: number | null;
         };
         /** DecisionSource */
         DecisionSource: {
@@ -38236,7 +38377,7 @@ export interface components {
             /** Artifact Status */
             artifact_status?: string | null;
             /** Data */
-            data: components["schemas"]["app__api__artifact_decisions__DecisionOut"][];
+            data: components["schemas"]["DecisionOut"][];
             /** May Manage */
             may_manage: boolean;
         };
@@ -46550,11 +46691,6 @@ export interface components {
             /** Type */
             type: string;
         };
-        /** ReaffirmIn */
-        ReaffirmIn: {
-            /** Review By */
-            review_by?: string | null;
-        };
         /** ReasonBody */
         ReasonBody: {
             /** Reason */
@@ -47019,11 +47155,6 @@ export interface components {
              */
             state: "ok" | "empty" | "never_synced" | "remote_unknown";
         };
-        /** RejectIn */
-        RejectIn: {
-            /** Note */
-            note: string;
-        };
         /** RelatedAdd */
         RelatedAdd: {
             /**
@@ -47220,11 +47351,6 @@ export interface components {
             reason?: string | null;
             /** Wallet Id */
             wallet_id?: string | null;
-        };
-        /** RetireIn */
-        RetireIn: {
-            /** Reason */
-            reason: string;
         };
         /** RevokeBody */
         RevokeBody: {
@@ -49688,16 +49814,6 @@ export interface components {
             state?: string | null;
             /** Tools */
             tools: components["schemas"]["SourceToolDTO"][];
-        };
-        /** SourceRef */
-        SourceRef: {
-            /** Id */
-            id: string;
-            /**
-             * Type
-             * @enum {string}
-             */
-            type: "open_question" | "decision_request" | "memory_item" | "memory_proposal" | "artifact_decision" | "conversation" | "url";
         };
         /** SourceRequest */
         SourceRequest: {
@@ -53584,57 +53700,6 @@ export interface components {
              */
             version?: number | null;
         };
-        /** DecisionOut */
-        app__api__artifact_decisions__DecisionOut: {
-            /** Artifact Id */
-            artifact_id: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Decided At
-             * Format: date-time
-             */
-            decided_at: string;
-            /** Decided By Name */
-            decided_by_name?: string | null;
-            /** Decided By User Id */
-            decided_by_user_id?: string | null;
-            /** Id */
-            id: string;
-            /**
-             * Outcome
-             * @enum {string}
-             */
-            outcome: "accepted" | "rejected" | "deferred";
-            /** Rationale */
-            rationale: string;
-            /** Recorded By */
-            recorded_by?: string | null;
-            /** Recorded By Name */
-            recorded_by_name?: string | null;
-            /** Source Threads */
-            source_threads: components["schemas"]["DecisionSource"][];
-            /** Statement */
-            statement: string;
-            /** Superseded */
-            superseded: boolean;
-            /** Superseded By Id */
-            superseded_by_id?: string | null;
-            /** Supersedes Id */
-            supersedes_id?: string | null;
-            /** Title */
-            title: string;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-            /** Version Number */
-            version_number?: number | null;
-        };
         /** TemplateGetResponse */
         app__api__claude_md__TemplateGetResponse: {
             /** Content */
@@ -53680,71 +53745,6 @@ export interface components {
             expires_at: string | null;
             /** Token */
             token: string;
-        };
-        /** DecisionOut */
-        app__api__company_decisions__DecisionOut: {
-            /** Binding */
-            binding: boolean;
-            /** Confirmed At */
-            confirmed_at: string | null;
-            /**
-             * Decided At
-             * Format: date-time
-             */
-            decided_at: string;
-            /** Decided By Name */
-            decided_by_name: string;
-            /** Decided By User Id */
-            decided_by_user_id: string | null;
-            /** Domain Id */
-            domain_id: string | null;
-            /** Id */
-            id: string;
-            /** Question Key */
-            question_key: string | null;
-            /** Rationale */
-            rationale: string | null;
-            /** Reaffirmed At */
-            reaffirmed_at: string | null;
-            /** Reaffirmed By */
-            reaffirmed_by: string | null;
-            /**
-             * Recorded At
-             * Format: date-time
-             */
-            recorded_at: string;
-            /** Recorded By */
-            recorded_by: string | null;
-            /** Reject Note */
-            reject_note: string | null;
-            /** Rejected At */
-            rejected_at: string | null;
-            /** Rejected By */
-            rejected_by: string | null;
-            /** Request Id */
-            request_id: string | null;
-            /** Retire Reason */
-            retire_reason: string | null;
-            /** Retired At */
-            retired_at: string | null;
-            /** Retired By */
-            retired_by: string | null;
-            /** Review By */
-            review_by: string | null;
-            /** Review Overdue */
-            review_overdue: boolean;
-            /** Source Refs */
-            source_refs: components["schemas"]["SourceRef"][];
-            /** Statement */
-            statement: string;
-            /** Status */
-            status: string;
-            /** Superseded At */
-            superseded_at: string | null;
-            /** Supersedes Id */
-            supersedes_id: string | null;
-            /** Title */
-            title: string;
         };
         /** ExchangeRequest */
         app__api__cowork_bundle__ExchangeRequest: {
@@ -80336,7 +80336,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__api__artifact_decisions__DecisionOut"];
+                    "application/json": components["schemas"]["DecisionOut"];
                 };
             };
             /** @description Not authenticated */
@@ -80383,7 +80383,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__api__artifact_decisions__DecisionOut"];
+                    "application/json": components["schemas"]["DecisionOut"];
                 };
             };
             /** @description Not authenticated */
@@ -80479,7 +80479,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__api__artifact_decisions__DecisionOut"];
+                    "application/json": components["schemas"]["DecisionOut"];
                 };
             };
             /** @description Not authenticated */
@@ -87679,7 +87679,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DecisionListOut"];
+                    "application/json": components["schemas"]["CompanyDecisionListOut"];
                 };
             };
             /** @description Not authenticated */
@@ -87718,7 +87718,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DecisionIn"];
+                "application/json": components["schemas"]["CompanyDecisionIn"];
             };
         };
         responses: {
@@ -87728,7 +87728,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__api__company_decisions__DecisionOut"];
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
                 };
             };
             /** @description Not authenticated */
@@ -87775,7 +87775,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__api__company_decisions__DecisionOut"];
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
                 };
             };
             /** @description Not authenticated */
@@ -87816,7 +87816,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DecisionPatch"];
+                "application/json": components["schemas"]["CompanyDecisionPatch"];
             };
         };
         responses: {
@@ -87826,7 +87826,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__api__company_decisions__DecisionOut"];
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
                 };
             };
             /** @description Not authenticated */
@@ -87873,7 +87873,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__api__company_decisions__DecisionOut"];
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
                 };
             };
             /** @description Not authenticated */
@@ -87914,7 +87914,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReaffirmIn"];
+                "application/json": components["schemas"]["CompanyDecisionReaffirmIn"];
             };
         };
         responses: {
@@ -87924,7 +87924,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__api__company_decisions__DecisionOut"];
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
                 };
             };
             /** @description Not authenticated */
@@ -87965,7 +87965,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RejectIn"];
+                "application/json": components["schemas"]["CompanyDecisionRejectIn"];
             };
         };
         responses: {
@@ -87975,7 +87975,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__api__company_decisions__DecisionOut"];
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
                 };
             };
             /** @description Not authenticated */
@@ -88016,7 +88016,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RetireIn"];
+                "application/json": components["schemas"]["CompanyDecisionRetireIn"];
             };
         };
         responses: {
@@ -88026,7 +88026,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__api__company_decisions__DecisionOut"];
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
                 };
             };
             /** @description Not authenticated */
@@ -88067,7 +88067,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DecisionIn"];
+                "application/json": components["schemas"]["CompanyDecisionIn"];
             };
         };
         responses: {
@@ -88077,7 +88077,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__api__company_decisions__DecisionOut"];
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
                 };
             };
             /** @description Not authenticated */

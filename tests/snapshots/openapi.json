@@ -18580,6 +18580,521 @@
         "title": "CommentStatusUpdate",
         "type": "object"
       },
+      "CompanyDecisionIn": {
+        "properties": {
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By User Id"
+          },
+          "domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Id"
+          },
+          "rationale": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rationale"
+          },
+          "review_by": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review By"
+          },
+          "source_refs": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyDecisionSourceRef"
+            },
+            "maxItems": 20,
+            "title": "Source Refs",
+            "type": "array"
+          },
+          "statement": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Statement",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "statement"
+        ],
+        "title": "CompanyDecisionIn",
+        "type": "object"
+      },
+      "CompanyDecisionListOut": {
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyDecisionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "title": "CompanyDecisionListOut",
+        "type": "object"
+      },
+      "CompanyDecisionOut": {
+        "properties": {
+          "binding": {
+            "title": "Binding",
+            "type": "boolean"
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decided_by_name": {
+            "title": "Decided By Name",
+            "type": "string"
+          },
+          "decided_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By User Id"
+          },
+          "domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "question_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Key"
+          },
+          "rationale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rationale"
+          },
+          "reaffirmed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reaffirmed At"
+          },
+          "reaffirmed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reaffirmed By"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded By"
+          },
+          "reject_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reject Note"
+          },
+          "rejected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejected At"
+          },
+          "rejected_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejected By"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "retire_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retire Reason"
+          },
+          "retired_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retired At"
+          },
+          "retired_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retired By"
+          },
+          "review_by": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review By"
+          },
+          "review_overdue": {
+            "title": "Review Overdue",
+            "type": "boolean"
+          },
+          "source_refs": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyDecisionSourceRef"
+            },
+            "title": "Source Refs",
+            "type": "array"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "superseded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded At"
+          },
+          "supersedes_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "statement",
+          "rationale",
+          "domain_id",
+          "status",
+          "binding",
+          "decided_by_user_id",
+          "decided_by_name",
+          "decided_at",
+          "recorded_by",
+          "recorded_at",
+          "confirmed_at",
+          "rejected_at",
+          "rejected_by",
+          "reject_note",
+          "supersedes_id",
+          "superseded_at",
+          "retired_at",
+          "retired_by",
+          "retire_reason",
+          "review_by",
+          "review_overdue",
+          "reaffirmed_at",
+          "reaffirmed_by",
+          "request_id",
+          "question_key",
+          "source_refs"
+        ],
+        "title": "CompanyDecisionOut",
+        "type": "object"
+      },
+      "CompanyDecisionPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "rationale": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rationale"
+          },
+          "review_by": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review By"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "CompanyDecisionPatch",
+        "type": "object"
+      },
+      "CompanyDecisionReaffirmIn": {
+        "properties": {
+          "review_by": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review By"
+          }
+        },
+        "title": "CompanyDecisionReaffirmIn",
+        "type": "object"
+      },
+      "CompanyDecisionRejectIn": {
+        "properties": {
+          "note": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "title": "CompanyDecisionRejectIn",
+        "type": "object"
+      },
+      "CompanyDecisionRetireIn": {
+        "properties": {
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "CompanyDecisionRetireIn",
+        "type": "object"
+      },
+      "CompanyDecisionSourceRef": {
+        "properties": {
+          "id": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "open_question",
+              "decision_request",
+              "memory_item",
+              "memory_proposal",
+              "artifact_decision",
+              "conversation",
+              "url"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "title": "CompanyDecisionSourceRef",
+        "type": "object"
+      },
       "ConfigSurfaceResponse": {
         "properties": {
           "infra_repo_url": {
@@ -24166,19 +24681,32 @@
         "title": "DecisionDraft",
         "type": "object"
       },
-      "DecisionIn": {
+      "DecisionOut": {
         "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
           "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decided_by_name": {
             "anyOf": [
               {
-                "format": "date-time",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Decided At"
+            "title": "Decided By Name"
           },
           "decided_by_user_id": {
             "anyOf": [
@@ -24191,132 +24719,117 @@
             ],
             "title": "Decided By User Id"
           },
-          "domain_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "accepted",
+              "rejected",
+              "deferred"
             ],
-            "title": "Domain Id"
+            "title": "Outcome",
+            "type": "string"
           },
           "rationale": {
+            "title": "Rationale",
+            "type": "string"
+          },
+          "recorded_by": {
             "anyOf": [
               {
-                "maxLength": 4000,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Rationale"
+            "title": "Recorded By"
           },
-          "review_by": {
+          "recorded_by_name": {
             "anyOf": [
               {
-                "format": "date",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Review By"
+            "title": "Recorded By Name"
           },
-          "source_refs": {
+          "source_threads": {
             "items": {
-              "$ref": "#/components/schemas/SourceRef"
+              "$ref": "#/components/schemas/DecisionSource"
             },
-            "maxItems": 20,
-            "title": "Source Refs",
+            "title": "Source Threads",
             "type": "array"
           },
           "statement": {
-            "maxLength": 2000,
-            "minLength": 1,
             "title": "Statement",
             "type": "string"
           },
-          "title": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "title",
-          "statement"
-        ],
-        "title": "DecisionIn",
-        "type": "object"
-      },
-      "DecisionListOut": {
-        "properties": {
-          "has_more": {
-            "title": "Has More",
+          "superseded": {
+            "title": "Superseded",
             "type": "boolean"
           },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/app__api__company_decisions__DecisionOut"
-            },
-            "title": "Items",
-            "type": "array"
+          "superseded_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded By Id"
+          },
+          "supersedes_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
           }
         },
         "required": [
-          "items",
-          "has_more"
+          "id",
+          "artifact_id",
+          "title",
+          "statement",
+          "rationale",
+          "outcome",
+          "decided_at",
+          "superseded",
+          "source_threads",
+          "created_at",
+          "updated_at"
         ],
-        "title": "DecisionListOut",
-        "type": "object"
-      },
-      "DecisionPatch": {
-        "additionalProperties": false,
-        "properties": {
-          "rationale": {
-            "anyOf": [
-              {
-                "maxLength": 4000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rationale"
-          },
-          "review_by": {
-            "anyOf": [
-              {
-                "format": "date",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Review By"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          }
-        },
-        "title": "DecisionPatch",
+        "title": "DecisionOut",
         "type": "object"
       },
       "DecisionSource": {
@@ -24552,7 +25065,7 @@
           },
           "data": {
             "items": {
-              "$ref": "#/components/schemas/app__api__artifact_decisions__DecisionOut"
+              "$ref": "#/components/schemas/DecisionOut"
             },
             "title": "Data",
             "type": "array"
@@ -48446,24 +48959,6 @@
         "title": "ReachItem",
         "type": "object"
       },
-      "ReaffirmIn": {
-        "properties": {
-          "review_by": {
-            "anyOf": [
-              {
-                "format": "date",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Review By"
-          }
-        },
-        "title": "ReaffirmIn",
-        "type": "object"
-      },
       "ReasonBody": {
         "properties": {
           "reason": {
@@ -49808,21 +50303,6 @@
         "title": "RegistryPolicyMappingStatus",
         "type": "object"
       },
-      "RejectIn": {
-        "properties": {
-          "note": {
-            "maxLength": 1000,
-            "minLength": 1,
-            "title": "Note",
-            "type": "string"
-          }
-        },
-        "required": [
-          "note"
-        ],
-        "title": "RejectIn",
-        "type": "object"
-      },
       "RelatedAdd": {
         "properties": {
           "target": {
@@ -50423,21 +50903,6 @@
           }
         },
         "title": "ResumeScanBody",
-        "type": "object"
-      },
-      "RetireIn": {
-        "properties": {
-          "reason": {
-            "maxLength": 1000,
-            "minLength": 1,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "RetireIn",
         "type": "object"
       },
       "RevokeBody": {
@@ -57691,35 +58156,6 @@
           "tools"
         ],
         "title": "SourceDetailDTO",
-        "type": "object"
-      },
-      "SourceRef": {
-        "properties": {
-          "id": {
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Id",
-            "type": "string"
-          },
-          "type": {
-            "enum": [
-              "open_question",
-              "decision_request",
-              "memory_item",
-              "memory_proposal",
-              "artifact_decision",
-              "conversation",
-              "url"
-            ],
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "id"
-        ],
-        "title": "SourceRef",
         "type": "object"
       },
       "SourceRequest": {
@@ -70072,157 +70508,6 @@
         "title": "CommentCreate",
         "type": "object"
       },
-      "app__api__artifact_decisions__DecisionOut": {
-        "properties": {
-          "artifact_id": {
-            "title": "Artifact Id",
-            "type": "string"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "decided_at": {
-            "format": "date-time",
-            "title": "Decided At",
-            "type": "string"
-          },
-          "decided_by_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Decided By Name"
-          },
-          "decided_by_user_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Decided By User Id"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "outcome": {
-            "enum": [
-              "accepted",
-              "rejected",
-              "deferred"
-            ],
-            "title": "Outcome",
-            "type": "string"
-          },
-          "rationale": {
-            "title": "Rationale",
-            "type": "string"
-          },
-          "recorded_by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Recorded By"
-          },
-          "recorded_by_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Recorded By Name"
-          },
-          "source_threads": {
-            "items": {
-              "$ref": "#/components/schemas/DecisionSource"
-            },
-            "title": "Source Threads",
-            "type": "array"
-          },
-          "statement": {
-            "title": "Statement",
-            "type": "string"
-          },
-          "superseded": {
-            "title": "Superseded",
-            "type": "boolean"
-          },
-          "superseded_by_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Superseded By Id"
-          },
-          "supersedes_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Supersedes Id"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "title": "Updated At",
-            "type": "string"
-          },
-          "version_number": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Version Number"
-          }
-        },
-        "required": [
-          "id",
-          "artifact_id",
-          "title",
-          "statement",
-          "rationale",
-          "outcome",
-          "decided_at",
-          "superseded",
-          "source_threads",
-          "created_at",
-          "updated_at"
-        ],
-        "title": "DecisionOut",
-        "type": "object"
-      },
       "app__api__claude_md__TemplateGetResponse": {
         "properties": {
           "content": {
@@ -70362,291 +70647,6 @@
           "expires_at"
         ],
         "title": "ExchangeResponse",
-        "type": "object"
-      },
-      "app__api__company_decisions__DecisionOut": {
-        "properties": {
-          "binding": {
-            "title": "Binding",
-            "type": "boolean"
-          },
-          "confirmed_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Confirmed At"
-          },
-          "decided_at": {
-            "format": "date-time",
-            "title": "Decided At",
-            "type": "string"
-          },
-          "decided_by_name": {
-            "title": "Decided By Name",
-            "type": "string"
-          },
-          "decided_by_user_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Decided By User Id"
-          },
-          "domain_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Domain Id"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "question_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Question Key"
-          },
-          "rationale": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rationale"
-          },
-          "reaffirmed_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reaffirmed At"
-          },
-          "reaffirmed_by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reaffirmed By"
-          },
-          "recorded_at": {
-            "format": "date-time",
-            "title": "Recorded At",
-            "type": "string"
-          },
-          "recorded_by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Recorded By"
-          },
-          "reject_note": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reject Note"
-          },
-          "rejected_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rejected At"
-          },
-          "rejected_by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rejected By"
-          },
-          "request_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Request Id"
-          },
-          "retire_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Retire Reason"
-          },
-          "retired_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Retired At"
-          },
-          "retired_by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Retired By"
-          },
-          "review_by": {
-            "anyOf": [
-              {
-                "format": "date",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Review By"
-          },
-          "review_overdue": {
-            "title": "Review Overdue",
-            "type": "boolean"
-          },
-          "source_refs": {
-            "items": {
-              "$ref": "#/components/schemas/SourceRef"
-            },
-            "title": "Source Refs",
-            "type": "array"
-          },
-          "statement": {
-            "title": "Statement",
-            "type": "string"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "superseded_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Superseded At"
-          },
-          "supersedes_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Supersedes Id"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "title",
-          "statement",
-          "rationale",
-          "domain_id",
-          "status",
-          "binding",
-          "decided_by_user_id",
-          "decided_by_name",
-          "decided_at",
-          "recorded_by",
-          "recorded_at",
-          "confirmed_at",
-          "rejected_at",
-          "rejected_by",
-          "reject_note",
-          "supersedes_id",
-          "superseded_at",
-          "retired_at",
-          "retired_by",
-          "retire_reason",
-          "review_by",
-          "review_overdue",
-          "reaffirmed_at",
-          "reaffirmed_by",
-          "request_id",
-          "question_key",
-          "source_refs"
-        ],
-        "title": "DecisionOut",
         "type": "object"
       },
       "app__api__cowork_bundle__ExchangeRequest": {
@@ -110363,7 +110363,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__api__artifact_decisions__DecisionOut"
+                  "$ref": "#/components/schemas/DecisionOut"
                 }
               }
             },
@@ -110482,7 +110482,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__api__artifact_decisions__DecisionOut"
+                  "$ref": "#/components/schemas/DecisionOut"
                 }
               }
             },
@@ -110555,7 +110555,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__api__artifact_decisions__DecisionOut"
+                  "$ref": "#/components/schemas/DecisionOut"
                 }
               }
             },
@@ -120815,7 +120815,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DecisionListOut"
+                  "$ref": "#/components/schemas/CompanyDecisionListOut"
                 }
               }
             },
@@ -120868,7 +120868,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DecisionIn"
+                "$ref": "#/components/schemas/CompanyDecisionIn"
               }
             }
           },
@@ -120879,7 +120879,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__api__company_decisions__DecisionOut"
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
                 }
               }
             },
@@ -120944,7 +120944,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__api__company_decisions__DecisionOut"
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
                 }
               }
             },
@@ -121006,7 +121006,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DecisionPatch"
+                "$ref": "#/components/schemas/CompanyDecisionPatch"
               }
             }
           },
@@ -121017,7 +121017,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__api__company_decisions__DecisionOut"
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
                 }
               }
             },
@@ -121082,7 +121082,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__api__company_decisions__DecisionOut"
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
                 }
               }
             },
@@ -121146,7 +121146,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ReaffirmIn"
+                "$ref": "#/components/schemas/CompanyDecisionReaffirmIn"
               }
             }
           },
@@ -121157,7 +121157,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__api__company_decisions__DecisionOut"
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
                 }
               }
             },
@@ -121221,7 +121221,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RejectIn"
+                "$ref": "#/components/schemas/CompanyDecisionRejectIn"
               }
             }
           },
@@ -121232,7 +121232,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__api__company_decisions__DecisionOut"
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
                 }
               }
             },
@@ -121296,7 +121296,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RetireIn"
+                "$ref": "#/components/schemas/CompanyDecisionRetireIn"
               }
             }
           },
@@ -121307,7 +121307,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__api__company_decisions__DecisionOut"
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
                 }
               }
             },
@@ -121371,7 +121371,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DecisionIn"
+                "$ref": "#/components/schemas/CompanyDecisionIn"
               }
             }
           },
@@ -121382,7 +121382,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__api__company_decisions__DecisionOut"
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
                 }
               }
             },
