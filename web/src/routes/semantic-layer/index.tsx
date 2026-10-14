@@ -28,7 +28,8 @@ import {
   MetricDetail,
   MetricsEmpty,
   ModelsEmpty,
-  NothingFound,
+  JumpButtons,
+  nothingFoundMessage,
   TAB_LABELS,
   TERM_COLUMNS,
   TermDetail,
@@ -139,15 +140,12 @@ function SemanticLayerRoute() {
     onChange: (value: string) => setSearch({ q: value.trim() ? value : undefined }, true),
     searchText,
   })
-  const nothingFound = (
-    <NothingFound
-      others={LAYER_TABS.filter((t) => t !== tab && (counts?.[t] ?? 0) > 0).map((t) => ({
-        tab: t,
-        count: counts?.[t] ?? 0,
-      }))}
-      onJump={openTab}
-    />
-  )
+  const others = LAYER_TABS.filter((t) => t !== tab && (counts?.[t] ?? 0) > 0).map((t) => ({
+    tab: t,
+    count: counts?.[t] ?? 0,
+  }))
+  const nothingFound = nothingFoundMessage(others)
+  const jumps = others.length > 0 ? <JumpButtons others={others} onJump={openTab} /> : undefined
   const sortControl = (
     <LayerSortControl
       value={sort}
@@ -181,6 +179,7 @@ function SemanticLayerRoute() {
           />
         }
         nothingFound={nothingFound}
+        nothingFoundActions={jumps}
         body={{
           columns: MODEL_COLUMNS,
           rowKey: (m) => m.slug + (m.id ?? ''),
@@ -204,6 +203,7 @@ function SemanticLayerRoute() {
         toolbarLabel="Search and filter definitions"
         empty={<MetricsEmpty hasModels={(data?.models.length ?? 0) > 0} />}
         nothingFound={nothingFound}
+        nothingFoundActions={jumps}
         body={{
           columns: METRIC_COLUMNS,
           rowKey: (m) => `metric:${m.id}`,
@@ -228,6 +228,7 @@ function SemanticLayerRoute() {
         toolbarLabel="Search and filter definitions"
         empty={<TermsEmpty />}
         nothingFound={nothingFound}
+        nothingFoundActions={jumps}
         body={{
           columns: TERM_COLUMNS,
           rowKey: (t) => `term:${t.id}`,
