@@ -117,6 +117,11 @@ CATALOG: dict[str, AuditEvent] = {
         "knowledge.digest_download", "read", "A knowledge digest bundle was downloaded."
     ),
     "manifest.fetch": AuditEvent("manifest.fetch", "read", "An `agnes pull` manifest was fetched."),
+    "query.dry_run": AuditEvent(
+        "query.dry_run",
+        "read",
+        "A query was dry-run: checked, planned and estimated without being executed.",
+    ),
     "query.hybrid": AuditEvent("query.hybrid", "read", "A hybrid (BigQuery + local) query ran."),
     "query.internal": AuditEvent("query.internal", "read", "An internal/server-side query ran."),
     "query.local": AuditEvent("query.local", "read", "A local-scope query ran."),

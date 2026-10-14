@@ -21884,6 +21884,14 @@ export interface paths {
          *
          *     The body lives in :func:`run_catalog_query`, which the artifacts
          *     live-data runner calls too.
+         *
+         *     ``dry_run: true`` answers what a real run would do instead of doing it:
+         *     the same checks run, nothing executes, and the response
+         *     (``QueryDryRunResponse``) names the engine, the BigQuery scan estimate,
+         *     whether the scan cap would refuse the statement, and the statement as it
+         *     would be sent. A statement a real run refuses is refused the same way.
+         *     ``rewritten_sql`` is withheld when a table the statement touches carries
+         *     an access policy.
          */
         post: operations["execute_query_api_query_post"];
         delete?: never;
@@ -46839,8 +46847,59 @@ export interface components {
             /** Valid Before */
             valid_before: string | null;
         };
+        /**
+         * QueryDryRunResponse
+         * @description What ``POST /api/query`` answers when ``dry_run`` is true.
+         *
+         *     The statement went through every check a real run applies and nothing was
+         *     executed. ``engine`` is where a real run would execute it.
+         *     ``estimated_bytes`` is BigQuery's dry-run estimate and is ``null``
+         *     elsewhere, with ``estimated_bytes_note`` saying why.
+         *     ``would_exceed_scan_cap`` is the verdict of the same scan cap a real run
+         *     enforces, reported here instead of refused so the estimate stays readable.
+         *     ``rewritten_sql`` is the statement as it would be sent to the engine,
+         *     without the row-limit wrapper; it is omitted, with
+         *     ``rewritten_sql_withheld`` naming the reason, whenever a table the
+         *     statement touches carries an access policy.
+         */
+        QueryDryRunResponse: {
+            /**
+             * Dry Run
+             * @default true
+             * @constant
+             */
+            dry_run: true;
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "duckdb" | "bigquery" | "databricks";
+            /** Estimated Bytes */
+            estimated_bytes?: number | null;
+            /** Estimated Bytes Note */
+            estimated_bytes_note?: string | null;
+            /** Rewritten Sql */
+            rewritten_sql?: string | null;
+            /** Rewritten Sql Withheld */
+            rewritten_sql_withheld?: string | null;
+            /** Row Scope */
+            row_scope?: {
+                [key: string]: unknown;
+            } | null;
+            /** Scan Cap Bytes */
+            scan_cap_bytes?: number | null;
+            /** Scan Cap Suggestion */
+            scan_cap_suggestion?: string | null;
+            /** Would Exceed Scan Cap */
+            would_exceed_scan_cap?: boolean | null;
+        };
         /** QueryRequest */
         QueryRequest: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
             /**
              * Limit
              * @default 1000
@@ -97162,7 +97221,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["QueryResponse"];
+                    "application/json": components["schemas"]["QueryResponse"] | components["schemas"]["QueryDryRunResponse"];
                 };
             };
             /** @description Not authenticated */

@@ -49450,8 +49450,127 @@
         "title": "PurchaseTechnicalView",
         "type": "object"
       },
+      "QueryDryRunResponse": {
+        "description": "What ``POST /api/query`` answers when ``dry_run`` is true.\n\nThe statement went through every check a real run applies and nothing was\nexecuted. ``engine`` is where a real run would execute it.\n``estimated_bytes`` is BigQuery's dry-run estimate and is ``null``\nelsewhere, with ``estimated_bytes_note`` saying why.\n``would_exceed_scan_cap`` is the verdict of the same scan cap a real run\nenforces, reported here instead of refused so the estimate stays readable.\n``rewritten_sql`` is the statement as it would be sent to the engine,\nwithout the row-limit wrapper; it is omitted, with\n``rewritten_sql_withheld`` naming the reason, whenever a table the\nstatement touches carries an access policy.",
+        "properties": {
+          "dry_run": {
+            "const": true,
+            "default": true,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "engine": {
+            "enum": [
+              "duckdb",
+              "bigquery",
+              "databricks"
+            ],
+            "title": "Engine",
+            "type": "string"
+          },
+          "estimated_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Bytes"
+          },
+          "estimated_bytes_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Bytes Note"
+          },
+          "rewritten_sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rewritten Sql"
+          },
+          "rewritten_sql_withheld": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rewritten Sql Withheld"
+          },
+          "row_scope": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Scope"
+          },
+          "scan_cap_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Cap Bytes"
+          },
+          "scan_cap_suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Cap Suggestion"
+          },
+          "would_exceed_scan_cap": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Would Exceed Scan Cap"
+          }
+        },
+        "required": [
+          "engine"
+        ],
+        "title": "QueryDryRunResponse",
+        "type": "object"
+      },
       "QueryRequest": {
         "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
           "limit": {
             "default": 1000,
             "title": "Limit",
@@ -136340,7 +136459,7 @@
     },
     "/api/query": {
       "post": {
-        "description": "Execute SQL against the server analytics DuckDB.\n\nPlain ``def`` (not ``async def``) so FastAPI auto-offloads the call\nto the anyio thread pool. The body invokes ``analytics.execute(sql)``\nsynchronously, which blocks for the full BQ jobs.query wait when a\nreferenced view resolves through the BQ extension. Under ``async def``\nthat block holds the single uvicorn event loop, freezing every other\nrequest (UI, /api/health, auth) until the query returns. Plain ``def``\nruns each invocation on its own thread, so heavy queries no longer\nstarve unrelated endpoints. See PR #188's CHANGELOG entry for the\nTier 1 event-loop unblocking rollout.\n\nThe body lives in :func:`run_catalog_query`, which the artifacts\nlive-data runner calls too.",
+        "description": "Execute SQL against the server analytics DuckDB.\n\nPlain ``def`` (not ``async def``) so FastAPI auto-offloads the call\nto the anyio thread pool. The body invokes ``analytics.execute(sql)``\nsynchronously, which blocks for the full BQ jobs.query wait when a\nreferenced view resolves through the BQ extension. Under ``async def``\nthat block holds the single uvicorn event loop, freezing every other\nrequest (UI, /api/health, auth) until the query returns. Plain ``def``\nruns each invocation on its own thread, so heavy queries no longer\nstarve unrelated endpoints. See PR #188's CHANGELOG entry for the\nTier 1 event-loop unblocking rollout.\n\nThe body lives in :func:`run_catalog_query`, which the artifacts\nlive-data runner calls too.\n\n``dry_run: true`` answers what a real run would do instead of doing it:\nthe same checks run, nothing executes, and the response\n(``QueryDryRunResponse``) names the engine, the BigQuery scan estimate,\nwhether the scan cap would refuse the statement, and the statement as it\nwould be sent. A statement a real run refuses is refused the same way.\n``rewritten_sql`` is withheld when a table the statement touches carries\nan access policy.",
         "operationId": "execute_query_api_query_post",
         "parameters": [
           {
@@ -136375,7 +136494,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QueryResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/QueryResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/QueryDryRunResponse"
+                    }
+                  ],
+                  "title": "Response Execute Query Api Query Post"
                 }
               }
             },
