@@ -197,7 +197,7 @@ flowchart TB
   e_stateApplier -->|"The migrator copies app state between DuckDB and Postgres [SQL]"| e_appState
   e_stateApplier -->|"Stops and recreates the app container around a backend switch [Docker socket]"| e_api
   e_stateApplier -->|"Recreates the scheduler after a backend switch [Docker socket]"| e_scheduler
-  e_migrate -->|"alembic upgrade head [SQL]"| e_appState
+  e_migrate -->|"alembic upgrade heads [SQL]"| e_appState
   e_dataMigrate -->|"Reads the frozen system.duckdb app state [DuckDB]"| e_appState
   e_dataMigrate -->|"Copies its rows into Postgres [SQL]"| e_appState
   e_dataMigrate -->|"Completion marker next to system.duckdb [File]"| e_stateDisk

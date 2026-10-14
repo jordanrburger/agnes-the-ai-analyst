@@ -51,7 +51,7 @@ E2E gotchas learned the hard way:
   (`test_docker_sandbox_smoke.py`); set it only with the sidecar up and
   the `agnes-chat-sandbox` image built.
 - `AGNES_E2E_PG=1` — layers `tests/e2e/docker-compose.e2e.pg.yml` on the
-  base stack: Postgres app-state (+ a one-shot `alembic upgrade head`), the
+  base stack: Postgres app-state (+ a one-shot `python -m app.db_migrate`), the
   `mock-mcp` service (`tests/e2e/mock_github_mcp.py`, published on
   `127.0.0.1:${AGNES_E2E_MOCK_MCP_PORT:-8765}`), agent profiles + inbound
   triggers on, a test-only `AGNES_VAULT_KEY`. Required by every suite that

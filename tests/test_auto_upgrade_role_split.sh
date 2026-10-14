@@ -297,6 +297,8 @@ write_env() {
     local dir=$1 token=$2 apps_base=${3:-}
     {
         echo "AGNES_TAG=test-tag"
+        mkdir -p "$dir/state"
+        echo "STATE_DIR=$dir/state"
         echo "COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml:docker-compose.host-mount.yml"
         if [ -n "$token" ]; then
             echo "SCHEDULER_API_TOKEN=$token"
@@ -633,7 +635,10 @@ grep -qF "# self-update fresh-from-image" "$tmp/usr-local-bin/agnes-auto-upgrade
     || fail "I: the self-update must install the script shipped in the image"
 grep -q "self-update: replaced" "$transcript" \
     || fail "I: the self-update replacement must be logged"
-echo "OK: I — config files + self-update extract from the pinned image, config drift alone recreates"
+expected_hash=$(bash -c '. "$1" && agnes_config_hash "$2"' _ "$host_artifacts/scripts/ops/agnes-compose-file.sh" "$host_artifacts")
+[ "$(cat "$tmp/opt/agnes/state/config-hash" 2>/dev/null)" = "$expected_hash" ] \
+    || fail "I: the published config-hash must equal the hash of the image's /opt/agnes-host release files"
+echo "OK: I — config files + self-update extract from the pinned image, config drift alone recreates, config hash published"
 rm -rf "$tmp"
 
 # =====================================================================
