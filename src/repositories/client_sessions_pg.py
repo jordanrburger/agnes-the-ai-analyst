@@ -503,11 +503,12 @@ class ClientSessionsPgRepository:
                         "from client_sessions s left join session_processor_state p "
                         "on p.processor_name = :ledger and p.session_file = s.legacy_key "
                         "where s.has_telemetry and s.legacy_key is not null and s.owner_user_id is not null "
-                        "and s.last_received_at < :settled and p.file_hash is distinct from "
-                        "(:processed_prefix || s.revision || ':' || s.owner_user_id) "
-                        "order by s.last_received_at, s.id"
+                        "and s.last_received_at < :settled and not coalesce("
+                        "substring(p.file_hash from '^v[0-9]+:(.*)$') = ('r' || s.revision || ':' || s.owner_user_id) "
+                        "and cast(substring(p.file_hash from '^v([0-9]+):') as integer) >= :version, false) "
+                        "order by greatest(s.last_received_at, coalesce(p.processed_at, s.last_received_at)), s.id"
                     ),
-                    {"settled": settled_before, "ledger": ledger, "processed_prefix": f"v{version}:r"},
+                    {"settled": settled_before, "ledger": ledger, "version": version},
                 )
                 .mappings()
                 .all()

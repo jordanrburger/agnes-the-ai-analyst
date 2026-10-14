@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 LEDGER_NAME = "facets-store"
 QUIET_PERIOD = timedelta(minutes=30)
+_FAILED_PREFIX = "failed:"
 _COUNTERS = ("scanned", "processed", "skipped", "capped", "errors", "items_extracted")
 
 
@@ -82,6 +83,14 @@ def run_store_sessions(
                 logger.exception("facets: store session %s failed, leaving it for the next tick", session["id"])
                 stats["errors"] += 1
                 stats["errors_detail"].append({"session": key, "error": str(exc)})
+                ledger.mark_processed(
+                    processor_name=LEDGER_NAME,
+                    session_file=key,
+                    username=username,
+                    items_count=0,
+                    file_hash=f"{_FAILED_PREFIX}{fingerprint}",
+                    version=processor.version,
+                )
                 continue
             finally:
                 TICK_DEADLINE.reset(token)
