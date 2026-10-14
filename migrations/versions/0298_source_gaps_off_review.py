@@ -43,6 +43,14 @@ _RESUPPORT = sa.text(
     "AND EXISTS (SELECT 1 FROM improvement_proposal_evidence e WHERE e.proposal_id = p.id "
     "AND e.signal_kind = 'source_gap')"
 )
+_RESUPPORT_WITH_GAPS = sa.text(
+    "UPDATE improvement_proposals p "
+    "SET support_distinct_users = (SELECT count(DISTINCT e.user_id) FROM improvement_proposal_evidence e "
+    "WHERE e.proposal_id = p.id AND e.user_id IS NOT NULL AND e.confirmed_by_user IS NOT false "
+    "AND e.withdrawn_at IS NULL AND e.evidence_kind NOT IN ('withdrawal', 'recheck')), updated_at = now() "
+    "WHERE EXISTS (SELECT 1 FROM improvement_proposal_evidence e WHERE e.proposal_id = p.id "
+    "AND e.signal_kind = 'source_gap')"
+)
 _RESTORE = sa.text(
     "UPDATE improvement_proposals SET target_kind = 'memory', updated_at = now() WHERE target_kind = 'source_gap'"
 )
@@ -55,3 +63,4 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute(_RESTORE)
+    op.execute(_RESUPPORT_WITH_GAPS)

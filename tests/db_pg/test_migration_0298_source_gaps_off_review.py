@@ -64,3 +64,8 @@ def test_upgrade_moves_only_open_gap_only_agent_proposals(pg_engine):
         "by_admin": ("memory", "drafted"),
     }
     assert (support["mixed"], support["gap"], support["taught"]) == (1, 2, 1)
+    command.downgrade(cfg, _PREV)
+    with pg_engine.connect() as conn:
+        restored = dict(conn.execute(sa.text("SELECT id, support_distinct_users FROM improvement_proposals")).all())
+        kinds = {r.target_kind for r in conn.execute(sa.text("SELECT target_kind FROM improvement_proposals"))}
+    assert (restored["mixed"], restored["gap"], kinds) == (2, 2, {"memory"})
