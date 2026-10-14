@@ -710,6 +710,9 @@ class WorkdirManager:
             written = materialize(user_email, ws)
             if written:
                 logger.info("workdir: materialized %d corporate-memory rule file(s) for %s", written, user_email)
+            from app.chat.turn_record import record_user_delivery
+
+            record_user_delivery(user_email)
         except Exception:
             logger.warning("workdir: corporate-memory reconcile failed for %s", user_email, exc_info=True)
 

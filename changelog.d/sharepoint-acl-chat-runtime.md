@@ -4,8 +4,9 @@
   owner's access, so it sees only the rows the owner can see, and all documents of a SharePoint collection (only
   the documents the owner can open in SharePoint while `sharepoint.read_model: document` is on). `agnes agent show`
   prints the same list and the agent API carries it as `sharepoint_collections_in_scope` (`documents`: `all` or
-  `readable`). While `document` mode is on, the notice a bound Slack channel posts in a new thread also names the
-  SharePoint collections in the agent's scope.
+  `readable`). The notice a bound Slack channel posts in a new thread also names the SharePoint collections in the
+  agent's scope, with the same "all documents in the collection" / "only the documents you can open in SharePoint"
+  wording; it applies to the person who mentioned the bot.
 
 ### Changed
 - `agnes agent show` uses the same warning wording as the Boundaries panel and no longer says a bound Slack channel

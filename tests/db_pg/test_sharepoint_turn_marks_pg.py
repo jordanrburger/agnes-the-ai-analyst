@@ -169,7 +169,7 @@ def test_a_delegate_record_that_cannot_be_read_makes_the_parent_unknown(world, m
     assert "unknown" in _kinds("p3")
 
 
-def test_a_turn_records_the_memory_the_sandbox_was_last_given(world):
+def test_a_turn_carries_every_memory_its_session_was_given(world):
     from types import SimpleNamespace
 
     session = _session()
@@ -182,4 +182,4 @@ def test_a_turn_records_the_memory_the_sandbox_was_last_given(world):
 
     turn_record.on_open(live)
 
-    assert _kinds("t-open") == ["none"]
+    assert dependencies.file_rows(SubjectKind.CHAT_TURN, ["t-open"]) == [("f_sp", world["sha"])]

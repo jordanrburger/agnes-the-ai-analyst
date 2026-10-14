@@ -234,7 +234,7 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
         from app.resource_types import ResourceType
         from src.agent_scope_intersection import resolve_agent_authority
         from src.repositories import table_registry_repo
-        from src.sharepoint_access.disclosure import sharepoint_collections_in_reach
+        from src.sharepoint_access.disclosure import collection_reach_phrase, sharepoint_collections_in_reach
 
         # NAMES ONLY, and off the event loop. The sentence names the policied
         # tables; it does not need the per-table row-count diagnosis the
@@ -246,7 +246,7 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
         # `routing.owner_of` does above.
         agent_id = bound_agent.get("id")
 
-        def _policied_in_reach() -> tuple[list[str], list[str]]:
+        def _policied_in_reach() -> tuple[list[str], list[dict[str, str]]]:
             authority = resolve_agent_authority(agent_id)
             reach = authority.get(ResourceType.TABLE.value, frozenset())
             tables = (
@@ -259,7 +259,7 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
                 else []
             )
             collections = sharepoint_collections_in_reach(authority.get(ResourceType.COLLECTION.value, frozenset()))
-            return tables, [c["name"] for c in collections]
+            return tables, collections
 
         tables, collections = await asyncio.to_thread(_policied_in_reach)
         if not tables and not collections:
@@ -268,7 +268,8 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
         if tables:
             parts.append(f"an access policy on {', '.join(tables)}")
         if collections:
-            parts.append(f"SharePoint documents from {', '.join(collections)}, filtered per document")
+            names = ", ".join(c["name"] for c in collections)
+            parts.append(f"the SharePoint collections {names} ({collection_reach_phrase(collections[0]['documents'])})")
         await send_thread_reply(
             channel,
             thread_ts,

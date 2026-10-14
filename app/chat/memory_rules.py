@@ -196,6 +196,36 @@ def delivered_memory_refs(session: Any, *, owner: dict | None = None) -> list[tu
     return [(item["id"], item["revision"]) for item in bundle.get("approved") or [] if "revision" in item]
 
 
+def links_user_rules(session: Any) -> bool:
+    if session is None or getattr(session, "is_co_session", False):
+        return False
+    if not getattr(session, "agent_id", None):
+        return True
+    from app.chat.session_identity import content_principal, narrows_the_caller
+    from src.repositories import users_repo
+
+    person = users_repo().get_by_email(getattr(session, "user_email", None) or "")
+    if not person:
+        return False
+    principal = content_principal(session, dict(person))
+    return principal is not None and not narrows_the_caller(principal, dict(person))
+
+
+def user_memory_refs(user_email: str) -> list[tuple[str, int]]:
+    from src.corporate_memory.delivery import delivery_enabled
+
+    if not delivery_enabled():
+        return []
+    from app.api.memory import build_agent_bundle
+    from src.repositories import users_repo
+
+    person = users_repo().get_by_email(user_email)
+    if not person:
+        return []
+    bundle = build_agent_bundle(dict(person), None)
+    return [(item["id"], item["revision"]) for item in bundle.get("approved") or [] if "revision" in item]
+
+
 def record_session_memory_delivery(session: Any, *, owner: dict | None = None) -> int:
     try:
         refs = delivered_memory_refs(session, owner=owner)
