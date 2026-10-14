@@ -2157,6 +2157,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Company decisions",
         "tier": "basic",
         "help": "Lets people with decision rights record binding company decisions that every agent follows.",
+        "control": "toggle",
     },
     "semantic_layer.annotations_enabled": {
         "label": "Turn on semantic annotations",

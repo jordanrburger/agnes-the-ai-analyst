@@ -36,6 +36,12 @@ class CompanyDecisionSourceRef(BaseModel):
     id: str = Field(min_length=1, max_length=500)
 
 
+def _reject_blank_title(value: str) -> str:
+    if not value.strip():
+        raise ValueError("title cannot be blank")
+    return value
+
+
 class CompanyDecisionIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     statement: str = Field(min_length=1, max_length=2000)
@@ -45,6 +51,11 @@ class CompanyDecisionIn(BaseModel):
     decided_at: datetime | None = None
     review_by: date | None = None
     source_refs: list[CompanyDecisionSourceRef] = Field(default_factory=list, max_length=20)
+
+    @field_validator("title")
+    @classmethod
+    def _title_not_blank(cls, value: str) -> str:
+        return _reject_blank_title(value)
 
 
 class CompanyDecisionPatch(BaseModel):
@@ -58,7 +69,7 @@ class CompanyDecisionPatch(BaseModel):
     def _title_not_null(cls, value: str | None) -> str:
         if value is None:
             raise ValueError("title cannot be null")
-        return value
+        return _reject_blank_title(value)
 
 
 class CompanyDecisionRetireIn(BaseModel):

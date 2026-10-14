@@ -189,6 +189,8 @@ apiSemanticEngine -> appState "semantic_models, their projections, semantic_anno
 apiKnowledgeApi -> apiKnowledgeSearch "Fans one query over collections, knowledge and tables" "in-process"
 apiKnowledgeApi -> wkMemoryCapture "Proposal review, item retirement, problem reports queued for the improvement agent, moving a semantic proposal to memory and answering an open knowledge question, which queues a direct-only corporate-memory-improve run" "in-process"
 apiKnowledgeApi -> appState "memory_items with their usage and dismissals, proposals, memory_open_questions, memory signals from problem reports and answered questions, memory domains, digests and suggestions" "SQL"
+apiDecisions -> apiRepositories "company_decisions, resource_grants, memory_domains, users" "in-process"
+apiDecisions -> apiNotify "Confirmation requests, rejections and retirements" "in-process"
 
 apiCollectionsApi -> apiCollectionsIngest "Ingests uploads when the process holds the worker role" "in-process"
 apiCollectionsApi -> gwFileIntake "Upload type allowlists" "in-process"

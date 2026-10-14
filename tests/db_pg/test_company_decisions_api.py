@@ -92,6 +92,7 @@ def test_owner_records_a_binding_decision_that_only_its_audience_sees(env):
     assert listed["items"] == []
     nulled = client.patch(f"{BASE}/{decision['id']}", json={"title": None}, headers=_h(tokens["owner"]))
     assert nulled.status_code == 422
+    assert _record(client, tokens["owner"], finance, title="   ").status_code == 422
 
 
 def test_curators_and_agents_cannot_record(env):

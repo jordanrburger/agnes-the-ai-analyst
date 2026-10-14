@@ -38,7 +38,7 @@ def _show(row: dict, as_json: bool) -> None:
 
 def _body(title, statement, rationale, domain, decided_by, review_by) -> dict:
     body = {"title": title, "statement": statement}
-    if domain is not None:
+    if domain:
         body["domain_id"] = domain
     if rationale:
         body["rationale"] = rationale
@@ -77,6 +77,8 @@ def list_decisions(
         typer.echo("No decisions match. Try --status all, or drop the search term.")
     for row in data["items"]:
         _show(row, False)
+    if data.get("has_more"):
+        typer.echo("More decisions exist; raise --limit or narrow the search.")
 
 
 @decision_app.command("show")
