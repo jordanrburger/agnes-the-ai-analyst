@@ -124,7 +124,13 @@ export function MuteDialog({
             Cancel
           </Button>
           <Button
-            onClick={() => onSubmit(scope, reason.trim(), until || null)}
+            onClick={() =>
+              onSubmit(
+                scope,
+                reason.trim(),
+                until ? new Date(`${until}T23:59:59`).toISOString() : null,
+              )
+            }
             disabled={!scope || busy}
           >
             {scope ? `Mute ${scope}` : 'Mute'}

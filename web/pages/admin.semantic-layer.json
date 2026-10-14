@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": true,
-    "title": "Semantic layer",
+    "title": "Semantic layer health",
     "chrome": "admin",
     "admin": true,
     "section_tabs": true

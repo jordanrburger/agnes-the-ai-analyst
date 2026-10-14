@@ -116,7 +116,7 @@ function AdminSemanticLayerRoute() {
   const [resolving, setResolving] = useState<FeedbackItem | null>(null)
 
   useEffect(() => {
-    document.title = `Semantic layer — ${bootstrap.instance.name}`
+    document.title = `Semantic layer health — ${bootstrap.instance.name}`
   }, [bootstrap.instance.name])
 
   const setSearch = (patch: Partial<SemanticLayerSearch>) =>
@@ -159,7 +159,7 @@ function AdminSemanticLayerRoute() {
   const refresh = useMutation({
     mutationFn: client.refresh,
     onSuccess: () => {
-      toast('Sync started.', 'success')
+      toast('Sync finished.', 'success')
       void invalidate()
     },
     onError,
@@ -214,13 +214,6 @@ function AdminSemanticLayerRoute() {
       ),
     [context.data],
   )
-  const feedbackRows = useMemo(
-    () =>
-      feedbackStatus === ''
-        ? feedback.data
-        : feedback.data?.filter((item) => item.status === feedbackStatus),
-    [feedback.data, feedbackStatus],
-  )
   const feedbackSelection: FacetSelection = feedbackStatus ? { status: [feedbackStatus] } : {}
 
   const search_ = (label: string) => ({
@@ -237,9 +230,6 @@ function AdminSemanticLayerRoute() {
       return (
         <IndexSection
           title="Coverage"
-          actions={
-            <RowActions actions={[{ label: 'Tag a resource', onClick: () => setTagging(true) }]} />
-          }
           query={coverage}
           toolbarLabel="Search sources"
           search={{ ...search_('Filter sources'), searchText: coverageSearchText }}
@@ -291,9 +281,6 @@ function AdminSemanticLayerRoute() {
       return (
         <IndexSection
           title="Muted checks"
-          actions={
-            <RowActions actions={[{ label: 'Mute a check', onClick: () => setMuting(true) }]} />
-          }
           query={mutes}
           toolbarLabel="Search muted checks"
           search={{ ...search_('Filter muted checks'), searchText: muteSearchText }}
@@ -327,7 +314,7 @@ function AdminSemanticLayerRoute() {
     return (
       <IndexSection
         title="Feedback"
-        query={{ ...feedback, data: feedbackRows }}
+        query={feedback}
         toolbarLabel="Search and filter feedback"
         search={{ ...search_('Filter feedback'), searchText: feedbackSearchText }}
         facets={{
@@ -370,6 +357,13 @@ function AdminSemanticLayerRoute() {
         subtitle:
           'What each connected data source still has — and still lacks — across semantics, metrics, glossary, skills, agents and knowledge.',
       }}
+      primaryAction={{
+        label: 'New',
+        menu: [
+          { label: 'Tag a resource', onClick: () => setTagging(true) },
+          { label: 'Mute a check', onClick: () => setMuting(true) },
+        ],
+      }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/semantic-layer')} />}
       views={
         <ViewTabs
@@ -392,7 +386,7 @@ function AdminSemanticLayerRoute() {
               tone={context.data.sync.last_status === 'error' ? 'warn' : 'neutral'}
               heading="Source sync"
               action={{
-                label: refresh.isPending ? 'Starting…' : 'Sync now',
+                label: refresh.isPending ? 'Syncing…' : 'Sync now',
                 onClick: () => {
                   if (!refresh.isPending) refresh.mutate()
                 },
