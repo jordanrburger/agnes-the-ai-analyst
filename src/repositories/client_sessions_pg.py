@@ -254,6 +254,7 @@ class ClientSessionsPgRepository:
         received_at: datetime | None = None,
         replace_source: str | None = None,
         drop_hashed_usage: bool = False,
+        os_type: str | None = None,
     ) -> list[AppendResult]:
         now = _utc(received_at)
         _validate(events, source, replace_source)
@@ -269,6 +270,7 @@ class ClientSessionsPgRepository:
                 received_at=now,
                 replace_source=replace_source,
                 drop_hashed_usage=drop_hashed_usage,
+                os_type=os_type,
             )
 
     def insert_batch_in(
@@ -312,6 +314,7 @@ class ClientSessionsPgRepository:
         received_at: datetime,
         replace_source: str | None = None,
         drop_hashed_usage: bool = False,
+        os_type: str | None = None,
     ) -> list[AppendResult]:
         _validate(events, source, replace_source)
         now = _utc(received_at)
@@ -320,7 +323,7 @@ class ClientSessionsPgRepository:
             groups.setdefault((event.client, event.client_session_id), []).append(event)
         return [
             self._append_session(
-                conn, client, client_session_id, group, source, owner, now, replace_source, drop_hashed_usage
+                conn, client, client_session_id, group, source, owner, now, replace_source, drop_hashed_usage, os_type
             )
             for (client, client_session_id), group in sorted(groups.items())
         ]
@@ -336,12 +339,14 @@ class ClientSessionsPgRepository:
         now: datetime,
         replace_source: str | None,
         drop_hashed_usage: bool = False,
+        os_type: str | None = None,
     ) -> AppendResult:
         lower, _ = _month(now.date())
         created_row = conn.execute(
             sa.text(
                 "insert into client_sessions (id, client, client_session_id, part, owner_user_id, owner_source, "
-                "identity_id, first_received_at, last_received_at) values (:id, :c, :s, :p, :u, :os, :i, :now, :now) "
+                "identity_id, os_type, first_received_at, last_received_at) "
+                "values (:id, :c, :s, :p, :u, :os, :i, :ot, :now, :now) "
                 "on conflict (client, client_session_id) do nothing returning id"
             ),
             {
@@ -353,6 +358,7 @@ class ClientSessionsPgRepository:
                 "u": owner.user_id if owner else None,
                 "os": owner.source if owner else None,
                 "i": owner.identity_id if owner else None,
+                "ot": os_type,
             },
         ).first()
         session = (
@@ -413,7 +419,8 @@ class ClientSessionsPgRepository:
                 "last_event_at = (select max(occurred_at) from client_session_events "
                 "where part = :p and session_id = :sid), "
                 "has_telemetry = has_telemetry or :tel, has_file = has_file or :file, "
-                "owner_user_id = :u, owner_source = :os, identity_id = :i where id = :sid returning revision"
+                "owner_user_id = :u, owner_source = :os, identity_id = :i, os_type = coalesce(os_type, :ot) "
+                "where id = :sid returning revision"
             ),
             {
                 "now": now,
@@ -425,6 +432,7 @@ class ClientSessionsPgRepository:
                 "u": resolved.user_id,
                 "os": resolved.source,
                 "i": resolved.identity_id,
+                "ot": os_type,
             },
         ).scalar_one()
         return AppendResult(
@@ -700,7 +708,7 @@ class ClientSessionsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "select legacy_key, client, owner_user_id, owner_source from client_sessions "
+                        "select legacy_key, client, owner_user_id, owner_source, os_type from client_sessions "
                         "where legacy_key = any(:keys)"
                     ),
                     {"keys": keys},
