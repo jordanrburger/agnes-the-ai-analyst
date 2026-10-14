@@ -394,12 +394,14 @@ assistant found that what is written down about the data, such as a semantic
 model, metric, glossary entry or skill, is wrong, out of date or silent about
 something the answer depended on) and `knowledge_missing` (the organization has
 not decided or written down something the conversation needed; its subject is
-the open question), and `user_stated_self` (what the user said about
-themselves: their role, team, work or plans, a standing preference, or a
-person they work with as that person bears on them), which is personal, at
-most three per conversation, outside the organization's cap of five, and
-discarded before capture until the `personal_memory_capture` switch exists and
-is on. The prompt also lists what is not knowledge: what the
+the open question), and `user_stated_self` (a lasting fact or standing
+preference the user typed about themselves, such as their role or how they want
+answers, with a PII-free subject and never a sensitive category), which is
+personal, at most three per conversation, outside the organization's cap of
+five. It is never stored in the shared tables: the facet row and the capture
+ledger (`memory_signal_captures`) leave it out, so
+`session_facets.knowledge_signals` never holds it, and capture discards it
+until the `personal_memory_capture` switch exists and is on. The prompt also lists what is not knowledge: what the
 assistant read from a written source and used as written, the state of the
 workspace (what is registered, synced or permitted, how the tools work), what a
 document collection, knowledge base or fact graph contains, lacks or gets wrong,

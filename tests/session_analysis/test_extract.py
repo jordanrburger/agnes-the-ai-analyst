@@ -219,6 +219,19 @@ def test_knowledge_signals_are_parsed_into_facets_and_the_row():
     ]
 
 
+def test_a_personal_signal_is_parsed_but_never_stored_on_the_facet_row():
+    payload = dict(_GOOD)
+    payload["knowledge_signals"] = [
+        {"kind": "user_stated_self", "subject": "user's role", "turn_ids": [0]},
+        {"kind": "user_taught", "subject": "order count source", "turn_ids": [0]},
+    ]
+    facets = extract_facets(_record(), FakeExtractor(payload), model="m1", knowledge_signals=True)
+    assert [ref.kind for ref in facets.knowledge_signals] == ["user_stated_self", "user_taught"]
+    assert facets.to_row()["knowledge_signals"] == [
+        {"kind": "user_taught", "subject": "order count source", "turn_ids": [0]}
+    ]
+
+
 def test_without_signals_a_stray_knowledge_signals_reply_is_ignored():
     payload = dict(_GOOD)
     payload["knowledge_signals"] = [{"kind": "user_taught", "subject": "order count source", "turn_ids": [0]}]

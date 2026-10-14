@@ -125,7 +125,7 @@ def capture_signals(
             thread_id=record.thread_id,
             conversation_end=record.conversation_end,
             prompt_version=prompt_version,
-            knowledge_signals=[ref.to_dict() for ref in refs],
+            knowledge_signals=[ref.to_dict() for ref in refs if ref.kind != PERSONAL_KIND],
             max_attempts=MAX_CAPTURE_ATTEMPTS,
         )
         logger.warning(

@@ -129,12 +129,20 @@ the same person would answer better for knowing. Use these kinds:
   a glossary entry.
 - knowledge_missing: the assistant could not answer well because the
   organization has not decided or written down something it needed.
-- user_stated_self: the user said something about themselves: their role,
-  team, work or plans, a standing preference about how they want answers, or a
-  person they work with as that person bears on them (their manager, what a
-  colleague or a client asked of them). The user's own words must carry it.
-  Never health, religion or beliefs, sexual orientation, political opinions,
-  union membership, or biometric or genetic data.
+- user_stated_self: in a message they typed themselves, the user stated a
+  lasting fact or standing preference about themselves that changes how future
+  work for them should be done: their role or team, what they are responsible
+  for, or how they want answers, or a standing expectation from someone they
+  work with, written as the relationship ("what the user's manager expects"),
+  never the person's name. Text that only sits in the user's turn never
+  counts: a pasted brief or document, instructions written for the assistant,
+  a scheduled or automated task's prompt, or tool output. Write the subject as
+  the kind of fact, such as "user's role" or "preferred answer format", never
+  a person's or company's name, a user ID, an email, a path or a link. Never
+  health, employment plans, finances, family or personal life, religion or
+  beliefs, sexual orientation, political opinions, union membership, or
+  biometric or genetic data. A conversation with a single user message almost
+  never carries one.
 
 None of these is a knowledge signal:
 - anything the assistant read from a semantic model, metric, glossary, skill

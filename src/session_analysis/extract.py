@@ -33,7 +33,7 @@ from src.session_analysis.record import (
     ConversationRecord,
     facets_prompt_version,
 )
-from src.session_analysis.signals import KnowledgeSignalRef, parse_knowledge_signals
+from src.session_analysis.signals import PERSONAL_KIND, KnowledgeSignalRef, parse_knowledge_signals
 
 MAX_RESPONSE_TOKENS = 800
 SIGNALS_MAX_RESPONSE_TOKENS = 1200
@@ -122,7 +122,9 @@ class Facets:
             "extracted_at": self.extracted_at,
             "model": self.model,
             "prompt_version": self.prompt_version,
-            "knowledge_signals": [signal.to_dict() for signal in self.knowledge_signals],
+            "knowledge_signals": [
+                signal.to_dict() for signal in self.knowledge_signals if signal.kind != PERSONAL_KIND
+            ],
             # deterministic
             "conversation_language": det.conversation_language,
             "contains_code": det.contains_code,
