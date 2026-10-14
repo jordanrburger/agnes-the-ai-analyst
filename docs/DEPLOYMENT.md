@@ -1737,6 +1737,14 @@ Under the default kai-agent provider the Agnes server itself needs only:
 - 1 vCPU for small teams; bump if you regularly host 50+ concurrent WS
   clients
 
+The engine's chat model is also the deployment's to set: the engine reads
+`LLM_MODEL_NAME` from its own environment at boot and falls back to an older
+default of its own when it is unset. Agnes ships `claude-opus-5-5`; the
+Terraform module writes it from `kai_agent_model`, and a compose deployment
+puts the line in the engine's env file. The `/admin/server-config` overview
+shows the model the last chat turn ran on and warns when it is not current.
+See [`on-prem-deployment.md`](on-prem-deployment.md) → *Pin the chat model*.
+
 The engine sidecar (and whatever sandbox infrastructure it manages) is
 sized by the deployment, not by the Agnes app. Under the docker provider,
 sandboxes run on the Agnes host itself — budget the per-sandbox bounds

@@ -95,6 +95,11 @@ any copy of it that was already uploaded. If the server cannot be reached at
 that moment, the next `agnes push` removes it. Marking it at the start is
 still the safest.
 
+Marking a session private does not stop live telemetry. When telemetry is
+turned on for your computer, what it sent and keeps sending for that session
+stays on the server. To keep a session out completely, turn live telemetry
+off before you start it.
+
 `/agnes-private` only works in Claude Code. Web chat conversations are
 always stored on the server.
 
@@ -151,7 +156,8 @@ moments in your conversations where you teach or correct the agent, such as
 how a metric is really calculated. Those notes can become shared knowledge
 that other analysts draw on, but only after an admin or a domain curator
 reviews and approves them. A session marked private
-with `/agnes-private` is never uploaded, so it is never used. For more, see
+with `/agnes-private` is never uploaded, so it is never used, unless live
+telemetry already sent it. For more, see
 [Knowledge and memory](/documentation/corporate-memory).
 
 ## Data on your laptop

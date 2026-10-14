@@ -1983,9 +1983,9 @@ class TestRailChatsDestination:
         instance and pinning them would make this a test of the seed data.
         """
         import app.web.router as _router
+        from tests._wait import wait_until
 
-        chain = _router.templates.env.globals["admin_setup_rail"]()
-        assert chain is not None, "the chain resolver returned nothing on a seeded instance"
+        chain = wait_until(_router.templates.env.globals["admin_setup_rail"], timeout=10)
         assert chain["total"] > 0
         assert isinstance(chain["steps"], list) and chain["steps"]
         for st in chain["steps"]:
@@ -3453,11 +3453,11 @@ class TestSidebarShortcutsMenusAndCounts:
         monkeypatch.setitem(
             _router.templates.env.globals,
             "admin_nav_attention",
-            lambda: {"/admin/corporate-memory": 3, "section:library": 3},
+            lambda: {"/admin/store/submissions": 3, "section:library": 3},
         )
         rail = self._rail(self._page(web_client, admin_cookie, "/admin/users"))
-        assert 'aria-label="Corporate memory — 3 waiting for you"' in rail
-        row = rail.split('aria-label="Corporate memory — 3 waiting for you"', 1)[1].split("</a>", 1)[0]
+        assert 'aria-label="Submissions — 3 waiting for you"' in rail
+        row = rail.split('aria-label="Submissions — 3 waiting for you"', 1)[1].split("</a>", 1)[0]
         assert 'class="rail-i-count rail-admin-waiting" aria-hidden="true">3<' in row
         assert 'aria-label="Content — 3 waiting for you"' in rail
         assert "rail-admin-group__waiting" in rail

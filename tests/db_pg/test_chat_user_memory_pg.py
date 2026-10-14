@@ -6,20 +6,14 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
+pytestmark = pytest.mark.pg_only
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def migrated(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def migrated(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()

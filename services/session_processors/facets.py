@@ -27,8 +27,9 @@ import duckdb
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMTimeoutError
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
-from services.session_pipeline.lib import parse_jsonl
+from services.session_pipeline.lib import CONVERSATION_TURN_TYPES, parse_jsonl
 from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
+from src.corporate_memory.llm_client import build_memory_extractor, configured_memory_model
 from src.session_analysis.extract import extract_facets
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import render_transcript
@@ -57,6 +58,8 @@ _CHAT_SESSION_PREFIX = "chat-"
 _LEGACY_TOOL_RESULT_TYPE = "tool_use_result"
 
 _SKIP_TYPES = frozenset({"system", "summary", "file-history-snapshot", "queue-operation", "progress"})
+
+_MESSAGE_TYPES = CONVERSATION_TURN_TYPES | {_LEGACY_TOOL_RESULT_TYPE}
 
 #: Upper bound on one ``extract_facets`` call's wall clock, passed as
 #: ``timeout_s``. Inside a budgeted runner tick the call gets what is LEFT of
@@ -172,6 +175,10 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
             except ValueError:
                 pass
 
+        turn_type = turn.get("type")
+        if turn_type is not None and str(turn_type) not in _MESSAGE_TYPES:
+            continue
+
         # Older Claude Code JSONL stores a tool result as a TOP-LEVEL
         # `tool_use_result` event rather than an inline block in a user
         # message — `usage_lib.py` documents and handles both shapes. Without
@@ -281,8 +288,10 @@ class FacetsProcessor:
         repo_factory: Callable[[], Any],
         max_sessions_per_run: int | None = None,
         knowledge_signals: bool = False,
+        memory_extractor: StructuredExtractor | None = None,
     ) -> None:
         self._extractor = extractor
+        self._memory_extractor = memory_extractor or extractor
         self._model = model
         self._repo_factory = repo_factory
         self._knowledge_signals = knowledge_signals
@@ -317,7 +326,7 @@ class FacetsProcessor:
         # parameter for the same reason.
         turns = parse_jsonl(session_path)
         if not turns:
-            return ProcessorResult(items_count=0)
+            return ProcessorResult(items_count=0, free=True)
 
         thread_id = next((str(t["sessionId"]) for t in turns if t.get("sessionId")), session_key)
 
@@ -344,10 +353,13 @@ class FacetsProcessor:
         # feedback verdicts (Rule 1), real token costs, and recorded error
         # status from the llm_calls ledger, none of which survives the export.
         if session_key.rsplit("/", 1)[-1] == f"{_CHAT_SESSION_PREFIX}{thread_id}.jsonl":
-            return ProcessorResult(items_count=0)
+            return ProcessorResult(items_count=0, free=True)
 
         raw_user_id = kwargs.get("user_id")
         record = record_from_turns(turns, thread_id=thread_id, user_id=str(raw_user_id) if raw_user_id else None)
+        if not record.has_conversation:
+            logger.debug("facets: %s holds no conversation, skipping", thread_id)
+            return ProcessorResult(items_count=0, free=True)
 
         repo = self._repo_factory()
         # (conversation_end, prompt_version) — the version half is what makes a
@@ -365,12 +377,16 @@ class FacetsProcessor:
                     _guarded_capture(
                         thread_id,
                         lambda: retry_capture(
-                            record, refs, self._extractor, model=self._model, deadline=_capture_deadline()
+                            record,
+                            refs,
+                            self._memory_extractor,
+                            model=extractor_model(self._memory_extractor) or self._model,
+                            deadline=_capture_deadline(),
                         ),
                     ),
                 )
             logger.debug("facets: %s unchanged, skipping", thread_id)
-            return ProcessorResult(items_count=0)
+            return ProcessorResult(items_count=0, free=refs is None)
 
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.
@@ -396,7 +412,10 @@ class FacetsProcessor:
                 _guarded_capture(
                     record.thread_id,
                     lambda: capture_memory_signals(
-                        facets, self._extractor, model=self._model, deadline=_capture_deadline()
+                        facets,
+                        self._memory_extractor,
+                        model=extractor_model(self._memory_extractor) or self._model,
+                        deadline=_capture_deadline(),
                     ),
                 ),
             )
@@ -431,6 +450,7 @@ def facets_config_fingerprint() -> "tuple | None":
         cfg["max_conversations_per_run"],
         repr(sorted(ai_config.items())) if isinstance(ai_config, dict) else repr(ai_config),
         get_memory_config() is not None,
+        configured_memory_model(),
     )
 
 
@@ -469,6 +489,7 @@ def build_facets_processor() -> FacetsProcessor:
     # `session_facets` row (and the llm_calls provenance beside it) with a
     # model that never ran, which is worse than the pin not applying.
     model = extractor_model(extractor) or cfg["model"] or "unknown"
+    knowledge_signals = get_memory_config() is not None
     if cfg["model"] and model != cfg["model"]:
         logger.warning(
             "session_analysis.model=%r could not be applied: no `ai:` block in "
@@ -482,5 +503,6 @@ def build_facets_processor() -> FacetsProcessor:
         model=model,
         repo_factory=session_facets_repo,
         max_sessions_per_run=cfg["max_conversations_per_run"],
-        knowledge_signals=get_memory_config() is not None,
+        knowledge_signals=knowledge_signals,
+        memory_extractor=build_memory_extractor() if knowledge_signals else None,
     )

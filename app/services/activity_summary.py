@@ -2,12 +2,6 @@
 and, behind the ``activity_leaderboard`` switch, the "A little friendly
 competition" community section.
 
-No new ``/api/*`` routes back this module deliberately — a new endpoint here
-would trip the triple-surface (REST×CLI×MCP) guard for a read that only ever
-needs to answer one page's own render, so both entry points below are called
-directly from ``app.web.router.me_activity_page`` and return template-ready
-dicts rather than JSON.
-
 **Identity.** Every read keys on ``users.id``, same rule as
 ``app/services/usage_stats.py`` and ``app/api/me_stats.py``.
 
@@ -492,3 +486,26 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
         "top_count": len(top),
         "teams": team_rollup,
     }
+
+
+def last_session_upload_at(user_id: str) -> Any:
+    try:
+        rows, _ = audit_repo().query(user_id=user_id, action="session.upload", limit=1)
+    except Exception:
+        logger.debug("could not read last session.upload for %s", user_id, exc_info=True)
+        return None
+    return rows[0].get("timestamp") if rows else None
+
+
+def record_leaderboard_view(user_id: str, period_days: int, leaderboard: dict | None) -> None:
+    if not leaderboard or leaderboard.get("state") != "ready":
+        return
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=str(user_id),
+        action="usage.leaderboard_view",
+        resource="activity_leaderboard",
+        params={"days": period_days, "people": len(leaderboard.get("rows") or [])},
+        result="success",
+    )

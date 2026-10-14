@@ -455,3 +455,82 @@ def test_job_annotations_reads_the_check_run_of_the_job():
     github = runs.GitHub("https://api.github.com", "t", 1, opener)
     assert github.job_annotations("o/r", 77) == [{"annotation_level": "failure", "message": "boom"}]
     assert seen == ["/repos/o/r/check-runs/77/annotations"]
+
+
+class _LogResponse(FakeResponse):
+    def __init__(self, body, headers):
+        super().__init__(body)
+        self.headers = headers
+
+
+LOG_LOCATION = "https://productionresultssa7.blob.core.windows.net/actions-results/job-logs.txt?sig=signed"
+
+
+def _log_openers(location=LOG_LOCATION, body=b"2026-10-12T22:45:02Z ##[error]boom\n", head_status=None):
+    seen = []
+
+    def redirectless(request, timeout_s):
+        seen.append((request.full_url, request.get_header("Authorization")))
+        raise urllib.error.HTTPError(request.full_url, 302, "Found", {"Location": location}, None)
+
+    def log_host(request, timeout_s):
+        if request.full_url.startswith("https://api.github.com/"):
+            return redirectless(request, timeout_s)
+        seen.append((request.full_url, request.get_header("Authorization")))
+        if request.get_method() == "HEAD":
+            if head_status:
+                raise urllib.error.HTTPError(request.full_url, head_status, "x", {}, None)
+            return _LogResponse(b"", {"Content-Length": str(len(body))})
+        ranged = request.get_header("Range")
+        if ranged:
+            start, end = (int(part) for part in ranged.removeprefix("bytes=").split("-"))
+            return _LogResponse(body[start : end + 1], {})
+        return _LogResponse(body, {})
+
+    def opener(request, timeout_s):
+        raise AssertionError("a log request must not follow redirects")
+
+    return seen, log_host, opener
+
+
+def test_a_job_log_is_fetched_from_where_github_points_without_the_token():
+    seen, redirectless, opener = _log_openers()
+    github = runs.GitHub("https://api.github.com", "t0ken", 1, opener, redirectless)
+    assert github.job_log("o/r", 77) == "2026-10-12T22:45:02Z ##[error]boom\n"
+    assert seen == [
+        ("https://api.github.com/repos/o/r/actions/jobs/77/logs", "Bearer t0ken"),
+        (LOG_LOCATION, None),
+        (LOG_LOCATION, None),
+    ]
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "http://productionresultssa7.blob.core.windows.net/log",
+        "https://169.254.169.254/latest/meta-data",
+        "https://blob.core.windows.net.example.com/log",
+    ],
+)
+def test_a_job_log_location_github_does_not_serve_logs_from_is_refused(location):
+    seen, redirectless, opener = _log_openers(location=location)
+    github = runs.GitHub("https://api.github.com", "t0ken", 1, opener, redirectless)
+    with pytest.raises(runs.RunsError, match="log location outside"):
+        github.job_log("o/r", 77)
+    assert len(seen) == 1
+
+
+def test_a_log_location_that_refuses_head_is_still_read():
+    _, redirectless, opener = _log_openers(head_status=403)
+    github = runs.GitHub("https://api.github.com", "t0ken", 1, opener, redirectless)
+    assert github.job_log("o/r", 77) == "2026-10-12T22:45:02Z ##[error]boom\n"
+
+
+def test_only_the_end_of_a_job_log_longer_than_the_cap_is_downloaded(monkeypatch):
+    monkeypatch.setattr(runs, "MAX_LOG_BYTES", 64)
+    body = b"x" * 200 + b"\n2026-10-12T22:45:02Z ##[error]late\n"
+    _, redirectless, opener = _log_openers(body=body)
+    github = runs.GitHub("https://api.github.com", "t0ken", 1, opener, redirectless)
+    log = github.job_log("o/r", 77)
+    assert log.endswith("##[error]late\n")
+    assert len(log) == 64

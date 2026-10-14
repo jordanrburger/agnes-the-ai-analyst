@@ -364,7 +364,11 @@ Postgres tuning and container memory ceilings from `/proc/meminfo` and `nproc`.
 On a self-provisioned host it does not: the `AGNES_PG_*` variables fall back to
 laptop-sized literals ([`DEPLOYMENT.md`](DEPLOYMENT.md):344-352). Set them
 explicitly for your hardware, or you are running a production database tuned
-for a laptop.
+for a laptop. One setting is raised for you: in the `document` SharePoint read
+model, knowledge search raises `work_mem` to 16 MB for its own statements
+(`SET LOCAL`) when the server's value is lower, because the per-document
+permission check needs it to stay fast; nothing else is affected, and the
+`collection` read model sends no such statement.
 
 ---
 
@@ -1465,6 +1469,37 @@ clients only:
 Verify the rest against the code for your release rather than assuming the
 `ai:` block covers everything that reads it.
 
+### Pin the chat model
+
+The kai-agent turn engine reads the model it runs chat on from its own
+environment variable, `LLM_MODEL_NAME`, once at boot. When the variable is
+unset the engine's own schema default applies, and that default lags the
+current Claude generation. Neither a compose file nor `instance.yaml` sets it
+for you, so set it wherever you define the engine's environment, next to the
+`HOST_*` lines:
+
+```
+LLM_MODEL_NAME=claude-opus-5-5
+TITLE_MODEL_NAME=claude-haiku-4-5
+SUGGESTIONS_MODEL_NAME=claude-haiku-4-5
+```
+
+`LLM_MODEL_NAME` is the chat model; the other two are the cheap tier the
+engine uses for session titles and follow-up suggestions. Agnes ships
+`claude-opus-5-5` as the chat value, the first entry of `CURRENT_CLAUDE_MODELS`
+in [`connectors/llm/factory.py`](../connectors/llm/factory.py). The Terraform
+module writes the same three lines from its `kai_agent_model` and
+`kai_agent_utility_model` variables, and an `LLM_MODEL_NAME` entry in
+`kai_agent_env` overrides them for one deployment.
+
+If you skip this, chat answers on a superseded model and only your provider's
+usage report shows it. Agnes does surface it after the fact: the
+`/admin/server-config` overview's **Chat** line names the model the most
+recent chat turn ran on and warns when that model is not a current one, and
+`GET /api/admin/server-config/overview` carries the same fact as `chat_model`.
+It is read from the LLM call ledger, so it needs Postgres app-state (the
+default install).
+
 ### Private-network-only instances
 
 An intranet-only instance is a supported posture, not a workaround. In-network
@@ -1500,6 +1535,7 @@ cannot work for them. Templates are in
 | Your Okta org (`https://<your-okta-domain>`) | only when the Okta group source is turned on; about one token request an hour; one or more API calls per active user every 15 minutes | Leave the group source off. |
 | Microsoft Graph (`graph.microsoft.com`) | only when Entra group sync is on (`auth.microsoft.group_sync_enabled` for the `microsoft` provider, `auth.sso.group_sync_enabled` for the `sso` provider's `entra` preset): one `GET /me/transitiveMemberOf` call, paged, per sign-in, with the signed-in user's delegated token | Leave both group-sync switches off; groups are then assigned by an admin. |
 | Microsoft Graph (`graph.microsoft.com`) and the Microsoft token endpoint (`login.microsoftonline.com`) | only when the Entra group source is turned on: one token request an hour, and per active user every 15 minutes one user lookup plus one group listing request per 999 groups, all against your own tenant | Leave the group source off. |
+| Microsoft Graph (`graph.microsoft.com`), your tenant's SharePoint host (`<tenant>.sharepoint.com`) and the Microsoft token endpoint (`login.microsoftonline.com`) | only for a connected SharePoint source after an admin starts a permission walk: one listing of each connected library per walk, `/permissions` reads of its folders and files with their own permissions, SharePoint REST reads of site groups and role definitions, and every 15 minutes a directory read (`transitiveMemberOf`, `ownedObjects`, the user) of each person whose membership snapshot is due; after a walk, delta reads of each walked library on a change notification or at the latest every 5 minutes, and a full reconcile every `sharepoint.access.reconcile_interval_hours`. An instance Microsoft cannot reach receives no notifications and runs on those 5-minute reads and the reconcile alone (permission freshness is then at most the reconcile interval) | Do not start a permission walk; SharePoint content then keeps the `collection` read model. |
 | Your SSO issuer — `login.microsoftonline.com` for the `entra` preset, your Okta org or custom domain for `okta`, whatever issuer you enter for `generic` | only while the external SSO sign-in is configured: the discovery document on the first sign-in and after each config change, the signing keys when they rotate, and one token exchange per sign-in; the admin *Test config* probe fetches the discovery document on demand | Leave the external SSO sign-in unconfigured; the deploy-time providers (`microsoft`, `password`, `email`) do not use it. |
 | Your SMTP relay | only if `email` is enabled | Internal relay; invite links print regardless. |
 | OTLP collector, log/metric vendors | only when configured | All off by default. |

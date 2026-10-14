@@ -12,7 +12,7 @@ import { appFacts, appStatus } from '../../features/data-app-detail/present'
 import { asideSections, mainSections } from '../../features/data-app-detail/sections'
 import type { DataAppDetail } from '../../features/data-app-detail/types'
 
-const FALLBACK_BACK = { href: '/library?section=data_app', label: 'All data apps' }
+const FALLBACK_BACK = { href: '/library?section=data_app', label: 'All apps' }
 
 export const Route = createFileRoute('/apps/detail/$slug')({
   component: DataAppDetailRoute,

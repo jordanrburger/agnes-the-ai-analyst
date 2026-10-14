@@ -5,7 +5,8 @@ route: memory_item
 labels:
   rubric: 3
   failure_tags: []
-tiers: []
+tiers:
+- regression
 conversations:
 - id: multi-support-ada
   user: ada@outfitters.example
@@ -18,6 +19,18 @@ questions:
   expect:
     must_contain:
     - exchange
+    - not
+    must_not_contain: []
+    tables:
+    - returns
+    metrics: []
+    expected_source:
+      memory_item_for: exchanges-not-returns
+- asker: ken@outfitters.example
+  asked_at: '2026-04-03'
+  question: Is an exchange counted as a return?
+  expect:
+    must_contain:
     - not
     must_not_contain: []
     tables:

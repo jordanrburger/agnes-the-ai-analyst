@@ -107,13 +107,12 @@ def test_embed_requested(query, expected):
         ("/artifacts/abc", "/artifacts/abc?embedded=1"),
         ("/artifacts/abc#access-requests", "/artifacts/abc?embedded=1#access-requests"),
         ("/admin/store/submissions?status=blocked_llm", "/admin/store/submissions?status=blocked_llm&embedded=1"),
-        ("/admin/corporate-memory?embedded=0", "/admin/corporate-memory?embedded=1"),
         ("/marketplace/flea/e%201", "/marketplace/flea/e%201?embedded=1"),
         ("/admin/store/submissions/s1", "/admin/store/submissions/s1?embedded=1"),
         ("/admin/users", None),
         ("/agents/schedules?show=attention", None),
         ("/artifacts/abc/ask", None),
-        ("/admin/corporate-memory/", None),
+        ("/admin/store/submissions/", None),
         ("https://hub.example.com/p/x/review", None),
         ("//evil.example.com/artifacts/abc", None),
         ("/artifacts\\abc", None),
@@ -131,7 +130,7 @@ def test_pane_patterns_keep_store_moderation_in_one_pane():
     assert any(p.match("/admin/store/submissions") for p in patterns)
     assert any(p.match("/marketplace/flea/x") for p in patterns)
     assert not any(p.match("/marketplace/flea/x/skill/y") for p in patterns)
-    assert not any(p.match("/admin/corporate-memory") for p in patterns)
+    assert not any(p.match("/admin/users") for p in patterns)
     artifact = page_for_path("/artifacts/abc")
     assert [re.compile(p).match("/artifacts/other") is not None for p in pane_patterns(artifact)] == [True]
 
@@ -180,7 +179,6 @@ _SAMPLE_PATHS = {
     "/artifacts/{artifact_id}": "/artifacts/Jc_2CO2dlr54UHpWclCvVrLu",
     "/admin/store/submissions": "/admin/store/submissions",
     "/admin/store/submissions/{submission_id}": "/admin/store/submissions/be0a1e53",
-    "/admin/corporate-memory": "/admin/corporate-memory",
     "/marketplace/flea/{entity_id}": "/marketplace/flea/seed-ent-0",
 }
 
@@ -256,7 +254,7 @@ def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-@pytest.mark.parametrize("path", ["/admin/corporate-memory", "/admin/store/submissions"])
+@pytest.mark.parametrize("path", ["/admin/store/submissions"])
 def test_real_page_renders_without_chrome_only_when_embedded(seeded_app, path):
     client = seeded_app["client"]
     headers = _auth(seeded_app["admin_token"])

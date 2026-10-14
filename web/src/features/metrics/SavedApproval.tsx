@@ -22,7 +22,12 @@ export function SavedApproval({ approval }: { approval: ApprovalBlock }) {
     facts.push(
       { label: 'Registered table', value: contractTable(approval.contract) },
       { label: 'Aggregate', value: <code>{contractAggregate(approval.contract)}</code> },
-      { label: 'Time column', value: contract.time_column },
+      {
+        label: 'Time column',
+        value: contract.time_column_cast
+          ? `${contract.time_column} (text converted to ${contract.time_column_cast.toLowerCase()})`
+          : contract.time_column,
+      },
       { label: 'Required predicates', value: list(contract.required_predicates) },
       { label: 'Dimensions', value: list(contract.dimensions) },
       { label: 'Grains', value: list(contract.grains) },

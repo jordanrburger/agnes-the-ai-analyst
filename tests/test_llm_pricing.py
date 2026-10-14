@@ -139,6 +139,8 @@ class TestResolvePriceKey:
 
         assert resolve_price_key("claude-sonnet-5-20260101") == "claude-sonnet-5"
         assert resolve_price_key("anthropic.claude-opus-5") == "claude-opus-5"
+        assert resolve_price_key("claude-opus-5-5") == "claude-opus-5-5"
+        assert cost_usd(model="claude-opus-5-5", input_tokens=1_000_000, output_tokens=1_000_000, cache_read_tokens=1_000_000) == pytest.approx(24.2)
         assert resolve_price_key("totally-unknown") is None
         assert resolve_price_key(None) is None
         assert resolve_price("totally-unknown") is DEFAULT_PRICE

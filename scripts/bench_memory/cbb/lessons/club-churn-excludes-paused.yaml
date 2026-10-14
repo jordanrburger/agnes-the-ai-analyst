@@ -26,3 +26,15 @@ questions:
     - club/churn_rate
     expected_source:
       memory_item_for: club-churn-excludes-paused
+- asker: eli@outfitters.example
+  asked_at: '2026-03-21'
+  question: Should I treat paused club subscriptions as churned in the churn rate?
+  expect:
+    must_contain:
+    - not
+    must_not_contain: []
+    tables: []
+    metrics:
+    - club/churn_rate
+    expected_source:
+      memory_item_for: club-churn-excludes-paused

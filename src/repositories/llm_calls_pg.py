@@ -215,7 +215,7 @@ class LlmCallsPgRepository:
             )
         return [_decode_row(dict(r)) for r in rows]
 
-    def cost_summary(self, *, since: datetime | None, by: str) -> list[dict[str, Any]]:
+    def cost_summary(self, *, since: datetime | None, by: str, workload: str | None = None) -> list[dict[str, Any]]:
         """Grouped totals for the ``llm-cost`` read surface.
 
         ``by`` must be one of :data:`_GROUP_EXPR`'s keys; anything else
@@ -230,11 +230,15 @@ class LlmCallsPgRepository:
             raise ValueError(f"unknown cost_summary group: {by!r} (expected one of {sorted(_GROUP_EXPR)})")
         expr = _GROUP_EXPR[by]
 
-        where = "TRUE"
+        clauses = ["TRUE"]
         params: dict[str, Any] = {}
         if since is not None:
-            where = "created_at >= :since"
+            clauses.append("created_at >= :since")
             params["since"] = since
+        if workload is not None:
+            clauses.append("workload = :workload")
+            params["workload"] = workload
+        where = " AND ".join(clauses)
 
         sql = (
             f"SELECT {expr} AS key, "
@@ -445,3 +449,35 @@ class LlmCallsPgRepository:
             }
             for r in rows
         }
+
+    def latest_turn_model(self, *, workload: str, without_agent: bool = False) -> dict[str, Any] | None:
+        clauses = ["workload = :workload", "status = 'ok'", "turn_id IS NOT NULL"]
+        if without_agent:
+            clauses.append("agent_id IS NULL")
+        where = " AND ".join(clauses)
+        sql = f"""
+            WITH latest AS (
+                SELECT turn_id FROM llm_calls WHERE {where}
+                ORDER BY created_at DESC, id DESC LIMIT 1
+            )
+            SELECT COALESCE(model_response, model_requested) AS model,
+                   COUNT(*) AS calls,
+                   MAX(created_at) AS created_at
+            FROM llm_calls
+            WHERE {where} AND turn_id = (SELECT turn_id FROM latest)
+            GROUP BY 1
+            ORDER BY SUM(
+                COALESCE(input_tokens, 0) + COALESCE(cache_read_tokens, 0)
+                + COALESCE(cache_creation_tokens, 0) + COALESCE(output_tokens, 0)
+            ) DESC, calls DESC, model
+            LIMIT 1
+        """
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.text(sql), {"workload": workload}).mappings().first()
+        if not row:
+            return None
+        out = dict(row)
+        out["calls"] = int(out["calls"])
+        if out.get("created_at") is not None:
+            out["created_at"] = out["created_at"].astimezone(UTC).isoformat()
+        return out

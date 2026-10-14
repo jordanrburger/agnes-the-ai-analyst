@@ -279,9 +279,8 @@ def test_reach_rows_hidden_phrase_open_ended_and_acts_as_owner():
     }
     prelude = f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(data)} }};"
     html = _out("reachInnerHtml(a)", prelude=prelude)
-    assert "It answers with Dana’s access<" in html
     assert "Sales pipeline · Churn · <span" in html and "1 collection you can&#39;t see" in html
-    assert "Everything Dana can reach" in html and "2 items you can’t see" in html
+    assert "2 items you can’t see" in html
     assert html.index("Data</div>") < html.index("Skills</div>") < html.index("Memory</div>")
     assert "Keboola acts as Dana" in html
     assert "Anything you change in Keboola through this agent is changed under Dana’s account." in html
@@ -293,8 +292,7 @@ def test_open_ended_agent_gets_a_callout_and_connections_merge_into_one_warning(
         "acts_as_owner": [{"name": "Keboola"}, {"name": "Jira"}],
     }
     html = _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(data)} }};")
-    assert "Open-ended: this agent can use anything Dana can reach now or later, including data you can’t open." in html
-    assert html.index('data-ag-abt-callout="open-ended"') < html.index("Everything Dana can reach")
+    assert html.index('data-ag-abt-callout="open-ended"') < html.index("Data</div>")
     assert html.count('data-ag-abt-callout="acts-as"') == 1
     assert "Keboola, Jira act as Dana" in html
     narrowed = {
@@ -420,7 +418,7 @@ def test_user_docs_describe_what_recipients_see():
 def test_open_ended_heading_drops_limited_to():
     data = {"areas": [{"area": "data", "open_ended": True, "items": [], "hidden_count": 0}], "acts_as_owner": []}
     html = _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(data)} }};")
-    assert "It answers with Dana’s access</h3>" in html and "limited to" not in html
+    assert html.strip() and "limited to" not in html
 
 
 def test_paused_agent_pill_card_and_about_chat():

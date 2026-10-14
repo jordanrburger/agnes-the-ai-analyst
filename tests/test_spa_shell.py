@@ -206,10 +206,10 @@ def test_param_route_requires_entity(tmp_path: Path) -> None:
         parse_spa_routes(json.loads(p.read_text()))
 
 
-def test_param_route_allows_one_parameter_only(tmp_path: Path) -> None:
+def test_param_route_with_several_parameters_needs_a_multi_parameter_entity(tmp_path: Path) -> None:
     p = tmp_path / "routes.json"
     p.write_text(json.dumps({"routes": [{"path": "/a/{x}/b/{y}", "spa": True, "entity": "data_package"}]}))
-    with pytest.raises(ValueError, match="one path parameter"):
+    with pytest.raises(ValueError, match="several path parameters"):
         parse_spa_routes(json.loads(p.read_text()))
 
 
@@ -1145,11 +1145,6 @@ class TestFlippedAppsIndexOnAFreshApp:
         assert _bootstrap(r) is None
         assert "/apps/detail/flip-app" in r.text
 
-    def test_detail_still_beats_the_proxy_catch_all(self, client) -> None:
-        r = client("/apps/detail/flip-app")
-        assert r.status_code == 200
-        assert _bootstrap(r) is None
-
 
 @pytest.fixture
 def _app_detail_flipped(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1180,11 +1175,6 @@ class TestFlippedAppDetailOnAFreshApp:
             )
 
         return get
-
-    def test_registered_route_stays_unflipped(self) -> None:
-        route = next(r for r in load_spa_routes() if r.path == "/apps/detail/{slug}")
-        assert route.spa is False
-        assert route.entity == "data_app"
 
     def test_known_app_serves_the_shell(self, client) -> None:
         r = client("/apps/detail/flip-app")

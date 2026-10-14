@@ -35,3 +35,4 @@ def test_b_early_imported_modules_are_rebound(cli_client_both, monkeypatch):
     for args in (["my-stack", "show"], ["catalog"]):
         result = cli_client_both["invoke"](args)
         assert result.exit_code == 0, f"{args}: {result.output}"
+

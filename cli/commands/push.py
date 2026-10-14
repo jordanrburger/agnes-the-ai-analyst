@@ -84,6 +84,7 @@ from cli.lib.upload_log import (
     session_skip_logged,
     uploaded_log_path,
 )
+from services.session_pipeline.lib import CONVERSATION_TURN_TYPES
 
 _CLAUDE = "claude-code"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_\-]{1,150}$")
@@ -223,7 +224,6 @@ def _partition(
       permanently-rejected entry; without this the same 4xx-rejected file would
       re-upload (and re-fail, and re-log) on every SessionEnd hook
     - already uploaded at the same byte size -> ``skipped_unchanged``
-    - everything else (new or grown) -> ``to_upload``
     """
     clients = clients or [_CLAUDE]
     candidates: list[tuple[str, str, Path]] = []
@@ -234,6 +234,7 @@ def _partition(
                 candidates.append((transcript.stem, transcript.stem, transcript))
         else:
             candidates.extend((p.stem, p.stem, p) for p in list_session_files(workspace))
+    claude_paths = {p for _, _, p in candidates}
     if other is None:
         other, _skips = _other_client_candidates(workspace, clients, transcript)
     candidates.extend(other)
@@ -260,8 +261,27 @@ def _partition(
         if prev is not None and prev == size:
             skipped_unchanged += 1
             continue
+        if size == 0 or (p in claude_paths and not _has_conversation(p)):
+            continue
         to_upload.append((sid, p, size))
     return to_upload, private_hits, skipped_unchanged, skipped_failed
+
+
+def _has_conversation(path: Path) -> bool:
+    try:
+        with path.open(encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                if '"type"' not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict) and entry.get("type") in CONVERSATION_TURN_TYPES:
+                    return True
+    except OSError:
+        return True
+    return False
 
 
 def _retract_private_hits(workspace: Path, results: dict) -> None:

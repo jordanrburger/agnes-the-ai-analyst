@@ -466,22 +466,22 @@ its absence is a clean fallback, not an error.
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Topic-clustering config block (`None` = off) | `session_analysis.clustering.enabled` | `false` | `get_session_analysis_clustering_config()` |
+| Topic-clustering config block (`None` = off) | `session_analysis.clustering.enabled` | `true` | `get_session_analysis_clustering_config()` |
 
-Nested under, and a separate gate from, `session_analysis.enabled` above —
-an instance running facets on the default image needs to be able to leave
-clustering off without that reading as a misconfiguration. Also requires the
-`agnes[embeddings]` extra (the published `-rich` image); on any other image
-every clustering read and job reports a clean "requires `agnes[embeddings]`"
-reason rather than an error. `target_topic_size` (default `200`, clamped
-`20`-`5000`) and `max_topics` (default `500`, clamped `2`-`2000`) size `k`;
+Nested under, and a separate gate from, `session_analysis.enabled` above,
+and on by default whenever that is on; set it to `false` to keep facets
+without topics. Also requires the `agnes[embeddings]` extra; on an image
+without it every clustering read and job reports a clean "requires
+`agnes[embeddings]`" reason rather than an error. `target_topic_size`
+(default `20`, clamped `20`-`5000`, a floor that grows as the square root of
+the corpus) and `max_topics` (default `500`, clamped `2`-`2000`) size `k`;
 `min_topic_size` (default `5`, clamped `2`-`100`) collapses smaller clusters
 into the reserved miscellaneous topic; `min_conversations` (default `100`,
 clamped `10`-`100000`) is the floor below which a fit refuses rather than
 emitting a degenerate result; `refit_interval_days` (default `7`, clamped
 `1`-`365`) and `refit_drift_threshold` (default `0.20`, clamped
 `0.01`-`1.0`) each independently trigger a refit; `random_seed` (default
-`42`, clamped `0`-`2147483647`) is passed to `MiniBatchKMeans` for
+`42`, clamped `0`-`2147483647`) is passed to `KMeans` for
 reproducibility; `max_embed_per_run` (default `2000`, clamped `1`-`50000`)
 bounds one assign tick's embedding work. See
 [`session-analysis.md`](session-analysis.md#clustering-leaf-topics) for the
@@ -492,12 +492,15 @@ full reference.
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Memory config block (`None` = off) | `corporate_memory_v2.enabled` | `false` | `get_memory_config()` |
+| Model for the signal pass, improvement agent and check drafting | `corporate_memory_v2.model` | blank: `claude-haiku-5-5` on Anthropic/Vertex (falls back to the session analysis model when the provider lacks it); the session analysis model on `openai_compat` | `src/corporate_memory/llm_client.py::build_memory_extractor()`, every run |
 | Who applies a proposal | `corporate_memory_v2.approval_policy` | `review` | `get_memory_config()` |
 | Distinct users needed under `auto` | `corporate_memory_v2.min_distinct_users` | `2` | `get_memory_config()` |
 | Memory check budget, USD per UTC day | `corporate_memory_v2.check_daily_budget_usd` | `5.0` (clamped `0`-`1000`) | `get_memory_config()` |
 | Runs per arm of a memory check | `corporate_memory_v2.check_runs_per_arm` | `3` (clamped `1`-`10`) | `get_memory_config()` |
 | Pass-rate lift a proposal must show | `corporate_memory_v2.check_margin` | `0.5` (clamped `0.1`-`1.0`) | `get_memory_config()` |
 | Memory-check attempts of one proposal run at once | `corporate_memory_v2.check_parallel_attempts` | `4` (clamped `1`-`16`) | `get_memory_config()`; the check runner's chat concurrency cap is raised to it |
+| How often each memory item's checks are re-run (`0` = only when requested) | `corporate_memory_v2.recheck_interval_days` | `14` (clamped `0`-`365`) | `get_memory_config()` |
+| Days without use or a passing re-check before an item is proposed for retirement (`0` = never) | `corporate_memory_v2.stale_after_days` | `90` (clamped `0`-`3650`) | `get_memory_config()` |
 | Apply an upstream-approved note without a person | `corporate_memory_v2.trust_upstream_approval` | `false` | `get_memory_config()` |
 
 Off by default. Setting `enabled: true` has session analysis record what
@@ -551,6 +554,7 @@ restart; a running call keeps the settings it started with.
 | Switchboard number: callers type an agent's four-digit extension (E.164, a number on the Twilio account) | `voice.switchboard_number` | empty (no switchboard) | `switchboard_number()` |
 | Seconds to wait for Gemini to accept a call | `voice.connect_timeout_s` | `5` | `voice_config()` |
 | Seconds a stopping process lets running calls finish | `voice.drain_timeout_s` | `120` | `voice_config()` |
+| Latest chat messages and maximum characters given to the voice agent when a call starts from an open chat | `voice.context_turns`, `voice.context_max_chars` | `12`, `6000` | `conversation_context_limits()` |
 
 A person has one call at a time. A call is admitted only with at least two
 minutes left under every cap; otherwise the caller hears the line is busy.
@@ -615,6 +619,21 @@ so the ingress must keep a WebSocket open for longer than
 `voice.max_call_minutes`.
 
 ---
+
+### Session telemetry required by group
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Groups whose members must send their Claude Code and Codex sessions | `session_telemetry.required_for_groups` | absent (nobody) | `src.session_telemetry.policy.required_group_names()` |
+
+A list of group names, matched case-insensitively against the caller's groups
+(directory-synced or made on the Access page). For a member, `GET /api/me`
+reports `telemetry.required: true`, `agnes onboard` turns session telemetry on
+with a personal token, and `agnes update` turns it back on at every session
+start when it was switched off. Read on every call, so a save in
+`/admin/server-config` applies without a restart. See
+[`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md)
+→ *People without a managed machine*.
 
 ## Annotated `instance.yaml` examples
 

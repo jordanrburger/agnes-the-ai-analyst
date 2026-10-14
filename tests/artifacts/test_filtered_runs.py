@@ -1,6 +1,7 @@
 # ruff: noqa: F811
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -31,6 +32,7 @@ from tests.artifacts.test_verified_numbers import (  # noqa: F401
     METRIC_ID,
     _metric_governance_on,
     catalog,
+    live,
     metrics,
     sync_states,
 )
@@ -264,12 +266,85 @@ def test_a_cached_result_is_re_checked_against_the_approval_and_the_live_policy(
     assert lapsed.value.code == "metric_lapsed"
 
 
-def test_a_viewer_mode_filtered_result_runs_as_the_reader_and_stays_unverified(svc, repos, metrics, runs, runner):
+def test_a_viewer_mode_filtered_result_runs_as_the_reader_and_verifies(svc, repos, metrics, runs, runner):
     pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
     status, body, _plan = runs.admit(pub, NAME, {"country": ["CZ"]}, None, viewer=VIEWER, requested_by="u2")
     assert (status, body["status"]) == (200, "ready")
-    assert (body["verification"]["status"], body["verification"]["reason"]) == ("unverified", "viewer_mode")
+    assert (body["verification"]["status"], body["verification"]["reason"]) == ("verified", None)
     assert runner.calls[-1]["user"]["id"] == "u2" and runner.calls[-1]["shared_identity"] is False
+
+
+def test_the_inspection_page_finds_a_viewer_filtered_result_for_its_owner_only(svc, repos, metrics, runs, runner):
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    _status, body, _plan = runs.admit(pub, NAME, {"country": ["CZ"]}, None, viewer=VIEWER, requested_by="u2")
+    result_id = body["verification"]["result_id"]
+    owned = runs.viewer_numbers_item(pub, result_id, VIEWER)
+    assert owned["rows"] and owned["verification"]["status"] == "verified"
+    assert owned["refreshed_at"] and owned["detail"]["compiled_sql"]
+    assert runs.viewer_numbers_item(pub, result_id, {**VIEWER, "id": "u9"}) is None
+    assert runs.viewer_numbers_item(pub, result_id, {**VIEWER, "token_type": "pat"}) is None
+    metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+    lapsed = runs.viewer_numbers_item(pub, result_id, VIEWER)
+    assert lapsed["rows"] == [] and lapsed["verification"]["status"] == "lapsed"
+
+
+def test_the_manifest_names_which_restriction_refuses_each_filter(svc, repos, metrics, runs):
+    pub = _filterable_artifact(svc, repos, metrics, dimensions=())
+    query = runs.live.manifest(pub).get(NAME)
+    wide = dataclasses.replace(query, reader_filters=("country", "region"), reader_time_range=True)
+    reasons = runs.policy_reasons(wide)
+    assert reasons["reader_filter_reasons"] == {
+        "country": "owner_disallowed",
+        "region": "not_a_contract_dimension",
+    }
+    assert reasons["reader_time_range_reason"] == "owner_disallowed"
+
+    metrics["policies"].set_filter_policy(METRIC_ID, ["country"], True, "u1")
+    closed = dataclasses.replace(query, reader_filters=(), reader_time_range=False)
+    reasons = runs.policy_reasons(closed)
+    assert reasons["reader_filter_reasons"] == {"country": "entry_not_opted_in"}
+    assert reasons["reader_time_range_reason"] == "entry_not_opted_in"
+
+    capability = runs.live._reader_capability(closed)
+    assert capability["reader_filters"] == [] and capability["reader_filter_reasons"] == {
+        "country": "entry_not_opted_in"
+    }
+
+    entry = runs.live.manifest_for(pub, viewer=VIEWER)["queries"][0]
+    assert entry["reader_filters"] == ["country"] and entry["reader_filter_reasons"] == {}
+
+
+def test_prefill_keeps_a_result_id_only_for_the_reader_who_owns_it(svc, repos, metrics, runs, monkeypatch):
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    _status, body, _plan = runs.admit(pub, NAME, {"country": ["CZ"]}, None, viewer=VIEWER, requested_by="u2")
+    result_id = body["verification"]["result_id"]
+    runs.live._viewer_gate = lambda artifact, version: None
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: runs.live)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repos["pub"])
+    from src.artifacts import certification_prefill
+
+    def resolve(reader, **hints):
+        return certification_prefill.resolve(
+            pub, reader, version=None, query_name=hints.get("query"), result_id=hints.get("result")
+        )
+
+    mine = resolve(VIEWER, result=result_id)
+    assert (mine["result_id"], mine["query_name"]) == (result_id, NAME)
+    other = resolve({**VIEWER, "id": "u9"}, result=result_id)
+    assert (other["result_id"], other["query_name"]) == (None, None)
+    stale = certification_prefill.resolve(pub, VIEWER, version=99, query_name=NAME, result_id=result_id)
+    assert (stale["version_number"], stale["query_name"], stale["result_id"], stale["query"]) == (
+        None,
+        None,
+        None,
+        None,
+    )
+    runs.live._viewer_gate = lambda artifact, version: {"message": "held"}
+    held = resolve(VIEWER, query=NAME, result=result_id)
+    assert (held["result_id"], held["query_name"]) == (None, NAME)
+    runs.live._viewer_gate = lambda artifact, version: None
+    forged = resolve(VIEWER, query=NAME, result="r-not-mine")
+    assert (forged["result_id"], forged["query_name"]) == (None, NAME)
 
 
 def test_filtered_runs_and_manifest_capability_are_off_with_the_switch(runs, metrics, monkeypatch):

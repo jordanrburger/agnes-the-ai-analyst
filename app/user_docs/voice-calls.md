@@ -37,6 +37,17 @@ whether that agent takes calls.
 4. Talk normally. You can interrupt the agent while it speaks; it stops and
    listens. **Mute** silences your microphone; **Hang up** ends the call.
 
+### Calling from a chat you are in
+
+When you choose the phone button inside a chat that already has messages, the
+call belongs to that chat. The agent hears the latest messages of the
+conversation as background, so you do not have to repeat yourself. When you
+hang up, the transcript and summary appear in the same chat, and the next
+message you type goes on from the call. You can write, call, and write again in
+one conversation. Calling from [Agents](/agents), from an empty chat, or by
+phone starts a new chat for the call instead. An admin can change how much of
+the chat the agent hears in the server settings.
+
 A browser call lives in the page you started it from. Reloading or closing
 that page ends the call.
 

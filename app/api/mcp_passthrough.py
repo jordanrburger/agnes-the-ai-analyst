@@ -47,8 +47,13 @@ from app.api.mcp_policy import (
     SourceUrlRefused,
     agent_call_authority,
     caller_authority,
+    ActionArgumentRefused,
+    ReaderSignInRequired,
     check_mutating,
     connection_scope_ids,
+    enforce_agent_tool_arguments,
+    filter_by_agent_tool_policy,
+    forward_agent_id,
     credential_read_refusal,
     credential_agent_id,
     driver_may_use_tool,
@@ -66,7 +71,12 @@ from app.api.mcp_policy import (
 )
 from app.auth.access import _user_group_ids
 from app.auth.dependencies import get_current_user
-from connectors.mcp.client import PerUserCredentialUnavailable, call_tool_async, credential_origin
+from connectors.mcp.client import (
+    PerUserCredentialUnavailable,
+    ReaderCredentialRequired,
+    call_tool_async,
+    credential_origin,
+)
 from src.agent_credentials import AgentCredentialUnavailable
 from src.audit_helpers import log_safe
 from src.mcp_tool_shape import transport_schema_code
@@ -248,9 +258,12 @@ def _visible_passthrough_tools(
         by_id = sources if sources is not None else {s["id"]: s for s in mcp_sources_repo().list_all()}
         rows = [t for t in rows if _driver_may_see(t, by_id.get(t.get("source_id")) or {}, authority)]
     allowed_sources = connection_scope_ids(authority)
-    if allowed_sources is None:
-        return rows
-    return [t for t in rows if t.get("source_id") in allowed_sources]
+    if allowed_sources is not None:
+        rows = [t for t in rows if t.get("source_id") in allowed_sources]
+    if authority.action_mode:
+        by_id = sources if sources is not None else {s["id"]: s for s in mcp_sources_repo().list_all()}
+        rows = [t for t in rows if uses_personal_login(by_id.get(t.get("source_id")) or {})]
+    return filter_by_agent_tool_policy(rows, authority)
 
 
 def _may_call(tool: dict[str, Any], authority: CallerAuthority, group_ids: list[str]) -> bool:
@@ -468,7 +481,7 @@ async def invoke_passthrough_tool(
     # to an opaque upstream auth error.
     try:
         sign_in_user = enforce_personal_sign_in(tool, source, authority)
-    except (OwnerLoginNotLent, GrantDenied, MutatingNotAllowed) as exc:
+    except (OwnerLoginNotLent, ReaderSignInRequired, GrantDenied, MutatingNotAllowed) as exc:
         log_safe(
             user_id=authority.user_id,
             action="mcp.passthrough_denied",
@@ -477,8 +490,9 @@ async def invoke_passthrough_tool(
             params={"reason": type(exc).__name__},
         )
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    forwarded_agent_id = forward_agent_id(authority, agent_id)
     try:
-        enforce_per_user_credential(source, sign_in_user, agent_id=agent_id)
+        enforce_per_user_credential(source, sign_in_user, agent_id=forwarded_agent_id)
     except PerUserCredentialMissing as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except AgentCredentialUnavailable as exc:
@@ -487,17 +501,41 @@ async def invoke_passthrough_tool(
         raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
 
     try:
+        enforce_agent_tool_arguments(tool, authority, body.arguments)
+    except GrantDenied as exc:
+        log_safe(
+            user_id=authority.user_id,
+            action="mcp.passthrough_denied",
+            resource=f"mcp_tool:{tool_id}",
+            result="denied",
+            params={"reason": type(exc).__name__},
+        )
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    try:
         result = await call_tool_async(
             source,
             tool["original_name"],
             arguments=body.arguments,
             caller_user_id=sign_in_user,
-            caller_agent_id=agent_id,
+            caller_agent_id=forwarded_agent_id,
+            **({"reader_credential_only": True} if authority.action_mode else {}),
         )
     except SourceUrlRefused as exc:
         raise _source_url_refused(exc, source, authority) from exc
     except PerUserCredentialUnavailable as exc:
         raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
+    except ReaderCredentialRequired as exc:
+        raise HTTPException(
+            status_code=403,
+            detail=str(
+                PerUserCredentialMissing(
+                    source_label=source.get("name") or source["id"],
+                    source_id=source["id"],
+                    oauth=(source.get("auth_method") or "").lower() == "oauth",
+                )
+            ),
+        ) from exc
     except Exception as exc:
         logger.exception("passthrough call to %s failed", tool_id)
         raise HTTPException(
@@ -510,7 +548,7 @@ async def invoke_passthrough_tool(
         data=result.data,
         pii_fields=tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None,
     )
-    rode = credential_origin(source, caller_user_id=sign_in_user, caller_agent_id=agent_id)
+    rode = credential_origin(source, caller_user_id=sign_in_user, caller_agent_id=forwarded_agent_id)
     log_safe(
         user_id=authority.user_id,
         action="mcp.passthrough_call",

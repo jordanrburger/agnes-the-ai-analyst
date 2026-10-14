@@ -4,8 +4,9 @@ paths: ["src/llm_pricing.py", "src/observability/**", "app/chat/**", "src/chat_c
 
 # LLM cost accounting (`src/llm_pricing.py`)
 One model-aware, cache-aware price table is the only place token counts
-become USD — input, output, cache read (0.1x input) and cache write (1.25x
-input), resolved by exact id then longest known prefix, with an unknown
+become USD — input, output, cache read (0.1x input by default; a model's
+row overrides it where Anthropic prices reads lower, e.g. 0.05x on Opus 5.5)
+and cache write (1.25x input), resolved by exact id then longest known prefix, with an unknown
 model priced at the most expensive general-purpose tier (a guardrail that
 must guess should guess in the direction that stops sooner). Two budget
 surfaces share ONE definition of a chargeable token via `budget_tokens()`:

@@ -19,10 +19,8 @@ CHECK_MISSING = "check_missing"
 CHECK_MISMATCH = "check_mismatch"
 CHECK_ERROR = "check_error"
 CHECK_OVERDUE = "check_overdue"
-IDENTITY_MISMATCH = "identity_mismatch"
 DATA_TOO_OLD = "data_too_old"
 TRUNCATED = "truncated"
-VIEWER_MODE = "viewer_mode"
 FEATURE_DISABLED = "feature_disabled"
 
 WITHHOLDING_LAPSES = frozenset({CERTIFICATION_REVOKED, DEFINITION_CHANGED})
@@ -236,7 +234,6 @@ def evaluate(
     row: dict[str, Any] | None,
     has_object: bool,
     now: datetime,
-    identity_user_id: str | None,
 ) -> dict[str, Any]:
     row = row or {}
     evidence = row.get("evidence")
@@ -262,9 +259,6 @@ def evaluate(
         return projection(
             query, "lapsed", _CHECK_LAPSES.get(health.reason or "", CHECK_ERROR), now, evidence, result_id, view
         )
-    owner = cert["reference_owner_user_id"]
-    if identity_user_id != owner or evidence.get("identity_user_id") != owner:
-        return projection(query, "unverified", IDENTITY_MISMATCH, now, evidence, result_id, view)
     if not has_object or not result_id:
         return projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now, evidence, result_id, view)
     if evidence.get("unverified"):
@@ -276,7 +270,10 @@ def evaluate(
         return projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now, evidence, result_id, view)
     if datetime.fromisoformat(expires) <= _aware(now):
         return projection(query, "lapsed", DATA_TOO_OLD, now, evidence, result_id, view)
-    return projection(query, "verified", None, now, evidence, result_id, view)
+    standing = provenance.scope_status(evidence)
+    if standing is None:
+        return projection(query, "unverified", provenance.SCOPE_UNKNOWN, now, evidence, result_id, view)
+    return projection(query, standing, None, now, evidence, result_id, view)
 
 
 def detail(evidence: dict[str, Any] | None) -> dict[str, Any] | None:

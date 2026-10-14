@@ -1,0 +1,189 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+from src.artifacts.errors import ArtifactError
+
+MAX_INPUT_BYTES = 16 * 1024
+MAX_PAYLOAD_BYTES = 64 * 1024
+
+
+@dataclass
+class ResolvedInput:
+    alias: str
+    query: str
+    columns: list[str]
+    rows: list[list[Any]]
+    row_count: int
+    shown_rows: int
+    source_truncated: bool
+    truncated: bool
+    computed_at: str | None
+    expires_at: str | None
+    result_id: str | None
+    context_piece: str
+    serialized: str = field(default="")
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "alias": self.alias,
+            "query": self.query,
+            "columns": self.columns,
+            "row_count": self.row_count,
+            "shown_rows": self.shown_rows,
+            "truncated": self.truncated,
+            "computed_at": self.computed_at,
+            "expires_at": self.expires_at,
+        }
+
+
+def _unavailable(alias: str, reason: str) -> ArtifactError:
+    return ArtifactError(
+        "action_input_unavailable",
+        409,
+        f"input {alias!r} is not available: {reason}",
+        hint="open the report, refresh the numbers, and prepare the action again",
+    )
+
+
+def _column_names(columns: Any) -> list[str]:
+    return [str(c.get("name") if isinstance(c, dict) else c) for c in columns or []]
+
+
+def _dump(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _freeze(alias: str, query: str, found: dict[str, Any], piece: str) -> ResolvedInput:
+    columns = _column_names(found.get("columns"))
+    rows = [list(row) for row in found.get("rows") or []]
+    source_truncated = bool(found.get("truncated"))
+    reported = found.get("row_count")
+    row_count = len(rows) if reported is None else int(reported)
+    head = {"query": query, "columns": columns, "row_count": row_count, "computed_at": found.get("computed_at")}
+    budget = MAX_INPUT_BYTES - len(_dump(head)) - 128
+    kept: list[list[Any]] = []
+    used = 0
+    for row in rows:
+        size = len(_dump(row)) + 1
+        if used + size > budget:
+            break
+        kept.append(row)
+        used += size
+    truncated = source_truncated or len(kept) < len(rows) or row_count > len(kept)
+    resolved = ResolvedInput(
+        alias=alias,
+        query=query,
+        columns=columns,
+        rows=kept,
+        row_count=row_count,
+        shown_rows=len(kept),
+        source_truncated=source_truncated,
+        truncated=truncated,
+        computed_at=found.get("computed_at"),
+        expires_at=found.get("expires_at"),
+        result_id=found.get("result_id"),
+        context_piece=piece,
+    )
+    resolved.serialized = _dump(
+        {
+            **head,
+            "rows": kept,
+            "shown_rows": len(kept),
+            "truncated": truncated,
+        }
+    )
+    return resolved
+
+
+def resolve_input(
+    artifact: dict,
+    alias: str,
+    query_name: str,
+    result_id: str | None,
+    reader: dict,
+    http_request: Any = None,
+) -> ResolvedInput:
+    from src.artifacts.filtered_runs import filtered_runs
+    from src.artifacts.live_data import live_data_service
+    from src.source_access.refusals import SourceAccessRefusal
+
+    live = live_data_service()
+    mode = artifact.get("data_mode") or "none"
+    if mode not in ("viewer", "shared"):
+        raise _unavailable(alias, "this report has no live data")
+    if query_name not in live.manifest(artifact).names:
+        raise _unavailable(alias, "the query is no longer part of the report")
+    try:
+        if mode == "viewer":
+            held = live.viewer_inspection_gate(artifact, reader, http_request)
+            if held is not None:
+                raise _unavailable(alias, held)
+        else:
+            live._require_audience(artifact)
+        if result_id:
+            found = _from_result_id(artifact, result_id, reader, http_request, live, filtered_runs())
+        else:
+            found = _from_snapshot(artifact, query_name, reader, live)
+    except SourceAccessRefusal as exc:
+        raise _unavailable(alias, "your access to this data is not available") from exc
+    except ArtifactError as exc:
+        if exc.code == "action_input_unavailable":
+            raise
+        raise _unavailable(alias, exc.message) from exc
+    if found is None:
+        raise _unavailable(alias, "no result is available")
+    if found.get("query") != query_name:
+        raise _unavailable(alias, "that result belongs to a different query")
+    state = found.get("state", "ready")
+    if state != "ready":
+        raise _unavailable(alias, str(found.get("reason") or state))
+    piece = found.get("result_id") or f"g{found.get('generation') or 0}:{found.get('computed_at') or ''}"
+    return _freeze(alias, query_name, found, str(piece))
+
+
+def _from_result_id(
+    artifact: dict, result_id: str, reader: dict, http_request: Any, live: Any, runs: Any
+) -> dict[str, Any] | None:
+    if (artifact.get("data_mode") or "none") == "viewer":
+        try:
+            found = live.get_viewer_result(artifact, result_id, reader, http_request=http_request)
+        except ArtifactError:
+            found = None
+        if found is not None:
+            return found
+    return runs.action_result(artifact, result_id, reader)
+
+
+def _from_snapshot(artifact: dict, query_name: str, reader: dict, live: Any) -> dict[str, Any] | None:
+    from src.artifacts import verified_metrics
+
+    mode = artifact.get("data_mode") or "none"
+    snapshot = live.snapshot(artifact, query_name, viewer=reader if mode == "viewer" else None)
+    if snapshot is None:
+        return None
+    verification = snapshot.get("verification") or {}
+    if verified_metrics.withholds_rows(verification):
+        return {"query": query_name, "state": "withheld", "reason": verification.get("reason") or "withheld"}
+    if snapshot.get("last_error"):
+        return {"query": query_name, "state": "withheld", "reason": str(snapshot["last_error"])}
+    return {
+        "query": query_name,
+        "state": "ready",
+        "columns": snapshot.get("columns") or [],
+        "rows": snapshot.get("rows") or [],
+        "row_count": snapshot.get("row_count"),
+        "truncated": snapshot.get("truncated"),
+        "computed_at": snapshot.get("refreshed_at"),
+        "expires_at": None,
+        "result_id": snapshot.get("result_id") or verification.get("result_id"),
+        "generation": snapshot.get("generation"),
+    }
+
+
+def shared_context_key(inputs: list[ResolvedInput]) -> str:
+    material = [[i.alias, i.query, i.context_piece] for i in sorted(inputs, key=lambda i: i.alias)]
+    return hashlib.sha256(_dump(material).encode("utf-8")).hexdigest()[:32]

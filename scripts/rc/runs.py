@@ -24,6 +24,9 @@ EXIT_ERROR = 2
 NIGHT_IN_NAME = re.compile(r"\bnight=(\d{4}-\d{2}-\d{2})\b")
 REPO_KEYS = ("agnes", "fleet")
 PER_PAGE = 100
+MAX_LOG_BYTES = 8 * 1024 * 1024
+LOG_HOST_SUFFIXES = (".blob.core.windows.net", ".actions.githubusercontent.com")
+REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 FAILED_CONCLUSIONS = ("failure", "cancelled", "timed_out", "startup_failure")
 
 
@@ -228,14 +231,38 @@ def _open(request: urllib.request.Request, timeout_s: float) -> Any:
     return urllib.request.urlopen(request, timeout=timeout_s)
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _open_without_redirect(request: urllib.request.Request, timeout_s: float) -> Any:
+    return urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout_s)
+
+
 class GitHub:
-    def __init__(self, api_url: str, token: str, timeout_s: float, opener: Opener = _open) -> None:
+    def __init__(
+        self,
+        api_url: str,
+        token: str,
+        timeout_s: float,
+        opener: Opener = _open,
+        redirectless: Opener = _open_without_redirect,
+    ) -> None:
         if not api_url.startswith("https://"):
             raise RunsError("the GitHub API URL must be an https:// URL")
         self._api = api_url.rstrip("/")
         self._token = token
         self._timeout_s = timeout_s
         self._open = opener
+        self._redirectless = redirectless
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {self._token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
 
     def get(self, path: str, params: dict[str, str | int] | None = None) -> dict[str, Any]:
         data = self._read(path, params)
@@ -245,14 +272,7 @@ class GitHub:
 
     def _read(self, path: str, params: dict[str, str | int] | None) -> Any:
         query = f"?{urllib.parse.urlencode(params)}" if params else ""
-        request = urllib.request.Request(
-            f"{self._api}{path}{query}",
-            headers={
-                "Accept": "application/vnd.github+json",
-                "Authorization": f"Bearer {self._token}",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-        )
+        request = urllib.request.Request(f"{self._api}{path}{query}", headers=self._headers())
         try:
             with self._open(request, self._timeout_s) as response:
                 data = json.loads(response.read().decode("utf-8"))
@@ -293,11 +313,54 @@ class GitHub:
     def job_annotations(self, repo: str, job_id: int) -> list[dict[str, Any]]:
         return self.get_list(f"/repos/{repo}/check-runs/{job_id}/annotations", {"per_page": PER_PAGE})
 
+    def job_log(self, repo: str, job_id: int) -> str:
+        path = f"/repos/{repo}/actions/jobs/{job_id}/logs"
+        request = urllib.request.Request(f"{self._api}{path}", headers=self._headers())
+        try:
+            with self._redirectless(request, self._timeout_s) as response:
+                return _log_text(response)
+        except urllib.error.HTTPError as exc:
+            if exc.code not in REDIRECT_STATUSES:
+                raise GitHubError(exc.code, path) from None
+            location = str(exc.headers.get("Location") or "")
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RunsError(f"GitHub could not be read for {path} ({type(exc).__name__})") from None
+        target = urllib.parse.urlsplit(location)
+        if target.scheme != "https" or not (target.hostname or "").endswith(LOG_HOST_SUFFIXES):
+            raise RunsError(f"GitHub answered {path} with a log location outside {', '.join(LOG_HOST_SUFFIXES)}")
+        try:
+            size = self._log_size(location)
+            tail = {"Range": f"bytes={size - MAX_LOG_BYTES}-{size - 1}"} if size > MAX_LOG_BYTES else {}
+            with self._redirectless(urllib.request.Request(location, headers=tail), self._timeout_s) as response:
+                return _log_text(response)
+        except urllib.error.HTTPError as exc:
+            raise RunsError(f"the log GitHub pointed {path} to answered {exc.code}") from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RunsError(f"the log GitHub pointed {path} to could not be read ({type(exc).__name__})") from None
+
+    def _log_size(self, location: str) -> int:
+        try:
+            with self._redirectless(urllib.request.Request(location, method="HEAD"), self._timeout_s) as response:
+                return _content_length(response)
+        except urllib.error.HTTPError:
+            return 0
+
     def latest_artifact(self, repo: str, name: str) -> dict[str, Any] | None:
         artifacts = self._pages(f"/repos/{repo}/actions/artifacts", "artifacts", {"name": name})
         live = [artifact for artifact in artifacts if not artifact.get("expired")]
         live.sort(key=lambda artifact: str(artifact.get("created_at") or ""), reverse=True)
         return live[0] if live else None
+
+
+def _content_length(response: Any) -> int:
+    try:
+        return int(response.headers.get("Content-Length") or 0)
+    except ValueError:
+        return 0
+
+
+def _log_text(response: Any) -> str:
+    return bytes(response.read(MAX_LOG_BYTES)).decode("utf-8", errors="replace")
 
 
 def night_runs(

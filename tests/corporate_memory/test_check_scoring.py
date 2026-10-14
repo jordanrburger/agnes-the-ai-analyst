@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.corporate_memory.check_scoring import REASONS, ArmResult, run_verdict, score_evaluation
+from src.corporate_memory.check_scoring import REASONS, ArmResult, run_verdict, score_evaluation, score_recheck
 
 
 def _pair(check, base, cand, *, role="proposal", k=3, base_err=0, cand_err=0):
@@ -86,3 +86,26 @@ def test_the_runner_only_reasons_are_part_of_the_vocabulary():
 )
 def test_run_verdicts_use_the_shared_vocabulary(passes, attempts, errors, verdict):
     assert run_verdict(passes, attempts, errors) == verdict
+
+
+def _recheck(check_id, passes, attempts, errors=0, expected=3):
+    return ArmResult(check_id, "recheck", "baseline", passes, attempts, errors, expected)
+
+
+def test_all_rechecks_passing_is_passing():
+    assert score_recheck([_recheck("c1", 3, 3), _recheck("c2", 3, 3)]).status == "passing"
+
+
+def test_a_recheck_with_no_passes_is_failing_and_named():
+    verdict = score_recheck([_recheck("c1", 3, 3), _recheck("c2", 0, 3)])
+    assert (verdict.status, verdict.failing_check_ids) == ("failing", ("c2",))
+
+
+def test_a_recheck_with_some_passes_is_flaky_not_failing():
+    assert score_recheck([_recheck("c1", 1, 3)]).status == "flaky"
+
+
+def test_an_errored_or_incomplete_recheck_is_unverified_whatever_else_passed():
+    assert score_recheck([_recheck("c1", 0, 2, errors=1)]).status == "unverified"
+    assert score_recheck([_recheck("c1", 0, 2)]).reason == "incomplete"
+    assert score_recheck([]).reason == "no_checks"

@@ -242,3 +242,49 @@ that matches.
 **Answer:** Four `@keboola/design` `Button` variants, each with one job. `primary` is the one main action (page header, dialog, row); `secondary` is every other visible action (header secondary, ⋯ trigger, row actions, selection bar, forms, settings cards, empty states); `invisible` is a quiet control (list toolbar via `ToolbarButton`, panel close, icon buttons) and the button that backs out of a dialog without doing anything (Cancel, Keep editing, a Close beside a main action); `danger` is a button that deletes or revokes something (a row's Delete, a danger zone, the Confirm in a destructive dialog), and `inline`/`ButtonInline` is a text-like action. `outline` is retired. Classic pages map the same way: `ds.button` variant `primary`, `secondary` (now the same primary-tinted fill), `ghost` for invisible and for Cancel, `danger`. The `agnes/button-variant` lint rule refuses `variant="outline"` and a Cancel/Keep editing `Button` that is not `invisible`. Live reference: `Foundations/Buttons` in Storybook.
 **Why:** Outline drew a border plus a grey fill on every secondary action, so screens with many buttons looked busy and broke the "tinted surfaces have no border" rule; secondary was used in 14 places with no defined job, and each dialog picked its own Cancel.
 **Source:** button system PR (`Foundations/Buttons` story)
+
+### D24: Does an empty list show its search, filters and sort?
+
+**Answer:** No. A list whose query returns no records shows only its empty state (what the list holds and how to add the first record) under the page head and its actions; the toolbar returns with the first record. When search or filters leave no rows, including a server-side search or an active filter, the toolbar stays and the list shows "nothing found". `IndexSection` does this from the query and `IndexPage` is to follow (its single list still shows the toolbar, a gap listed in the principle); a page does not decide it. Principle: `docs/ux-principles/empty-collection-hides-controls.md`.
+**Why:** Controls over nothing have nothing to act on and push the one useful action, adding the first record, out of view; the React `/semantic-layer` hid them while its Jinja twin did not, and the React behaviour is the one kept.
+**Source:** keboola/agnes-the-ai-analyst#4142
+
+### D25: How does a page edit code, a template or a prompt?
+
+**Answer:** Through a `code` field in `FormPage` (`CodeField`, the design
+system's `CodeEditorField`, loaded lazily). `compareTo` turns on a diff against
+a reference text (the shipped default), `tools` adds actions that read the
+current text (Preview, Copy rendered), and `submitConfirm` can depend on the
+form values. Never a `Textarea` for code and never a second editor.
+**Why:** D14 picked the design system's editor; one field kind keeps every
+prompt, template and YAML editor alike.
+**Source:** `web/src/patterns/CodeField.tsx`, keboola/agnes-the-ai-analyst#3131 (item 4)
+
+### D26: How does one page split into tabs?
+
+**Answer:** With `UrlTabs`: the chosen tab lives in the URL (a `?tab=` query
+parameter, or the `#hash` for a page whose tabs are reading modes), so a link
+or a reload opens the same tab and Back returns to the previous one. On a
+`FormPage` the `tabs` prop does it: the form is the first tab, other tabs come
+from the loaded record, and `keepMounted` keeps every panel mounted so unsaved
+edits survive a tab switch and the leave warning still sees them. Tabs between
+sibling pages stay `SectionTabs`.
+**Why:** a tab held only in component state is lost on reload and cannot be
+linked; one pattern keeps every in-page tab strip alike.
+**Source:** `web/src/patterns/UrlTabs.tsx`, keboola/agnes-the-ai-analyst#3131 (in-page tabs), #3853
+
+### D27: Is a finished page staged first and flipped in a later batch?
+
+**Answer:** No, not by default. A page whose React head is finished lands
+flipped (`spa: true`) in the PR that builds it, with its Jinja twin at
+`/_legacy<path>` as the mirror rule requires. Staging (`spa: false`, flipped
+later) is kept for risky pages only: sign-in and sign-out, chat and the
+builders. Several pages may share one PR. A pull request is not brought up to
+date with `main` unless it conflicts; the merge queue tests it against `main`.
+Templates are still deleted in a later batch. This supersedes D5.
+**Why:** staging made every page pass the merge queue two or three times
+(pattern, staged head, flip), each pass with a fresh Devin review and a
+full-suite run, so a finished page took one to two days to land. The shared
+registry conflict D5 avoided is gone since the per-page `web/pages/*.json`
+files (#3944).
+**Source:** keboola/agnes-the-ai-analyst#3132 (2026-10-13)

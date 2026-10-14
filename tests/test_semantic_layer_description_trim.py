@@ -203,7 +203,7 @@ class TestTheServerComputesTheFlag:
             )
 
         resp = seeded_app["client"].get(
-            "/semantic-layer", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}
+            "/_legacy/semantic-layer", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}
         )
 
         assert resp.status_code == 200, resp.text

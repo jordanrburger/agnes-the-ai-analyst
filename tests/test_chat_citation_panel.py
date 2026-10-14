@@ -989,14 +989,14 @@ def test_a_page_opened_from_the_panel_goes_back_to_the_conversation(seeded_app):
     # this panel can reach has to honour it, or the fix is a coin toss from the
     # reader's side.
     defs = c.get(
-        "/semantic-layer",
+        "/_legacy/semantic-layer",
         params={"tab": "all_glossary", "from_chat": "chat_abc-1"},
         headers=_auth(seeded_app["admin_token"]),
     ).text
     assert 'href="/chat?session=chat_abc-1"' in defs
     assert "Conversation" in defs
     assert "/chat?session=chat_abc-1" in defs
-    plain_defs = c.get("/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
+    plain_defs = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
     assert "/chat?session=chat_abc-1" not in plain_defs
 
 

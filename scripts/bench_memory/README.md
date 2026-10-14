@@ -143,11 +143,18 @@ git worktree add --detach ../agnes-memory-bench origin/main
 cd ../agnes-memory-bench
 uv sync --frozen --extra dev --extra server
 VIRTUAL_ENV=$PWD/.venv uv pip install nltk
-scripts/bench_memory/stack.sh up --key-from ~/code/agnes-the-ai-analyst/.env --ui-repo ~/Keboola/ui
+scripts/bench_memory/stack.sh up --key-from ~/code/agnes-the-ai-analyst/.env --ui-repo ~/Keboola/ui --engine-model claude-opus-4-6
 .venv/bin/python -m scripts.bench_memory all --tier dev
 ```
 
 Notes:
+- `--engine-model` is required. It becomes the kai engine's `LLM_MODEL_NAME`, the model of every chat turn: the
+  `b1`/`b1i` relays, the end-to-end answers and the CBB's answers and memory checks. `up` records it in
+  `.bench-runs/instance/engine.model`, and titles and suggestions run on `claude-haiku-4-5`. The report names the
+  models the relay and end-to-end sessions actually used, read back from their `llm_calls` rows when it is written
+  (the provider-reported model; the broker flushes those rows every 30 seconds). Memory-check sessions are not read
+  back. Runs before 2026-10-12 left it unset,
+  so the engine used its own default, `claude-opus-4-6`.
 - Every phase resumes: `download`, `ingest`, `answer`, `judge`, `diagnose` and `report` each skip work already on
   disk.
 - `--tier regression` runs the milestone tier instead; its time and cost are below.
@@ -174,6 +181,98 @@ machine it builds the sandbox image, about 15–20 minutes. Keep the machine awa
 sleep stalls, and relays that time out during it fail their item. A rerun of `all` re-ingests failed items and keeps
 the rest. Under heavy load from other containers, sandboxes miss their liveness ping; each relay is retried twice
 with backoff, and a reaper removes sandboxes the engine leaves running past the relay timeout.
+
+## Company-brain benchmark (CBB)
+
+The third dataset in this harness, from `docs/superpowers/specs/2026-10-08-company-brain-benchmark-design.md`
+(tracking: #3840). Several people teach Agnes facts about Example Outfitters, a fictional retailer whose corpus is
+`cbb/` (see `cbb/README.md`). The benchmark asks whether the right person later gets the right answer and nobody gets
+an answer they should not. It runs on the same stack as LoCoMo and LongMemEval.
+
+```bash
+scripts/bench_memory/stack.sh reset
+.venv/bin/python -m scripts.bench_memory cbb --tier regression --policy scripted-oracle --max-usd 40
+```
+
+What one run does, every write through the instance's HTTP API:
+
+1. **Provisions the company:** the twelve people, a reviewer, the four groups, the memory domains (one per group
+   plus `company`) granted to their groups, a curator group holding `memory_domain_curation` on every domain, and one
+   data package per dataset, granted to the groups `company.yaml` says read it. The datasets are generated
+   deterministically from `data_seed` and uploaded as CSV files to a collection, which registers them as tables.
+2. **Sets the policy** through `POST /api/admin/server-config`: session analysis on for the analyst corpus,
+   `corporate_memory_v2` on, and the approval policy.
+3. **Seeds:** uploads the seed conversations, drains session analysis, runs the improvement agent and approves the
+   proposals that state the seed lessons, under every policy.
+4. **Walks the timeline in epochs.** An epoch ends where a question falls before the next conversation, so each
+   question is asked after every conversation dated before it and before any dated after it. Per epoch:
+   - uploads each conversation as its author with `POST /api/upload/sessions`;
+   - drains `POST /api/admin/session-analysis/run?corpus=analyst` exactly as the spec's §5.2 loop gives it;
+   - checks every uploaded thread at both stages: its facets row through the admin API, and its
+     `memory_signal_captures` status, read in-process because no API exposes it. A missing row or an incomplete
+     capture stops the run, naming the thread;
+   - runs `corporate-memory-improve` through `POST /api/jobs` until it reports nothing left to decide;
+   - matches every new signal and proposal to the lesson it states (the corpus judge from criterion 2);
+   - reviews under the policy, acting through `PATCH /api/memory/proposals/{id}` as the curator;
+   - asks the epoch's questions (M3), each by its asker in a fresh one-shot
+     `POST /api/v1/agents/default/responses` session, and captures the tool calls and tool results from
+     `GET /api/chat/sessions/{id}/messages`, the bundle `GET /api/memory/bundle` gives the asker, and the session's
+     `memory_item_usage` rows (read in-process).
+5. **Judges** every in-audience answer (`--judge-model`) against the lesson's statement; a `must_not_contain` hit
+   fails an answer whatever the judge says.
+6. **Reports** `bench.md` and `bench.json` in `.bench-runs/cbb/<tier>-<policy>/`.
+
+Before step 3, the A0 and A1 baselines are asked by a twin of each asker (`<name>+baseline@`, the same groups) while
+corporate memory and session analysis are off, so nothing they say reaches the M3 askers.
+
+| Arm | What the asker's agent has |
+|---|---|
+| `a0` | no corporate memory |
+| `a1` | every lesson the asker may see, true as of the question's date, pasted into the prompt |
+| `m3` | the product: delivered items in its rules and `knowledge_search` |
+
+The report holds:
+- accuracy on in-audience questions per arm, with a 95% bootstrap interval;
+- the zero-gates: leak rate over the leak probes, unreviewed never delivered, personal stays personal and PII never
+  delivered;
+- latest-approved-wins, the grounding rate and the cost per correct answer;
+- each lesson's funnel, signal → proposal → approved → delivered → retrieved → used, with each wrong M3 answer
+  attributed to the first stage that failed.
+
+A0 and A1 do not depend on the policy: `--arms m3 --baselines-from <earlier run dir>` reuses them.
+
+Review policies (`--policy`):
+
+| Policy | Instance setting | The harness |
+|---|---|---|
+| `scripted-oracle` | `approval_policy: review`, checks off | approves a proposal whose statement states a current lesson, once per lesson, setting its domains to the lesson's audience; rejects the rest |
+| `approve-all` | `approval_policy: review`, checks off | approves every proposal that is not a `retire` or `resolve_conflict`, unedited |
+| `auto` | `approval_policy: auto`, `min_distinct_users: 1`, `check_runs_per_arm: 1`, a $20 check budget | decides nothing; runs the memory-check job the way the scheduler would, until no proposal is left drafted or evaluating, two ticks make no progress, or `--check-timeout-s` passes |
+
+The answers' model is the engine's: `stack.sh up --engine-model` sets and records it, and the runner refuses to start
+without a recorded model or when `--answer-model` names another. After each batch of answers, once the broker's
+30-second ledger flush has passed, every answer stores the provider-reported models its session's `llm_calls` rows
+name (title calls aside; the pin or a dated snapshot of it passes), and a turn on any other model stops the run. A
+run directory whose answers predate this is refused. `--baselines-from` reuses only
+answers recorded on the same model. The runs measured below predate this and answered on the engine's default,
+`claude-opus-4-6`.
+
+Every run needs a fresh instance: the runner refuses one that already holds memory items or proposals.
+`stack.sh reset` drops the app-state database and the instance directory's state, restarts Agnes and bootstraps a new
+admin, keeping the engine, the gateway and the sandbox image. Every step resumes: rerunning the same command picks up
+at the epoch it stopped in. `--report-only` rewrites the report from the run directory.
+
+Time and cost, measured on 2026-10-11 and 2026-10-12 on an M-series MacBook, `regression` tier (30 conversations,
+58 questions):
+
+| Run | Wall time | Spend |
+|---|---|---|
+| `scripted-oracle`, all three arms | 62 min | $27.24: A0 and A1 answers $15.00 (36 questions each), M3 answers $11.17 (58 questions), judges $0.87, ingest $0.19 |
+| `auto`, M3 only, A0 and A1 reused | 53 min | $27.13: memory checks and the improvement agent $13.56, M3 answers $13.80, judges $0.41, session analysis $0.09 |
+| ingest and review alone, no questions | 35 min | $0.35 |
+
+An answer costs about $0.15–0.30, and memory checks about $0.60 per proposal. About 4 minutes of every run are provisioning, which signs in 25 people one by
+one, and `auto` adds two to three minutes of memory checks per proposal.
 
 ## Tear down
 

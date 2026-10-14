@@ -8,6 +8,7 @@ export interface DraftRow {
 
 export interface Draft {
   time_column: string
+  time_column_cast: ContractFields['time_column_cast']
   predicates: DraftRow[]
   dimensions: DraftRow[]
   grains: string[]
@@ -28,6 +29,7 @@ export function toRows(values: readonly string[]): DraftRow[] {
 export function draftFrom(fields: ContractFields, maxAgeS: number): Draft {
   return {
     time_column: fields.time_column,
+    time_column_cast: fields.time_column_cast,
     predicates: toRows(fields.required_predicates),
     dimensions: toRows(fields.dimensions),
     grains: GRAINS.filter((g) => fields.grains.includes(g)),
@@ -38,6 +40,7 @@ export function draftFrom(fields: ContractFields, maxAgeS: number): Draft {
 export function fieldsOf(draft: Draft): ContractFields {
   return {
     time_column: draft.time_column.trim(),
+    time_column_cast: draft.time_column_cast,
     required_predicates: draft.predicates.map((r) => r.text.trim()),
     dimensions: draft.dimensions.map((r) => r.text.trim()),
     grains: [...draft.grains],
@@ -45,12 +48,20 @@ export function fieldsOf(draft: Draft): ContractFields {
 }
 
 export function contractOf(draft: Draft, table: string, aggregate: string): Contract {
-  return { table, aggregate, timezone: 'UTC', ...fieldsOf(draft) }
+  const { time_column_cast: cast, ...fields } = fieldsOf(draft)
+  return {
+    table,
+    aggregate,
+    timezone: 'UTC',
+    ...fields,
+    ...(cast ? { time_column_cast: cast } : {}),
+  }
 }
 
 export function sameDraft(a: Draft, b: Draft): boolean {
   return (
     a.time_column === b.time_column &&
+    a.time_column_cast === b.time_column_cast &&
     a.maxAgeS === b.maxAgeS &&
     a.grains.join() === b.grains.join() &&
     a.predicates.map((r) => r.text).join('\u0000') ===

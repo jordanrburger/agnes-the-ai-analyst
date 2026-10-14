@@ -5,13 +5,31 @@ import type { components } from '../../api/schema'
 export type CertificationRequestRow = components['schemas']['CertificationRequestAdmin']
 export type CertificationSuggestions = components['schemas']['CertificationRequestSuggestions']
 export type CertificationFiled = components['schemas']['CertificationRequestFiled']
+export type CertificationPrefill = components['schemas']['CertificationRequestPrefill']
 export type ResolutionKind =
   components['schemas']['CertificationRequestResolveBody']['resolution_kind']
 
+export interface FileOccurrence {
+  artifactId: string
+  versionNumber?: number | null
+  queryName?: string | null
+  resultId?: string | null
+}
+
 export interface FileBody {
   question: string
-  metricId: string
+  metricId?: string
+  certifiedQueryId?: string
+  description?: string
   expected?: string
+  occurrence?: FileOccurrence
+}
+
+export interface PrefillHints {
+  artifact: string
+  version?: number
+  query?: string
+  result?: string
 }
 
 export interface ResolveBody {
@@ -24,13 +42,25 @@ export function certificationApi(api: ApiClient) {
   return {
     suggestions: (q: string): Promise<CertificationSuggestions> =>
       unwrap(api.GET('/api/certification-requests/suggestions', { params: { query: { q } } })),
+    prefill: (hints: PrefillHints): Promise<CertificationPrefill> =>
+      unwrap(api.GET('/api/certification-requests/prefill', { params: { query: hints } })),
     file: (body: FileBody): Promise<CertificationFiled> =>
       unwrap(
         api.POST('/api/certification-requests', {
           body: {
             question: body.question,
-            metric_id: body.metricId,
+            metric_id: body.metricId || undefined,
+            certified_query_id: body.certifiedQueryId || undefined,
+            proposed_metric_description: body.description || undefined,
             example_expected_value: body.expected || undefined,
+            occurrence: body.occurrence
+              ? {
+                  artifact_id: body.occurrence.artifactId,
+                  version_number: body.occurrence.versionNumber ?? undefined,
+                  query_name: body.occurrence.queryName ?? undefined,
+                  result_id: body.occurrence.resultId ?? undefined,
+                }
+              : undefined,
           },
         }),
       ),

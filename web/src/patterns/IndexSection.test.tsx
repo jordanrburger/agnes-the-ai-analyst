@@ -140,7 +140,7 @@ describe('IndexSection', () => {
     expect(screen.getByText('No packages match these filters.')).toBeTruthy()
   })
 
-  it('keeps the head but swaps toolbar and table for the empty state', () => {
+  it('empty-collection-hides-controls: keeps the head but swaps toolbar and table for the empty state', () => {
     render(<Harness data={[]} />)
     expect(screen.getByRole('heading', { name: 'Data Packages' })).toBeTruthy()
     expect(screen.getByRole('link', { name: '+ New package' })).toBeTruthy()
@@ -217,7 +217,7 @@ describe('IndexSection with server-side narrowing', () => {
     expect(screen.getByRole('button', { name: 'Shared only' })).toBeTruthy()
   })
 
-  it('keeps the toolbar and shows nothing-found when a server search returns no rows', () => {
+  it('empty-collection-hides-controls: keeps the toolbar and shows nothing-found when a server search returns no rows', () => {
     render(<ServerHarness />)
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
     expect(screen.getByRole('searchbox', { name: 'Search people' })).toBeTruthy()
@@ -232,7 +232,7 @@ describe('IndexSection with server-side narrowing', () => {
     expect(screen.getByText('1 shown')).toBeTruthy()
   })
 
-  it('treats an active filter as a narrowing, not an empty list', () => {
+  it('empty-collection-hides-controls: treats an active filter as a narrowing, not an empty list', () => {
     render(<ServerHarness />)
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'churn' } })
     fireEvent.click(screen.getByRole('button', { name: 'Shared only' }))

@@ -25,3 +25,15 @@ questions:
     metrics: []
     expected_source:
       memory_item_for: payroll-cost-includes-employer-tax
+- asker: lena@outfitters.example
+  asked_at: '2026-03-25'
+  question: Does the payroll cost in our reports include employer taxes or only wages?
+  expect:
+    must_contain:
+    - employer
+    must_not_contain: []
+    tables:
+    - payroll
+    metrics: []
+    expected_source:
+      memory_item_for: payroll-cost-includes-employer-tax

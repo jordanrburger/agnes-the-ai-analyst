@@ -7,6 +7,7 @@ export const ARCHETYPES = [
   'ProseView',
   'SettingsOverview',
   'SettingsArea',
+  'BuilderShell',
 ] as const
 
 export {
@@ -15,7 +16,17 @@ export {
   type CollapsibleListProps,
 } from './CollapsibleList'
 export { AppLink } from './AppLink'
+export {
+  BuilderShell,
+  builderErrorText,
+  useBuilderConversation,
+  type BuilderConversation,
+  type BuilderShellProps,
+  type BuilderTurnReply,
+  type BuilderTurnRequest,
+} from './BuilderShell'
 export { CodeBlock, type CodeBlockProps } from './CodeBlock'
+export { TranscriptView, type TranscriptViewProps } from './TranscriptView'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
 export {
@@ -32,6 +43,7 @@ export {
   type EditableRowsProps,
   type RowValues,
 } from './EditableRows'
+export { ExpandableImage, type ExpandableImageProps } from './ExpandableImage'
 export {
   ExclusiveFacetFilter,
   FacetChips,
@@ -76,6 +88,16 @@ export { FactList, type Fact, type FactListProps } from './FactList'
 export { FitGuide, type FitGuideProps } from './FitGuide'
 export { FactStrip, type FactStripProps, type StripFact } from './FactStrip'
 export {
+  Chart,
+  ChartTile,
+  KpiTiles,
+  type ChartKind,
+  type ChartProps,
+  type ChartTileProps,
+  type KpiTile,
+  type KpiTilesProps,
+} from './KpiCharts'
+export {
   IndexBody,
   type ActionsColumn,
   type Column,
@@ -116,14 +138,22 @@ export {
   type PageHeaderProps,
   type PageHeaderStatus,
 } from './PageHeader'
-export { PanelSteps, type PanelStepsProps } from './PanelSteps'
+export {
+  PanelSteps,
+  PanelStepsIndicator,
+  type PanelStep,
+  type PanelStepsIndicatorProps,
+  type PanelStepsProps,
+} from './PanelSteps'
 export { chatHref, PromptList, type PromptListProps } from './PromptList'
+export { Pager, type PagerProps } from './Pager'
 export { ReadMore, type ReadMoreProps } from './ReadMore'
 export { RelatedList, type RelatedItem, type RelatedListProps } from './RelatedList'
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'
 export { QUICK_FILTER_THRESHOLD, foldText, matchesAllTerms } from './quickFilter'
 export { RowActions, type RowAction, type RowActionsProps } from './RowActions'
 export { SectionTabs, type SectionTab } from './SectionTabs'
+export { UrlTabs, type UrlTab, type UrlTabsProps, type UrlTabsSource } from './UrlTabs'
 export { SidePanel, type SidePanelProps } from './SidePanel'
 export {
   SideNav,
@@ -133,6 +163,8 @@ export {
   type SideNavProps,
 } from './SideNavPage'
 export { StateView, type StateViewProps, type ViewState } from './StateView'
+export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRange'
+export { TitleCell, type TitleCellProps } from './TitleCell'
 export { useNarrow } from './useNarrow'
 export { sharedSection, type SharedSection } from './sharedToolbar'
 export {

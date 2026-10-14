@@ -1,5 +1,6 @@
 import { lazy, Suspense, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
+  Alert,
   Badge,
   Button,
   ButtonInline,
@@ -8,7 +9,7 @@ import {
   Skeleton,
   TooltipProvider,
 } from '@keboola/design'
-import { ConfirmAction, FactList, StateView, type Fact } from '../../patterns'
+import { ConfirmAction, ExpandableImage, FactList, StateView, type Fact } from '../../patterns'
 import { fmtTime, issueRef, statusBadge, type IssueViewer } from './columns'
 import type { IssueComment, IssueCommentUpload, IssueDetail } from './types'
 import type { CommentComposer, PendingFile } from './useCommentComposer'
@@ -161,7 +162,7 @@ function UploadItem({
   if (upload.removed) return <RemovedFile name={upload.filename} />
   const href = uploadUrl(issueId, upload.id)
   const file = isInlineImage(upload.media_type) ? (
-    <img src={href} alt={upload.filename} style={UPLOAD_IMG} />
+    <ExpandableImage src={href} alt={upload.filename} style={UPLOAD_IMG} />
   ) : (
     <Link href={href} download={upload.filename} style={UPLOAD_LINK}>
       {upload.filename}
@@ -246,7 +247,7 @@ function PendingChip({
       style={entry.state === 'error' ? CHIP_ERROR : CHIP}
     >
       {entry.previewUrl && (
-        <img
+        <ExpandableImage
           src={entry.previewUrl}
           alt={entry.file.name}
           className="tw:rounded"
@@ -308,29 +309,20 @@ function PendingChips({
 
 function RepliesClosed({ admin, onReportNew }: { admin: boolean; onReportNew?: () => void }) {
   return (
-    <p className="tw:text-sm tw:text-neutral-500">
-      {admin ? (
-        'This report is closed in the support tracker, so replies are turned off.'
-      ) : (
-        <>
-          This report is closed. If you still need help,{' '}
-          {onReportNew ? (
-            <Link
-              href="#"
-              onClick={(event) => {
-                event.preventDefault()
-                onReportNew()
-              }}
-            >
-              report a new problem
-            </Link>
-          ) : (
-            'report a new problem'
-          )}
-          .
-        </>
-      )}
-    </p>
+    <Alert>
+      <div className="tw:flex tw:flex-col tw:items-start tw:gap-3">
+        <p>
+          {admin
+            ? 'This report is closed in the support tracker, so replies are turned off.'
+            : 'This report is closed. If you still need help, report a new problem.'}
+        </p>
+        {!admin && onReportNew && (
+          <Button type="button" onClick={onReportNew}>
+            Report a new problem
+          </Button>
+        )}
+      </div>
+    </Alert>
   )
 }
 
@@ -384,6 +376,7 @@ export function IssueDetailSheetBody({
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {detail.external_category && <Badge variant="tag">{detail.external_category}</Badge>}
           {statusBadge(detail, viewer)}
+          {detail.external_replies_closed && <span className="badge">Replies closed</span>}
         </div>
 
         {reply && (
@@ -408,7 +401,7 @@ export function IssueDetailSheetBody({
         {errors.length > 0 && (
           <section className="tw:flex tw:flex-col tw:gap-2">
             <h3 className="tw:text-sm tw:font-semibold">Recent errors</h3>
-            <ul className="tw:flex tw:flex-col tw:gap-1 tw:font-mono tw:text-xs tw:break-anywhere">
+            <ul className="tw:flex tw:flex-col tw:gap-1 tw:font-mono tw:text-xs tw:wrap-anywhere">
               {errors.map((line, index) => (
                 <li key={index}>{line}</li>
               ))}
@@ -419,7 +412,7 @@ export function IssueDetailSheetBody({
         {detail.screenshot_path && (
           <section className="tw:flex tw:flex-col tw:gap-2">
             <h3 className="tw:text-sm tw:font-semibold">Screenshot</h3>
-            <img
+            <ExpandableImage
               src={'/api/issues/' + encodeURIComponent(detail.id) + '/screenshot'}
               alt={'Screenshot attached to ' + issueRef(detail)}
               className="tw:max-w-full tw:rounded"

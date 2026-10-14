@@ -1,0 +1,19 @@
+{
+  "path": "/metric-catalog/requests/new",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Request certification",
+    "chrome": "app",
+    "guard": "metric_governance",
+    "admin": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Opened from a report's trusted numbers page and backed by Postgres-only certification requests; covered by web/src/routes/metric-catalog/requests_.new.test.tsx and tests/db_pg/test_certification_requests_api.py."
+  }
+}

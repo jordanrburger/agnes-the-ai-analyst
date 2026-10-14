@@ -321,7 +321,7 @@ def test_existing_kpi_keys_are_untouched(agree):
 
 
 def _activity_page(agree, token: str) -> str:
-    resp = agree["client"].get("/me/activity", headers=_auth(token))
+    resp = agree["client"].get("/_legacy/me/activity", headers=_auth(token))
     assert resp.status_code == 200, resp.text
     return resp.text
 
@@ -429,14 +429,14 @@ def test_telemetry_page_renders_the_cost_card(agree):
 
 
 def test_adoption_page_renders_the_cost_card_and_column(agree):
-    html = _admin_page(agree, "/admin/adoption")
+    html = _admin_page(agree, "/_legacy/admin/adoption")
     assert 'id="k-cost"' in html
     assert '<th class="obs-num">Cost</th>' in html
     assert "fmtUsd" in html
 
 
 def test_adoption_user_page_renders_the_cost_card(agree):
-    html = _admin_page(agree, f"/admin/adoption/users/{ANALYST_ID}")
+    html = _admin_page(agree, f"/_legacy/admin/adoption/users/{ANALYST_ID}")
     assert 'id="k-cost"' in html
     assert "fmtUsd" in html
 
@@ -445,7 +445,7 @@ def test_a_null_cost_renders_as_unknown_not_free(agree):
     """`null` means "could not be priced", which is not $0.00 — the three
     admin pages share `/me/activity`'s rule, so an instance whose pricing is
     unavailable says so instead of quietly reporting free."""
-    for path in ("/admin/telemetry", "/admin/adoption", f"/admin/adoption/users/{ANALYST_ID}"):
+    for path in ("/admin/telemetry", "/_legacy/admin/adoption", f"/_legacy/admin/adoption/users/{ANALYST_ID}"):
         html = _admin_page(agree, path)
         assert "if (v == null) return" in html, f"{path} does not distinguish null from zero"
 
@@ -498,7 +498,7 @@ def test_drill_down_reports_how_many_sessions_the_cost_could_not_price(agree):
 def test_cost_card_stops_claiming_priced_when_sessions_are_unpriced(agree):
     """The sub-label used to read "those tokens, priced" unconditionally —
     false exactly when it mattered. It now branches on the count above."""
-    html = _admin_page(agree, f"/admin/adoption/users/{ANALYST_ID}")
+    html = _admin_page(agree, f"/_legacy/admin/adoption/users/{ANALYST_ID}")
     assert 'id="k-cost-sub"' in html, "the sub-label must be addressable to be corrected"
     assert "cost_unpriced_sessions" in html
     assert "not priced" in html

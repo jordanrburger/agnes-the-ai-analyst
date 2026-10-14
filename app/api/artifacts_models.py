@@ -343,6 +343,8 @@ class ArtifactVersion(_Out):
     code_review_state: str | None = None
     code_review_findings: list[dict[str, Any]] | None = None
     code_review_reviewer: str | None = None
+    actions: list[dict[str, Any]] | None = None
+    actions_hash: str | None = None
     code_review_note: str | None = None
     code_review_binding: str | None = None
     code_review_policy: str | None = None

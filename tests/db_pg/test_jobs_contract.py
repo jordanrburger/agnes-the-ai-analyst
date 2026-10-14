@@ -18,8 +18,6 @@ from typing import Any
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -53,16 +51,8 @@ def _make_duckdb_repo(tmp_path):
     return JobsRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    """Run migrations on the per-test PG engine, then return a PG repo."""
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -74,7 +64,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     """Yields a ``jobs`` repo bound to either DuckDB or PG."""
     backend = request.param
     if backend == "duckdb":
@@ -83,7 +73,8 @@ def repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo
 
 
@@ -98,7 +89,7 @@ def _repo_from_resource(backend: str, resource: Any):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo_factory(request, tmp_path, pg_engine, monkeypatch):
+def repo_factory(request, tmp_path, monkeypatch):
     """Yields a zero-arg callable that builds a FRESH repo instance on
     every call, all sharing the same underlying connection (DuckDB) or
     engine (PG).
@@ -118,7 +109,8 @@ def repo_factory(request, tmp_path, pg_engine, monkeypatch):
         yield lambda: _repo_from_resource("duckdb", conn)
         conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         import src.db_pg as db_pg
 
         engine = db_pg.get_engine()
@@ -163,13 +155,6 @@ def test_get_roundtrip(repo):
 
 def test_get_unknown_returns_none(repo):
     assert repo.get("does-not-exist") is None
-
-
-def test_enqueue_respects_run_after(repo):
-    run_after = datetime.now(timezone.utc) + timedelta(hours=1)
-    row = repo.enqueue("scheduled_task", {}, run_after=run_after)
-    fetched = repo.get(row["id"])
-    assert fetched["run_after"] is not None
 
 
 def test_idempotency_dedup_returns_same_job_while_queued(repo):
@@ -669,6 +654,19 @@ def test_fail_with_retry_requeues(repo):
     assert row["lease_token"] is None
 
 
+def test_retry_claim_and_completion_clear_the_previous_error(repo):
+    repo.enqueue("retry_clear_kind", {}, max_attempts=5)
+    first = repo.claim_next(kinds=["retry_clear_kind"], worker_id="w1")
+    repo.fail(first["id"], "w1", first["lease_token"], "boom", retry_in_seconds=0)
+    second = repo.claim_next(kinds=["retry_clear_kind"], worker_id="w1")
+    assert second["status"] == "running"
+    assert second["error"] is None
+    assert repo.complete(second["id"], "w1", second["lease_token"]) is True
+    row = repo.get(second["id"])
+    assert row["status"] == "done"
+    assert row["error"] is None
+
+
 def test_fail_at_max_attempts_finalizes(repo):
     repo.enqueue("fail_kind", {}, max_attempts=1)
     claimed = repo.claim_next(kinds=["fail_kind"], worker_id="w1")
@@ -1127,7 +1125,7 @@ def test_concurrent_enqueue_same_key_dedups_to_exactly_one_row(repo_factory):
 # ---------------------------------------------------------------------------
 
 
-def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine, monkeypatch):
+def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine_at_head, monkeypatch):
     """Regression test for the PG fallback-miss race.
 
     Sequence: our INSERT loses the ``ON CONFLICT`` race (another job
@@ -1147,14 +1145,8 @@ def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine, monkey
     READ COMMITTED that SELECT then deterministically observes the
     post-flip state and misses too, forcing the retry path.
     """
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()

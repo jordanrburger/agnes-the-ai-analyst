@@ -9,6 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from sqlalchemy.exc import NoResultFound, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+from starlette.requests import ClientDisconnect
 
 from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, TELEMETRY_SCOPE, resolve_token_to_user
 from app.worker.kinds_client_session_projection import enqueue_projections
@@ -74,11 +75,20 @@ async def _read_body(request: Request) -> bytes:
     if declared.isdigit() and int(declared) > _MAX_BODY_BYTES:
         raise HTTPException(status_code=413, detail={"code": "otlp_batch_too_large"})
     chunks, size = [], 0
-    async for chunk in request.stream():
-        size += len(chunk)
-        if size > _MAX_BODY_BYTES:
-            raise HTTPException(status_code=413, detail={"code": "otlp_batch_too_large"})
-        chunks.append(chunk)
+    try:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > _MAX_BODY_BYTES:
+                raise HTTPException(status_code=413, detail={"code": "otlp_batch_too_large"})
+            chunks.append(chunk)
+    except ClientDisconnect as exc:
+        logger.warning(
+            "otlp ingest: client left before the body of %s arrived (%s of %s declared bytes read)",
+            request.url.path,
+            size,
+            declared or "?",
+        )
+        raise HTTPException(status_code=400, detail={"code": "otlp_client_disconnected"}) from exc
     body = b"".join(chunks)
     if (request.headers.get("content-encoding") or "").strip().lower() != "gzip":
         return body

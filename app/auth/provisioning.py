@@ -67,4 +67,14 @@ def ensure_user(email: str, name: str, *, source: str) -> dict:
         user = repo.get_by_email(email)
     if not bool(user.get("active", True)):
         raise UserDeactivatedError(email)
+    ensure_default_agent(user["id"])
     return user
+
+
+def ensure_default_agent(user_id: str) -> None:
+    from src.repositories import agents_repo
+
+    try:
+        agents_repo().get_or_create_default(user_id)
+    except Exception:
+        logger.exception("seeding the default agent failed for user %s", user_id)

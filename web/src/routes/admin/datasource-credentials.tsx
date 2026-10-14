@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo } from 'react'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import {
   datasourceCredentialsApi,
   type SecretsStatus,
@@ -42,7 +42,6 @@ function DatasourceCredentialsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => datasourceCredentialsApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const status = useQuery({ queryKey: QUERY_KEY, queryFn: client.status })
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
@@ -73,8 +72,6 @@ function DatasourceCredentialsRoute() {
       danger={(s) => clearActions(s, deps(s))}
       loading="Loading secrets…"
       failed={<StateView state="failed" message="Failed to load secrets" />}
-    >
-      <ToastStack toasts={toasts} />
-    </FormPage>
+    ></FormPage>
   )
 }

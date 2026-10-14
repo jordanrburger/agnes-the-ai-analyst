@@ -7,6 +7,8 @@ import pytest
 from src.source_access.principal import PassthroughHuman, resolve_passthrough_human
 from src.source_access.refusals import SourceAccessRefusal
 
+pytestmark = pytest.mark.pg_only
+
 _SECRET = "test-secret-key-minimum-32-characters!!"
 
 

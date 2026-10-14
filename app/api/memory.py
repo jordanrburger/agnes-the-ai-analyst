@@ -1,9 +1,11 @@
 """Corporate memory endpoints — domain catalog, delivery bundle, detection-run ledger."""
 
 import logging
+from datetime import UTC, datetime
+from typing import Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from app.auth.access import can_access, can_access_session, require_admin
@@ -159,3 +161,119 @@ async def get_bundle(
         params={"mandatory_count": len(bundle["mandatory"]), "approved_count": len(bundle["approved"])},
     )
     return bundle
+
+
+class StageRunOut(BaseModel):
+    status: str | None
+    created_at: str | None
+    finished_at: str | None
+    error: str | None = None
+    summary: dict[str, int | str]
+
+
+class StageOut(BaseModel):
+    kind: str
+    counts: dict[str, int]
+    recent: list[StageRunOut]
+
+
+class CostRowOut(BaseModel):
+    purpose: str | None
+    calls: int
+    cost_usd: float
+
+
+class SignalVolumeOut(BaseModel):
+    by_kind: dict[str, int]
+    by_origin: dict[str, int]
+
+
+class JudgementRowOut(BaseModel):
+    signal_kind: str
+    approved_as_is: int
+    approved_edited: int
+    rejected: int
+    open: int
+
+
+class EmbeddingsOut(BaseModel):
+    available: bool
+    fallback: str | None
+
+
+class KaiOut(BaseModel):
+    active: int
+    withdrawn: int
+
+
+class PipelineOut(BaseModel):
+    days: int
+    stages: list[StageOut]
+    cost: list[CostRowOut]
+    check_budget_usd: float
+    check_spent_today_usd: float
+    signals: SignalVolumeOut
+    judgement: list[JudgementRowOut]
+    embeddings: EmbeddingsOut
+    kai: KaiOut
+
+
+class ImpactComparisonOut(BaseModel):
+    basis: Literal["same_topics", "all_conversations"]
+    unattributed_conversations: int
+    unattributed_success_rate: float | None
+
+
+class TopicImpactOut(BaseModel):
+    topic_id: int
+    name: str
+    attributed: int
+    attributed_succeeded: int
+    unattributed: int
+    unattributed_succeeded: int
+
+
+class ImpactOut(BaseModel):
+    days: int
+    corpus: Literal["chat"]
+    proposals_created: int
+    proposals_open: int
+    share_approved: float | None
+    share_verified: float | None
+    items_delivered: int
+    conversations_attributed: int
+    attributed_success_rate: float | None
+    comparison: ImpactComparisonOut
+    topics: list[TopicImpactOut]
+
+
+def _iso_value(value: object) -> object:
+    return value.isoformat() if isinstance(value, datetime) else value
+
+
+@router.get("/pipeline", response_model=PipelineOut)
+def memory_pipeline(
+    days: int = Query(7, ge=1, le=90),
+    _user: dict = Depends(require_admin),
+) -> PipelineOut:
+    """Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only."""
+    from app.instance_config import get_memory_config
+    from src.corporate_memory.loop_health import pipeline
+
+    body = pipeline(days=days, now=datetime.now(UTC), config=get_memory_config() or {})
+    for stage in body["stages"]:
+        for run in stage["recent"]:
+            run["created_at"] = _iso_value(run["created_at"])
+            run["finished_at"] = _iso_value(run["finished_at"])
+    return PipelineOut(**body)
+
+
+@router.get("/impact", response_model=ImpactOut)
+def memory_impact(
+    days: int = Query(14, ge=1, le=90),
+    _user: dict = Depends(require_admin),
+) -> ImpactOut:
+    """Corporate memory's impact on chat conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside comparable conversations without one. Admin only."""
+    from src.corporate_memory.impact import compute_impact
+
+    return ImpactOut(**compute_impact(days, datetime.now(UTC)))

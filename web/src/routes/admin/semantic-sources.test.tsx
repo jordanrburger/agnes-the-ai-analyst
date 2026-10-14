@@ -6,15 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { toastShown } from '../../test-toasts'
 
 const PILOT = '/admin/semantic-sources'
 
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
 const calls: { method: string; path: string; body: unknown }[] = []
-const toasts: { msg: string; kind?: string }[] = []
-
-const toasted = (msg: string) => waitFor(() => expect(toasts.map((t) => t.msg)).toContain(msg))
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -26,10 +24,6 @@ function json(body: unknown, status = 200) {
 beforeEach(() => {
   handlers.clear()
   calls.length = 0
-  toasts.length = 0
-  vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-    toasts.push(opts)
-  })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
@@ -167,7 +161,7 @@ describe('SemanticSourcesPage', () => {
     )
     await userEvent.type(within(dialog).getByLabelText('Glob'), 'semantic/**/*.yaml')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add source' }))
-    await toasted('Semantic source added')
+    await toastShown('Semantic source added')
     const post = calls.find((c) => c.method === 'POST' && c.path === '/api/admin/semantic-sources')
     expect(post?.body).toEqual({
       name: 'New source',
@@ -192,7 +186,7 @@ describe('SemanticSourcesPage', () => {
     )
     await userEvent.type(within(dialog).getByLabelText('Glob'), 'semantic/**/*.yaml')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add source' }))
-    await toasted('Semantic source added')
+    await toastShown('Semantic source added')
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'Add semantic source' })).not.toBeInTheDocument(),
     )
@@ -225,7 +219,7 @@ describe('SemanticSourcesPage', () => {
     const dialog = screen.getByRole('dialog', { name: 'Add semantic source' })
     await userEvent.type(within(dialog).getByLabelText('Name'), 'New source')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add source' }))
-    await toasted('Repository URL is required for a git source')
+    await toastShown('Repository URL is required for a git source')
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
   })
 
@@ -236,7 +230,7 @@ describe('SemanticSourcesPage', () => {
     })
     await screen.findByText('Finance models')
     await userEvent.click(within(rowOf('Finance models')).getByRole('button', { name: 'Sync now' }))
-    await toasted('Synced — written 2, unchanged 1')
+    await toastShown('Synced — written 2, unchanged 1')
   })
 
   it('toggles a source', async () => {
@@ -245,7 +239,7 @@ describe('SemanticSourcesPage', () => {
     })
     await screen.findByText('Finance models')
     await userEvent.click(within(rowOf('Finance models')).getByRole('button', { name: 'Disable' }))
-    await toasted('Source disabled')
+    await toastShown('Source disabled')
     const put = calls.find((c) => c.method === 'PUT' && c.path === '/api/admin/semantic-sources/s1')
     expect(put?.body).toEqual({ enabled: false })
   })
@@ -258,7 +252,7 @@ describe('SemanticSourcesPage', () => {
     await userEvent.click(within(rowOf('Finance models')).getByRole('button', { name: 'Delete' }))
     const dialog = screen.getByRole('dialog', { name: 'Delete semantic source?' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
-    await toasted('Semantic source deleted')
+    await toastShown('Semantic source deleted')
     expect(
       calls.some((c) => c.method === 'DELETE' && c.path === '/api/admin/semantic-sources/s1'),
     ).toBe(true)
@@ -280,13 +274,12 @@ describe('SemanticSourcesPage', () => {
     await waitFor(() => expect(confirm).toBeDisabled())
 
     finishDelete?.(new Response(null, { status: 204 }))
-    await toasted('Semantic source deleted')
+    await toastShown('Semantic source deleted')
   })
 
   it('shows the failure text and toast when the list request fails', async () => {
     mount({ 'GET /api/admin/semantic-sources': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load: boom')
-    await toasted('Failed to load sources: boom')
-    expect(toasts.at(-1)?.kind).toBe('error')
+    await toastShown('Failed to load sources: boom', 'error')
   })
 })

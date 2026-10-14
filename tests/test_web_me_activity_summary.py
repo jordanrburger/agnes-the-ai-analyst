@@ -154,7 +154,7 @@ class TestPendingSessions:
 
     def test_page_says_sessions_are_waiting_not_fresh_start(self, seeded_app, tmp_path, monkeypatch):
         self._drop_upload(tmp_path, monkeypatch, "analyst1")
-        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         assert "waiting to be processed" in resp.text
         assert "A fresh start" not in resp.text
@@ -402,7 +402,7 @@ class TestMeActivityPageRendering:
         unknown falls back to Sessions rather than echoing caller text."""
         client = seeded_app["client"]
         headers = _auth(seeded_app["analyst_token"])
-        resp = client.get("/me/activity?view=tokens", headers=headers)
+        resp = client.get("/_legacy/me/activity?view=tokens", headers=headers)
         assert resp.status_code == 200
         assert 'data-view="tokens"' in resp.text.split('class="activity-page"', 1)[1][:80]
         assert re.search(
@@ -410,9 +410,9 @@ class TestMeActivityPageRendering:
         )
         # Period links keep the reader's view.
         assert 'href="/me/activity?days=7&view=tokens"' in resp.text
-        resp = client.get("/me/activity?tab=queries", headers=headers)
+        resp = client.get("/_legacy/me/activity?tab=queries", headers=headers)
         assert 'class="act-view is-active" id="panel-queries"' in resp.text
-        resp = client.get("/me/activity?view=<script>", headers=headers)
+        resp = client.get("/_legacy/me/activity?view=<script>", headers=headers)
         assert resp.status_code == 200
         assert "<script>" not in resp.text.split('class="activity-page"', 1)[1][:200]
         assert 'class="act-view is-active" id="panel-sessions"' in resp.text
@@ -428,12 +428,12 @@ class TestMeActivityPageRendering:
             conn, session_file="ax.jsonl", username="analyst@test.com", user_id="analyst1", started_at=datetime.now(UTC)
         )
         conn.close()
-        text = seeded_app["client"].get("/me/activity?days=7", headers=_auth(seeded_app["analyst_token"])).text
+        text = seeded_app["client"].get("/_legacy/me/activity?days=7", headers=_auth(seeded_app["analyst_token"])).text
         axis = text.split('id="act-chart-sessions"', 1)[1].split('class="act-chart__bars"', 1)[0]
         assert "<span>1</span><span></span><span>0</span>" in axis
 
     def test_view_links_land_on_the_record_card(self, seeded_app):
-        text = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"])).text
+        text = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"])).text
         assert 'id="act-record"' in text
         views = text.split('class="act-seg act-views"', 1)[1].split("</nav>", 1)[0]
         assert views.count("#act-record\"") == views.count("<a ") > 0
@@ -470,13 +470,13 @@ class TestMeActivityPageRendering:
         # "Distinct tables": ad-hoc SQL is a target the list names, not a table.
         assert strip["distinct_resources"] == 1
 
-        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
         text = resp.text
         assert "Your go-to toolkit" in text
         assert "agnes · query" in text and 'title="orders"' in text
 
     def test_community_section_absent_entirely_when_switch_is_off(self, seeded_app):
-        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         assert "A little friendly competition" not in resp.text
         assert "Better together" not in resp.text
@@ -492,7 +492,7 @@ class TestMeActivityPageRendering:
         )
         conn.close()
 
-        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         text = resp.text
         assert "A little friendly competition" in text
@@ -514,7 +514,7 @@ class TestMeActivityPageRendering:
         _seed_membership(conn, "analyst1", "g1")
         conn.close()
 
-        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         text = resp.text
         assert "act-lb-you-badge" in text
@@ -537,13 +537,13 @@ class TestLeaderboardAudit:
 
     def test_switch_off_writes_no_leaderboard_audit_row(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
-        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         assert self._rows() == []
 
     def test_switch_on_with_nobody_active_writes_no_row(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         assert self._rows() == []
 
@@ -556,7 +556,7 @@ class TestLeaderboardAudit:
             conn, session_file="lb.jsonl", username="viewer@test.com", user_id="viewer1", started_at=datetime.now(UTC)
         )
         conn.close()
-        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         rows = self._rows()
         assert len(rows) == 1, rows

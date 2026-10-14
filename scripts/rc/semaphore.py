@@ -33,7 +33,9 @@ REASON_CHANGED = "test file differs between the baseline and candidate test comm
 REASON_SKIPPED = "skipped on the baseline"
 REASON_ABSENT = "not run on the baseline"
 REASON_SHARED = "shared test code differs between the baseline and candidate test commits"
-NO_BASELINE_VERDICT = "Without a baseline the night is AMBER, and the last green digest stays where it was."
+NO_BASELINE_VERDICT = (
+    "Without a baseline the night can be no better than AMBER, and the last green digest stays where it was."
+)
 
 TESTS_PREFIX = "tests/remote/"
 TEST_MODULE_PREFIX = "test_"
@@ -158,7 +160,7 @@ def classify(
 ) -> Verdict:
     verdict = Verdict(colour=GREEN, unfinished=list(unfinished))
     if cases is None:
-        verdict.colour = AMBER
+        verdict.colour = RED if verdict.unfinished else AMBER
         return verdict
     summary = summ.summarize(cases, known)
     verdict.passed, verdict.total = summary.passed, summary.total
@@ -188,9 +190,9 @@ def classify(
         )
         verdict.known_failing.append((case.node_id, label, baseline_word))
     verdict.known_passing = [(case.node_id, entry.finding) for case, entry in summary.known_passing]
-    if verdict.of(CLASS_REGRESSION):
+    if verdict.of(CLASS_REGRESSION) or verdict.unfinished:
         verdict.colour = RED
-    elif verdict.unfinished or verdict.failures or not compared:
+    elif verdict.failures or not compared:
         verdict.colour = AMBER
     return verdict
 

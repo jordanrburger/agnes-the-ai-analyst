@@ -5,6 +5,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createApiClient } from './api/client'
 import { readBootstrap } from './bootstrap'
+import { ToastHost } from './patterns/toast'
 import { createAppRouter } from './router'
 import './styles.css'
 
@@ -20,6 +21,7 @@ createRoot(mount).render(
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <RouterProvider router={router} />
+        <ToastHost />
       </TooltipProvider>
     </QueryClientProvider>
   </StrictMode>,

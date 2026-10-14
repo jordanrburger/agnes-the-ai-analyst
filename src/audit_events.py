@@ -80,6 +80,11 @@ CATALOG: dict[str, AuditEvent] = {
         "cli_auth.surface_rescoped", "auth", "A CLI credential's data-read surface was rescoped."
     ),
     "sso.identity.linked": AuditEvent("sso.identity.linked", "auth", "An external SSO identity was linked."),
+    "sso.identity.conflict": AuditEvent(
+        "sso.identity.conflict",
+        "auth",
+        "A sign-in from another tenant of the bound SSO provider was refused; an admin relinks the identity.",
+    ),
     "slack.bind": AuditEvent("slack.bind", "auth", "A Slack account was bound to an Agnes user."),
     # -- read: catalog/query/data-access/downloads/observability-self-read -
     "activity.read": AuditEvent("activity.read", "read", "The Activity Center timeline/facets/KPIs were read."),
@@ -840,6 +845,11 @@ CATALOG: dict[str, AuditEvent] = {
     "mcp.passthrough_call": AuditEvent(
         "mcp.passthrough_call", "read", "A passthrough MCP tool call was forwarded to its upstream source."
     ),
+    "broker_action_mode_path_rejected": AuditEvent(
+        "broker_action_mode_path_rejected",
+        "system",
+        "A sandbox in action mode asked the broker for a path outside the MCP passthrough tools and was refused.",
+    ),
     "mcp.passthrough_denied": AuditEvent(
         "mcp.passthrough_denied", "system", "A passthrough MCP tool call was denied by grant/mutating/rate-limit gate."
     ),
@@ -1338,6 +1348,31 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "sso.client_secret_clear": AuditEvent("sso.client_secret_clear", "mutation", "The SSO client secret was cleared."),
     "sso.config_delete": AuditEvent("sso.config_delete", "mutation", "The SSO configuration was deleted."),
+    "sharepoint.access_walk_requested": AuditEvent(
+        "sharepoint.access_walk_requested",
+        "mutation",
+        "An admin started a permission walk of a SharePoint connection's drives.",
+    ),
+    "sharepoint.membership_refresh_requested": AuditEvent(
+        "sharepoint.membership_refresh_requested",
+        "mutation",
+        "An admin asked for a one-off refresh of a SharePoint connection's membership snapshots.",
+    ),
+    "sharepoint.acl_refresh_requested": AuditEvent(
+        "sharepoint.acl_refresh_requested",
+        "mutation",
+        "An admin asked for a re-read of every permission set of a SharePoint connection's managed drives.",
+    ),
+    "sharepoint.consent_checked": AuditEvent(
+        "sharepoint.consent_checked",
+        "read",
+        "An admin ran the read-only consent check of a SharePoint connection's Graph and SharePoint REST access.",
+    ),
+    "user.identity_relink": AuditEvent(
+        "user.identity_relink",
+        "mutation",
+        "An admin removed a user's linked SSO identity and SharePoint membership snapshot so the next sign-in relinks.",
+    ),
     "sso.identity_unlink": AuditEvent(
         "sso.identity_unlink", "mutation", "An admin unlinked a user's external SSO identity."
     ),
@@ -2026,6 +2061,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A reviewer put a checked memory proposal back in the queue to be evaluated again.",
     ),
+    "sharepoint.access_status_read": AuditEvent(
+        "sharepoint.access_status_read",
+        "read",
+        "An admin read a SharePoint connection's document-permission status (permission walks, ACL Sets, "
+        "ignored entries, membership snapshots, readiness).",
+    ),
     "sharepoint_connection.acl_snapshot_read": AuditEvent(
         "sharepoint_connection.acl_snapshot_read",
         "read",
@@ -2295,6 +2336,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin (re)generated a SharePoint connection's Graph change-notification webhook secret.",
     ),
+    "sharepoint_connection.webhook_secret_status_read": AuditEvent(
+        "sharepoint_connection.webhook_secret_status_read",
+        "read",
+        "An admin checked whether a SharePoint connection has a Graph change-notification webhook secret.",
+    ),
+    "sharepoint_connection.webhook_secret_delete": AuditEvent(
+        "sharepoint_connection.webhook_secret_delete",
+        "mutation",
+        "An admin deleted a SharePoint connection's Graph change-notification webhook secret.",
+    ),
     "webhook.sharepoint_received": AuditEvent(
         "webhook.sharepoint_received",
         "system",
@@ -2429,6 +2480,13 @@ CATALOG: dict[str, AuditEvent] = {
         "sharepoint_acl.sweep_triggered",
         "mutation",
         "An admin manually triggered a SharePoint subtree sweep for one connection (POST .../subtree-sweep).",
+    ),
+    "sharepoint_acl.sweep_refused": AuditEvent(
+        "sharepoint_acl.sweep_refused",
+        "mutation",
+        "An admin asked for a SharePoint subtree sweep (POST .../subtree-sweep). The sweep is retired, so every "
+        "request is refused: 409 subtree_sweep_retired, or earlier 404 for an unknown connection or 409 "
+        "feature_disabled when SharePoint is off. No sweep runs in any case.",
     ),
     # Standalone fact-graph trigger — build the graph over an already-indexed
     # corpus, no crawl required. Mirrors sweep_triggered's own "handler
@@ -2797,6 +2855,23 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An Editor asked the server-side model to draft decisions for a version (returned to them, not saved; "
         "the model call itself is in the llm_calls ledger).",
+    ),
+    "artifact.action.prepare": AuditEvent(
+        "artifact.action.prepare",
+        "mutation",
+        "A reader prepared a report action: its inputs were frozen from their own results and the exact task "
+        "shown; nothing was started.",
+    ),
+    "artifact.action.read": AuditEvent(
+        "artifact.action.read",
+        "read",
+        "A reader opened an action run: its status and, for the reader who confirmed it, the frozen task and numbers.",
+    ),
+    "artifact.action.confirm": AuditEvent(
+        "artifact.action.confirm",
+        "mutation",
+        "A reader confirmed a prepared report action: the run was reserved once and the pinned agent's session "
+        "started (or the existing run answered).",
     ),
     "artifact.access_request.create": AuditEvent(
         "artifact.access_request.create",

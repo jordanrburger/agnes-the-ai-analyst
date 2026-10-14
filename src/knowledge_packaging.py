@@ -142,7 +142,7 @@ def _list_corpora() -> List[Dict[str, Any]]:
 def _count_chunks(corpus_id: str) -> int:
     from src.repositories import corpus_chunks_repo
 
-    return corpus_chunks_repo().count_for_corpora([corpus_id])
+    return corpus_chunks_repo().count_for_corpus(corpus_id)
 
 
 def max_chunks() -> int:

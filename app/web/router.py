@@ -32,6 +32,7 @@ from app.api.me_debug import (
 from app.api.semantic_models import readable_semantic_model_rows
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
+from app.auth.read_scope import get_read_scope
 from app.instance_config import (
     FEATURE_FLAGS,
     feature_enabled,
@@ -83,6 +84,8 @@ from app.services.activity_summary import (
     PERIOD_DAYS_CHOICES,
     build_activity_leaderboard,
     build_activity_strip,
+    last_session_upload_at,
+    record_leaderboard_view,
     resolve_activity_view,
     resolve_period_days,
 )
@@ -91,6 +94,7 @@ from app.services.package_overview import (
 )
 from app.services.semantic_layer_list import build_semantic_layer_context
 from app.services.semantic_layer_list import can_author_semantic_model as _can_author_semantic_model
+from app.services.user_shares import shares_owned_by
 from app.web import vocabulary
 from app.web.studio import get_domain as get_studio_domain
 from src.corporate_memory.delivery import delivery_enabled
@@ -119,6 +123,7 @@ from src.repositories import (
     users_repo,
 )
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
+from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 from src.store_guardrails import review_marker
 from src.sync_state_key import sync_state_row_for_registry_row
 
@@ -676,9 +681,9 @@ def _admin_setup_rail() -> object:
     chain claiming zero progress.
     """
     try:
-        from app.services.admin_dashboard import resolve_setup_rail
+        from app.services.admin_dashboard import setup_rail_without_waiting
 
-        return resolve_setup_rail()
+        return setup_rail_without_waiting()
     except Exception:
         logger.warning("rail: admin setup chain unavailable", exc_info=True)
         return None
@@ -1924,6 +1929,13 @@ def how_it_works_page(
     ]
 
     from app.web.agent_registry import connect_agents
+    from src.repositories import RequiresPostgresBackend, client_sessions_repo
+
+    try:
+        client_sessions_repo()
+        session_telemetry_available = True
+    except RequiresPostgresBackend:
+        session_telemetry_available = False
 
     server_url = str(request.base_url).rstrip("/")
     ctx = _build_context(
@@ -1936,6 +1948,7 @@ def how_it_works_page(
         skills=skills,
         server_url=server_url,
         connect_agents=connect_agents(),
+        session_telemetry_available=session_telemetry_available,
     )
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 
@@ -1975,6 +1988,7 @@ async def me_mcp_redirect(request: Request):
     return RedirectResponse("/me/ai-connector", status_code=302)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/me/activity", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/me/activity", response_class=HTMLResponse)
 async def me_activity_page(
     request: Request,
@@ -1993,52 +2007,24 @@ async def me_activity_page(
     from "pushed, not processed yet", and the tokens API cannot see the audit
     trail. Best-effort — a failing audit read must not take the page down.
     """
-    # Kept out of the docstring above deliberately: FastAPI folds a route's
-    # docstring into its OpenAPI `description`, and this comment's content
-    # would make tests/snapshots/openapi.json stale for no schema change —
-    # the strip and leaderboard are template-only additions, not new fields
-    # on this response.
-    #
-    # The "Your activity" strip and the (switch-gated) community leaderboard
-    # are server-rendered too, from ``app.services.activity_summary`` — no
-    # new ``/api/*`` endpoint backs them (design 2026-09-23 §3.6): both read
-    # data the existing tabs already read for this user (sessions, query
-    # events) or a per-user aggregate mirrored on both repository backends.
-    last_session_upload_at = None
-    try:
-        rows, _ = audit_repo().query(user_id=user["id"], action="session.upload", limit=1)
-        stamp = rows[0].get("timestamp") if rows else None
-        if stamp is not None:
-            last_session_upload_at = stamp.strftime("%Y-%m-%d %H:%M UTC") if hasattr(stamp, "strftime") else str(stamp)
-    except Exception:
-        logger.debug("could not read last session.upload for %s", user["id"], exc_info=True)
+    stamp = last_session_upload_at(user["id"])
+    last_upload_label = None
+    if stamp is not None:
+        last_upload_label = stamp.strftime("%Y-%m-%d %H:%M UTC") if hasattr(stamp, "strftime") else str(stamp)
 
     period_days = resolve_period_days(request.query_params.get("days"))
     activity_strip = build_activity_strip(
         user["id"], period_days, username=(user.get("email") or "").split("@")[0] or None
     )
     activity_leaderboard = build_activity_leaderboard(user["id"], period_days)
-    if activity_leaderboard and activity_leaderboard.get("state") == "ready":
-        # Other people's names, teams and activity counts left the server —
-        # a cross-user read, so it is audited like `usage.chat_cost` is. The
-        # self-scoped strip and tabs alone (switch off, or nothing to rank)
-        # write nothing.
-        from src.audit_helpers import log_safe
-
-        log_safe(
-            user_id=str(user["id"]),
-            action="usage.leaderboard_view",
-            resource="activity_leaderboard",
-            params={"days": period_days, "people": len(activity_leaderboard.get("rows") or [])},
-            result="success",
-        )
+    record_leaderboard_view(user["id"], period_days, activity_leaderboard)
 
     ctx = _build_context(
         request,
         user=user,
         conn=conn,
         is_admin=is_user_admin(user["id"], conn),
-        last_session_upload_at=last_session_upload_at,
+        last_session_upload_at=last_upload_label,
         activity_strip=activity_strip,
         activity_leaderboard=activity_leaderboard,
         period_days=period_days,
@@ -2111,8 +2097,9 @@ async def news_page(
     return templates.TemplateResponse(request, "news.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/whats-new", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/whats-new", response_class=HTMLResponse)
-async def whats_new_page(
+def whats_new_page(
     request: Request,
     page: int = 1,
     user: dict = Depends(get_current_user),
@@ -2140,12 +2127,14 @@ async def whats_new_page(
         running_build=running.partition("+")[2],
         has_build=bool(versions) and versions[0].is_build,
         preview=whats_new.PREVIEW_ENTRIES,
+        pager_path=request.url.path,
     )
     return templates.TemplateResponse(request, "whats_new.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/news", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/news", response_class=HTMLResponse)
-async def admin_news_editor(
+def admin_news_editor(
     request: Request,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -3249,6 +3238,7 @@ def library_facet_search(
     limit: int = 50,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """ "Search facets" typeahead for one entity facet (client / industry /
     offering / document type) — the way to reach a value past the index's
@@ -3276,14 +3266,12 @@ def library_facet_search(
     if fact_type is None:
         raise HTTPException(status_code=404, detail="unknown_facet")
 
-    from app.auth.access import accessible_collection_ids
-
-    readable = accessible_collection_ids(user, conn)
+    readable = scope.accessible_collection_ids
     corpus_ids = list(readable) if readable is not None else None
     limit_norm = max(1, min(limit, _LIBRARY_FACET_SEARCH_MAX))
     try:
         top = facts_repo_.facet_top_values_for_collections(
-            corpus_ids, types=[fact_type], limit_per_type=limit_norm, q=q
+            scope, corpus_ids, types=[fact_type], limit_per_type=limit_norm, q=q
         )
     except Exception as e:
         logger.warning("/library/facets/%s: search failed: %s", facet, e)
@@ -3753,8 +3741,9 @@ async def semantic_layer_list(
 #: is not swallowed by the model-detail route — the same ordering
 #: ``/admin/studio/suggestions`` needs above, and
 #: ``tests/test_web_semantic_model_builder.py`` is what notices a reorder.
+@router.get(f"{LEGACY_MIRROR_PREFIX}/semantic-layer/new", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/semantic-layer/new", response_class=HTMLResponse)
-async def semantic_model_builder_page(
+def semantic_model_builder_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -3823,6 +3812,8 @@ def _resolve_library_file(
         except Exception:
             file_granted = False
     if not (can_parent or file_granted):
+        raise HTTPException(status_code=404, detail="file_not_found")
+    if not read_scope_for_request(user).sp_allows_file(file_id):
         raise HTTPException(status_code=404, detail="file_not_found")
     return col, row, is_admin, can_parent
 
@@ -3906,6 +3897,7 @@ def library_file_graph_section(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """The file page's "Knowledge graph" card (what the graph learned from
     this file), fetched after paint (TEAG-237). The file-scoped twin of
@@ -3929,7 +3921,7 @@ def library_file_graph_section(
     if graph_repo_ is None:
         return HTMLResponse("")
     try:
-        summary = graph_repo_.file_graph_summary(user, file_id, corpus_id=col["id"], via_file_grant=not can_parent)
+        summary = graph_repo_.file_graph_summary(scope, file_id, corpus_id=col["id"], via_file_grant=not can_parent)
     except Exception as e:
         # A read-out on a page that already rendered: a graph that cannot
         # answer costs the reader this card, never the page.
@@ -3987,7 +3979,7 @@ _FACTS_SECTION_PAGE_SIZE = 20
 # genuinely stale entry from a merely old-but-still-correct one.
 _FACTS_SUMMARY_CACHE_TTL_S = 30.0
 _facts_summary_cache_lock = threading.Lock()
-_facts_summary_cache: dict[tuple[str, str, int, int], tuple[float, dict]] = {}
+_facts_summary_cache: dict[tuple, tuple[float, dict]] = {}
 
 # One in-flight computation per key. Devin Review on #2433: moving the section
 # behind a fragment means every open tab issues its OWN request for it, and on
@@ -3996,14 +3988,16 @@ _facts_summary_cache: dict[tuple[str, str, int, int], tuple[float, dict]] = {}
 # Postgres connections where one would do, which is exactly the pile-up this
 # PR set out to remove. The first caller to miss becomes the leader and
 # computes; peers wait on its event and then re-read the cache.
-_facts_summary_inflight: dict[tuple[str, str, int, int], threading.Event] = {}
+_facts_summary_inflight: dict[tuple, threading.Event] = {}
 # A peer never waits forever: if the leader is slower than this (or dies), the
 # peer computes for itself. Slightly above the route's own 20s statement guard,
 # so in practice the leader has either stored a result or failed by then.
 _FACTS_SUMMARY_WAIT_S = 25.0
 
 
-def _cached_collection_facts_summary(facts_repo_, user: dict, corpus_id: str, *, limit: int, offset: int) -> dict:
+def _cached_collection_facts_summary(
+    facts_repo_, user: dict, scope: ReadScope, corpus_id: str, *, limit: int, offset: int
+) -> dict:
     """TTL-cached wrapper around ``facts_repo_.collection_graph_summary`` —
     see the cache's own docstring above for why and the key shape. A cache
     miss (or an expired entry) still calls straight through, so a cold
@@ -4015,6 +4009,8 @@ def _cached_collection_facts_summary(facts_repo_, user: dict, corpus_id: str, *,
     invalidation, which does not matter to what that test asserts."""
     version = getattr(facts_repo_, "corpus_graph_version", lambda _cid: 0)(corpus_id)
     key = (corpus_id, user.get("id") or "", offset, version)
+    if scope.sp_enforced:
+        key = (*key, scope.cache_key)
     deadline = time.monotonic() + _FACTS_SUMMARY_WAIT_S
     ours: threading.Event | None = None
     while True:
@@ -4035,7 +4031,7 @@ def _cached_collection_facts_summary(facts_repo_, user: dict, corpus_id: str, *,
             break
 
     try:
-        summary = facts_repo_.collection_graph_summary(user, corpus_id, limit=limit, offset=offset)
+        summary = facts_repo_.collection_graph_summary(scope, corpus_id, limit=limit, offset=offset)
     finally:
         # Wake peers whether we succeeded or raised — a failure must never be
         # cached, and must never leave peers waiting on a leader that is gone.
@@ -4194,6 +4190,7 @@ def library_folder_peek_rows(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """The first ``_LIBRARY_FOLDER_PEEK`` files of one collection, as Library
     child rows — fetched lazily the first time the Library expands a folder
@@ -4227,10 +4224,12 @@ def library_folder_peek_rows(
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
-    files = corpus_files_repo().list_for_corpus(col["id"], limit=_LIBRARY_FOLDER_PEEK)
+    files = corpus_files_repo().list_for_corpus(col["id"], limit=_LIBRARY_FOLDER_PEEK, scope=scope)
     if not files:
         return HTMLResponse("")
     return _library_child_rows_response(request, user, conn, col, files)
@@ -4243,6 +4242,7 @@ async def library_matching_file_rows(
     q: str = "",
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """The file rows of one collection that match ``q`` — as Library child rows.
 
@@ -4276,10 +4276,14 @@ async def library_matching_file_rows(
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
-    files = corpus_files_repo().list_for_corpus(col["id"], limit=_LIBRARY_MATCH_LIMIT, q=q_norm, order="newest")
+    files = corpus_files_repo().list_for_corpus(
+        col["id"], limit=_LIBRARY_MATCH_LIMIT, q=q_norm, order="newest", scope=scope
+    )
     if not files:
         return HTMLResponse("")
     return _library_child_rows_response(request, user, conn, col, files)
@@ -4295,6 +4299,7 @@ def library_detail(
     status: str | None = None,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """Collection detail — files + per-file processing status + search box."""
     from app.api.store import _resolve_owner_display
@@ -4311,7 +4316,9 @@ def library_detail(
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
     # Owner-aware: the creator can open their private upload without a grant.
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     cf_repo = corpus_files_repo()
@@ -4330,14 +4337,14 @@ def library_detail(
     # must never make a 26-file collection LOOK like a single file. Only the
     # Files section itself — the count line and its own pager — reacts to the
     # active filter (`files_total` below).
-    files_total_all = cf_repo.count_for_corpus(col["id"])
-    files_indexed_total = cf_repo.count_for_corpus(col["id"], status="indexed") if files_total_all else 0
+    files_total_all = cf_repo.count_for_corpus(col["id"], scope=scope)
+    files_indexed_total = cf_repo.count_for_corpus(col["id"], status="indexed", scope=scope) if files_total_all else 0
     single_file = None
     if files_total_all == 1:
         # Fetch the one true row directly, unfiltered and unpaginated: a
         # `?q=`/`?status=`/`?files_page=` that happens to not match it must
         # not turn a genuine one-file artifact into a blank single-file page.
-        _rows = cf_repo.list_for_corpus(col["id"], limit=1)
+        _rows = cf_repo.list_for_corpus(col["id"], limit=1, scope=scope)
         single_file = _rows[0] if _rows else None
 
     # How many files carry each status, over the WHOLE collection — the
@@ -4347,13 +4354,13 @@ def library_detail(
     # five COUNT queries against nothing is five queries too many.
     status_counts: dict[str, int] = {}
     if files_total_all:
-        status_counts = {s: cf_repo.count_for_corpus(col["id"], status=s) for s in _CORPUS_FILE_STATUSES}
+        status_counts = {s: cf_repo.count_for_corpus(col["id"], status=s, scope=scope) for s in _CORPUS_FILE_STATUSES}
 
     # The Files section's own total: matches `q`/`status`, drives its count
     # line and its pager. Clamped the same way the Facts pager below always
     # should have been — `?files_page=999` lands on the last real page
     # instead of an empty list under a page number nothing links back from.
-    files_total = cf_repo.count_for_corpus(col["id"], q=q_norm, status=status_norm)
+    files_total = cf_repo.count_for_corpus(col["id"], q=q_norm, status=status_norm, scope=scope)
     files_last_page = max(1, -(-files_total // _FILES_SECTION_PAGE_SIZE)) if files_total else 1
     files_page_clamped = max(1, min(files_page, files_last_page))
     # Plain `def`, not `async def`: every call below is blocking
@@ -4372,6 +4379,7 @@ def library_detail(
         q=q_norm,
         status=status_norm,
         order="newest",
+        scope=scope,
     )
 
     # Owner + sharing are rail facts on every resource detail page (see the page
@@ -4467,7 +4475,7 @@ def library_detail(
         conn=conn,
         is_admin=is_admin,
         collection=col,
-        folder_reindex=folder_reindex_panel(col["id"], q_norm, folder_link),
+        folder_reindex=folder_reindex_panel(col["id"], q_norm, folder_link, scope),
         folder_link_refused=folder_link is not None and folder_link.path is None,
         files=files,
         files_total=files_total,
@@ -4515,6 +4523,7 @@ def library_graph_section(
     status: str | None = None,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """The Facts section of one collection's detail page, on its own.
 
@@ -4548,7 +4557,9 @@ def library_graph_section(
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     facts_repo_ = _facts_repo_if_available()
@@ -4566,6 +4577,7 @@ def library_graph_section(
         summary = _cached_collection_facts_summary(
             facts_repo_,
             user,
+            scope,
             col["id"],
             limit=_FACTS_SECTION_PAGE_SIZE,
             offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
@@ -4582,6 +4594,7 @@ def library_graph_section(
             summary = _cached_collection_facts_summary(
                 facts_repo_,
                 user,
+                scope,
                 col["id"],
                 limit=_FACTS_SECTION_PAGE_SIZE,
                 offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
@@ -5227,19 +5240,10 @@ def _simulate_preview_ctx(request: Request) -> dict | None:
     return resolve_simulate_preview_ctx(request.query_params.get("user") or "")
 
 
-@router.get("/admin/corporate-memory", response_class=HTMLResponse)
-async def corporate_memory_admin(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Memory domains admin — admin-only: create, edit, share and delete the
-    domains corporate memory items are grouped in."""
-    ctx = _build_context(
-        request,
-        user=user,
-        preview_ctx=_simulate_preview_ctx(request),
-    )
-    return templates.TemplateResponse(request, "admin_corporate_memory.html", ctx)
+@router.get("/admin/corporate-memory")
+async def corporate_memory_admin(request: Request):
+    query = request.url.query
+    return RedirectResponse(url="/admin/improvement/items" + (f"?{query}" if query else ""), status_code=308)
 
 
 @router.get("/activity-center")
@@ -6404,6 +6408,7 @@ async def documentation_api(
     )
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin", response_class=HTMLResponse)
 async def admin_hub(
     request: Request,
@@ -7463,6 +7468,7 @@ def _source_inventory(user: dict | None = None) -> dict:
     group_names_by_id: dict[str, str] = {}
     latest_crawl_by_connection: dict[str, dict] = {}
     latest_facts_run_by_connection: dict[str, dict | None] | None = None
+    document_permissions_connections: set[str] = set()
     if sharepoint_conns:
         try:
             from src.repositories import corpus_files_repo
@@ -7510,6 +7516,12 @@ def _source_inventory(user: dict | None = None) -> dict:
             )
         except Exception as e:
             logger.debug("data-sources pipelines: facts ingest run reports unavailable: %s", e)
+        try:
+            from src.sharepoint_access.panel import document_permissions_connections as _doc_perm_connections
+
+            document_permissions_connections = _doc_perm_connections(str(c["id"]) for c in sharepoint_conns)
+        except Exception as e:
+            logger.debug("data-sources pipelines: document permissions visibility unavailable: %s", e)
 
     now = datetime.now(UTC)
     for conn in [*connections, *derived]:
@@ -7627,6 +7639,7 @@ def _source_inventory(user: dict | None = None) -> dict:
                 latest_crawl_by_connection=latest_crawl_by_connection,
                 latest_facts_run_by_connection=latest_facts_run_by_connection,
             )
+            cells["file_source"]["document_permissions"] = str(cid) in document_permissions_connections
 
         # ── Feeds: packages holding this source's tables → groups granted →
         # people reached. The end of the chain the redesign cares about; a
@@ -8583,8 +8596,13 @@ async def admin_users_page(
     return templates.TemplateResponse(request, "admin_users.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/users/{{user_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/users/{user_id}", response_class=HTMLResponse)
-async def admin_user_detail_page(
+def admin_user_detail_page(
     user_id: str,
     request: Request,
     user: dict = Depends(require_admin),
@@ -8604,103 +8622,8 @@ async def admin_user_detail_page(
     target = repo.get_by_id(user_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
-    ctx = _build_context(request, user=user, target_user=target, shares=_shares_owned_by(str(target["id"])))
+    ctx = _build_context(request, user=user, target_user=target, shares=shares_owned_by(str(target["id"])))
     return templates.TemplateResponse(request, "admin_user_detail.html", ctx)
-
-
-def _shares_owned_by(owner_id: str) -> dict:
-    """Everything this person owns that is shared, and with whom.
-
-    /admin/access shows a shared row from the GROUP's side ("Finance has
-    Ada's agent"); nothing showed it from the person's side, so an admin
-    following the owner's name off that row landed on a page that said
-    nothing about sharing (audit U7). This is the other side of the same
-    fact, rendered server-side from the same repositories — no new endpoint.
-
-    Agents and collections only, for now: they are the two owner-shared kinds
-    whose projections carry an owner. Data apps and skills do not yet, and
-    are named as absent rather than silently left out. Reads only; every call
-    exists on both app-state backends.
-    """
-    from src.repositories import (
-        agents_repo,
-        file_corpora_repo,
-        resource_grants_repo,
-        user_groups_repo,
-        users_repo,
-    )
-
-    groups = {g["id"]: g.get("name") or g["id"] for g in user_groups_repo().list_all()}
-    grants = resource_grants_repo()
-    items: list[dict] = []
-    for a in agents_repo().list_for_user(owner_id) or []:
-        # `/admin/agents#agent-<id>` — the admin inventory, which lands on
-        # this one row. Was `None` while no admin page for an agent existed.
-        items.append(
-            {"kind": "agent", "id": a["id"], "name": a.get("name") or a["id"], "href": f"/admin/agents#agent-{a['id']}"}
-        )
-    for c in file_corpora_repo().list_all() or []:
-        if str(c.get("created_by") or "") == owner_id:
-            # `/library/{slug}` — the route resolves by SLUG, and there is
-            # no `/library/d/…` path. This built one anyway, so every
-            # collection link in a person's Shares section 404'd. A
-            # collection without a slug gets no link rather than a broken
-            # one (the template renders the name plain when href is None).
-            items.append(
-                {
-                    "kind": "collection",
-                    "id": c["id"],
-                    "name": c.get("name") or c["id"],
-                    "href": f"/library/{c['slug']}" if c.get("slug") else None,
-                }
-            )
-
-    by_kind = {k: grants.list_all(resource_type=k) for k in ("agent", "collection")}
-    # Resolve who granted, once: ids to names (the Library records the sharer's
-    # id), emails pass through.
-    ids = sorted(
-        {
-            str(g.get("assigned_by"))
-            for rows in by_kind.values()
-            for g in rows
-            if g.get("assigned_by") and "@" not in str(g.get("assigned_by"))
-        }
-    )
-    who: dict[str, str] = {}
-    if ids:
-        try:
-            for uid_, info_ in (users_repo().get_info_by_ids(ids) or {}).items():
-                who[uid_] = (info_ or {}).get("name") or (info_ or {}).get("email") or uid_
-        except Exception:  # a users-table read failure must not take the page down
-            logger.exception("share names unresolved on /admin/users; falling back to raw ids")
-
-    for it in items:
-        it["grants"] = []
-        for g in by_kind[it["kind"]]:
-            if g.get("resource_id") != it["id"]:
-                continue
-            by = str(g.get("assigned_by") or "")
-            it["grants"].append(
-                {
-                    "group_id": g.get("group_id"),
-                    "group": groups.get(g.get("group_id"), g.get("group_id")),
-                    "by_owner": by == owner_id,
-                    "by": who.get(by, by.split("@")[0] if "@" in by else by),
-                    "requirement": g.get("requirement") or "available",
-                }
-            )
-        it["grants"].sort(key=lambda x: str(x["group"]).lower())
-    items.sort(key=lambda x: (x["kind"], str(x["name"]).lower()))
-    # Keyed `owned`, not `items`: in a Jinja template `shares.items` resolves
-    # to the DICT's .items method before any key of that name, and `|length`
-    # on a bound method is a TypeError at render time — which Jinja's compile
-    # step cannot see. Found by rendering the page, not by compiling it.
-    return {
-        "owned": items,
-        "shared": sum(1 for it in items if it["grants"]),
-        "kinds_covered": ["agents", "collections"],
-        "kinds_missing": ["data apps", "skills"],
-    }
 
 
 @router.get(
@@ -8788,6 +8711,7 @@ async def admin_session_analysis_page(
     return templates.TemplateResponse(request, "admin_session_analysis.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/adoption", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/adoption", response_class=HTMLResponse)
 async def admin_adoption_page(
     request: Request,
@@ -8800,8 +8724,11 @@ async def admin_adoption_page(
     return templates.TemplateResponse(request, "admin_adoption.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/adoption/users/{{user_id}}", response_class=HTMLResponse, include_in_schema=False
+)
 @router.get("/admin/adoption/users/{user_id}", response_class=HTMLResponse)
-async def admin_adoption_user_page(
+def admin_adoption_user_page(
     user_id: str,
     request: Request,
     user: dict = Depends(require_admin),
@@ -8822,6 +8749,11 @@ async def admin_adoption_user_page(
     return templates.TemplateResponse(request, "admin_adoption_user.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/sessions/{{username}}/{{session_file}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/sessions/{username}/{session_file}", response_class=HTMLResponse)
 async def admin_session_detail(
     request: Request,
@@ -9551,6 +9483,7 @@ async def admin_scheduler_runs_redirect(_user: dict = Depends(require_admin)):
     return RedirectResponse(url="/admin/activity?source=scheduler", status_code=308)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/prompts", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/prompts", response_class=HTMLResponse)
 async def admin_prompts_page(
     request: Request,
@@ -9595,8 +9528,9 @@ async def admin_workspace_prompt_page(request: Request):
     return RedirectResponse(url="/admin/prompts", status_code=308)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/me/profile", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/me/profile", response_class=HTMLResponse)
-async def profile_page(
+def profile_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -12199,6 +12133,15 @@ def _artifact_backing_accounts() -> list[dict]:
     return accounts
 
 
+def _mark_unreadable_tables(accounts: list[dict], svc: Any, pub: dict) -> None:
+    for account in accounts:
+        try:
+            account["unreadable_tables"] = svc.tables_unreadable_by(pub, account["id"])
+        except Exception:
+            account["unreadable_tables"] = None
+            logger.warning("artifact data panel: could not check what %s may read", account["id"], exc_info=True)
+
+
 def _artifact_unoffered_service_accounts(offered: int) -> int:
     """How many ACTIVE service accounts the Data panel does NOT offer (no
     Artifact audience yet) — told to an admin so the picker can say why it
@@ -12496,6 +12439,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         except Exception:
             data_settings = None
         backing_accounts = _artifact_backing_accounts()
+        _mark_unreadable_tables(backing_accounts, svc, pub)
         remote_tables_available = _any_remote_table_registered()
     page_admin = is_user_admin(human_id(user))
     # "Each reader sees their own" is limited to approved authors (the

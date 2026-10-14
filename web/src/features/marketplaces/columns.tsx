@@ -1,6 +1,7 @@
-import { Badge, StatusDot, Truncated } from '@keboola/design'
+import { Badge, Truncated } from '@keboola/design'
 import { GitForkIcon, PackageIcon } from '@keboola/design/icons'
 import { RowActions, type Column, type RowAction } from '../../patterns'
+import { STATUS_INK } from '../../theme/status-ink'
 import { fmtDate, fmtDay, safeHttpUrl, shortRef, shortSha, urlParts } from './format'
 import type { Marketplace } from './types'
 
@@ -22,12 +23,7 @@ function LastSync({ m }: { m: Marketplace }) {
     )
   }
   if (m.last_synced_at) {
-    return (
-      <span className="tw:inline-flex tw:items-center tw:gap-1.5 tw:whitespace-nowrap">
-        <StatusDot status="success" size="large" className="tw:size-2.5" />
-        {fmtDate(m.last_synced_at)}
-      </span>
-    )
+    return <span className="tw:whitespace-nowrap">{fmtDate(m.last_synced_at)}</span>
   }
   return <span>never</span>
 }
@@ -142,13 +138,11 @@ function TokenCell({ m }: { m: Marketplace }) {
   const alert = m.token_expiry_status === 'expired' || m.token_expiry_status === 'expiring'
   return (
     <>
-      <span title={title}>
-        <StatusDot
-          status={m.has_token ? (alert ? 'warning' : 'success') : 'neutral'}
-          size="large"
-          label={title}
-          className={m.has_token ? 'tw:size-2.5' : 'tw:size-2.5 tw:bg-border'}
-        />
+      <span
+        title={title}
+        style={STATUS_INK[m.has_token ? (alert ? 'warning' : 'success') : 'neutral']}
+      >
+        {m.has_token ? 'Set' : 'None'}
       </span>
       {m.has_token && m.token_set_by && (
         <small>

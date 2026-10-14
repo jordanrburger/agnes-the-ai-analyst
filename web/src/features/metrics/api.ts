@@ -39,10 +39,13 @@ export function metricsApi(api: ApiClient) {
       ),
     detail: (metricId: string): Promise<MetricRow> =>
       unwrap(api.GET('/api/metrics/{metric_id}', { params: { path: { metric_id: metricId } } })),
-    preview: (metricId: string): Promise<ApprovalPreview> =>
+    preview: (metricId: string, timeColumnCast?: 'DATE' | 'TIMESTAMP'): Promise<ApprovalPreview> =>
       unwrap(
         api.GET('/api/metric-approvals/{metric_id}/preview', {
-          params: { path: { metric_id: metricId } },
+          params: {
+            path: { metric_id: metricId },
+            query: timeColumnCast ? { time_column_cast: timeColumnCast } : {},
+          },
         }),
       ),
     approve: (

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { toastShown } from '../../test-toasts'
 
 const PAGE = '/admin/chat'
 
@@ -129,7 +130,7 @@ describe('AdminChatPage', () => {
   it('reports a failed list request', async () => {
     mount({ 'GET /admin/chat': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load: boom')
-    expect(await screen.findByText('Failed to load chat sessions: boom')).toHaveClass('toast')
+    await toastShown('Failed to load chat sessions: boom', 'error')
   })
 
   it('kills a session after the legacy confirmation', async () => {

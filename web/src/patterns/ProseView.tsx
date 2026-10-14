@@ -36,13 +36,25 @@ export interface ProseNav {
 
 export type ProseLayout = 'article' | 'cards'
 
-export interface ProseViewProps<T> {
+export type ServerSanitizedHtml = string & { readonly __serverSanitized: true }
+
+type ProseBody<T> =
+  | {
+      source?: (entity: T) => string
+      html?: never
+      toc?: boolean
+      layout?: ProseLayout
+    }
+  | {
+      html: (entity: T) => ServerSanitizedHtml
+      source?: never
+      toc?: never
+      layout?: never
+    }
+
+export type ProseViewProps<T> = ProseBody<T> & {
   query: QueryLike<T>
   header: (entity: T) => PageHeaderProps
-  source?: (entity: T) => string
-  html?: (entity: T) => string
-  toc?: boolean
-  layout?: ProseLayout
   nav?: (entity: T) => ProseNav
   notes?: (entity: T) => ReactNode
   footer?: (entity: T) => ReactNode
@@ -194,11 +206,16 @@ function hashTarget(hash: string): string {
   }
 }
 
-function ScrollToHash({ source }: { source: string }) {
+export function useScrollToHash(ready: unknown) {
   useEffect(() => {
+    if (!ready) return
     const id = hashTarget(window.location.hash)
     if (id) document.getElementById(id)?.scrollIntoView()
-  }, [source])
+  }, [ready])
+}
+
+function ScrollToHash({ source }: { source: string }) {
+  useScrollToHash(source)
   return null
 }
 
@@ -239,15 +256,22 @@ export function ProseBlock({ source, toc = false, layout = 'article' }: ProseBlo
 }
 
 export interface ProseHtmlProps {
-  html: string
+  html: ServerSanitizedHtml
+  inline?: boolean
 }
 
-export function ProseHtml({ html }: ProseHtmlProps) {
+export function ProseHtml({ html, inline = false }: ProseHtmlProps) {
+  if (inline) {
+    return <span className="prose-view__inline" dangerouslySetInnerHTML={{ __html: html }} />
+  }
   return (
-    <div
-      className="prose-view__body prose-view__body--article news-content"
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    <>
+      <div
+        className="prose-view__body prose-view__body--article news-content"
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      <ScrollToHash source={html} />
+    </>
   )
 }
 

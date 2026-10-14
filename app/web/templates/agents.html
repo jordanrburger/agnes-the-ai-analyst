@@ -3794,7 +3794,7 @@
     if (!area.open_ended && !items.length && !hidden) return '';
     var body = '';
     if (area.open_ended) {
-      body += '<div><strong>Everything ' + esc(first) + ' can reach</strong></div>';
+      body += '<div><strong>Everything you and ' + esc(first) + ' can both reach</strong></div>';
       if (items.length) body += '<div class="ag-abt-muted">Includes ' + items.map(esc).join(' · ') + '</div>';
       if (hidden) body += '<div class="ag-abt-muted">' + esc(hidden) + '</div>';
     } else {
@@ -3808,7 +3808,7 @@
   function reachInnerHtml(a) {
     var first = ownerFirstName(a);
     function headFor(plain) {
-      return '<h3 class="ag-abt-h">It answers with ' + esc(possessive(first)) + ' access' + (plain ? '' : ', limited to') + '</h3>';
+      return '<h3 class="ag-abt-h">It answers with your access' + (plain ? '' : ', limited to') + '</h3>';
     }
     var head = headFor(false);
     var st = aboutReach.id === a.id ? aboutReach.state : 'idle';
@@ -3827,8 +3827,8 @@
     var nothing = !openEnded && !rows;
     if (openEnded || nothing) head = headFor(true);
     var openNote = openEnded
-      ? '<div class="ag-abt-callout" role="note" data-ag-abt-callout="open-ended"><div class="ag-abt-callout-t">Open-ended: this agent can use anything ' +
-        esc(first) + ' can reach now or later, including data you can’t open.</div></div>'
+      ? '<div class="ag-abt-callout" role="note" data-ag-abt-callout="open-ended"><div class="ag-abt-callout-t">Open-ended: for you, it can use anything you and ' +
+        esc(first) + ' can both reach, now or later.</div></div>'
       : '';
     var out = '<section class="ag-abt-sec">' + head + openNote +
       (rows ? '<div class="ag-abt-reach">' + rows + '</div>'

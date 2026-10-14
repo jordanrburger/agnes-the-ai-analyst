@@ -27,6 +27,7 @@ from app.auth.access import (
     require_resource_access,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.read_scope import get_read_scope
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.file_response import DisconnectAwareFileResponse
@@ -42,6 +43,7 @@ from src.repositories import (
     table_registry_repo,
 )
 from src.search.unified import unified_search
+from src.sharepoint_access.scope import ReadScope
 
 #: The chunk leg's note for a genuine OUTAGE (#2151). Per-leg-only, unlike
 #: collections_search's own dedicated 503/422 — a normal multi-source query
@@ -277,6 +279,7 @@ async def knowledge_search(
     k: int = Query(10, ge=1, le=50),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """One query across documents, the knowledge base, and the table catalog.
 
@@ -311,6 +314,7 @@ async def knowledge_search(
     from app.api.collections import _accessible_corpus_ids
 
     corpus_ids = _accessible_corpus_ids(user)
+    scope = scope.narrowed(corpus_ids)
 
     # #2151: resolve the chunk leg OURSELVES (rather than letting
     # unified_search fetch it internally) so a chunk-engine failure can
@@ -325,7 +329,7 @@ async def knowledge_search(
     chunk_degraded_note = _CHUNK_LEG_DEGRADED_NOTE
     if corpus_ids:
         try:
-            chunk_meta = await asyncio.to_thread(search_with_meta, corpus_ids, q, k=k)
+            chunk_meta = await asyncio.to_thread(search_with_meta, scope, q, k=k)
             # Carry the "bounded scan filled its cap" signal along as
             # `SearchResults.capped` (a list subclass — unified_search reads
             # it off whatever chunk list it is handed and re-emits it on its
@@ -424,7 +428,7 @@ async def knowledge_search(
 
     results = unified_search(
         q,
-        corpus_ids=corpus_ids,
+        scope=scope,
         tables=tables,
         metrics=metrics,
         plugins=plugins,
@@ -581,12 +585,15 @@ async def list_knowledge_digests_for_caller(user=Depends(get_current_user)) -> d
     """
     from src.repositories import knowledge_digests_repo
 
+    from src.sharepoint_access.manifest import readable_digests
+
+    granted = [
+        d
+        for d in knowledge_digests_repo().list()
+        if (d.get("output_md") or "").strip() and _caller_can_read_digest(user, d["id"])
+    ]
     out = []
-    for d in knowledge_digests_repo().list():
-        if not (d.get("output_md") or "").strip():
-            continue
-        if not _caller_can_read_digest(user, d["id"]):
-            continue
+    for d in readable_digests(user, granted):
         generated_at = d.get("generated_at")
         out.append(
             {
@@ -623,9 +630,10 @@ async def get_knowledge_digest_content(
     visible banner — never a silent stale digest.
     """
     from src.repositories import knowledge_digests_repo
+    from src.sharepoint_access.manifest import readable_digests
 
     d = knowledge_digests_repo().get(digest_id)
-    if d is None or not (d.get("output_md") or "").strip():
+    if d is None or not (d.get("output_md") or "").strip() or not readable_digests(user, [d]):
         raise HTTPException(status_code=404, detail="Digest not found")
 
     try:

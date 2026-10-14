@@ -7,32 +7,23 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 KIND = "agent_run"
 
 
 @pytest.fixture
-def env(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def env(pg_engine_at_head):
     from src.repositories.agent_job_protocol_pg import AgentJobProtocolPgRepository
     from src.repositories.agent_runs_pg import AgentRunsPgRepository
     from src.repositories.chat_sessions_pg import ChatSessionPgRepository
     from src.repositories.jobs_pg import JobsPgRepository
 
     class Env:
-        engine = pg_engine
-        repo = AgentJobProtocolPgRepository(pg_engine)
-        jobs = JobsPgRepository(pg_engine)
-        runs = AgentRunsPgRepository(pg_engine)
-        chats = ChatSessionPgRepository(pg_engine)
+        engine = pg_engine_at_head
+        repo = AgentJobProtocolPgRepository(pg_engine_at_head)
+        jobs = JobsPgRepository(pg_engine_at_head)
+        runs = AgentRunsPgRepository(pg_engine_at_head)
+        chats = ChatSessionPgRepository(pg_engine_at_head)
 
     return Env
 

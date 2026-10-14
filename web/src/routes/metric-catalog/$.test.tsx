@@ -122,6 +122,23 @@ async function reviewAndAcknowledge() {
 }
 
 describe('Metric detail', () => {
+  it('shows how many time values cannot be converted once a cast is chosen', async () => {
+    handlers.set(PREVIEW, (req) =>
+      json({
+        ...previewBody('metric-hash-1', 'SELECT 1'),
+        invalid_time_count: new URL(req.url).searchParams.get('time_column_cast') ? 7 : null,
+      }),
+    )
+    mount()
+    await screen.findByRole('button', { name: 'Approve' })
+    expect(screen.queryByRole('status')).toBeNull()
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Convert text to date' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Text to date' }))
+
+    expect((await screen.findByRole('status')).textContent).toContain('7')
+  })
+
   it('approves an edited contract against the reviewed metric hash', async () => {
     handlers.set(PREVIEW, () => json(previewBody('metric-hash-1', 'SELECT 1')))
     handlers.set(APPROVE, () => json({ ...ROW.approval, state: 'approved', approval_id: 'a1' }))

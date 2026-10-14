@@ -19,7 +19,7 @@ def _source_url() -> str:
     from src.repositories import mcp_sources_repo
 
     mcp_sources_repo().upsert(id="src_page", name="page_src", transport="http", url="https://mcp.example.com/mcp")
-    return "/admin/mcp-sources/src_page"
+    return "/_legacy/admin/mcp-sources/src_page"
 
 
 class TestMcpSourceDetailEditFormDropdowns:

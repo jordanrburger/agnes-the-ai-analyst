@@ -824,6 +824,30 @@ class TestRunProcessorMaxSessionsPerRun:
         assert proc.calls == ["alice/a.jsonl", "alice/b.jsonl"]
         conn.close()
 
+    def test_a_result_the_processor_reports_free_does_not_consume_the_budget(self, tmp_path, monkeypatch):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        sessions = tmp_path / "sessions"
+        for name in ("a.jsonl", "b.jsonl", "c.jsonl", "d.jsonl"):
+            _seed_session(sessions, "alice", name)
+
+        class _EmptyThenReal(_FakeProcessor):
+            def process_session(self, session_path, username, session_key, conn, **kwargs):
+                super().process_session(session_path, username, session_key, conn, **kwargs)
+                if session_key == "alice/d.jsonl":
+                    return ProcessorResult(items_count=1)
+                return ProcessorResult(items_count=0, free=True)
+
+        proc = _EmptyThenReal()
+        stats = run_processor(conn, proc, session_data_dir=sessions, max_sessions_per_run=1)
+
+        assert proc.calls == ["alice/a.jsonl", "alice/b.jsonl", "alice/c.jsonl", "alice/d.jsonl"]
+        assert stats["processed"] == 1
+        assert stats["skipped"] == 3
+        assert stats["items_extracted"] == 1
+        assert stats["capped"] == 0
+        assert run_processor(conn, proc, session_data_dir=sessions, max_sessions_per_run=1)["skipped"] == 0
+        conn.close()
+
 
 class TestRunProcessorTimeBudget:
     """Prod incident 2026-07-20: a bulk onboarding wave left the "usage"

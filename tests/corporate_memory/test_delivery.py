@@ -14,9 +14,9 @@ from src.corporate_memory.delivery import (
     token_estimate,
 )
 
-FINANCE_USER = DeliveryAudience(groups=frozenset({"Finance"}), domain_ids=frozenset({"md_finance", "md_company"}))
-ADMIN = DeliveryAudience(groups=frozenset({"Admin"}), domain_ids=None)
-SCOPED_AGENT = DeliveryAudience(groups=frozenset({"Finance"}), domain_ids=frozenset({"md_finance"}), restricted=True)
+FINANCE_USER = DeliveryAudience(groups=frozenset({"g_finance"}), domain_ids=frozenset({"md_finance", "md_company"}))
+ADMIN = DeliveryAudience(groups=frozenset({"g_admin"}), domain_ids=None)
+SCOPED_AGENT = DeliveryAudience(groups=frozenset({"g_finance"}), domain_ids=frozenset({"md_finance"}), restricted=True)
 
 
 def _item(item_id="mem_a", *, audience="all", domains=("md_finance",), status="active", statement="Bench is is_bench."):
@@ -39,14 +39,14 @@ def _item(item_id="mem_a", *, audience="all", domains=("md_finance",), status="a
         (FINANCE_USER, _item(status="retired"), False),
         (FINANCE_USER, _item(domains=("md_sales",)), False),
         (FINANCE_USER, _item(domains=("md_sales", "md_finance")), True),
-        (FINANCE_USER, _item(audience="group:Finance"), True),
-        (FINANCE_USER, _item(audience="group:Sales"), False),
+        (FINANCE_USER, _item(audience="group:g_finance"), True),
+        (FINANCE_USER, _item(audience="group:g_sales"), False),
         (FINANCE_USER, _item(audience="group:"), False),
         (FINANCE_USER, _item(audience="everyone"), False),
         (FINANCE_USER, _item(audience=""), False),
         (FINANCE_USER, _item(domains=()), True),
         (ADMIN, _item(domains=("md_sales",)), True),
-        (ADMIN, _item(audience="group:Sales"), False),
+        (ADMIN, _item(audience="group:g_sales"), False),
         (SCOPED_AGENT, _item(), True),
         (SCOPED_AGENT, _item(domains=("md_company",)), False),
         (SCOPED_AGENT, _item(domains=()), False),

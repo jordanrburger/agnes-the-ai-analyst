@@ -7,8 +7,8 @@ import pytest
 
 from connectors.bigquery.delegated import run_user_query_to_arrow as _REAL_USER_RUNNER
 from src.source_access.refusals import SourceAccessRefusal
-from tests.helpers.bigquery_mode import set_bigquery_connection_mode
 from tests.helpers.analytics_catalog import GateCatalog
+from tests.helpers.bigquery_mode import set_bigquery_connection_mode
 from tests.source_access.passthrough_fixture import (  # noqa: F401
     DEFAULT_CAP,
     UE_ROW,
@@ -279,12 +279,14 @@ def test_service_mode_unchanged(seeded_app, monkeypatch):
     monkeypatch.setattr(sa_bq, "run_user_query_to_arrow", _trap)
     monkeypatch.setattr("app.api.query._bq_dry_run_bytes", lambda *a, **k: 1024, raising=False)
 
-    from connectors.bigquery.access import BqAccess, BqProjects
+    from tests.source_access.test_service_bq_references import _service_bq
 
-    service = BqAccess(BqProjects(billing="test-billing-prj", data="test-data-prj"), client_factory=lambda p: object())
+    service = _service_bq()
     monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
     analytics = _RecordingAnalytics()
-    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(analytics), raising=False)
+    monkeypatch.setattr(
+        "app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(analytics), raising=False
+    )
     _register("bq.fin.ue", name="ue", source_table="ue")
 
     r = seeded_app["client"].post(
@@ -292,7 +294,8 @@ def test_service_mode_unchanged(seeded_app, monkeypatch):
     )
 
     assert r.status_code == 200, r.text
-    assert any("bigquery_query(" in s for s in analytics.fetched)
+    assert len(service.client().calls) == 1
+    assert not any("bigquery_query(" in s for s in analytics.fetched)
 
 
 def test_local_only_query_needs_no_credential_in_passthrough(passthrough):

@@ -37,6 +37,7 @@ _SHA_PATTERN = re.compile(r"^[0-9a-f]{7,40}$")
 _TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*test_[A-Za-z0-9_]+\.py$")
 _MARKDOWN_TREES = ("docs/", ".claude/", "changelog.d/")
 _ROOT_FILES = frozenset({"LICENSE"})
+_DOCS_ONLY_TREES = ("docs/product/product-pages/",)
 _RUNTIME_ROOTS = ("app", "src", "cli", "services", "connectors", "config", "scripts")
 _SELF = "scripts/ci/ci_scope.py"
 _PATH_WORD = re.compile(r"[/_.-]+")
@@ -70,7 +71,7 @@ Matcher = Callable[[str], bool]
 
 
 def is_markdown_only_path(path: str) -> bool:
-    if path in _ROOT_FILES:
+    if path in _ROOT_FILES or path.startswith(_DOCS_ONLY_TREES):
         return True
     if not path.endswith(".md"):
         return False
@@ -426,14 +427,22 @@ def suite_groups(
     return list(range(1, min(shards, len(selected), max(1, needed)) + 1))
 
 
-def full_plan(main_shards: int, pg_shards: int, reason: str) -> Plan:
-    return Plan(FULL, [], list(range(1, main_shards + 1)), list(range(1, pg_shards + 1)), True, reason)
+def full_plan(main_shards: int, pg_shards: int, reason: str, *, web: bool = True) -> Plan:
+    return Plan(FULL, [], list(range(1, main_shards + 1)), list(range(1, pg_shards + 1)), web, reason)
+
+
+def touches_web(paths: Iterable[str]) -> bool:
+    return any(path.startswith(WEB_INPUTS) for path in paths)
 
 
 def plan(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool, main_shards: int, pg_shards: int) -> Plan:
     scope, tests, reason = decide(repo_dir, base_sha, head_sha, impacted=impacted)
     if scope == FULL:
-        return full_plan(main_shards, pg_shards, reason)
+        try:
+            web = touches_web(changed_paths(repo_dir, base_sha, head_sha))
+        except (OSError, ValueError, RuntimeError):
+            web = True
+        return full_plan(main_shards, pg_shards, reason, web=web)
     if scope == DOCS:
         return Plan(DOCS, tests, [], [], False, reason)
     try:
@@ -443,7 +452,7 @@ def plan(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool, main_s
         changed = changed_paths(repo_dir, base_sha, head_sha)
     except (OSError, ValueError, RuntimeError) as error:
         return full_plan(main_shards, pg_shards, f"impacted shard sizing failed: {error}")
-    web = any(path.startswith(WEB_INPUTS) for path in changed)
+    web = touches_web(changed)
     return Plan(scope, tests, main_groups, pg_groups, web, reason)
 
 

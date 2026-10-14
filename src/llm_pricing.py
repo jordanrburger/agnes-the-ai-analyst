@@ -32,9 +32,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-#: Prompt-cache multipliers, relative to a model's own input rate. Uniform
-#: across the model family, which is why they are defaults on ModelPrice
-#: rather than per-entry columns.
 CACHE_WRITE_MULTIPLIER = 1.25
 CACHE_READ_MULTIPLIER = 0.1
 
@@ -72,6 +69,7 @@ class ModelPrice:
 PRICES: dict[str, ModelPrice] = {
     "claude-fable-5": ModelPrice(10.0, 50.0),
     "claude-mythos-5": ModelPrice(10.0, 50.0),
+    "claude-opus-5-5": ModelPrice(4.0, 20.0, cache_read_multiplier=0.05),
     "claude-opus-5": ModelPrice(5.0, 25.0),
     "claude-opus-4-8": ModelPrice(5.0, 25.0),
     "claude-opus-4-7": ModelPrice(5.0, 25.0),
