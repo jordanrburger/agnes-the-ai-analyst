@@ -37,6 +37,27 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [
+      ".page-header__eyebrow",
+      ".page-header__status",
+      ".page-header__badges",
+      "details.dsec",
+      ".pf-aside",
+      "#admin-mode",
+      "#groups",
+      "#access",
+      "#policy",
+      "#notifications",
+      "#tokens",
+      "#phone",
+      "#troubleshooting",
+      "#glance",
+      "#elsewhere",
+      ".detail-page__aside",
+      ".pf-kicker",
+      ".page-header__actions",
+      ".pf-edit-icon"
+    ],
+    "reason": "The profile is redesigned in React: every section is an open card (closed details on the twin), effective access is a searchable table, the table policy and notification channels are listed in place, and the aside holds the activity and stack links. The twin's collapsed sections expose only their summaries, so the two heads cannot be compared record by record."
   }
 }

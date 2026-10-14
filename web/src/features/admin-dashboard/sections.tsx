@@ -70,7 +70,12 @@ function NeedsFixing({ api }: { api: ApiClient }) {
   if (query.isError)
     return <StateView state="failed" message="Instance health could not be checked." />
   return (
-    <SignalTiles label="Needs fixing" signals={query.data} verb="Fix" empty="Nothing is broken." />
+    <SignalTiles
+      label="Needs fixing"
+      signals={query.data}
+      verb="Fix"
+      empty="Everything is running normally."
+    />
   )
 }
 
@@ -89,7 +94,7 @@ function stepMark(step: SetupStep) {
     )
   if (step.current)
     return (
-      <Badge variant="pill" color="blue">
+      <Badge variant="pill" color="blue-inverse">
         Do this next
       </Badge>
     )

@@ -27,5 +27,22 @@
       ]
     },
     "shared": []
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [
+      ".page-header__eyebrow",
+      ".page-header__facts",
+      ".page-header__actions",
+      ".detail-page__cols",
+      ".ud-facts",
+      ".ud-acts",
+      "#ud-name-edit-btn",
+      ".apg-strip",
+      ".apg-sec",
+      ".apg-foot"
+    ],
+    "seed": "admin-user",
+    "reason": "The person page is redesigned in React: member-since and last-pull facts sit in the page header, the actions are one ⋯ menu, and access, shares, effective access, credentials and activity are tabbed sections with their own tables instead of grouped collapsible cards with a closing footnote. The two heads hold the same information in shapes that cannot be compared record by record."
   }
 }
