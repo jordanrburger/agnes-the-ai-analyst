@@ -8117,8 +8117,10 @@ the base tables BigQuery reports it reads; one that reads as passthrough is
 `403 passthrough_path_unsupported` (`tables`), and a statement Agnes cannot
 parse or BigQuery cannot dry-run is `passthrough_path_unsupported` too. A
 non-admin's statement on that path names BigQuery objects by catalog name
-only: a backtick, a multi-part table name or a project number is refused
-`403 passthrough_path_unsupported` (`found`) before anything runs; the same
+only: a backtick-quoted path (a quoted name holding a dot, dash or space, or
+followed by a dot), a multi-part table name or a project number is refused
+`403 passthrough_path_unsupported` (`found`) before anything runs, while a
+plain quoted identifier such as a column `` r.`orders` `` is allowed; the same
 applies to the `where` of `POST /api/v2/scan` and `/api/v2/scan/estimate`.
 BigQuery pipe syntax (`|>`) is refused on that path for everyone, admins and
 `/api/query/hybrid` included (`403 passthrough_path_unsupported`). A
