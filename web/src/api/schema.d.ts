@@ -16677,6 +16677,8 @@ export interface paths {
          *     background sync: new and changed files are indexed and files deleted from the folder are removed.
          *     Every refusal answers the same 404, so the endpoint cannot be used to probe for folders. A folder of
          *     more than 5,000 files answers 409 folder_is_large and queues nothing until confirm_large is true.
+         *     Under the Document read model the caller must also be able to open the folder in SharePoint, the
+         *     answers carry no path, and reindexed files stay hidden until a permission check.
          */
         post: operations["request_folder_reindex_api_collections__collection_id__folder_reindex_post"];
         delete?: never;
@@ -40234,7 +40236,7 @@ export interface components {
             /** Job Id */
             job_id: string;
             /** Path */
-            path: string;
+            path?: string | null;
             /** Size Level */
             size_level: ("notice" | "warning") | null;
             /**
@@ -40265,7 +40267,9 @@ export interface components {
             /** Job Id */
             job_id: string;
             /** Path */
-            path: string;
+            path?: string | null;
+            /** Permission Check */
+            permission_check?: "waiting" | null;
             /** Started At */
             started_at: string | null;
             /**

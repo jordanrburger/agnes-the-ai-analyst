@@ -1906,18 +1906,26 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
         raise RuntimeError("sharepoint-folder-reindex: sharepoint.enabled is false — refusing to run")
 
     from app.auth.access import can_access_collection
-    from connectors.sharepoint.folder_reindex import run_folder_reindex
+    from connectors.sharepoint.folder_reindex import (
+        FolderReindexFailed,
+        ReindexFailure,
+        read_scope_for_job,
+        run_folder_reindex,
+    )
     from src.agent_scope_intersection import resolve_caller_authority
 
+    scope = read_scope_for_job(payload)
+    if scope is None:
+        raise FolderReindexFailed(ReindexFailure.ACCESS_REVOKED)
     agent_id = payload.get("requested_by_agent")
     if agent_id:
         allowed = resolve_caller_authority(str(agent_id), payload.get("requested_by_caller")).get(
             "collection", frozenset()
         )
-        return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed)
+        return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed, read_scope=scope)
     requested_by = str(payload["requested_by"])
     return run_folder_reindex(
-        payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id)
+        payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id), read_scope=scope
     )
 
 

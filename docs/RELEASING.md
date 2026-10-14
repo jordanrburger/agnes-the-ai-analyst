@@ -894,6 +894,37 @@ instance follows (it equals `image_tag`, because a deployment's `.env` sets
 channel baked in at build time (`stable`/`dev`) — the same on both delivery
 channels.
 
+### Config hash — which host config an instance runs
+
+`GET /api/version` also returns `config_hash`: a sha256 over the host config
+files of the release the instance's stack was last recreated from — the compose
+files, `Caddyfile`, `static/maintenance.html` and
+`scripts/ops/agnes-compose-file.sh` (the list is
+`agnes_release_config_files` in that script). It is what the migration gate
+([#4400](https://github.com/keboola/agnes-the-ai-analyst/issues/4400), D1)
+compares: an instance whose `config_hash` equals the hash of release N's files
+runs N's compose, not an older refresh that failed best-effort. `unknown` means
+the instance never recorded one (not run by the boot or auto-upgrade scripts,
+or booted before this existed). The hash is taken over the pristine files the
+image ships, before per-instance edits (the data-app subdomain wiring of the
+`Caddyfile`), and excludes `docker-compose.gcp-logging.yml`, so two instances
+on one release report the same value.
+
+Compute the expected value for a release from its image (needs only `docker`,
+a registry login and bash):
+
+```bash
+docker run --rm --entrypoint bash "$IMAGE_REPO:$TAG" -c \
+  '. /opt/agnes-host/scripts/ops/agnes-compose-file.sh && agnes_config_hash /opt/agnes-host'
+```
+
+The host side records it with the same function: the boot startup script writes
+`/data/state/config-hash` and `agnes-auto-upgrade.sh` rewrites it on the tick
+that recreates the stack (or finds no config drift). The app reads that file on
+every request, so a refresh shows without a restart. It is a file in the state
+directory, not an `.env` variable, because the startup script rewrites `.env` on
+every boot and an `env_file` value is only read when a container is created.
+
 ### `prune-dev-tags.yml` — weekly CalVer + GHCR housekeeping
 
 Cron `0 4 * * 0` (Sundays 04:00 UTC) + `workflow_dispatch`. Prunes legacy
