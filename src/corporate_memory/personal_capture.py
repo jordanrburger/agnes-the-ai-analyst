@@ -19,6 +19,8 @@ NEAR_DUPLICATE_SCORE = 0.8
 
 TEMPORARY_REFUSALS = frozenset({"memory_rate_limited", "memory_pending_full"})
 
+TYPED_ORIGINS = frozenset({"session", "slack_dm"})
+
 
 def personal_capture_on() -> bool:
     from app.chat.user_memory import chat_user_memory_available
@@ -41,9 +43,22 @@ def _setting_allows(user_id: str) -> bool:
     return agent is None or (agent.get("memory_write_mode") or "propose") != "off"
 
 
+def _typed_by_its_owner(session) -> bool:
+    from src.source_access.session_origin import LEGACY_SURFACE_ORIGINS
+
+    surface = getattr(session.surface, "value", session.surface)
+    origin = session.origin or LEGACY_SURFACE_ORIGINS.get(str(surface or ""))
+    return origin in TYPED_ORIGINS
+
+
 def _private_chat(thread_id: str) -> bool:
     session = chat_session_repo().get_session(thread_id)
-    return session is not None and not session.is_co_session and not session.memory_off
+    return (
+        session is not None
+        and not session.is_co_session
+        and not session.memory_off
+        and _typed_by_its_owner(session)
+    )
 
 
 def personal_owner(record: ConversationRecord, *, arrived_at: datetime | None) -> str | None:
@@ -51,7 +66,7 @@ def personal_owner(record: ConversationRecord, *, arrived_at: datetime | None) -
         return None
     if arrived_at < _lookback_start():
         return None
-    if record.source == "chat" and not _private_chat(record.thread_id):
+    if record.source != "chat" or not _private_chat(record.thread_id):
         return None
     return record.user_id if _setting_allows(record.user_id) else None
 

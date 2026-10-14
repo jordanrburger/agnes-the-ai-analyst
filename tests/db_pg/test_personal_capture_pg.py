@@ -154,3 +154,34 @@ def test_a_personal_subject_never_lingers_after_routing_expiry_or_deletion(world
     agent_memories_repo().delete(note["id"])
     _record_personal_decline(world["id"], note)
     assert stored() == []
+
+
+def test_only_a_conversation_the_person_typed_is_read_for_personal_notes(world, monkeypatch):
+    import src.corporate_memory.personal_capture as personal_capture
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+    from src.session_analysis.record import ConversationRecord
+
+    monkeypatch.setattr(personal_capture, "personal_capture_on", lambda: True)
+
+    def record(thread_id, source="chat"):
+        return ConversationRecord(
+            source=source, thread_id=thread_id, conversation_start=END, conversation_end=END, transcript="",
+            messages=(), turn_count=1, message_count=2, tool_call_count=0, tool_names=(), tool_error_count=0,
+            last_run_status=None, error_types=(), explicit_feedback_rating=None, total_tokens=0,
+            total_cost=None, primary_model=None, user_id="u1",
+        )
+
+    sessions = chat_session_repo()
+    typed = sessions.create_session(user_email="analyst@example.com", surface=Surface.WEB, origin="session")
+    dm = sessions.create_session(user_email="analyst@example.com", surface=Surface.SLACK_DM, origin="slack_dm")
+    scheduled = sessions.create_session(user_email="analyst@example.com", surface=Surface.WEB, origin="schedule")
+    scripted = sessions.create_session(user_email="analyst@example.com", surface=Surface.API, origin="user_pat")
+    legacy_api = sessions.create_session(user_email="analyst@example.com", surface=Surface.API)
+
+    assert personal_capture.personal_owner(record(typed.id), arrived_at=END) == "u1"
+    assert personal_capture.personal_owner(record(dm.id), arrived_at=END) == "u1"
+    assert personal_capture.personal_owner(record(scheduled.id), arrived_at=END) is None
+    assert personal_capture.personal_owner(record(scripted.id), arrived_at=END) is None
+    assert personal_capture.personal_owner(record(legacy_api.id), arrived_at=END) is None
+    assert personal_capture.personal_owner(record("upload-1", source="analyst"), arrived_at=END) is None

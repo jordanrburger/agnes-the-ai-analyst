@@ -2,7 +2,7 @@ import { Button, Label, Switch, Textarea } from '@keboola/design'
 import { useId, useState } from 'react'
 
 const CAPTURE_TEXT =
-  ' When your organization has turned it on, Agnes also proposes notes from your finished chats and the Claude Code sessions you upload; each one waits for you here.'
+  ' When your organization has turned it on, Agnes also proposes notes from your finished chats; each one waits for you here.'
 const ON_TEXT = `Agnes may suggest notes during a conversation. Nothing is kept until you save it.${CAPTURE_TEXT}`
 const OFF_TEXT = "Agnes won't suggest notes or use the ones below."
 const AUTO_TEXT = `Agnes keeps notes about you during a conversation without asking. You can edit or remove them below.${CAPTURE_TEXT}`
