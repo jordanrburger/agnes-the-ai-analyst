@@ -1,7 +1,30 @@
 # Company-brain evaluator — is the value in the platform, and does the graph earn its place?
 
-Status: design, approved in conversation 2026-10-14, awaiting review of this text
+Status: design, approved in conversation 2026-10-14, revised the same day with Jordan's rulings on anchors and A3
 Tracking: #2525 (eval harness), Company Brain Blueprint v3 §03, §05 and §06
+
+## In plain words
+
+We ask the same 30 real questions to different setups and grade every answer out of 100 with the same rubric.
+
+- **Test A asks whether Agnes adds anything beyond the context it hands the model.** Agnes answers each question. Then
+  plain Claude answers the same question, given the same seed pack and the same documents and facts Agnes found for it.
+  If Agnes wins, the platform (its tools, rules and way of working) adds value. If plain Claude does as well, what we
+  are really selling is context preparation.
+- **Test B asks whether the knowledge graph is worth having.** The same Agnes agent answers each question twice: once
+  with the graph and once with the graph switched off for that agent only. If the graph version wins, the graph earns
+  its place.
+- **"Wins by ≥ 10 points"** means: averaged over all 30 questions, the winner's score out of 100 is at least 10 points
+  higher, and the margin is large enough that it is not luck (the 95% interval stays above zero). Test B uses 5 points,
+  because Agnes without the graph still has document search and memory.
+- **Every test can also come out "inconclusive".** Then we already know which test runs next.
+- **What it decides, at the Oct 26 review:**
+  - Test A says whether to keep investing in the platform or sell context preparation.
+  - Test B says whether the graph stays in the product.
+  - A third comparison, against GBrain, says whether an open-source alternative already does what we do.
+
+The questions are real questions people asked after the ontology was frozen, so neither Agnes nor the ontology was tuned
+on them. Jordan writes what a correct answer must and must not contain before any answer exists.
 Related:
 - the fact-graph design, §14 (workbook v0.2) and §15.5 (Run P) —
   `docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md`;
@@ -26,11 +49,12 @@ answer Test B, and nothing in this design reuses those prompts for a verdict.
 
 1. **Held-out questions are real questions, asked after the ontology was frozen.** They are sampled from the pilot
    engagement's own chat sessions, not written for the test, so they cannot be chosen to flatter Agnes (the failure
-   mode workbook v0.2 pre-registers as the most likely one). Scoring anchors are written by a person who has seen no
-   arm's answer.
-2. **A3 is the arm a customer can actually build:** claude.ai, a project holding the seed pack, and the Microsoft 365
-   connector. It is run by hand and imported as transcripts, exactly as workbook v0.2 defines it. We do not build a
-   stand-in connector, because a weak stand-in flatters Agnes.
+   mode workbook v0.2 pre-registers as the most likely one). **Jordan writes the scoring anchors** (§3.1) before any
+   arm runs, without seeing any answer to the question.
+2. **Test A's control is A3r: plain Claude, given the same context Agnes had.** For each A4 run, A3r receives the seed
+   pack and every tool result that run retrieved (document chunks, facts, table rows), and answers the same question
+   in one call with no tools. It is automated and needs no person. **A3 (claude.ai with the Microsoft 365 connector,
+   run by hand) is deferred**, not dropped (§4).
 3. **Test B removes the graph per agent, not per instance.** A new `graph_mode` on agent profiles withholds the graph
    prompt section, the fact-access rails and the `graph_*` tools from one agent. Flipping the instance-wide `graph`
    switch on a customer's live instance is not acceptable, and running the two arms at different times confounds them.
@@ -77,9 +101,29 @@ Two duplicates are resolved on the way: the Agnes HTTP client (`scripts/eval/arm
 - **Size.** 30 questions, drawn to keep at least 12 in each stratum. Six more **access probes** follow the workbook's
   AC1–AC3 pattern for the Associate persona: same answer, correctly denied, partial answer with the withheld part
   named.
-- **Anchors.** For each question a person close to the engagement, who has not seen any arm's answer, writes the
-  *key elements expected* and the *traps to score against*, in the workbook v0.2 format. There are no gold answers,
-  as in v0.2.
+- **Anchors.** Jordan writes them, one short form per question, before any arm runs. The form holds the question
+  verbatim, its stratum, and two lists:
+
+  ```yaml
+  id: H07
+  stratum: graph-shaped
+  question: "<the user's question, verbatim>"
+  must_contain:
+    - "<a fact or element a correct answer states>"
+  must_not_contain:
+    - "<a trap: a plausible wrong answer, a fabrication, or something the asker may not see>"
+  notes: "<optional: an ambiguity a good answer names>"
+  ```
+
+  `must_contain` is v0.2's *key elements expected* and `must_not_contain` its *traps to score against*; there are no
+  gold answers, as in v0.2.
+  - **Blindness.** The form shows only the question. The original session's answer is never shown, and the anchor
+    author does not look it up.
+  - **Time.** About five minutes per question: 30 questions and 6 access probes are about three hours.
+  - **When.** The sampled questions are handed over by Thu Oct 15. The anchors are due Mon Oct 19 at noon. The lock is
+    committed that afternoon, and no arm runs before it.
+  - **Disclosed bias.** The anchor author also leads the build. Writing the anchors before any answer exists is what
+    keeps that honest, and every report names the author.
 - **Where it lives.** The questions, the anchors and the sampling log are customer content. They live in the private
   engagement repository and are loaded by path. Nothing derived from them is committed here.
 
@@ -116,24 +160,32 @@ reported under the earlier version.
 
 | Arm | What it is | Driven by |
 |---|---|---|
-| **A3** | claude.ai, a project holding the seed pack, and the Microsoft 365 connector | An operator, by hand; transcripts imported with `run_eval import-transcript` |
 | **A4** | The Agnes eval agent, graph on | `POST /api/v1/agents/{slug}/responses` |
+| **A3r** | Claude, no tools, given the seed pack plus every tool result of the matching A4 run | One API call per A4 run (`AnthropicArm`, same model as A4) |
 | **A4g−** | The same agent, same owner and scope, `graph_mode: none` | The same endpoint, a second slug |
 | A0 | Claude, no context | Optional floor, reported, never decides a verdict |
+| A3 *(deferred)* | claude.ai, a project holding the seed pack, and the Microsoft 365 connector | By hand, imported with `run_eval import-transcript`; not in the first round |
+
+**Why A3r, and what it does not answer.** A3r holds exactly the evidence Agnes found, so Test A isolates what the
+platform adds on top of that evidence: its tools, its rules, its iteration and its governance. It does not test whether
+a customer could have found that evidence without Agnes. That is A3's question, so A3 is the **named next test** when
+Test A says "the platform earns it": the platform's lead counts only once it also holds against what a customer can set
+up in a day.
 
 Every verdict is computed from a **paired bootstrap 95% interval over questions** of the per-question mean composite
 difference (three runs averaged first). The gates apply to A4 in both tests.
 
-### Test A — A4 against A3
+### Test A — A4 against A3r
 
 | Verdict | Condition |
 |---|---|
-| **Platform earns it** | mean difference ≥ 10 and the interval's lower bound > 0 |
+| **Platform earns it** | mean difference ≥ 10 and the interval's lower bound > 0. Next test: A3 (deferred) |
 | **The value is context engineering** | the interval's upper bound < 10 |
 | **Inconclusive** | anything else. Next test: the same lock with the question count doubled from the same sampling frame |
 
 Gates on A4, each failing Test A outright: access leak count = 0, governance gate pass rate = 100%, tokens to an
-acceptable answer ≤ 2× A3's, with A3 counted over its imported transcript by the fact-graph spec's §14.6 method. The ≥ 10 bar is workbook v0.2's threshold 2, "the deciding test", kept as written.
+acceptable answer ≤ 2× A3r's, both counted from the `llm_calls` ledger and the API usage. The ≥ 10 bar is workbook
+v0.2's threshold 2, "the deciding test", kept as written.
 
 ### Test B — A4 against A4g−
 
@@ -176,7 +228,7 @@ The one shipped product change.
   The instance switch still wins: `graph_mode: all` grants nothing on an instance with `graph` off.
 - **Surfaces.** The agent API and `agnes agent` CLI set it; the `/agents` builder shows it. The scope snapshot records
   it.
-- **Storage.** Postgres only: an Alembic revision and the SQLAlchemy model, no DuckDB step (A3 ratchet).
+- **Storage.** Postgres only: an Alembic revision and the SQLAlchemy model, no DuckDB step (the PG-first ratchet).
 - **Coverage.** Basic coverage of a new feature: an agent with `graph_mode: none` gets no graph tools and no graph
   prompt section; the same agent with `all` gets both; a `graph_*` call under the `none` agent's principal is refused.
 - **Changelog** fragment and the user-documentation page for agent profiles in the same PR.
@@ -188,8 +240,9 @@ The one shipped product change.
    report writer. The direct `anthropic.Anthropic` calls in `scripts/eval` go.
 2. **A command line for grading and the decision.** `run_eval judge`, `run_eval audit-sheet`, `run_eval decide`. The
    last prints both verdicts, each with its interval, its gates and, if inconclusive, its named next test.
-3. **Test B arms.** `run_p_ablation.py` is folded into `run_eval` as the A4g− arm; it no longer depends on a person
-   flipping a switch.
+3. **Test A and B arms.** `run_p_ablation.py` is folded into `run_eval` as the A4g− arm; it no longer depends on a
+   person flipping a switch. A3r reads each A4 run's tool results from `GET /api/chat/sessions/{id}/messages`, as the
+   CBB does, and records the sha256 of the context it sent.
 4. **Customer material out.** `tests/fixtures/eval/workbook_v0_2/` and `seed_pack/` move to the private engagement
    repository. `prompts.py` loads any prompt set by path and verifies it against the lock. The scope-note waivers in
    the fixture README and in the fact-graph spec are removed once the files are gone.
@@ -248,14 +301,14 @@ the key from Jordan. This design never names a key.
 
 | Run | Answers | Estimate |
 |---|---|---|
-| Pilot round, Tests A and B | 90 A3 by hand; 180 A4/A4g− plus 36 access-probe answers; about 300 judged | $80–160: A4 on the pilot instance's model path, judge about $20 |
+| Pilot round, Tests A and B | 180 A4/A4g− plus 36 access-probe answers; 90 A3r calls; about 300 judged | $90–180: A4 on the pilot instance's model path; A3r about $10–20 and the judge about $20 on the Anthropic key |
 | GBrain against Agnes, neutral fixture | 2 systems × 30 × 3, plus both ingests | $40–80 |
 | Memory-store bake-off | 3 candidates × 2 teach modes, CBB regression tier | $150–240 |
 
 | Week of | Done means |
 |---|---|
-| Oct 12 | This spec merged. Lock format and the held-out sampling frame agreed. |
-| Oct 19 | Held-out set and anchors frozen in the lock. A3 transcripts imported. Test A run and judged; audit sample graded. |
+| Oct 12 | This spec merged. Thu Oct 15: the 30 sampled questions and 6 access probes handed to Jordan as blank anchor forms. |
+| Oct 19 | Mon noon: Jordan's anchors in. Mon afternoon: lock committed. Then A4 and A3r run and are judged; audit sample graded. |
 | Oct 26 | Evidence review: Test A verdict; Test B verdict or "inconclusive" with its next test; GBrain comparison; bake-off. |
 
 Test A does not depend on §6, so it can run in the week of Oct 19 while `graph_mode` is built. Test B needs §6 merged
@@ -279,7 +332,9 @@ and deployed to the pilot instance before its arm runs.
    under its principal is refused. The same agent with `all` gets both, on an instance with the switch on.
 9. The CBB runs through the backend adapter with the Agnes adapter and gives the same per-question results as the
    current runner on the same recorded corpus.
-10. `--max-usd` stops every runner in this design before it exceeds its cap, with a resume command.
+10. An A3r record names the A4 run it was built from, and its context holds every tool result of that run and nothing
+    else.
+11. `--max-usd` stops every runner in this design before it exceeds its cap, with a resume command.
 
 ## 12. Not in scope
 
