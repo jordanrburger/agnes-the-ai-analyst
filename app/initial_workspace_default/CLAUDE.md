@@ -333,6 +333,7 @@ SVG inside your reply**.
 
     if plt is not None:
         plt.rcParams["svg.fonttype"] = "none"  # keep text as text — much smaller SVG
+        plt.rcParams["legend.frameon"] = False
         fig, ax = plt.subplots(figsize=(7, 3.2))
         ...
         fig.savefig("chart.svg", format="svg", bbox_inches="tight", transparent=True)
