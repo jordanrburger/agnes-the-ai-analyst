@@ -28,7 +28,12 @@ from src.repositories import (
     user_group_members_repo,
     user_groups_repo,
 )
-from src.repositories.improvement_proposals_pg import REOPENS_PROPOSAL_KEY, normalise_statement
+from src.repositories.improvement_proposals_pg import (
+    REOPENS_PROPOSAL_KEY,
+    TARGET_KIND_MEMORY,
+    TARGET_KIND_SOURCE_GAP,
+    normalise_statement,
+)
 from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
@@ -92,6 +97,10 @@ def _offered_domains() -> list[dict[str, Any]]:
     ]
 
 
+def _target_kind(signal: dict) -> str:
+    return TARGET_KIND_SOURCE_GAP if signal.get("signal_kind") == SOURCE_GAP else TARGET_KIND_MEMORY
+
+
 def _connection_domain_ids(connection_id: str) -> list[str]:
     tags = resource_source_tags_repo().list_for_source(connection_id)
     return [t["resource_id"] for t in tags if t["resource_type"] == MEMORY_DOMAIN_RESOURCE]
@@ -104,7 +113,10 @@ class _Run:
         self.policy = policy
         self.proposals = improvement_proposals_repo()
         self.index = CandidateIndex(load_candidates(), embed=embed)
-        self.rejected = CandidateIndex(load_rejected_candidates(), embed=embed)
+        self.rejected = {
+            kind: CandidateIndex(load_rejected_candidates(target_kind=kind), embed=embed)
+            for kind in (TARGET_KIND_MEMORY, TARGET_KIND_SOURCE_GAP)
+        }
         self.reopened: set[str] = set()
         self.domains = _offered_domains()
         self.system_groups = frozenset(g["name"] for g in user_groups_repo().list_all() if g.get("is_system"))
@@ -114,6 +126,7 @@ class _Run:
             "conversations": 0,
             "signals": 0,
             "created": 0,
+            "source_gaps": 0,
             "attached": 0,
             "no_change": 0,
             "skipped": 0,
@@ -182,6 +195,7 @@ class _Run:
             payload[REOPENS_PROPOSAL_KEY] = reopen["proposal_id"]
             payload["reason"] = f"{reopen['reason']} {decision.reason}".strip()
         findings = [f.to_dict() for f in scan_for_agent_directives(decision.statement)] if decision.statement else []
+        target_kind = _target_kind(signal)
         proposal = self.proposals.create(
             action=decision.action,
             subject=redact_contact_details(signal.get("subject") or decision.title),
@@ -190,15 +204,19 @@ class _Run:
             created_by=IMPROVEMENT_AGENT_ACTOR,
             directive_findings=findings,
             evidence=[_evidence(signal)],
+            target_kind=target_kind,
         )
-        self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids)))
-        self.stats["created"] += 1
         if reopen is not None:
             self.reopened.add(reopen["proposal_id"])
             self.stats["reopened_rejected"] += 1
         self._touch(proposal["id"])
         if decision.fallback:
             self.stats["fallbacks"] += 1
+        if target_kind == TARGET_KIND_SOURCE_GAP:
+            self.stats["source_gaps"] += 1
+            return
+        self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids)))
+        self.stats["created"] += 1
         self._after_write(proposal["id"])
 
     def _states_a_rule(self, proposal_id: str) -> bool:
@@ -217,9 +235,9 @@ class _Run:
             self._write(decision, signal, reopen)
 
     def _rejected_match(
-        self, query: str, ranked: list[tuple[Candidate, float]], ranked_embedded: bool
+        self, kind: str, query: str, ranked: list[tuple[Candidate, float]], ranked_embedded: bool
     ) -> tuple[Candidate, float] | None:
-        match = self.rejected.same_lesson(query)
+        match = self.rejected[kind].same_lesson(query)
         if match is None or match[0].id in self.reopened:
             return None
         candidate, score, embedded = match
@@ -242,25 +260,27 @@ class _Run:
             reason = f"{reason} Rejection note: {note}"
         return {"proposal_id": proposal_id, "reason": reason}
 
-    def handle(self, signal: dict, handled: set[str]) -> str | None:
+    def handle(self, signal: dict, handled: set[tuple[str, str]]) -> str | None:
         self._last_touched = None
         norm = normalise(signal.get("statement") or "")
-        if signal.get("signal_kind") in SKIPPED_KINDS or not norm or norm in handled:
+        key = (_target_kind(signal), norm)
+        if signal.get("signal_kind") in SKIPPED_KINDS or not norm or key in handled:
             self.stats["skipped"] += 1
             return None
         if belongs_to_semantic_layer(signal, self.semantic_coverage):
             self.stats["held_source_gaps"] += 1
             return None
-        existing = self.proposals.open_proposal_with_statement(norm)
+        existing = self.proposals.open_proposal_with_statement(norm, target_kind=_target_kind(signal))
         if existing is not None and signal.get("signal_kind") == SOURCE_GAP and not self._states_a_rule(existing):
             existing = None
         if existing is not None and self._attach(existing, signal):
-            handled.add(norm)
+            handled.add(key)
             return self._last_touched
         query = f"{signal.get('subject')}. {signal.get('statement')}"
         ranked, ranked_embedded = self.index.rank_scored(query)
         reopen = None
-        rejected = self._rejected_match(query, ranked, ranked_embedded)
+        rivals = ranked if key[0] == TARGET_KIND_MEMORY else []
+        rejected = self._rejected_match(key[0], query, rivals, ranked_embedded)
         if rejected is not None:
             candidate, score = rejected
             deliberate = signal.get("confirmed_by_user") is True or bool(signal.get("approved_upstream"))
@@ -279,7 +299,7 @@ class _Run:
                 )
                 self.stats["matched_rejected"] += 1
                 self._last_touched = candidate.id
-                handled.add(norm)
+                handled.add(key)
                 return candidate.id
             if new_users is not None:
                 reopen = self._reopening(candidate.id, new_users, deliberate)
@@ -300,14 +320,14 @@ class _Run:
         self.stats["signals"] += 1
         if decision.statement_kind == STATEMENT_FINDING:
             self.stats["held_findings"] += 1
-        elif decision.action == "no_change":
+        elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):
             self.stats["no_change"] += 1
         elif decision.action == "attach" and decision.target_id:
             if not self._attach(decision.target_id, signal):
                 self._write_unless_finding(fallback_decision(signal, "attach target closed"), signal, reopen)
         else:
             self._write(decision, signal, reopen)
-        handled.add(norm)
+        handled.add(key)
         return self._last_touched
 
     def snapshot(self) -> dict:
@@ -317,7 +337,13 @@ class _Run:
         source, thread_id = conversation["source"], conversation["thread_id"]
         proposal_ids: dict[str, str | None] = {}
         try:
-            handled = self.proposals.handled_statements(source=source, thread_id=thread_id, include_unconfirmed=False)
+            handled = {
+                (kind, norm)
+                for kind in (TARGET_KIND_MEMORY, TARGET_KIND_SOURCE_GAP)
+                for norm in self.proposals.handled_statements(
+                    source=source, thread_id=thread_id, include_unconfirmed=False, target_kind=kind
+                )
+            }
             for signal in signals:
                 proposal_ids[signal["id"]] = self.handle(
                     {**signal, "conversation_end": conversation["conversation_end"]}, handled

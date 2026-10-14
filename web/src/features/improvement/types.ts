@@ -31,7 +31,7 @@ export type ProposalAction = NonNullable<ProposalListParams['action']>
 
 export interface ProposalListParams {
   status?: 'drafted' | 'evaluating' | 'unverified' | 'verified' | 'rejected' | 'applied'
-  target_kind?: 'memory' | 'semantic_model'
+  target_kind?: 'memory' | 'semantic_model' | 'source_gap'
   action?: 'create' | 'update' | 'retire' | 'resolve_conflict'
   limit?: number
 }
