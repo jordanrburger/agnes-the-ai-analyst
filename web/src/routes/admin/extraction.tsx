@@ -106,16 +106,19 @@ function AdminExtractionRoute() {
     queryKey: [...FLEET_KEY, scope],
     queryFn: () => client.fleet(scope),
     refetchInterval: REFRESH_MS,
+    retry: false,
   })
   const allConnections = useQuery({
     queryKey: [...FLEET_KEY, 'all'],
     queryFn: () => client.fleet('all'),
+    retry: false,
   })
   const breakdown = useQuery({
     queryKey: [...BREAKDOWN_KEY, connection, since, until],
     queryFn: () => client.breakdown(connection as string, since, until && dayAfter(until)),
     enabled: connection !== null,
     refetchInterval: REFRESH_MS,
+    retry: false,
   })
 
   const refresh = () =>
