@@ -34663,6 +34663,15 @@ export interface components {
              */
             text: string;
         };
+        /** BuilderSlotOut */
+        BuilderSlotOut: {
+            /** Key */
+            key: string;
+            /** Known */
+            known: boolean;
+            /** Label */
+            label: string;
+        };
         /** BuilderTurnRequest */
         BuilderTurnRequest: {
             /**
@@ -47300,6 +47309,22 @@ export interface components {
             /** Expected Content Hash */
             expected_content_hash?: string | null;
         };
+        /** SemanticModelApplyResult */
+        SemanticModelApplyResult: {
+            /** Model */
+            model?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "applied" | "submitted_for_review";
+            /** Slug */
+            slug?: string | null;
+            /** Suggestion Id */
+            suggestion_id?: string | null;
+        };
         /** SemanticModelCreate */
         SemanticModelCreate: {
             /** Description */
@@ -47391,6 +47416,17 @@ export interface components {
             /** Package Id */
             package_id: string;
         };
+        /** SemanticModelPatch */
+        SemanticModelPatch: {
+            /** Datasets */
+            datasets?: components["schemas"]["DatasetDraft"][] | null;
+            /** Description */
+            description?: string | null;
+            /** Metrics */
+            metrics?: components["schemas"]["MetricDraft"][] | null;
+            /** Name */
+            name?: string | null;
+        };
         /** SemanticModelTurnRequest */
         SemanticModelTurnRequest: {
             draft?: components["schemas"]["SemanticModelDraft"] | null;
@@ -47398,6 +47434,18 @@ export interface components {
             history?: components["schemas"]["BuilderMessage"][];
             /** Message */
             message: string;
+        };
+        /** SemanticModelTurnResponse */
+        SemanticModelTurnResponse: {
+            /** Engine */
+            engine: string;
+            patch: components["schemas"]["SemanticModelPatch"];
+            /** Reply */
+            reply: string;
+            /** Slots */
+            slots: components["schemas"]["BuilderSlotOut"][];
+            /** Suggestions */
+            suggestions: string[];
         };
         /** SemanticModelUpdate */
         SemanticModelUpdate: {
@@ -95483,7 +95531,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticModelApplyResult"];
                 };
             };
             /** @description Not authenticated */
@@ -95532,7 +95580,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticModelTurnResponse"];
                 };
             };
             /** @description Not authenticated */

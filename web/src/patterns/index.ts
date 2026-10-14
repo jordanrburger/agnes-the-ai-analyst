@@ -16,6 +16,15 @@ export {
   type CollapsibleListProps,
 } from './CollapsibleList'
 export { AppLink } from './AppLink'
+export {
+  BuilderShell,
+  builderErrorText,
+  useBuilderConversation,
+  type BuilderConversation,
+  type BuilderShellProps,
+  type BuilderTurnReply,
+  type BuilderTurnRequest,
+} from './BuilderShell'
 export { CodeBlock, type CodeBlockProps } from './CodeBlock'
 export { TranscriptView, type TranscriptViewProps } from './TranscriptView'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
