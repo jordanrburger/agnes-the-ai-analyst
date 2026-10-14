@@ -513,12 +513,6 @@ auth:
 #                                   # placed by nearest-centroid rather than fitted
 #     random_seed: 42         # same embeddings + seed + k => same topics
 #     max_embed_per_run: 2000 # per assign tick
-#   failure_issues:           # recurring tool failures and capability gaps
-#     enabled: false          # filed as issue reports for the team running Agnes
-#     min_conversations: 3    # failing conversations about one tool or gap...
-#     min_users: 2            # ...from at least this many distinct users
-#     window_days: 14
-#     max_sessions_per_update: 25
 #
 # Turning this on registers the scheduler rows for the enabled corpora on the
 # next scheduler restart (hourly by default —

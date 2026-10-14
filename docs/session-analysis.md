@@ -651,12 +651,17 @@ failing conversations attached by link.
   `src/session_analysis/failure_issues.py` switches to the Topic, which is the
   one place to change. The model's `failure_detail` is never part of the key:
   it is free text worded differently in every conversation and would split
-  every cluster. Up to five distinct details are quoted in the issue instead.
+  every cluster. A tool or category name that is not a plain identifier
+  (letters, digits, `_ . : -`, up to 80 characters) is not clustered, since
+  it ends up in a report that can leave the instance.
 - **Threshold.** A cluster is filed once it has at least `min_conversations`
   failing conversations from at least `min_users` distinct users
   (`session_facets.user_id`) within `window_days`. Rows extracted before
   `user_id` existed have no user and cannot count toward `min_users` until
-  they are re-extracted.
+  they are re-extracted. A cached conversation is not re-extracted just to
+  gain `tool_error_count_by_name`, so older rows that used several tools stay
+  unattributed until they change; the window moves past them within
+  `window_days`.
 - **One open issue per cluster.** `session_failure_issues` maps each cluster
   to its issue and records the conversations already attached. While that
   issue is open, each run adds one comment listing only the newly failing
@@ -664,10 +669,13 @@ failing conversations attached by link.
   replies, only conversations that ended after the close count. If they meet
   the threshold again, a new issue is filed that names the old one. A closed
   issue is never reopened.
-- **What the issue carries.** Counts (conversations, distinct users, window),
-  the quoted failure details and a link per conversation to
+- **What the issue carries.** The tool or category, counts (conversations,
+  distinct users, window) and a link per conversation to
   `/admin/session-analysis?thread=<id>&source=<corpus>`, which only an
-  administrator can open. It carries no user identity and no transcript text.
+  administrator can open. It carries no user identity, no transcript text and
+  no model-written text such as `failure_detail`: the report can reach the
+  support tracker, and a model's summary of a conversation can repeat what was
+  said in it. What failed is read on the instance through the links.
   A retracted or purged conversation has no facet row, so it is never
   attached; one attached earlier is a dead link afterwards. Links are
   absolute when the instance has a public URL (`server.public_url`,
@@ -685,7 +693,9 @@ failing conversations attached by link.
 
 The job is `session-failure-issues` (LIGHT lane), one scheduler row at
 `daily 06:30`, registered only on Postgres while session analysis and this
-switch are both on. It makes no LLM calls. Keys, under
+switch are both on. A run holds a Postgres advisory lock, so a second run that
+overlaps it (a manual enqueue, a reclaimed lease) skips with
+`already_running` instead of filing the same cluster twice. It makes no LLM calls. Keys, under
 `session_analysis.failure_issues`, read on every run and editable in
 `/admin/server-config`:
 

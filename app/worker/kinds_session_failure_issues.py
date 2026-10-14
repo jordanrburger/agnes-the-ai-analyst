@@ -41,15 +41,18 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
     except RequiresPostgresBackend:
         return {"status": "skipped", "reason": "requires_postgres_backend"}
 
-    now = now or datetime.now(UTC)
-    since = now - timedelta(days=cfg["window_days"])
-    clusters = group_failures(facets.failing_conversations(TRACKED_FAILURE_TYPES, since))
-    base_url = get_public_url()
-    filed = appended = 0
-    for cluster in clusters.values():
-        outcome = _process(cluster, cfg=cfg, since=since, now=now, base_url=base_url, links=links, issues=issues)
-        filed += outcome == "filed"
-        appended += outcome == "appended"
+    with links.exclusive_run() as acquired:
+        if not acquired:
+            return {"status": "skipped", "reason": "already_running"}
+        now = now or datetime.now(UTC)
+        since = now - timedelta(days=cfg["window_days"])
+        clusters = group_failures(facets.failing_conversations(TRACKED_FAILURE_TYPES, since))
+        base_url = get_public_url()
+        filed = appended = 0
+        for cluster in clusters.values():
+            outcome = _process(cluster, cfg=cfg, since=since, now=now, base_url=base_url, links=links, issues=issues)
+            filed += outcome == "filed"
+            appended += outcome == "appended"
     return {"status": "ok", "clusters": len(clusters), "filed": filed, "appended": appended}
 
 

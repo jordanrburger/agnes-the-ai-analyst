@@ -193,7 +193,8 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
             messages.append(Message(role="tool", content=""))
             if turn.get("is_error"):
                 tool_errors += 1
-                errors_by_name[tool_names_by_id.get(str(turn.get("tool_use_id") or ""), "unknown")] += 1
+                tool_use_id = str(turn.get("tool_use_id") or turn.get("toolUseId") or "")
+                errors_by_name[tool_names_by_id.get(tool_use_id, "unknown")] += 1
             continue
 
         msg = turn.get("message") or {}

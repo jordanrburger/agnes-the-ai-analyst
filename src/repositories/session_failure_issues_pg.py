@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 
@@ -9,10 +11,27 @@ from sqlalchemy.engine import Engine
 
 from src.models.session_failure_issues import SessionFailureIssue
 
+_RUN_LOCK_NAME = "session-failure-issues"
+
 
 class SessionFailureIssuesPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+
+    @contextmanager
+    def exclusive_run(self) -> Iterator[bool]:
+        conn = self._engine.connect()
+        try:
+            acquired = bool(
+                conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext(:name))"), {"name": _RUN_LOCK_NAME}).scalar()
+            )
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:name))"), {"name": _RUN_LOCK_NAME})
+        finally:
+            conn.close()
 
     def get(self, cluster_key: str) -> dict[str, Any] | None:
         table = SessionFailureIssue.__table__

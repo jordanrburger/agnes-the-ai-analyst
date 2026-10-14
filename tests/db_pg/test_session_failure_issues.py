@@ -61,13 +61,14 @@ def test_recurring_tool_failure_files_one_evidenced_issue(pg_app):
     assert job.run(now=NOW) == {"status": "ok", "clusters": 1, "filed": 1, "appended": 0}
 
     [issue] = _issues()
-    assert issue["title"] == "Recurring tool failure: run_query"
     assert issue["kind"] == "bug"
     assert issue["created_by"] == SYSTEM_REPORTER_ID
     assert issue["source_surface"] == "session_analysis"
-    assert "3 conversations from 2 users" in issue["body"]
+    assert issue["context_json"]["session_analysis_cluster"] == "tool_error:run_query"
+    assert issue["context_json"]["conversations"] == 3
     assert "https://agnes.example.com/admin/session-analysis?thread=t0&source=chat" in issue["body"]
     assert "transcript-only" not in issue["body"]
+    assert "server error" not in issue["body"]
 
 
 def test_threshold_needs_both_conversations_and_distinct_users(pg_app):
@@ -112,3 +113,23 @@ def test_later_failures_append_to_the_open_issue_and_recur_after_close(pg_app):
     fresh = next(row for row in issues if row["id"] != issue["id"])
     assert f"#{issue['number']}" in fresh["body"]
     assert "thread=t0" not in fresh["body"]
+
+
+def test_a_tool_name_that_is_not_an_identifier_is_never_filed(pg_app):
+    for i, user in enumerate(["u1", "u2", "u3"]):
+        _failure(f"t{i}", user, ended=NOW - timedelta(days=1), tool="acme customer list\n# hello")
+
+    assert job.run(now=NOW)["filed"] == 0
+    assert _issues() == []
+
+
+def test_a_second_overlapping_run_files_nothing(pg_app):
+    from src.repositories import session_failure_issues_repo
+
+    for i, user in enumerate(["u1", "u2", "u3"]):
+        _failure(f"t{i}", user, ended=NOW - timedelta(days=1))
+
+    with session_failure_issues_repo().exclusive_run() as acquired:
+        assert acquired
+        assert job.run(now=NOW) == {"status": "skipped", "reason": "already_running"}
+    assert _issues() == []

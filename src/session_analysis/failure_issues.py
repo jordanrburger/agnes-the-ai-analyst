@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -10,8 +11,7 @@ TRACKED_FAILURE_TYPES: tuple[str, ...] = ("tool_error", "capability_gap")
 SYSTEM_REPORTER_ID = "system:session-analysis"
 SOURCE_SURFACE = "session_analysis"
 UNATTRIBUTED_TOOL = "unknown"
-_MAX_DETAILS = 5
-_MAX_DETAIL_CHARS = 300
+_SAFE_SUBJECT = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}\Z")
 
 
 @dataclass
@@ -34,6 +34,10 @@ def evidence_key(row: dict[str, Any]) -> str:
 
 
 def cluster_subjects(row: dict[str, Any]) -> list[str]:
+    return [subject for subject in _raw_subjects(row) if _SAFE_SUBJECT.match(subject)]
+
+
+def _raw_subjects(row: dict[str, Any]) -> list[str]:
     if row.get("failure_type") == "capability_gap":
         return [str(row.get("task_category") or "other")]
     by_name = row.get("tool_error_count_by_name") or {}
@@ -93,17 +97,6 @@ def _what(cluster: FailureCluster) -> str:
     return f"the tool `{cluster.subject}` failed"
 
 
-def _details(conversations: Sequence[dict[str, Any]]) -> list[str]:
-    seen: list[str] = []
-    for row in reversed(conversations):
-        detail = " ".join(str(row.get("failure_detail") or "").split())[:_MAX_DETAIL_CHARS]
-        if detail and detail not in seen:
-            seen.append(detail)
-        if len(seen) >= _MAX_DETAILS:
-            break
-    return seen
-
-
 def _links(conversations: Sequence[dict[str, Any]], base_url: str, limit: int) -> list[str]:
     newest = sorted(conversations, key=lambda row: row["ended_at"], reverse=True)
     lines = []
@@ -133,9 +126,6 @@ def issue_body(
     ]
     if previous is not None:
         lines += ["", f"Issue #{previous['number']} covered this before and was closed; it has recurred since."]
-    details = _details(conversations)
-    if details:
-        lines += ["", "What the conversations report:"] + [f"- {detail}" for detail in details]
     lines += ["", "Conversations (open as an administrator of this instance):"]
     lines += _links(conversations, base_url, link_limit)
     lines += [
@@ -149,9 +139,6 @@ def evidence_comment(
     cluster: FailureCluster, conversations: Sequence[dict[str, Any]], *, base_url: str, link_limit: int
 ) -> str:
     lines = [f"{_count(len(conversations), 'more conversation')} where {_what(cluster)}."]
-    details = _details(conversations)
-    if details:
-        lines += ["", "What they report:"] + [f"- {detail}" for detail in details]
     lines += ["", "Conversations:"] + _links(conversations, base_url, link_limit)
     return "\n".join(lines)[:8000]
 

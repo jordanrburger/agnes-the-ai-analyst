@@ -909,7 +909,6 @@ class SessionFacetsPgRepository:
                 SessionFacet.user_id,
                 ended,
                 SessionFacet.failure_type,
-                SessionFacet.failure_detail,
                 SessionFacet.task_category,
                 SessionFacet.tools_used,
                 SessionFacet.tool_error_count,
@@ -959,7 +958,7 @@ class SessionFacetsPgRepository:
 
 
 def any_flag_sql() -> str:
-    """ "This conversation deserves a second look", as PostgreSQL text.
+    """"This conversation deserves a second look", as PostgreSQL text.
 
     The sessions browser's review queue lives in another repository over
     another table (`usage_session_summary`), and that query is built as SQL
