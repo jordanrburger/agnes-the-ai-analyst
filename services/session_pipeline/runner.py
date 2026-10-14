@@ -239,22 +239,6 @@ def run_processor(
     items_extracted, errors_detail. Caller (admin endpoint) puts this in the
     audit row and HTTP response body.
 
-    ``max_sessions_per_run``, when set, caps how many candidates get an
-    actual processing attempt (a ``processor.process_session()`` call) in
-    this call — the rest are left for the next scheduler tick. Bounds the
-    worst-case wall-clock/CPU cost of a single invocation (each attempt can
-    trigger multiple synchronous, blocking LLM calls); a burst of session
-    closures landing in the same tick no longer processes unboundedly in
-    one request. The cap is enforced on attempts, not on the raw candidate
-    count: ``scan_unprocessed_for`` uses a cheap mtime-based prefilter that
-    can surface candidates the hash-aware ``is_processed`` check below then
-    skips for free (e.g. a file whose mtime bumped but content didn't
-    change) — counting those against the budget would let skip-only
-    candidates consume the cap and starve genuinely unprocessed sessions
-    behind them. ``scanned`` always reflects the true total found;
-    ``capped`` reports how many were left un-visited when the budget ran
-    out, so operators can see a forming backlog before it becomes one.
-
     A *failed* attempt still counts against the budget (unlike a free
     ``is_processed`` skip) — deliberately: a session that raises can still
     have burned real wall-clock/LLM cost before failing, so exempting
@@ -498,8 +482,13 @@ def run_processor(
             read_at=read_at,
             version=processor_version,
         )
+        if result.free:
+            attempts -= 1
         if not jsonl_path.exists():
             _purge_vanished(session_key)
+            continue
+        if result.free:
+            stats["skipped"] += 1
             continue
         stats["processed"] += 1
         stats["items_extracted"] += result.items_count
