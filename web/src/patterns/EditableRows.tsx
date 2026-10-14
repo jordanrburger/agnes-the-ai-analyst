@@ -87,13 +87,14 @@ function errorsOf<R>(
   entries: EditableRowEntry<R>[],
   rowKey: (row: R) => string,
 ): CellErrors {
-  const all = entries.map((entry) => entry.values)
+  const sent = submitted(columns, entries)
+  const all = sent.map((entry) => entry.values)
   const errors: CellErrors = {}
-  for (const { row, values } of entries) {
+  for (const { row, values } of sent) {
     for (const column of columns) {
       if (column.kind === 'choice' || column.kind === 'toggle') continue
       if (!column.validate || !isEnabled(column, values)) continue
-      const error = column.validate(cellValue(column, values), values, all)
+      const error = column.validate(values[column.id] ?? '', values, all)
       if (error) errors[rowKey(row)] = { ...errors[rowKey(row)], [column.id]: error }
     }
   }
