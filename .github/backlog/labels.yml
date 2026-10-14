@@ -483,10 +483,10 @@ labels:
     origin: new
     note: "Already read by stale-prs.yml (exempt-pr-labels) since #2893; the label itself did not exist."
   - name: "full-ci"
-    color: "fbca04"
-    description: "Run the full test suite on this PR instead of the smoke and impacted lanes"
-    origin: new
-    note: "Already read by ci.yml (FULL_CI_LABEL); the label itself did not exist."
+    color: "BFD4F2"
+    description: "Run the full test suite on this PR"
+    origin: existing
+    note: "Read by ci.yml (FULL_CI_LABEL); created in GitHub by hand on 2026-10-13, color and description taken from there."
   - name: "agent-approved:_default"
     color: "ededed"
     description: "Used by the agent pipeline (#2762)"

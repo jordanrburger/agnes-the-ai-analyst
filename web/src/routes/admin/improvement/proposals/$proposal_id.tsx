@@ -14,14 +14,19 @@ import {
   proposalNotes,
   proposalSections,
 } from '../../../../features/improvement/proposal-sections'
+import { PromoteDialog } from '../../../../features/improvement/PromoteDialog'
 import { RetargetDialog } from '../../../../features/improvement/RetargetDialog'
-import type { DecisionBody, RetargetBody } from '../../../../features/improvement/types'
+import type {
+  DecisionBody,
+  PromoteBody,
+  RetargetBody,
+} from '../../../../features/improvement/types'
 
 export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id')({
   component: ProposalRoute,
 })
 
-type Dialog = 'approve' | 'reject' | 'retarget' | null
+type Dialog = 'approve' | 'reject' | 'retarget' | 'promote' | null
 
 function errorCode(error: Error): string {
   if (error instanceof ApiError && error.detail && typeof error.detail === 'object') {
@@ -43,6 +48,7 @@ function ProposalRoute() {
   const queryKey = ['improvement', 'proposal', proposal_id]
   const proposal = useQuery({ queryKey, queryFn: () => client.proposal(proposal_id) })
   const targetId = proposal.data?.target_id ?? null
+  const gap = proposal.data?.target_kind === 'source_gap'
   const current = useQuery({
     queryKey: ['improvement', 'item', targetId],
     queryFn: () => client.item(targetId ?? ''),
@@ -67,7 +73,14 @@ function ProposalRoute() {
     onSuccess: (result) => {
       setDialog(null)
       setRejectNote('')
-      toast(result.proposal.status === 'applied' ? 'Approved and applied.' : 'Rejected.', 'success')
+      toast(
+        result.proposal.status === 'applied'
+          ? 'Approved and applied.'
+          : gap
+            ? 'Dismissed.'
+            : 'Rejected.',
+        'success',
+      )
       void refresh()
       if (result.item) void navigate({ to: itemPath(result.item.id) })
     },
@@ -91,6 +104,16 @@ function ProposalRoute() {
     },
     onError: failed('Could not move it to memory'),
   })
+  const promote = useMutation({
+    mutationFn: (body: PromoteBody) => client.promote(proposal_id, body),
+    onSuccess: (promoted) => {
+      setDialog(null)
+      toast('Promoted. It now waits in Review.', 'success')
+      void refresh()
+      if (promoted.id !== proposal_id) void navigate({ to: proposalPath(promoted.id) })
+    },
+    onError: failed('Could not promote it'),
+  })
 
   return (
     <DetailPage
@@ -104,6 +127,7 @@ function ProposalRoute() {
             reject: () => setDialog('reject'),
             requeue: () => requeue.mutate(),
             retarget: () => setDialog('retarget'),
+            promote: () => setDialog('promote'),
           },
           domains.data ?? [],
         )
@@ -126,6 +150,16 @@ function ProposalRoute() {
             onCancel={() => setDialog(null)}
             onApprove={(body) => decide.mutate(body)}
           />
+          {proposal.data.target_kind === 'source_gap' && (
+            <PromoteDialog
+              open={dialog === 'promote'}
+              proposal={proposal.data}
+              domains={domains.data ?? []}
+              busy={promote.isPending}
+              onCancel={() => setDialog(null)}
+              onPromote={(body) => promote.mutate(body)}
+            />
+          )}
           {proposal.data.target_kind === 'semantic_model' && (
             <RetargetDialog
               open={dialog === 'retarget'}
@@ -140,10 +174,14 @@ function ProposalRoute() {
       )}
       <ConfirmAction
         open={dialog === 'reject'}
-        title="Reject this proposal?"
-        body="Nothing changes in memory. The proposal and its evidence stay, marked rejected."
-        confirmLabel="Reject"
-        busyLabel="Rejecting…"
+        title={gap ? 'Dismiss this source gap?' : 'Reject this proposal?'}
+        body={
+          gap
+            ? 'Nothing reaches Review. The gap and its evidence stay, marked dismissed.'
+            : 'Nothing changes in memory. The proposal and its evidence stay, marked rejected.'
+        }
+        confirmLabel={gap ? 'Dismiss' : 'Reject'}
+        busyLabel={gap ? 'Dismissing…' : 'Rejecting…'}
         busy={decide.isPending}
         tone="danger"
         onCancel={() => setDialog(null)}

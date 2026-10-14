@@ -171,6 +171,13 @@ with `/agnes-private` is never uploaded, so it is never used, unless live
 telemetry already sent it. For more, see
 [Knowledge and memory](/documentation/corporate-memory).
 
+{{ brand }} also records which memory items each uploaded session was given
+or found in a knowledge search: the item ids, never your messages. A
+knowledge search records them when it runs. Marking a session private with
+`/agnes-private` erases what its earlier searches recorded, whether or not
+the session was uploaded, and its later searches record nothing. If the
+server cannot be reached at that moment, those earlier records stay.
+
 ## Data on your laptop
 
 `agnes pull` copies the data packages you have access to onto your laptop,

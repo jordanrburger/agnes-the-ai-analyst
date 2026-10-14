@@ -67,6 +67,7 @@ from cli.error_render import render_error
 from cli.lib.audit_spool import commit_drain, drain_spool
 from cli.lib.content_export import describe as describe_policy
 from cli.lib.content_export import read_policy
+from cli.lib.memory_manifest import manifest_for_session
 from cli.lib.private_list import read_all_private
 from cli.lib.push_lock import acquire_or_skip
 from cli.lib.session_paths import list_session_files
@@ -154,14 +155,16 @@ def _local_md_limit_warning(limit: int) -> None:
     typer.echo(f"warn: CLAUDE.local.md skipped: exceeds the server limit of {limit} bytes", err=True)
 
 
-def _post_session(payload: bytes, name: str, use_gzip: bool):
+def _post_session(payload: bytes, name: str, use_gzip: bool, data: dict | None):
     if use_gzip:
         payload = gzip.compress(payload)
         name = f"{name}.gz"
-    return api_post("/api/upload/sessions", files={"file": (name, BytesIO(payload))})
+    return api_post("/api/upload/sessions", files={"file": (name, BytesIO(payload))}, data=data)
 
 
-def _upload_one(transcript: Path, use_gzip: bool = False, name: str | None = None) -> tuple[bool, dict]:
+def _upload_one(
+    transcript: Path, use_gzip: bool = False, name: str | None = None, memory_manifest: list[dict] | None = None
+) -> tuple[bool, dict]:
     """Upload a single session jsonl. Returns (success, error_or_meta).
 
     The on-disk bytes are redacted (JWT-shaped tokens stripped, #753) into an
@@ -180,18 +183,19 @@ def _upload_one(transcript: Path, use_gzip: bool = False, name: str | None = Non
     try:
         payload = redact_bytes(transcript.read_bytes())
         name = name or transcript.name
+        data = {"memory_manifest": json.dumps(memory_manifest)} if memory_manifest else None
         compacted = len(payload) > _SERVER_SESSION_MAX_BYTES
         if compacted:
             shrunk = compact_to_fit(payload, _SERVER_SESSION_MAX_BYTES)
             if shrunk is None:
                 return False, {"file": transcript.name, "status": 413, "compacted": True}
             payload = shrunk
-        resp = _post_session(payload, name, use_gzip)
+        resp = _post_session(payload, name, use_gzip, data)
         if resp.status_code == 413 and not compacted:
             shrunk = compact_to_fit(payload, len(payload) - 1)
             if shrunk is not None:
                 compacted = True
-                resp = _post_session(shrunk, name, use_gzip)
+                resp = _post_session(shrunk, name, use_gzip, data)
     except Exception as exc:
         return False, {"file": transcript.name, "error": str(exc)}
     if resp.status_code == 200:
@@ -588,7 +592,8 @@ def push(
         use_gzip = bool(to_upload) and _server_accepts_gzip()
 
         for sid, p, size in to_upload:
-            ok, info = _upload_one(p, use_gzip=use_gzip, name=f"{sid}.jsonl")
+            manifest = manifest_for_session(workspace, p) if sid == p.stem else None
+            ok, info = _upload_one(p, use_gzip=use_gzip, name=f"{sid}.jsonl", memory_manifest=manifest)
             if ok:
                 results["sessions"] += 1
                 if info.get("compacted"):

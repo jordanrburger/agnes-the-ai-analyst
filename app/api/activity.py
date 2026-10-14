@@ -23,12 +23,14 @@ import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from src.repositories import (
     audit_repo,
-    session_processor_state_repo,
     sync_state_repo,
     usage_repo,
     users_repo,
@@ -77,7 +79,36 @@ def _audit_read(user: dict, endpoint: str, filter_payload: dict) -> None:
     )
 
 
-@router.get("")
+class ActivityNextCursor(BaseModel):
+    ts: str
+    id: str
+    since_ts: str
+
+
+class ActivityTimelineResponse(BaseModel):
+    rows: list[dict[str, Any]]
+    next_cursor: ActivityNextCursor | None = None
+    filter: dict[str, Any]
+
+
+class ActivityHealthField(BaseModel):
+    key: str
+    value: str
+    raw: Any = None
+    color: str
+
+
+class ActivityHealthResponse(BaseModel):
+    status: str
+    fields: list[ActivityHealthField]
+    sentence: str
+
+
+class ActivitySyncResponse(BaseModel):
+    rows: list[dict[str, Any]]
+
+
+@router.get("", response_model=ActivityTimelineResponse)
 def activity_timeline(
     since_minutes: int = Query(default=1440, ge=1, le=43200),
     user_id: str | None = None,
@@ -234,7 +265,7 @@ def activity_timeline(
     }
 
 
-@router.get("/health")
+@router.get("/health", response_model=ActivityHealthResponse)
 def activity_health(
     user: dict = Depends(require_admin),
 ):
@@ -248,7 +279,7 @@ def activity_health(
     return data
 
 
-@router.get("/sync")
+@router.get("/sync", response_model=ActivitySyncResponse)
 def activity_sync(
     since_minutes: int = Query(default=1440, ge=1, le=43200),
     limit: int = Query(default=100, ge=1, le=500),
@@ -268,7 +299,6 @@ def _compute_health(now: datetime) -> dict:
                    marketplace.sync_all audit row.
         sync_24h: ok/fail counts from sync_history in last 24h.
         active_users_today: distinct user_id from audit_log since UTC midnight.
-        memory_pipeline: latest verification processor run state.
         diagnose_warnings: count of active diagnose warnings (placeholder 0 in MVP).
     """
     # 1) scheduler freshness
@@ -308,15 +338,6 @@ def _compute_health(now: datetime) -> dict:
     midnight = datetime(now.year, now.month, now.day, tzinfo=UTC)
     active = audit_repo().active_users_since(midnight)
 
-    # 4) memory pipeline
-    mem = session_processor_state_repo().activity_since("verification", now - timedelta(hours=1))
-    if mem["last_processed_at"]:
-        mem_color = "green"
-        mem_value = f"ok ({mem['items_extracted']} items 1h)"
-    else:
-        mem_color = "yellow"
-        mem_value = "idle 1h+"
-
     # 5) session-ingest reconciliation (24h): every uploaded file must have
     # a summary row. Join on the FILE basename, never session_id —
     # resumed/forked sessions carry a different content-derived id.
@@ -339,7 +360,6 @@ def _compute_health(now: datetime) -> dict:
         {"key": "scheduler", "value": scheduler_value, "raw": scheduler_age_s, "color": scheduler_color},
         {"key": "sync_24h", "value": sync_value, "raw": {"ok": ok, "fail": fail}, "color": sync_color},
         {"key": "active_users_today", "value": str(active), "raw": active, "color": "green"},
-        {"key": "memory_pipeline", "value": mem_value, "raw": None, "color": mem_color},
         {"key": "session_ingest", "value": ingest_value, "raw": ingest_gap, "color": ingest_color},
         {"key": "diagnose_warnings", "value": diag_value, "raw": 0, "color": diag_color},
     ]

@@ -34,6 +34,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/documentation": ("docs list", "documentation_search"),
     "/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/documentation": ("docs list", "documentation_search"),
+    "/api/documentation/api-reference": ("docs api", "documentation_api"),
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
@@ -2961,6 +2962,10 @@ _EXEMPT: dict[str, str] = {
         "admin trigger for the sp-acl-walk job — CLI-reachable (agnes admin sharepoint access walk), not "
         "MCP-exposed, same reasoning as the acl-sync trigger: an operator job trigger, not an analyst surface"
     ),
+    "/api/admin/sharepoint/connections/{connection_id}/access/acl-refresh": (
+        "admin trigger for sp-acl-refresh runs of every managed drive — CLI-reachable (agnes admin sharepoint "
+        "access acl-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
+    ),
     "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
         "admin trigger for one sp-membership-refresh run — CLI-reachable (agnes admin sharepoint access "
         "membership-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
@@ -3047,6 +3052,10 @@ _EXEMPT: dict[str, str] = {
         "shared secret + receiver URL, feeding the operator's own Graph "
         "subscription create call — admin-only wizard bookkeeping, no analyst "
         "CLI/MCP analogue"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/webhook/secret": (
+        "write-only vault secret of the Graph change-notification receiver — CLI-reachable (agnes admin "
+        "sharepoint webhook-secret status|rotate|delete), never MCP-exposed: vault writes are not MCP tools"
     ),
     # Graph subscription lifecycle (connectors/sharepoint/subscriptions.py) —
     # same admin/scheduler maintenance class as the extract / run-due /
@@ -3182,6 +3191,10 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/impact": (
         "admin reads corporate memory's impact on chat conversations; CLI only (agnes admin memory impact), "
         "never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/proposals/{proposal_id}/promotion": (
+        "an admin promotes a source gap into a memory or semantic-layer proposal; CLI only "
+        "(agnes admin memory proposals promote), never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "

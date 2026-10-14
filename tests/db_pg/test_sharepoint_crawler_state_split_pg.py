@@ -29,32 +29,23 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def pg_env(tmp_path, monkeypatch, pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def pg_env(tmp_path, monkeypatch, pg_engine_at_head):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.delenv("STATE_DIR", raising=False)
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
-    return pg_engine
+    return pg_engine_at_head
 
 
-def _hot_payload(pg_engine, connection_id: str, kind: str = "crawl"):
-    with pg_engine.connect() as conn:
+def _hot_payload(pg_engine_at_head, connection_id: str, kind: str = "crawl"):
+    with pg_engine_at_head.connect() as conn:
         row = (
             conn.execute(
                 sa.text("SELECT payload FROM sharepoint_connection_state WHERE connection_id = :cid AND kind = :kind"),
@@ -69,8 +60,8 @@ def _hot_payload(pg_engine, connection_id: str, kind: str = "crawl"):
     return json.loads(payload) if isinstance(payload, str) else payload
 
 
-def _item_rows(pg_engine, connection_id: str, kind: str = "crawl"):
-    with pg_engine.connect() as conn:
+def _item_rows(pg_engine_at_head, connection_id: str, kind: str = "crawl"):
+    with pg_engine_at_head.connect() as conn:
         rows = (
             conn.execute(
                 sa.text(

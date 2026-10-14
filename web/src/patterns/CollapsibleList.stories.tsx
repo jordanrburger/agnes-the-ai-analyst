@@ -79,6 +79,25 @@ export const InSectionCard: Story = {
   ),
 }
 
+export const WithGroupHeadings: Story = {
+  args: {
+    label: 'Changes in 1.4.0',
+    initialCount: 5,
+    items: [
+      { id: 'a', group: 'Added', summary: 'Incremental pull for large tables' },
+      {
+        id: 'b',
+        group: 'Added',
+        summary: 'Snapshots for remote tables',
+        detail: 'Filtered subsets.',
+      },
+      { id: 'c', group: 'Fixed', summary: 'A stale token warning after a re-login' },
+      { id: 'd', group: 'Fixed', summary: 'Catalog search ordering' },
+      { id: 'e', group: 'Removed', summary: 'The per-table grant column' },
+    ],
+  },
+}
+
 export const Wrapping: Story = {
   args: {
     wrap: true,

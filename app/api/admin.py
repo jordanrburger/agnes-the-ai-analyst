@@ -2673,6 +2673,7 @@ def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
 # being merged into the YAML root.
 _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "instance",
+    "session_telemetry",
     "data_source",
     "email",
     "telegram",
@@ -2934,6 +2935,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     # the `reset_cache()` every save triggers.
     "instance": "live",  # get_experience()/get_instance_brand()/get_instance_favicon()/get_home_route() are thin get_value() wrappers, called per render
     "theme": "live",  # get_theme_css_overrides() re-reads per render
+    "session_telemetry": "live",
     "ai": "live",
     "materialize": "live",  # connectors/bigquery/extractor.py::_get_lock_ttl_seconds() re-reads get_value("materialize", "lock_ttl_seconds") on every lock acquire/sweep, not just at import
     "marketplace": "live",
@@ -3239,6 +3241,19 @@ def _chat_config_default(name: str):
 
 
 _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
+    "session_telemetry": {
+        "required_for_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Groups whose members must send their Claude Code and Codex sessions. For a member, "
+                "`agnes onboard` and `agnes update` turn session telemetry on with a personal token and "
+                "turn it back on when it was switched off; `GET /api/me` reports `telemetry.required`. "
+                "Group names, case-insensitive; empty or absent means nobody. Read on every call."
+            ),
+        },
+    },
     "knowledge": {
         "packaging": {
             "kind": "object",
@@ -3568,7 +3583,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "refresh_interval_hours": {
                     "kind": "int",
                     "default": 2,
-                    "hint": "Hours between permission refreshes (1 to 24). Must be less than max_age_hours.",
+                    "hint": "Hours between permission refreshes (1 to 24). With 20% jitter it must stay below max_age_hours.",
+                },
+                "reconcile_interval_hours": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Hours between full SharePoint permission reconciliations (1 to 24).",
                 },
                 "max_age_hours": {
                     "kind": "int",
@@ -4137,8 +4157,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 5,
                     "hint": (
-                        "Recent per-reader results of each query that stay inspectable by id (1 to 50). "
-                        "Read per call."
+                        "Recent per-reader results of each query that stay inspectable by id (1 to 50). Read per call."
                     ),
                 },
                 "max_filtered_runs_per_hour": {
@@ -4263,18 +4282,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Leaf-topic clustering over the facets above — the Topics section of "
                 "/admin/session-analysis. Makes NO LLM calls of its own (the embedding "
                 "model is self-hosted and KMeans is local), but it REQUIRES the "
-                "`agnes[embeddings]` extra — the `-rich` image — for bge-small and "
-                "scikit-learn, and it does nothing until `enabled` above is on too. "
+                "`agnes[embeddings]` extra for bge-small and scikit-learn, and it does "
+                "nothing until `enabled` above is on too. "
                 "The scheduler registers its row within about a minute of turning this on."
             ),
             "fields": {
                 "enabled": {
                     "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "clustering", "enabled"), False),
+                    "default": _flag_default_path(("session_analysis", "clustering", "enabled"), True),
                     "hint": (
-                        "Turn leaf-topic clustering on. Off by default: without the "
+                        "Leaf-topic clustering. On by default: without the "
                         "`agnes[embeddings]` extra the page reports exactly that and no "
-                        "job does any work."
+                        "job does any work. Turn it off to keep facets without topics."
                     ),
                 },
             },

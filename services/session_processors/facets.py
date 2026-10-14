@@ -27,7 +27,7 @@ import duckdb
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMTimeoutError
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
-from services.session_pipeline.lib import CONVERSATION_TURN_TYPES, parse_jsonl
+from services.session_pipeline.lib import CONVERSATION_TURN_TYPES, parse_jsonl, thread_id_of
 from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
 from src.corporate_memory.llm_client import build_memory_extractor, configured_memory_model
 from src.session_analysis.extract import extract_facets
@@ -326,9 +326,9 @@ class FacetsProcessor:
         # parameter for the same reason.
         turns = parse_jsonl(session_path)
         if not turns:
-            return ProcessorResult(items_count=0)
+            return ProcessorResult(items_count=0, free=True)
 
-        thread_id = next((str(t["sessionId"]) for t in turns if t.get("sessionId")), session_key)
+        thread_id = thread_id_of(turns) or session_key
 
         # Chat sessions are NOT this driver's corpus, even though they share a
         # directory. `run_processor` exports recently-active chat sessions as
@@ -353,13 +353,13 @@ class FacetsProcessor:
         # feedback verdicts (Rule 1), real token costs, and recorded error
         # status from the llm_calls ledger, none of which survives the export.
         if session_key.rsplit("/", 1)[-1] == f"{_CHAT_SESSION_PREFIX}{thread_id}.jsonl":
-            return ProcessorResult(items_count=0)
+            return ProcessorResult(items_count=0, free=True)
 
         raw_user_id = kwargs.get("user_id")
         record = record_from_turns(turns, thread_id=thread_id, user_id=str(raw_user_id) if raw_user_id else None)
         if not record.has_conversation:
             logger.debug("facets: %s holds no conversation, skipping", thread_id)
-            return ProcessorResult(items_count=0)
+            return ProcessorResult(items_count=0, free=True)
 
         repo = self._repo_factory()
         # (conversation_end, prompt_version) — the version half is what makes a
@@ -386,7 +386,7 @@ class FacetsProcessor:
                     ),
                 )
             logger.debug("facets: %s unchanged, skipping", thread_id)
-            return ProcessorResult(items_count=0)
+            return ProcessorResult(items_count=0, free=refs is None)
 
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.

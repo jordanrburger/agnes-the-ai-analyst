@@ -40,7 +40,7 @@ def kmeans_fit(
     k: int,
     *,
     seed: int,
-    n_init: int = 3,
+    n_init: int = 10,
 ) -> KMeansResult:
     """Cluster ``vectors`` into ``k`` groups; returns labels, centroids, distances.
 
@@ -55,10 +55,10 @@ def kmeans_fit(
         raise ValueError(f"k={k} exceeds n={len(vectors)}")
 
     import numpy as np
-    from sklearn.cluster import MiniBatchKMeans  # type: ignore
+    from sklearn.cluster import KMeans  # type: ignore
 
     matrix = np.asarray(vectors, dtype=np.float32)
-    model = MiniBatchKMeans(
+    model = KMeans(
         n_clusters=k,
         init="k-means++",
         n_init=n_init,
