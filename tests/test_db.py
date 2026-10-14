@@ -967,13 +967,6 @@ class TestReattachRemoteExtensionsBQ:
         """If GCE metadata is unreachable, _reattach_remote_extensions logs an
         ERROR and skips ATTACH — connection is still usable for local queries.
 
-        Uses a direct spy on ``logger.error`` instead of pytest's ``caplog``
-        because ``caplog`` was unreliable in CI when combined with the
-        ``importlib.reload(src.db)`` setup pattern these tests used to have (handler attachment / log-
-        propagation timing differed from the local pytest config and yielded
-        empty ``caplog.records``). A method-level spy is fully independent of
-        pytest's logging plumbing.
-
         Also stubs ``LOAD bigquery`` (and friends) via a connection proxy
         because CI runners don't have the BigQuery community extension cached
         on disk. Without the stub, ``conn.execute("LOAD bigquery;")`` inside

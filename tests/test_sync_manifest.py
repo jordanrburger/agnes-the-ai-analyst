@@ -9,7 +9,6 @@ tables during download.
 
 
 def _db_at_tmp(monkeypatch, tmp_path):
-    """Point DATA_DIR at tmp_path; src.db reopens its connections there on the next call."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     (tmp_path / "state").mkdir(exist_ok=True)
     import src.db as db_module
