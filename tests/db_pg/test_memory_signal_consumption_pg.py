@@ -159,6 +159,11 @@ def test_a_prompt_version_bump_keeps_consumed_lessons_consumed_and_offers_only_n
     _capture(repo, rows=[taught, gap])
     [conversation] = _pending(repo)
     first, second = repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=old)
+    gap_unconsumed_elsewhere = {**gap, "signal_ordinal": 0}
+    repo.replace_for_conversation(
+        source="chat", thread_id="c3", conversation_end=T0, prompt_version=old, rows=[gap_unconsumed_elsewhere]
+    )
+    [c3_gap] = repo.signals_for_conversation(source="chat", thread_id="c3", prompt_version=old)
     assert repo.mark_consumed(
         source="chat",
         thread_id="c1",
@@ -176,10 +181,11 @@ def test_a_prompt_version_bump_keeps_consumed_lessons_consumed_and_offers_only_n
     assert rows["  Definition   of BENCH "]["consumed_by_proposal_id"] == "prop_bench"
     assert rows["  Definition   of BENCH "]["consumed_at"] is not None
     assert rows["fiscal year"]["consumed_at"] is None
+    assert rows["  Definition   of BENCH "]["created_at"] == first["created_at"]
     [offered] = repo.unconsumed_conversations(prompt_version=new, limit=10)
     remaining = repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=new)
     assert [s["subject"] for s in remaining] == ["fiscal year"]
-    assert repo.list_signals(prompt_version=old, limit=10) == []
+    assert [r["thread_id"] for r in repo.list_signals(prompt_version=old, limit=10)] == ["c3"]
 
     repo.replace_for_conversation(
         source="chat", thread_id="c2", conversation_end=T0, prompt_version=old, rows=[_row(0)]
@@ -191,3 +197,9 @@ def test_a_prompt_version_bump_keeps_consumed_lessons_consumed_and_offers_only_n
     )
     assert [p["thread_id"] for p in repo.unconsumed_conversations(prompt_version=new, limit=10)] == ["c1"]
     assert offered["thread_id"] == "c1"
+
+    repo.replace_for_conversation(
+        source="chat", thread_id="c3", conversation_end=T0, prompt_version=new, rows=[{**gap, "subject": "Churn"}]
+    )
+    [c3_new] = repo.signals_for_conversation(source="chat", thread_id="c3", prompt_version=new)
+    assert c3_new["created_at"] == c3_gap["created_at"]

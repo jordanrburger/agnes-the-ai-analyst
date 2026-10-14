@@ -298,6 +298,9 @@ offered to the agent for those alone. When every new signal matches, the
 capture is written consumed and the agent never reads it. The match is exact
 on the normalized subject. A reworded subject is not matched and reaches the
 agent like a new lesson.
+Any new signal that matches an older one, consumed or not, also keeps the
+older signal's `created_at`, so an Open Knowledge Question's first-seen date
+survives the re-extraction.
 
 A model error that is the account's, not the request's — rejected credentials,
 an exhausted budget, or a model that does not exist for the configured
