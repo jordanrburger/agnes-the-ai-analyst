@@ -114,7 +114,7 @@ default turn, which names the others.
 | `remember-observed`| the same call with `origin: observed` and a reason line |
 | `remember-replace` | the same call carrying `replaces`, so the line offers to update an existing note |
 
-The three `remember` scenarios cannot write a note, so the ids in the tool result come from your message: add `note=<id>`, `agent=<id>` and (for `remember-replace`) `replaces=<id>` anywhere in it, for example `remember-replace note=n1 agent=a1 replaces=n0`; absent tokens fall back to `stub-note`, `stub-agent` and `stub-old-note`.
+The three `remember` scenarios cannot write a note, so the ids in the tool result come from your message: add `note=<id>`, `agent=<id>` and (for `remember-replace`) `replaces=<id>` anywhere in it, for example `remember-replace note=n1 agent=a1 replaces=n0`; absent tokens fall back to `stub-note`, `stub-agent` and `stub-old-note`. Add `status=active` to answer as an instance whose person saves automatically, so the line shows **Remembered** with **Undo** and **Edit** instead of the proposal.
 
 Knobs: `KAI_STUB_STEP_DELAY` (seconds between SSE records, default `0.35` so
 the interleaving is visible to a human), `KAI_STUB_APPROVAL_TIMEOUT`,

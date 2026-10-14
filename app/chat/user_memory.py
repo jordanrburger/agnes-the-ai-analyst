@@ -91,7 +91,7 @@ _ORGANIZATION_MESSAGE = (
 _OUTCOME_MESSAGES = {
     "active": (
         "Saved. The note is active and applies from the user's next conversation; "
-        "no approval is needed and the user can remove it from their notes page."
+        "no approval is needed, and the user can undo or edit it on the line under your answer."
     ),
     "pending": ("Proposed. The user sees it under your answer and decides; nothing is saved until they approve it."),
 }

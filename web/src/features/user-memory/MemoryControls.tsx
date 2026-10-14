@@ -1,32 +1,46 @@
-import { Button, Label, Switch, Textarea } from '@keboola/design'
-import { useId, useState } from 'react'
+import { Button, Label, RadioGroup, Switch, Textarea } from '@keboola/design'
+import { useEffect, useId, useRef, useState } from 'react'
+import type { WriteMode } from './api'
 
-const ON_TEXT = 'Agnes may suggest notes during a conversation. Nothing is kept until you save it.'
+type OnMode = Exclude<WriteMode, 'off'>
+
 const OFF_TEXT = "Agnes won't suggest notes or use the ones below."
+const PROPOSE_TEXT =
+  'Agnes proposes a note under its answer; nothing is saved until you click Save.'
 const AUTO_TEXT =
-  'Agnes keeps notes about you during a conversation without asking. You can edit or remove them below.'
+  'Agnes saves what you tell it right away and shows it under the answer, with Undo and Edit.'
 
 export interface MemoryControlsProps {
-  remembering: boolean
-  automatic: boolean
+  mode: WriteMode
   savingSetting: boolean
-  onRememberingChange: (on: boolean) => void
+  onModeChange: (mode: WriteMode) => void
   adding: boolean
   onAdd: (content: string) => Promise<unknown>
 }
 
 export function MemoryControls({
-  remembering,
-  automatic,
+  mode,
   savingSetting,
-  onRememberingChange,
+  onModeChange,
   adding,
   onAdd,
 }: MemoryControlsProps) {
   const switchId = useId()
+  const choiceId = useId()
   const noteId = useId()
   const [draft, setDraft] = useState('')
   const text = draft.trim()
+  const remembering = mode !== 'off'
+  const lastOn = useRef<OnMode>(mode === 'off' ? 'propose' : mode)
+
+  useEffect(() => {
+    if (mode !== 'off') lastOn.current = mode
+  }, [mode])
+
+  const toggle = (on: boolean) => onModeChange(on ? lastOn.current : 'off')
+  const choose = (next: OnMode) => {
+    if (next !== mode) onModeChange(next)
+  }
 
   const submit = () => {
     if (text === '' || adding) return
@@ -47,15 +61,32 @@ export function MemoryControls({
             aria-label="Remember things about me"
             checked={remembering}
             disabled={savingSetting}
-            onCheckedChange={onRememberingChange}
+            onCheckedChange={toggle}
           />
           <Label htmlFor={switchId}>Remember things about me</Label>
           <span className="tw:text-sm tw:text-muted-foreground">{remembering ? 'On' : 'Off'}</span>
         </div>
-        <p className="tw:text-sm tw:text-muted-foreground">
-          {remembering ? (automatic ? AUTO_TEXT : ON_TEXT) : OFF_TEXT}
-        </p>
+        {!remembering && <p className="tw:text-sm tw:text-muted-foreground">{OFF_TEXT}</p>}
       </div>
+      {remembering && (
+        <div className="tw:flex tw:flex-col tw:gap-2">
+          <Label id={choiceId}>How Agnes saves notes</Label>
+          <RadioGroup<OnMode>
+            variant="radio-block"
+            aria-labelledby={choiceId}
+            value={mode}
+            disabled={savingSetting}
+            onValueChange={choose}
+          >
+            <RadioGroup.Item value="propose" description={PROPOSE_TEXT}>
+              Ask before saving
+            </RadioGroup.Item>
+            <RadioGroup.Item value="auto" description={AUTO_TEXT}>
+              Save automatically
+            </RadioGroup.Item>
+          </RadioGroup>
+        </div>
+      )}
       <div className="tw:flex tw:flex-col tw:gap-2">
         <Label htmlFor={noteId}>Add a note</Label>
         <Textarea

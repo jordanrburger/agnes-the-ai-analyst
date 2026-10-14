@@ -18,6 +18,8 @@ When the chat thinks something is worth remembering, it proposes a note in a sin
 
 After you save, the line says **Saved. Applies from your next conversation.** You can press **Undo** to take the note back.
 
+If you prefer not to be asked each time, turn on **Save automatically**; see [Notes saved automatically](#notes-saved-automatically).
+
 ## When the chat offers to share a note
 
 When your organization has shared knowledge turned on, a note about something everyone should know ("our fiscal year starts in July") reads **Remember for everyone**. The line then offers **Save for me** and **Suggest for everyone**, and the chat selects the one it thinks fits. Either choice is yours.
@@ -44,7 +46,14 @@ Sometimes a new note replaces an older one, for instance when you change a prefe
 
 Saved notes are used from your next conversation. A conversation that is already running keeps the notes it started with, so a note you save or remove now does not change it right away.
 
-If you have set your agent to save notes without asking, the line reads **Remembered** and offers **Remove**, which takes the note out of use.
+## Notes saved automatically
+
+When **Save automatically** is on in the settings of [What Agnes remembers about you](/me/memories), the chat saves a note about you without asking. The line under the answer then reads **Remembered:** followed by the note, and offers:
+
+- **Undo** takes the note out of use. If it replaced an older note, the older note applies again.
+- **Edit** lets you change the wording; **Save** keeps the new wording.
+
+A note for everyone is never saved automatically: it still waits for **Suggest for everyone** and a reviewer.
 
 ## Start a conversation without memory
 

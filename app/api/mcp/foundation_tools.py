@@ -6505,15 +6505,17 @@ def register_foundation_tools(
     ) -> dict:
         """Remember something the user told you: a note about them, or a fact for the whole organization.
 
-        The user, not you, makes the final choice on the line under your answer — **Save for me** or
-        **Suggest for everyone**. The ``scope`` you pass only preselects one.
+        When the note waits for the user, they make the final choice on the line under your
+        answer — **Save for me** or **Suggest for everyone**; the ``scope`` you pass only
+        preselects one. When it is saved at once, the line reads **Remembered** with **Undo** and
+        **Edit**.
 
         ``scope="personal"`` (the default) is for a standing preference about how this person wants
         answers (units, language, level of detail, preferred breakdowns) or for what they work on
         (their brands, markets, products, team). The result's ``status`` says what happened:
         ``pending`` means the user sees a proposal under your answer and decides, and nothing is
         saved until they do; ``active`` means the note is already saved and applies from their next
-        conversation, with no approval step. Tell the user what ``status`` says, never the other
+        conversation, with no approval step; the user can undo or edit it under your answer. Tell the user what ``status`` says, never the other
         one.
 
         ``scope="organization"`` is for a company-wide fact the user stated: an organizational

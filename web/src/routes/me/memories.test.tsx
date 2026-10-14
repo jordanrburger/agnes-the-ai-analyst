@@ -276,11 +276,14 @@ describe('UserMemoriesPage', () => {
     expect(box).toHaveValue('Prefer weekly reports')
   })
 
-  it('says notes are kept without asking when the agent saves them automatically', async () => {
+  it('selects Save automatically when the agent saves notes automatically', async () => {
     mount({ mode: 'auto' })
+    const auto = await screen.findByRole('radio', { name: /Save automatically/ })
+    await waitFor(() => expect(auto).toBeChecked())
+    expect(screen.getByRole('radio', { name: /Ask before saving/ })).not.toBeChecked()
     expect(
-      await screen.findByText(
-        'Agnes keeps notes about you during a conversation without asking. You can edit or remove them below.',
+      screen.getByText(
+        'Agnes saves what you tell it right away and shows it under the answer, with Undo and Edit.',
       ),
     ).toBeInTheDocument()
   })
@@ -307,9 +310,10 @@ describe('UserMemoriesPage', () => {
     const toggle = await screen.findByRole('switch', { name: 'Remember things about me' })
     await waitFor(() => expect(toggle).toBeChecked())
     expect(screen.getByText('On')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /Ask before saving/ })).toBeChecked()
     expect(
       screen.getByText(
-        'Agnes may suggest notes during a conversation. Nothing is kept until you save it.',
+        'Agnes proposes a note under its answer; nothing is saved until you click Save.',
       ),
     ).toBeInTheDocument()
     await user.click(toggle)
@@ -320,6 +324,7 @@ describe('UserMemoriesPage', () => {
     )
     expect(await screen.findByText('Off')).toBeInTheDocument()
     expect(screen.getByText("Agnes won't suggest notes or use the ones below.")).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: /Ask before saving/ })).toBeNull()
   })
 
   it('turns the setting on from off as propose', async () => {
@@ -335,7 +340,22 @@ describe('UserMemoriesPage', () => {
     )
   })
 
-  it('shows auto as on, and off then on sends off then propose', async () => {
+  it('switches to Save automatically, then back to Ask before saving', async () => {
+    const user = userEvent.setup()
+    mount({ mode: 'propose' })
+    const auto = await screen.findByRole('radio', { name: /Save automatically/ })
+    await user.click(auto)
+    await waitFor(() => expect(auto).toBeChecked())
+    await user.click(screen.getByRole('radio', { name: /Ask before saving/ }))
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([
+        { memory_write_mode: 'auto' },
+        { memory_write_mode: 'propose' },
+      ]),
+    )
+  })
+
+  it('shows auto as on, and off then on restores auto', async () => {
     const user = userEvent.setup()
     mount({ mode: 'auto' })
     const toggle = await screen.findByRole('switch', { name: 'Remember things about me' })
@@ -347,9 +367,10 @@ describe('UserMemoriesPage', () => {
     await waitFor(() =>
       expect(calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([
         { memory_write_mode: 'off' },
-        { memory_write_mode: 'propose' },
+        { memory_write_mode: 'auto' },
       ]),
     )
+    expect(await screen.findByRole('radio', { name: /Save automatically/ })).toBeChecked()
   })
 
   it('says the Active group is empty, not that nothing is remembered, when other notes exist', async () => {
