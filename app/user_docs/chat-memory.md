@@ -69,7 +69,7 @@ The page **What Agnes remembers about you** lists every note in one place. Open 
 
 To write a note yourself, type it into the **Add a note** field and press **Add**. A note you add or edit applies from your next conversation, like any other.
 
-The setting **Remember things about me** turns memory on or off for you. When it is off, the chat does not use your saved notes and does not propose new ones, and your notes stay on the page until you turn it on again.
+The setting **Remember things about me** offers **Ask before saving**, **Save automatically** and **Don't remember**. With **Don't remember**, the chat does not use your saved notes and does not propose new ones, and your notes stay on the page until you choose one of the other two again.
 
 ## From Claude Code or Codex
 
@@ -79,7 +79,7 @@ The same notes are used when you work with {{ brand }} from Claude Code or Codex
 agnes memory notes remove <id>
 ```
 
-A fact for everyone goes through `agnes memory notes suggest` instead and waits for a reviewer, exactly like **Suggest for everyone** in the chat. `agnes memory notes list` shows what is saved, and the notes page at [/me/memories](/me/memories) shows the same notes. A note saved from your computer applies from your next conversation on every surface, the web chat included. With **Remember things about me** off, the command is refused and the agent stops asking.
+A fact for everyone goes through `agnes memory notes suggest` instead and waits for a reviewer, exactly like **Suggest for everyone** in the chat. `agnes memory notes list` shows what is saved, and the notes page at [/me/memories](/me/memories) shows the same notes. A note saved from your computer applies from your next conversation on every surface, the web chat included. With **Don't remember** chosen, the command is refused and the agent stops asking.
 
 ## What it will not remember
 
