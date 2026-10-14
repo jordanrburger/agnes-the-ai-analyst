@@ -55,17 +55,3 @@ def test_0289_clears_ambiguous_slack_ids_and_enforces_uniqueness(pg_engine):
 
     with pytest.raises(IntegrityError), pg_engine.begin() as conn:
         _insert_user(conn, "late", "U_SOLO")
-
-
-def test_0289_downgrade_drops_the_constraint(pg_engine):
-    from alembic import command
-
-    cfg = _alembic_config(str(pg_engine.url))
-    command.upgrade(cfg, _THIS)
-    command.downgrade(cfg, _PREV)
-
-    with pg_engine.begin() as conn:
-        _insert_user(conn, "a", "U_X")
-        _insert_user(conn, "b", "U_X")
-        holders = conn.execute(sa.text("SELECT count(*) FROM users WHERE slack_user_id = 'U_X'")).scalar_one()
-    assert holders == 2

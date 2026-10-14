@@ -1,6 +1,6 @@
 """Repository for user management."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any, Optional, List, Dict
 
 import duckdb
@@ -106,6 +106,10 @@ def filter_people(rows: List[Dict[str, Any]], search: str) -> List[Dict[str, Any
         if all(term in haystack for term in terms):
             kept.append(row)
     return kept
+
+
+class SlackIdentityConflictError(RuntimeError):
+    pass
 
 
 class UserRepository:
@@ -247,6 +251,17 @@ class UserRepository:
         map an incoming Slack identity to an Agnes user."""
         rows = self.conn.execute("SELECT * FROM users WHERE slack_user_id = ? LIMIT 2", [slack_user_id]).fetchall()
         return self._row_to_dict(rows[0]) if len(rows) == 1 else None
+
+    def rebind_slack_user_id(self, id: str, slack_user_id: str) -> None:
+        now = datetime.now(UTC)
+        self.conn.execute(
+            "UPDATE users SET slack_user_id = NULL, updated_at = ? WHERE slack_user_id = ? AND id <> ?",
+            [now, slack_user_id, id],
+        )
+        self.conn.execute(
+            "UPDATE users SET slack_user_id = ?, updated_at = ? WHERE id = ?",
+            [slack_user_id, now, id],
+        )
 
     def list_all(self) -> List[Dict[str, Any]]:
         """Return EVERY user row. Used by bootstrap-lock + startup

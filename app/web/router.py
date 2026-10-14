@@ -5563,7 +5563,6 @@ async def slack_bind_confirm(
         return resp
 
     from services.slack_bot.binding import (
-        BindingConflict,
         BindingThrottled,
         redeem_verification_code,
     )
@@ -5574,8 +5573,6 @@ async def slack_bind_confirm(
         status = "ok" if ok else "invalid"
     except BindingThrottled:
         status = "throttled"
-    except BindingConflict:
-        status = "error"
     except Exception:
         logger.exception("slack bind redeem failed")
         status = "error"
