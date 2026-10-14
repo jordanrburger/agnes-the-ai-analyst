@@ -1,0 +1,241 @@
+import { useQuery } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { ApiClient } from '../../api/client'
+import { ApiError, errorDetail, rawDetail } from '../../api/errors'
+import {
+  ConfirmAction,
+  Note,
+  StateView,
+  useBuilderConversation,
+  type BuilderShellProps,
+  type BuilderTurnRequest,
+} from '../../patterns'
+import { SaveButton } from '../semantic-model-builder/SaveButton'
+import { dataPackageBuilderApi, type Grant, type StoredPackage } from './api'
+import {
+  EMPTY_DRAFT,
+  applyPatch,
+  sameDraft,
+  toTurnDraft,
+  type PackageDraft,
+  type PackagePatch,
+  type Requirement,
+} from './draft'
+import { PackageForm } from './PackageForm'
+import { createFailureText, createPackage, updateFailureText, updatePackage } from './save'
+
+const STARTERS = [
+  'Our sales pipeline tables',
+  'Everything finance needs for invoicing',
+  'Which tables are not in a package yet?',
+]
+
+const INTRO_NEW =
+  'Tell me what this package should carry and who it is for. I will propose the tables and the groups — you review the access before anything is written.'
+
+const INTRO_EDIT =
+  'This package already exists. Tell me what should change — tables to add or drop, who should get it — and I will update the draft. Nothing is written until you save.'
+
+interface Message {
+  tone: 'warn' | 'neutral'
+  text: string
+  link?: { label: string; href: string }
+}
+
+function storedDraft(pkg: StoredPackage, grants: Grant[]): PackageDraft {
+  return {
+    name: pkg.name,
+    slug: pkg.slug,
+    slugTouched: true,
+    description: pkg.description ?? '',
+    status: pkg.status ?? 'prod',
+    category: pkg.category ?? '',
+    questions: (pkg.example_questions ?? []).join('\n'),
+    tables: (pkg.tables ?? []).map((table) => table.id),
+    groups: Object.fromEntries(
+      grants.map((grant) => [grant.group_id, (grant.requirement ?? 'available') as Requirement]),
+    ),
+  }
+}
+
+function saveError(error: unknown, creating: boolean): string {
+  const detail = rawDetail(error)
+  if (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    JSON.stringify(detail ?? '').includes('slug_exists')
+  )
+    return 'That URL slug is already used by another package. Change the slug and save again.'
+  return `Could not ${creating ? 'create' : 'save'} the package: ${errorDetail(error)}`
+}
+
+export function usePackageBuilder(
+  api: ApiClient,
+  packageId?: string,
+): {
+  shell: Omit<BuilderShellProps, 'header'>
+  primaryAction?: ReactNode
+  packageName?: string
+} {
+  const client = useMemo(() => dataPackageBuilderApi(api), [api])
+  const editing = packageId !== undefined
+  const tables = useQuery({ queryKey: ['package-builder', 'tables'], queryFn: client.tables })
+  const groups = useQuery({ queryKey: ['package-builder', 'groups'], queryFn: client.groups })
+  const stored = useQuery({
+    queryKey: ['package-builder', 'package', packageId],
+    queryFn: async () => {
+      const id = packageId ?? ''
+      const [pkg, grants] = await Promise.all([client.get(id), client.grants(id)])
+      return { pkg, grants }
+    },
+    enabled: editing,
+  })
+
+  const [draft, setDraft] = useState<PackageDraft>(EMPTY_DRAFT)
+  const [saved, setSaved] = useState<PackageDraft>(EMPTY_DRAFT)
+  const [saving, setSaving] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [message, setMessage] = useState<Message | null>(null)
+  const sent = useRef<PackageDraft>(EMPTY_DRAFT)
+
+  useEffect(() => {
+    if (!stored.data) return
+    const next = storedDraft(stored.data.pkg, stored.data.grants)
+    setDraft(next)
+    setSaved(next)
+  }, [stored.data])
+
+  const send = useCallback(
+    (request: BuilderTurnRequest<PackageDraft>, signal: AbortSignal) => {
+      sent.current = request.draft
+      return client.turn({ ...request, draft: toTurnDraft(request.draft) }, signal)
+    },
+    [client],
+  )
+  const onPatch = useCallback(
+    (patch: PackagePatch) => setDraft((current) => applyPatch(current, patch, sent.current)),
+    [],
+  )
+  const conversation = useBuilderConversation<PackageDraft, PackagePatch>({
+    draft,
+    send,
+    onPatch,
+    suggestions: editing ? [] : STARTERS,
+  })
+
+  const write = () => {
+    const submitted = draft
+    setConfirming(false)
+    setSaving(true)
+    setMessage(null)
+    if (!editing) {
+      createPackage(client, submitted)
+        .then((outcome) => {
+          const failure = createFailureText(outcome)
+          const href = `/admin/data-packages/${encodeURIComponent(outcome.id)}`
+          setSaved(submitted)
+          if (failure)
+            setMessage({ tone: 'warn', text: failure, link: { label: 'Open the package', href } })
+          else window.location.assign(href)
+        })
+        .catch((error: unknown) => setMessage({ tone: 'warn', text: saveError(error, true) }))
+        .finally(() => setSaving(false))
+      return
+    }
+    updatePackage(client, packageId, submitted, saved, stored.data?.grants ?? [])
+      .then(async (failed) => {
+        setMessage({
+          tone: failed ? 'warn' : 'neutral',
+          text: updateFailureText(failed) ?? 'Changes saved.',
+        })
+        await stored.refetch()
+      })
+      .catch((error: unknown) => setMessage({ tone: 'warn', text: saveError(error, false) }))
+      .finally(() => setSaving(false))
+  }
+
+  const save = () => {
+    if (!draft.name.trim()) {
+      setMessage({ tone: 'warn', text: 'A name is required — the slug derives from it.' })
+      return
+    }
+    if (!editing && Object.keys(draft.groups).length === 0) {
+      setConfirming(true)
+      return
+    }
+    write()
+  }
+
+  const failed = tables.isError || groups.isError || stored.isError
+  const pending = tables.isPending || groups.isPending || (editing && stored.isPending)
+  const ready = !failed && !pending
+
+  const config = pending ? (
+    <StateView
+      state="loading"
+      message={editing ? 'Loading the package' : 'Loading tables and groups'}
+    />
+  ) : failed ? (
+    <Note
+      tone="warn"
+      heading={editing ? 'Could not load the package' : 'Could not load tables and groups'}
+      action={{
+        label: 'Try again',
+        onClick: () => {
+          void tables.refetch()
+          void groups.refetch()
+          if (editing) void stored.refetch()
+        },
+      }}
+    >
+      Nothing can be saved until they load.
+    </Note>
+  ) : (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      {message && (
+        <Note tone={message.tone} action={message.link}>
+          {message.text}
+        </Note>
+      )}
+      <PackageForm
+        draft={draft}
+        onChange={setDraft}
+        tables={tables.data}
+        groups={groups.data}
+        editing={editing}
+        disabled={saving}
+      />
+      <ConfirmAction
+        open={confirming}
+        title="Not shared with anyone yet"
+        body="No group gets this package, so only admins will see it. You can share it later on the package's page."
+        confirmLabel="Create without sharing"
+        busy={saving}
+        tone="primary"
+        onCancel={() => setConfirming(false)}
+        onConfirm={write}
+      />
+    </div>
+  )
+
+  return {
+    shell: {
+      conversation,
+      intro: editing ? INTRO_EDIT : INTRO_NEW,
+      placeholder: editing ? 'Tell me what should change…' : 'Describe the package you need…',
+      config,
+      configLabel: 'Configuration',
+      configHint: 'what the package carries and who gets it, editable by hand',
+      dirty: ready && !sameDraft(draft, saved),
+    },
+    packageName: stored.data?.pkg.name,
+    primaryAction: ready ? (
+      <SaveButton
+        verb={editing ? 'Save changes' : 'Create package'}
+        saving={saving}
+        disabled={!draft.name.trim()}
+        onSave={save}
+      />
+    ) : undefined,
+  }
+}

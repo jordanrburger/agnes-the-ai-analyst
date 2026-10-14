@@ -72220,7 +72220,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -73160,17 +73160,17 @@
         ]
       }
     },
-    "/admin/data-packages/{pkg_id}/edit": {
+    "/admin/data-packages/{package_id}/edit": {
       "get": {
         "description": "The same builder page, opened on a package that already exists.\n\nAuthoring one was a workspace and revising it was an overlay on top of\nwhatever page you happened to be on \u2014 the same fields, the same component,\nat two sizes, so the edit read as a smaller and lesser thing than the\ncreate. The drawer keeps the case it was built for (mid-sentence on\n/admin/tables, assigning a table to a package that does not exist yet);\nediting on purpose gets the page.",
-        "operationId": "admin_package_builder_edit_admin_data_packages__pkg_id__edit_get",
+        "operationId": "admin_package_builder_edit_admin_data_packages__package_id__edit_get",
         "parameters": [
           {
             "in": "path",
-            "name": "pkg_id",
+            "name": "package_id",
             "required": true,
             "schema": {
-              "title": "Pkg Id",
+              "title": "Package Id",
               "type": "string"
             }
           },

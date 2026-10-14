@@ -6554,9 +6554,9 @@ async def admin_package_builder(
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
-@router.get("/admin/data-packages/{pkg_id}/edit", response_class=HTMLResponse)
-async def admin_package_builder_edit(
-    pkg_id: str,
+@router.get("/admin/data-packages/{package_id}/edit", response_class=HTMLResponse)
+def admin_package_builder_edit(
+    package_id: str,
     request: Request,
     user: dict = Depends(require_admin),
     from_: str | None = Query(None, alias="from"),
@@ -6572,11 +6572,11 @@ async def admin_package_builder_edit(
     """
     from src.repositories import data_packages_repo
 
-    if data_packages_repo().get(pkg_id) is None:
+    if data_packages_repo().get(package_id) is None:
         raise HTTPException(status_code=404, detail="data_package_not_found")
     ctx = _build_context(request, user=user)
-    ctx["edit_pkg_id"] = pkg_id
-    ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, pkg_id)
+    ctx["edit_pkg_id"] = package_id
+    ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, package_id)
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 

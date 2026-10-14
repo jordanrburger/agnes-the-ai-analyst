@@ -551,7 +551,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/data-packages/{pkg_id}/edit": {
+    "/admin/data-packages/{package_id}/edit": {
         parameters: {
             query?: never;
             header?: never;
@@ -569,7 +569,7 @@ export interface paths {
          *     /admin/tables, assigning a table to a package that does not exist yet);
          *     editing on purpose gets the page.
          */
-        get: operations["admin_package_builder_edit_admin_data_packages__pkg_id__edit_get"];
+        get: operations["admin_package_builder_edit_admin_data_packages__package_id__edit_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -54751,7 +54751,7 @@ export interface operations {
             };
         };
     };
-    admin_package_builder_edit_admin_data_packages__pkg_id__edit_get: {
+    admin_package_builder_edit_admin_data_packages__package_id__edit_get: {
         parameters: {
             query?: {
                 from?: string | null;
@@ -54760,7 +54760,7 @@ export interface operations {
                 authorization?: string | null;
             };
             path: {
-                pkg_id: string;
+                package_id: string;
             };
             cookie?: never;
         };
