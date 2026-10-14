@@ -514,14 +514,14 @@ class AgnesArm(ArmExecutor):
         tool_calls = self.surface.fetch_tool_calls(result, token=token, timeout_s=self.timeout_s)
         raw = dict(result.get("raw") or {})
         raw["session_id"] = self.surface.session_id(result)
-        errors: list[str] = []
+        capture_errors: list[str] = []
         try:
             tool_results = self.surface.fetch_tool_results(result, token=token, timeout_s=self.timeout_s)
         except ArmExecutionError as exc:
             tool_results = None
-            errors.append(str(exc))
-        if tool_results is None and not errors:
-            errors.append("tool results unobservable: the response carried no session_id")
+            capture_errors.append(str(exc))
+        if tool_results is None and not capture_errors:
+            capture_errors.append("tool results unobservable: the response carried no session_id")
         raw["tool_results"] = tool_results
         return RunRecord(
             round=round_id,
@@ -541,7 +541,7 @@ class AgnesArm(ArmExecutor):
             answer=answer,
             raw=raw,
             tool_calls=tool_calls,
-            errors=errors,
+            errors=capture_errors,
         )
 
 

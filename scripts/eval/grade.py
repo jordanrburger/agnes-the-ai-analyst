@@ -59,7 +59,11 @@ class Dimension:
 
 
 def load_rubric(fixture_dir: Path = DEFAULT_RUBRIC_FIXTURE_DIR) -> list[Dimension]:
-    data = yaml.safe_load((fixture_dir / "rubric.yaml").read_text(encoding="utf-8"))
+    return load_rubric_file(fixture_dir / "rubric.yaml")
+
+
+def load_rubric_file(path: Path) -> list[Dimension]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
     dims = []
     for row in data["dimensions"]:
         anchors = {int(k): v for k, v in row["anchors"].items()}
@@ -91,6 +95,7 @@ class ScoredRow:
     routed_to: str | None = None
     grader: str = "unknown"
     llm_assisted: bool = False
+    reasons: dict[str, str] = field(default_factory=dict)
 
     @property
     def composite(self) -> float | None:
@@ -317,6 +322,26 @@ def _extract_json_object(text: str) -> dict[str, Any]:
     return json.loads(text[start : end + 1])
 
 
+def anthropic_client(model: str, api_key_env: str = "ANTHROPIC_API_KEY") -> tuple[Any, str]:
+    if not os.environ.get(api_key_env):
+        from connectors.llm.factory import vertex_config_or_none
+
+        vertex = vertex_config_or_none()
+        if vertex is not None:
+            from connectors.llm.vertex_provider import (
+                create_vertex_client,
+                to_vertex_model_id,
+                vertex_region_for_model,
+            )
+
+            project_id, region = vertex
+            client = create_vertex_client(project_id=project_id, region=vertex_region_for_model(model, region))
+            return client, to_vertex_model_id(model)
+    import anthropic
+
+    return anthropic.Anthropic(api_key=os.environ[api_key_env]), model
+
+
 def llm_assist_grade(
     record: RunRecord,
     prompt: Any,
@@ -342,25 +367,7 @@ def llm_assist_grade(
     rubric = rubric or _RUBRIC
     effective_model = model
     if client is None:
-        api_key = os.environ.get(api_key_env)
-        if not api_key:
-            from connectors.llm.factory import vertex_config_or_none
-
-            vertex = vertex_config_or_none()
-            if vertex is not None:
-                from connectors.llm.vertex_provider import (
-                    create_vertex_client,
-                    to_vertex_model_id,
-                    vertex_region_for_model,
-                )
-
-                project_id, region = vertex
-                client = create_vertex_client(project_id=project_id, region=vertex_region_for_model(model, region))
-                effective_model = to_vertex_model_id(model)
-        if client is None:
-            import anthropic
-
-            client = anthropic.Anthropic(api_key=os.environ[api_key_env])
+        client, effective_model = anthropic_client(model, api_key_env)
     response = client.messages.create(
         model=effective_model,
         max_tokens=1024,
