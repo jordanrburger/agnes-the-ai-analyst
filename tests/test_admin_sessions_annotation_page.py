@@ -13,7 +13,7 @@ from tests.test_admin_sessions_cost_and_source import _auth
 
 
 def _page(seeded_app) -> str:
-    return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+    return seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
 
 
 class TestTheColumnAndFiltersAreDeclared:
