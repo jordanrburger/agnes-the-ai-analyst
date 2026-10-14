@@ -68,6 +68,19 @@ def annotations(failures: list[Failure], shard: str) -> list[str]:
     return lines
 
 
+def read_reruns(report: Path) -> list[str]:
+    return [line.split("\t", 1)[0] for line in report.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def rerun_annotations(reruns: list[str], shard: str) -> list[str]:
+    title = _escape_property(f"{shard} reran a test")
+    lines = [
+        f"::warning title={title}::{_escape_data(f'{test_id} failed once and passed on its rerun: a flaky or order-dependent test. Fix it; the rerun only keeps the queue moving.')}"
+        for test_id in dict.fromkeys(reruns)
+    ]
+    return lines[:MAX_ANNOTATIONS]
+
+
 def summary(failures: list[Failure], shard: str) -> str:
     if not failures:
         return f"### {shard} failed\n\nNo failing test in its report: a timeout, a crash or a collection error.\n"
@@ -79,12 +92,24 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Report a shard's failing tests as workflow annotations and a job summary."
     )
-    parser.add_argument("junit", type=Path)
+    parser.add_argument("junit", type=Path, nargs="?")
     parser.add_argument("--shard", required=True)
+    parser.add_argument("--reruns", type=Path, help="A --rerun-report file; reports its tests instead of failures.")
     args = parser.parse_args()
 
+    if args.reruns is not None:
+        reruns = read_reruns(args.reruns) if args.reruns.is_file() else []
+        for line in rerun_annotations(reruns, args.shard):
+            print(line)
+        step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if step_summary and reruns:
+            with open(step_summary, "a", encoding="utf-8") as handle:
+                rows = "\n".join(f"- `{test_id}`" for test_id in dict.fromkeys(reruns))
+                handle.write(f"### {args.shard} reran {len(set(reruns))} tests\n\n{rows}\n")
+        return 0
+
     try:
-        failures = read_failures(args.junit) if args.junit.is_file() else []
+        failures = read_failures(args.junit) if args.junit is not None and args.junit.is_file() else []
     except ET.ParseError:
         failures = []
 
