@@ -98,8 +98,8 @@ class CompanyDecisionsPgRepository:
         stmt = sa.select(t).where(t.c.status.in_(list(statuses)))
         if domain_id is not None:
             stmt = stmt.where(t.c.domain_id == domain_id)
-        if q and q.strip():
-            like = _like(q)
+        for term in (q or "").split():
+            like = _like(term)
             stmt = stmt.where(sa.or_(t.c.title.ilike(like, escape="\\"), t.c.statement.ilike(like, escape="\\")))
         if not admin:
             reach: list[Any] = []

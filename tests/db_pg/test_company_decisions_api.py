@@ -116,6 +116,8 @@ def test_owner_records_a_binding_decision_that_only_its_audience_sees(env):
     for reader in ("reader", "head_agent"):
         seen = client.get(BASE, headers=_h(tokens[reader])).json()
         assert [i["id"] for i in seen["items"]] == [decision["id"]]
+    searched = client.get(BASE, params={"q": "economy  FLIGHTS"}, headers=_h(tokens["reader"])).json()
+    assert [i["id"] for i in searched["items"]] == [decision["id"]]
     from src.repositories import memory_domains_repo
 
     memory_domains_repo().delete(finance)
