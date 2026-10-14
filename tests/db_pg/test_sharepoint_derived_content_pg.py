@@ -209,8 +209,7 @@ def test_an_agent_note_carries_its_session_files_and_the_owner_view_follows_them
 
 
 def test_document_mode_packages_leave_sharepoint_chunks_out_and_older_builds_unservable(pg_env, monkeypatch):
-    import duckdb
-
+    from src.duckdb_conn import _open_duckdb
     from src.knowledge_packaging import artifact_path, load_state, run_packaging_pass, servable
     from src.repositories import corpus_chunks_repo
 
@@ -230,7 +229,7 @@ def test_document_mode_packages_leave_sharepoint_chunks_out_and_older_builds_uns
     assert not servable(collection_build)
     assert run_packaging_pass()["built"] == ["col_sp"]
     assert servable(load_state()["col_sp"])
-    con = duckdb.connect(str(artifact_path("col_sp", True)), read_only=True)
+    con = _open_duckdb(str(artifact_path("col_sp", True)), read_only=True)
     try:
         assert con.execute("SELECT file_id FROM chunks").fetchall() == [("f_up",)]
     finally:
@@ -245,7 +244,9 @@ def test_a_crawled_spreadsheet_is_stored_as_markdown_and_never_becomes_a_table(p
     _seed_uploader("uploader1")
     _seed_collection(collection_id="col_sp", created_by="uploader1")
     monkeypatch.setattr(
-        crawler, "convert_to_markdown", lambda path, mime, **_kw: ConvertResult(markdown="| a | b |\n|---|---|\n| 1 | 2 |", engine="markitdown")
+        crawler,
+        "convert_to_markdown",
+        lambda path, mime, **_kw: ConvertResult(markdown="| a | b |\n|---|---|\n| 1 | 2 |", engine="markitdown"),
     )
     source = tmp_path / "budget.xlsx"
     source.write_bytes(b"xlsx bytes")
