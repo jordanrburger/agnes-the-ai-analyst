@@ -1,5 +1,3 @@
-"""``scripts/ops/alembic_downgrade.py``: revert one revision per step to a target set."""
-
 from __future__ import annotations
 
 import pytest
@@ -35,6 +33,12 @@ def test_dependency_edges_and_unknown_revisions_are_respected():
         helper.closure(graph, ["ghost"])
     with pytest.raises(helper.DowngradeError):
         helper.closure({"a": frozenset({"missing"})}, ["a"])
+
+
+def test_target_revision_missing_from_database_is_refused():
+    helper.require_target_applied({"base"}, {"base", "left"})
+    with pytest.raises(helper.DowngradeError, match="right"):
+        helper.require_target_applied({"base", "right"}, {"base", "left"})
 
 
 def test_static_parser_matches_alembic_graph():

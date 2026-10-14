@@ -12,7 +12,8 @@ The target is the closure of a release's heads, given either as a git ref
 statically with ``ast``, never imported) or as explicit head ids
 (``--target-rev``). A target whose closure names a revision the source does
 not define is refused. A database revision the current migrations directory
-does not know is refused too.
+does not know is refused too, and so is a target revision the database
+has not applied (a downgrade cannot install it).
 
 Stop every app process before running it; it does not take a lock.
 """
@@ -123,6 +124,12 @@ def plan_steps(graph: Graph, applied: set[str], target: set[str]) -> list[str]:
     return steps
 
 
+def require_target_applied(target: set[str], applied: set[str]) -> None:
+    missing = sorted(target - applied)
+    if missing:
+        raise DowngradeError(f"target revisions are not applied in the database, nothing to revert to: {missing}")
+
+
 def local_graph(script) -> Graph:
     graph: dict[str, frozenset[str]] = {}
     for rev in script.revision_map._revision_map.values():
@@ -189,6 +196,7 @@ def downgrade(url: str, target_ref: str | None, target_revs: list[str], dry_run:
     if unknown:
         raise DowngradeError(f"database holds revisions this migrations directory does not know: {unknown}")
     applied = closure(graph, heads)
+    require_target_applied(target, applied)
 
     steps = plan_steps(graph, applied, target)
     if dry_run:
@@ -208,14 +216,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--target-ref", help="git ref whose migrations/versions defines the target, e.g. v1.6.0")
     parser.add_argument("--target-rev", action="append", default=[], help="a head id of the target set (repeatable)")
-    parser.add_argument("--database-url", default=os.environ.get("DATABASE_URL"))
     parser.add_argument("--dry-run", action="store_true", help="print the planned steps and change nothing")
     args = parser.parse_args(argv)
-    if not args.database_url:
-        print("error: set DATABASE_URL or pass --database-url", file=sys.stderr)
+    database_url = os.environ.get("DATABASE_URL")
+    if not database_url:
+        print("error: set DATABASE_URL", file=sys.stderr)
         return 2
     try:
-        steps = downgrade(args.database_url, args.target_ref, args.target_rev, args.dry_run)
+        steps = downgrade(database_url, args.target_ref, args.target_rev, args.dry_run)
     except DowngradeError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
