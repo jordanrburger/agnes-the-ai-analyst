@@ -26,8 +26,9 @@
   accepts a file from one of them. A workspace in a subfolder of its
   repository maps to the same subfolder of each worktree, so sessions started
   elsewhere in the repository stay out. A worktree whose folder is a different Agnes workspace is skipped, and
-  when the same session id is in two folders the fuller copy is the one
-  uploaded. The export policy, `/agnes-private` and
+  when the same session id is in two folders the copy that holds a
+  conversation, and then the most recently written one, is uploaded. An
+  uploaded session is never replaced by a shorter copy. The export policy, `/agnes-private` and
   token redaction apply as for the workspace's own sessions, and a session id
   found in two folders is uploaded once. Without git, or outside a
   repository, push behaves as before.

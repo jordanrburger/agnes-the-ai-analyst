@@ -71,7 +71,7 @@ from cli.lib.content_export import read_policy
 from cli.lib.memory_manifest import manifest_for_session
 from cli.lib.private_list import read_all_private
 from cli.lib.push_lock import acquire_or_skip
-from cli.lib.session_paths import list_session_files
+from cli.lib.session_paths import has_conversation, list_session_files
 from cli.lib.session_retract import (
     FAILED,
     RETRACTED,
@@ -93,7 +93,6 @@ from cli.lib.upload_log import (
     session_skip_logged,
     uploaded_log_path,
 )
-from services.session_pipeline.lib import CONVERSATION_TURN_TYPES
 
 _CLAUDE = "claude-code"
 _SERVER_SESSION_MAX_BYTES = 50 * 1024 * 1024
@@ -285,30 +284,13 @@ def _partition(
         except OSError:
             continue
         prev = uploaded.get(sid)
-        if prev is not None and prev == size:
+        if prev is not None and (prev == size or (p in claude_paths and size < prev)):
             skipped_unchanged += 1
             continue
-        if size == 0 or (p in claude_paths and not _has_conversation(p)):
+        if size == 0 or (p in claude_paths and not has_conversation(p)):
             continue
         to_upload.append((sid, p, size))
     return to_upload, private_hits, skipped_unchanged, skipped_failed
-
-
-def _has_conversation(path: Path) -> bool:
-    try:
-        with path.open(encoding="utf-8", errors="replace") as lines:
-            for line in lines:
-                if '"type"' not in line:
-                    continue
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(entry, dict) and entry.get("type") in CONVERSATION_TURN_TYPES:
-                    return True
-    except OSError:
-        return True
-    return False
 
 
 def _retract_private_hits(workspace: Path, results: dict) -> None:

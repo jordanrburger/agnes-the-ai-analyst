@@ -677,6 +677,19 @@ def test_push_retries_a_session_an_older_cli_gave_up_on_as_too_large(tmp_path, m
     assert (payload["sessions"], payload["skipped_failed"]) == (1, 1)
 
 
+def test_push_never_replaces_an_uploaded_session_with_a_shorter_copy(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    calls = _record_uploads(monkeypatch)
+    shorter = _make_jsonl(tmp_path, "sid-moved.jsonl", content='{"type":"user"}\n')
+    _stub_sessions(monkeypatch, [shorter])
+    mark_uploaded(tmp_path, "sid-moved", shorter.stat().st_size + 500)
+
+    payload = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert _uploaded_names(calls) == []
+    assert (payload["sessions"], payload["skipped_unchanged"]) == (0, 1)
+
+
 def test_push_scans_worktree_sessions_and_accepts_them_as_transcripts(tmp_path, monkeypatch):
     from cli.lib.session_paths import session_dir
 

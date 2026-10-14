@@ -9,6 +9,7 @@ collapse-runs variant produced ``C-`` and pointed at a non-existent folder.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -97,7 +98,8 @@ def test_list_session_files_includes_git_worktree_folders(monkeypatch, tmp_path)
     own = _write_session(session_dir(workspace), "a.jsonl")
     in_sibling = _write_session(session_dir(sibling), "b.jsonl")
     in_nested = _write_session(session_dir(nested), "c.jsonl")
-    _write_session(session_dir(sibling), "a.jsonl")
+    older_copy = _write_session(session_dir(sibling), "a.jsonl")
+    os.utime(older_copy, (1_000_000, 1_000_000))
     _write_session(session_dir(tmp_path / "unrelated"), "d.jsonl")
 
     assert list_session_files(workspace) == [own, in_sibling, in_nested]
@@ -141,17 +143,19 @@ def test_list_session_files_skips_a_worktree_that_is_another_workspace(monkeypat
     assert list_session_files(workspace) == [own, in_same]
 
 
-def test_list_session_files_keeps_the_fuller_copy_of_a_session_found_twice(monkeypatch, tmp_path):
+def test_list_session_files_prefers_the_copy_of_a_session_that_holds_a_conversation(monkeypatch, tmp_path):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
     workspace = tmp_path / "ws"
     side = tmp_path / "ws-side"
     make_repo_with_worktrees(workspace, side)
-    _write_session(session_dir(workspace), "a.jsonl")
-    fuller = session_dir(side) / "a.jsonl"
-    fuller.parent.mkdir(parents=True, exist_ok=True)
-    fuller.write_text('{"type":"user"}\n{"type":"assistant"}\n')
+    metadata_only = session_dir(workspace) / "a.jsonl"
+    metadata_only.parent.mkdir(parents=True, exist_ok=True)
+    metadata_only.write_text('{"type":"last-prompt","prompt":"' + "x" * 200 + '"}\n')
+    conversation = session_dir(side) / "a.jsonl"
+    conversation.parent.mkdir(parents=True, exist_ok=True)
+    conversation.write_text('{"type":"user"}\n')
 
-    assert list_session_files(workspace) == [fuller]
+    assert list_session_files(workspace) == [conversation]
 
 
 def test_list_session_files_ignores_worktrees_when_git_is_unusable(monkeypatch, tmp_path):

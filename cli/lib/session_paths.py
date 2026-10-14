@@ -21,6 +21,7 @@ is invoked from.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -28,6 +29,7 @@ from pathlib import Path
 
 from cli.lib.workspace_manifest import read_manifest
 from cli.lib.workspace_resolve import is_workspace_shaped
+from services.session_pipeline.lib import CONVERSATION_TURN_TYPES
 
 _GIT_TIMEOUT_SECONDS = 5
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -152,19 +154,35 @@ def git_worktree_paths(workspace_root: str | Path) -> list[Path]:
 
 def list_session_files(workspace_root: str | Path) -> list[Path]:
     folders = [session_dir(workspace_root), *(session_dir(p) for p in git_worktree_paths(workspace_root))]
-    chosen: dict[str, Path] = {}
+    copies: dict[str, list[Path]] = {}
     for folder in folders:
         if not folder.is_dir():
             continue
         for path in sorted(folder.glob("*.jsonl"), key=lambda p: p.name):
-            current = chosen.get(path.stem)
-            if current is None or _size(path) > _size(current):
-                chosen[path.stem] = path
-    return list(chosen.values())
+            copies.setdefault(path.stem, []).append(path)
+    return [found[0] if len(found) == 1 else max(found, key=_preference) for found in copies.values()]
 
 
-def _size(path: Path) -> int:
+def _preference(path: Path) -> tuple[bool, int]:
     try:
-        return path.stat().st_size
+        modified = path.stat().st_mtime_ns
     except OSError:
-        return -1
+        modified = -1
+    return has_conversation(path), modified
+
+
+def has_conversation(path: Path) -> bool:
+    try:
+        with path.open(encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                if '"type"' not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict) and entry.get("type") in CONVERSATION_TURN_TYPES:
+                    return True
+    except OSError:
+        return True
+    return False
