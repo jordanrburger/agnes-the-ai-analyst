@@ -8,8 +8,9 @@
   the endpoint is on the issuer's host. An explicit `email_verified: false` in
   the ID token is still final, and an unreachable or misplaced userinfo
   endpoint ends in `sso_oauth_failed` instead of a misleading "unverified
-  email". The admin test sign-in page says "false or missing" instead of
-  "false". See `docs/auth-sso-okta.md`.
+  email". The admin test sign-in page no longer claims the claim was "false"
+  when it was only absent. See `docs/auth-sso-okta.md`; the extra userinfo
+  request is listed in `docs/on-prem-deployment.md` → *Appendix A*.
 
 ### Changed
 - **An SSO discovery document may no longer set HTTP client options.** A
