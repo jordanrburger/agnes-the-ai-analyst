@@ -1,8 +1,8 @@
 """source gaps leave the Review queue: open gap-only memory proposals move to the source_gap kind,
 and gap evidence stops counting toward an open memory proposal's support
 
-Revision ID: 0297_source_gaps_off_review
-Revises: 0296_memory_signal_consumption
+Revision ID: 0298_source_gaps_off_review
+Revises: 0297_client_sessions_os_type
 Create Date: 2026-10-14
 """
 
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0297_source_gaps_off_review"
-down_revision: str | Sequence[str] | None = "0296_memory_signal_consumption"
+revision: str = "0298_source_gaps_off_review"
+down_revision: str | Sequence[str] | None = "0297_client_sessions_os_type"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
