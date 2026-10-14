@@ -192,6 +192,7 @@ export interface BuilderLinkOption {
 }
 
 export interface BuilderLinkProps {
+  subject: string
   label: string
   choiceLabel: string
   submitLabel?: string
@@ -210,6 +211,7 @@ type LinkStep =
   | { kind: 'done'; message: ReactNode }
 
 export function BuilderLink({
+  subject,
   label,
   choiceLabel,
   submitLabel = 'Link',
@@ -223,6 +225,13 @@ export function BuilderLink({
   const [chosen, setChosen] = useState<BuilderLinkOption | null>(null)
   const [linking, setLinking] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [shownFor, setShownFor] = useState(subject)
+  if (shownFor !== subject) {
+    setShownFor(subject)
+    setStep({ kind: 'idle' })
+    setChosen(null)
+    setError(null)
+  }
 
   const open = () => {
     setStep({ kind: 'loading' })
@@ -319,6 +328,7 @@ export function BuilderShell({
       <div className="builder-shell">
         <PageHeader {...header} />
         <Blocked blocked={blocked} />
+        <LeaveGuard dirty={dirty} tabParam={tabParam} />
       </div>
     )
   const chat = (
