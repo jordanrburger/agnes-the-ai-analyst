@@ -13,7 +13,6 @@ mirroring the MCP secret endpoints).
 from __future__ import annotations
 
 import logging
-import os
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -62,9 +61,7 @@ async def list_slack_secrets(user: dict = Depends(require_admin)) -> SlackSecret
     repo = system_secrets_repo()
     out = []
     for name in SLACK_SECRET_NAMES:
-        if os.environ.get(name):
-            source, has_value = "env", True
-        elif repo.has(name):
+        if repo.has(name):
             source, has_value = "vault", True
         else:
             source, has_value = "unset", False
@@ -100,7 +97,7 @@ async def delete_slack_secret(
     name: str,
     user: dict = Depends(require_admin),
 ):
-    """Drop the vault row for ``name``. Resolution falls back to env / disabled."""
+    """Drop the vault row for ``name``. The Slack bot treats it as unset."""
     if name not in SLACK_SECRET_NAMES:
         raise HTTPException(status_code=400, detail="unknown_slack_secret")
     system_secrets_repo().delete(name)

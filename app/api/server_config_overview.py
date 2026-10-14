@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
@@ -339,7 +338,7 @@ def _slack_connected() -> bool:
         from src.repositories import system_secrets_repo
 
         repo = system_secrets_repo()
-        return any(os.environ.get(n) or repo.has(n) for n in SLACK_SECRET_NAMES)
+        return any(repo.has(n) for n in SLACK_SECRET_NAMES)
     except Exception:  # noqa: BLE001 - presence probe
         return False
 

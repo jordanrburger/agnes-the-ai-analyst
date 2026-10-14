@@ -1169,7 +1169,7 @@ GOOGLE_CLIENT_ID=$(gcloud secrets versions access latest --secret="$${OAUTH_ID_S
 GOOGLE_CLIENT_SECRET=$(gcloud secrets versions access latest --secret="$${OAUTH_SECRET_NAME}" 2>/dev/null || echo "")
 
 # Optional app-level secrets injected via the caller's `runtime_secret_env` map
-# (e.g. ANTHROPIC_API_KEY, SLACK_BOT_TOKEN). Module auto-grants
+# (e.g. ANTHROPIC_API_KEY). Module auto-grants
 # secretAccessor for each map key. Missing / 403 / empty -> silent fallback to ""
 # so the operator can wire a secret name before the value exists; the app
 # surfaces its own missing-key error at startup (e.g. _chat_anthropic_key_ok).

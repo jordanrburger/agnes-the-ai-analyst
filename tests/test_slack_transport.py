@@ -7,6 +7,8 @@ import logging
 
 import pytest
 
+from tests._slack_vault import stub_slack_vault
+
 
 def test_run_logged_swallows_and_logs_exception(caplog):
     """_run_logged must not propagate; it logs the failure so a scheduled
@@ -364,8 +366,7 @@ def test_start_slack_socket_transport_happy(monkeypatch):
     monkeypatch.setattr(main_mod, "get_slack_transport", lambda: "socket")
     monkeypatch.setattr(main_mod, "SocketModeDispatcher", FakeDispatcher)
     monkeypatch.setattr(main_mod, "socket_mode_preflight", lambda **k: (True, ""))
-    monkeypatch.setenv("SLACK_APP_TOKEN", "xapp-a")
-    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-b")
+    stub_slack_vault(monkeypatch, SLACK_APP_TOKEN="xapp-a", SLACK_BOT_TOKEN="xoxb-b")
     monkeypatch.setenv("UVICORN_WORKERS", "1")
 
     app = SimpleNamespace(state=SimpleNamespace())
@@ -415,8 +416,7 @@ def test_start_slack_socket_transport_failclosed_on_preflight(monkeypatch, caplo
 
     monkeypatch.setattr(main_mod, "get_slack_transport", lambda: "socket")
     monkeypatch.setattr(main_mod, "socket_mode_preflight", lambda **k: (False, "SLACK_APP_TOKEN missing"))
-    monkeypatch.setenv("SLACK_APP_TOKEN", "")
-    monkeypatch.setenv("SLACK_BOT_TOKEN", "")
+    stub_slack_vault(monkeypatch, SLACK_APP_TOKEN="", SLACK_BOT_TOKEN="")
     caplog.set_level(logging.ERROR, logger="app.main")
     app = SimpleNamespace(state=SimpleNamespace())
     import asyncio
@@ -456,8 +456,7 @@ def test_start_slack_socket_transport_routes_through_run_with_lease(monkeypatch)
     monkeypatch.setattr(main_mod, "SocketModeDispatcher", FakeDispatcher)
     monkeypatch.setattr(main_mod, "socket_mode_preflight", lambda **k: (True, ""))
     monkeypatch.setattr("app.coordination.leases.run_with_lease", fake_run_with_lease)
-    monkeypatch.setenv("SLACK_APP_TOKEN", "xapp-a")
-    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-b")
+    stub_slack_vault(monkeypatch, SLACK_APP_TOKEN="xapp-a", SLACK_BOT_TOKEN="xoxb-b")
     monkeypatch.setenv("UVICORN_WORKERS", "1")
 
     app = SimpleNamespace(state=SimpleNamespace())

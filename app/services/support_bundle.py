@@ -292,7 +292,7 @@ def _collect_process() -> dict:
 
 def _vault_backed_secret_keys() -> dict[str, str]:
     """Secret name -> its ``system_secrets`` row, for the readers that
-    resolve env > vault: the Slack tokens, the datasource credentials and the
+    consult the vault: the Slack tokens, the datasource credentials and the
     support secrets. Every other name here is read from the environment only,
     so a vault row of that name is nothing its reader would use."""
     from app import support_config
@@ -314,6 +314,8 @@ def _collect_secrets() -> dict:
     # Presence is a row that DECRYPTS (`get`, not `has`): after an
     # AGNES_VAULT_KEY change the row still exists but its reader gets None.
     # An unreadable vault answers "absent".
+    from services.slack_bot.secrets import SLACK_SECRET_NAMES
+
     try:
         vault_keys = _vault_backed_secret_keys()
         from src.repositories import system_secrets_repo
@@ -323,7 +325,7 @@ def _collect_secrets() -> dict:
         vault_keys = {}
 
     def present(name: str) -> bool:
-        if os.environ.get(name):
+        if name not in SLACK_SECRET_NAMES and os.environ.get(name):
             return True
         key = vault_keys.get(name)
         if key is None:

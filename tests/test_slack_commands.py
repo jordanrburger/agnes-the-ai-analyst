@@ -5,6 +5,7 @@ import asyncio
 
 import pytest
 
+from tests._slack_vault import stub_slack_vault
 from tests._system_db import migrated_system_db
 
 
@@ -63,7 +64,7 @@ def test_open_im_returns_channel_id(monkeypatch):
             assert json == {"users": "U123"}
             return _FakeResp()
 
-    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+    stub_slack_vault(monkeypatch, SLACK_BOT_TOKEN="xoxb-test")
     monkeypatch.setattr(snd.httpx, "AsyncClient", _FakeClient)
     got = asyncio.run(snd.open_im("U123"))
     assert got == "D777"
@@ -71,7 +72,7 @@ def test_open_im_returns_channel_id(monkeypatch):
 
 def test_open_im_returns_none_without_token(monkeypatch):
     from services.slack_bot import sender as snd
-    monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+    stub_slack_vault(monkeypatch)
     assert asyncio.run(snd.open_im("U123")) is None
 
 
@@ -80,7 +81,7 @@ def _sign_ok(monkeypatch):
     monkeypatch.setattr(sv, "verify_slack_signature", lambda *a, **k: True)
     import app.api.slack as slack_api
     monkeypatch.setattr(slack_api, "verify_slack_signature", lambda *a, **k: True)
-    monkeypatch.setenv("SLACK_SIGNING_SECRET", "shhh")
+    stub_slack_vault(monkeypatch, SLACK_SIGNING_SECRET="shhh")
 
 
 def _make_client(monkeypatch, scheduled):
@@ -103,7 +104,7 @@ def _make_client(monkeypatch, scheduled):
 def test_commands_bad_signature_401(monkeypatch):
     import app.api.slack as slack_api
     monkeypatch.setattr(slack_api, "verify_slack_signature", lambda *a, **k: False)
-    monkeypatch.setenv("SLACK_SIGNING_SECRET", "shhh")
+    stub_slack_vault(monkeypatch, SLACK_SIGNING_SECRET="shhh")
     scheduled: list = []
     client = _make_client(monkeypatch, scheduled)
     r = client.post("/api/slack/commands", data={"command": "/agnes", "text": "hi"})

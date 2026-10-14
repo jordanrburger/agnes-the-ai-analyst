@@ -16,6 +16,7 @@ from services.slack_bot.binding import (
     redeem_verification_code,
 )
 from src.db import _ensure_schema, get_system_db
+from tests._slack_vault import stub_slack_vault
 from tests._system_db import migrated_system_db
 
 
@@ -623,7 +624,7 @@ class TestResolveBotUserId:
 
         import services.slack_bot.identity as ident
 
-        monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+        stub_slack_vault(monkeypatch, SLACK_BOT_TOKEN="xoxb-test")
 
         class _Resp:
             def json(self):
@@ -651,7 +652,7 @@ class TestResolveBotUserId:
 
         import services.slack_bot.identity as ident
 
-        monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+        stub_slack_vault(monkeypatch, SLACK_BOT_TOKEN="xoxb-test")
 
         class _Resp:
             def json(self):
@@ -678,7 +679,7 @@ class TestResolveBotUserId:
 
         import services.slack_bot.identity as ident
 
-        monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+        stub_slack_vault(monkeypatch)
         assert asyncio.run(ident.resolve_bot_user_id()) is None
 
 
@@ -688,7 +689,7 @@ class TestSendEphemeralToUser:
 
         import services.slack_bot.sender as sender_mod
 
-        monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+        stub_slack_vault(monkeypatch, SLACK_BOT_TOKEN="xoxb-test")
         captured = {}
 
         class _FakeResp:
@@ -721,7 +722,7 @@ class TestSendEphemeralToUser:
 
         import services.slack_bot.sender as sender_mod
 
-        monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+        stub_slack_vault(monkeypatch)
         posted = []
 
         class _FakeClient:

@@ -3,6 +3,7 @@ import asyncio
 
 import pytest
 
+from tests._slack_vault import stub_slack_vault
 from tests._system_db import migrated_system_db
 
 
@@ -250,7 +251,7 @@ def _signed_form_request(monkeypatch, payload_json, *, good_sig=True):
     """Build a signed urlencoded interactivity (body, ts, sig)."""
     import hashlib, hmac, time
     from urllib.parse import urlencode
-    monkeypatch.setenv("SLACK_SIGNING_SECRET", "shh")
+    stub_slack_vault(monkeypatch, SLACK_SIGNING_SECRET="shh")
     body = urlencode({"payload": payload_json}).encode()
     ts = str(int(time.time()))
     base = b"v0:" + ts.encode() + b":" + body

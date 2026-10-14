@@ -10906,7 +10906,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Slack Secret
-         * @description Drop the vault row for ``name``. Resolution falls back to env / disabled.
+         * @description Drop the vault row for ``name``. The Slack bot treats it as unset.
          */
         delete: operations["delete_slack_secret_api_admin_slack_secrets__name__delete"];
         options?: never;

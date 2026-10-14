@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.slack import router as slack_router
+from tests._slack_vault import stub_slack_vault
 
 _SECRET = "ack-async-secret"
 
@@ -38,7 +39,7 @@ def _signed_post(client, payload: dict):
 
 
 def test_events_endpoint_acks_before_slow_dispatch(monkeypatch):
-    monkeypatch.setenv("SLACK_SIGNING_SECRET", _SECRET)
+    stub_slack_vault(monkeypatch, SLACK_SIGNING_SECRET=_SECRET)
 
     dispatched: list[dict] = []
 
@@ -71,7 +72,7 @@ def test_events_endpoint_acks_before_slow_dispatch(monkeypatch):
 
 
 def test_url_verification_still_returns_challenge(monkeypatch):
-    monkeypatch.setenv("SLACK_SIGNING_SECRET", _SECRET)
+    stub_slack_vault(monkeypatch, SLACK_SIGNING_SECRET=_SECRET)
     app = FastAPI()
     app.include_router(slack_router)
     with TestClient(app) as client:
@@ -81,7 +82,7 @@ def test_url_verification_still_returns_challenge(monkeypatch):
 
 
 def test_bad_signature_rejected(monkeypatch):
-    monkeypatch.setenv("SLACK_SIGNING_SECRET", _SECRET)
+    stub_slack_vault(monkeypatch, SLACK_SIGNING_SECRET=_SECRET)
     app = FastAPI()
     app.include_router(slack_router)
     with TestClient(app) as client:
