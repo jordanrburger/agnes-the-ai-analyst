@@ -7152,7 +7152,15 @@ metered server-side.
   the DuckDB backend.
   Params: `q` (required, 1–2,000 characters; longer queries answer `422`
   validation error), `k` (1–50,
-  default 10). Triple-surface: `agnes search` + MCP tool `knowledge_search`.
+  default 10), `client_session_id` (optional, `[A-Za-z0-9_-]{1,150}`, else
+  `422`): the Claude Code session the search runs in. `agnes search` and the
+  laptop MCP tool send it from `CLAUDE_CODE_SESSION_ID`; the `knowledge` hits
+  are then recorded as `retrieved` by that analyst conversation
+  (`memory_item_usage`, `source='analyst'`). Honored only on a request
+  authenticated with an `Authorization: Bearer` token, never a browser
+  cookie, and only while the session's rows belong to the caller (the first
+  user to write a session id owns it). A chat sandbox's own session binding
+  wins over it. Triple-surface: `agnes search` + MCP tool `knowledge_search`.
   The CLI's scope is `auto` by default (`--scope auto|server|local`; the
   older `--local` is a frozen alias for `--scope local`): the server
   answers, because only it holds the knowledge base, catalog, metrics,
@@ -8532,8 +8540,8 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/upload/artifacts
 - /api/upload/audit-events
 - /api/upload/local-md
-- /api/upload/sessions — `POST` a session transcript (JSONL; a `.gz` name means gzip). A transcript that holds no conversation (empty, or only Claude Code bookkeeping lines such as `last-prompt` or `cost-state`) is not stored: `200` with `"skipped": "no_conversation"`.
-- /api/upload/sessions/{filename}
+- /api/upload/sessions — `POST` a session transcript (JSONL; a `.gz` name means gzip). A transcript that holds no conversation (empty, or only Claude Code bookkeeping lines such as `last-prompt` or `cost-state`) is not stored: `200` with `"skipped": "no_conversation"`. Optional form field `memory_manifest` (at most 262,144 characters, else `422`): a JSON list of `{"id", "revision"}`, the corporate-memory items the workspace's `agnes pull` bundle carried when the session started (`agnes push` sends it). The items the caller can still receive are recorded as `delivered` to the session's conversation (`memory_item_usage`, `source='analyst'`, `thread_id` = the transcript's `sessionId`, the same key its facets use), and the response adds `memory_delivered` (rows newly written). A malformed manifest records nothing and never fails the upload; an upload without it behaves as before.
+- /api/upload/sessions/{filename} — `DELETE` one of the caller's own uploaded transcripts and everything derived from it. It also deletes the caller's own analyst `memory_item_usage` rows for the session id the filename names, even when no transcript was ever uploaded, which is how `/agnes-private` erases the searches a never-uploaded session recorded. `removed.memory_usage` counts them.
 
 ### `/api/user` — User setup tokens
 

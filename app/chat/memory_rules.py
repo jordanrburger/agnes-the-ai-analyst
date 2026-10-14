@@ -181,7 +181,7 @@ def record_session_memory_delivery(session: Any, *, owner: dict | None = None) -
             return 0
         from app.api.memory import build_agent_bundle
         from app.chat.session_identity import content_principal, narrows_the_caller
-        from src.corporate_memory.usage import record_delivered
+        from src.corporate_memory.usage import CHAT_SOURCE, record_delivered
         from src.repositories import users_repo
 
         person = owner or users_repo().get_by_email(user_email)
@@ -197,7 +197,7 @@ def record_session_memory_delivery(session: Any, *, owner: dict | None = None) -
                 subject = principal
         bundle = build_agent_bundle(subject, None, now=getattr(session, "started_at", None))
         refs = [(item["id"], item["revision"]) for item in bundle.get("approved") or [] if "revision" in item]
-        return record_delivered(str(thread_id), refs, user_id=person.get("id"))
+        return record_delivered(str(thread_id), refs, user_id=person.get("id"), source=CHAT_SOURCE)
     except Exception:
         logger.exception("corporate memory delivery could not be recorded for session %s", getattr(session, "id", None))
         return 0
