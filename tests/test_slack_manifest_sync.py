@@ -25,6 +25,7 @@ DOC_SOCKET = Path("docs/slack-manifest-socket.md")
 EXPECTED_BOT_SCOPES = {
     "app_mentions:read",
     "chat:write",
+    "commands",
     "im:history",
     "im:write",
     "reactions:write",
@@ -70,9 +71,29 @@ def test_bot_events_match(path: Path):
 
 @pytest.mark.parametrize("path", MANIFESTS, ids=lambda p: p.name)
 def test_slash_commands_match_canonical(path: Path):
-    canonical = [c["command"] for c in MANIFESTS[CANONICAL]["slash_commands"]]
-    ours = [c["command"] for c in MANIFESTS[path]["slash_commands"]]
+    canonical = [c["command"] for c in MANIFESTS[CANONICAL]["features"]["slash_commands"]]
+    ours = [c["command"] for c in MANIFESTS[path]["features"]["slash_commands"]]
     assert ours == canonical, f"{path}: slash commands drifted from canonical"
+
+
+SLACK_TOP_LEVEL_KEYS = {
+    "_metadata",
+    "display_information",
+    "features",
+    "oauth_config",
+    "settings",
+    "functions",
+    "workflows",
+    "datastores",
+    "outgoing_domains",
+    "types",
+}
+
+
+@pytest.mark.parametrize("path", MANIFESTS, ids=lambda p: p.name)
+def test_top_level_keys_are_accepted_by_slack(path: Path):
+    unknown = set(MANIFESTS[path]) - SLACK_TOP_LEVEL_KEYS
+    assert not unknown, f"{path}: Slack rejects top-level keys {sorted(unknown)}"
 
 
 def test_transport_stanzas():

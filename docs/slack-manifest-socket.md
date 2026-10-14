@@ -24,25 +24,26 @@ features:
     home_tab_enabled: false
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
+  slash_commands:
+    - command: /agnes
+      description: Ask Agnes a data question
+      usage_hint: "<your question> | help"
+      should_escape: false
+    - command: /agnes-new
+      description: Archive your Agnes session and start fresh
+      should_escape: false
+    - command: /agnes-status
+      description: Show your active Agnes session count and cap
+      should_escape: false
 oauth_config:
   scopes:
     bot:
       - app_mentions:read # event: app_mention
       - chat:write # chat.postMessage / chat.postEphemeral / chat.update
+      - commands # features.slash_commands: /agnes, /agnes-new, /agnes-status
       - im:history # event: message.im (DMs with the bot)
       - im:write # conversations.open (opening the DM channel)
       - reactions:write # reactions.add (ack emoji; degrades to a log warning)
-slash_commands:
-  - command: /agnes
-    description: Ask Agnes a data question
-    usage_hint: "<your question> | help"
-    should_escape: false
-  - command: /agnes-new
-    description: Archive your Agnes session and start fresh
-    should_escape: false
-  - command: /agnes-status
-    description: Show your active Agnes session count and cap
-    should_escape: false
 settings:
   event_subscriptions:
     bot_events:
