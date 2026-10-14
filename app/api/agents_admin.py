@@ -98,6 +98,7 @@ _ITEM_TYPES = frozenset(
 
 _SCOPE_MODE_VALUES = frozenset({"all", "selected"})
 _MEMORY_WRITE_MODE_VALUES = frozenset({"off", "propose", "auto"})
+_GRAPH_MODE_VALUES = frozenset({"all", "none"})
 
 # Mirrors `src.repositories.agents._UPDATABLE` minus `slug` (immutable via
 # this API — see `update_agent`; the draft-slug-follow rule still writes it
@@ -114,6 +115,7 @@ _UPDATABLE_FIELDS = frozenset(
         "tables_mode",
         "memory_mode",
         "memory_write_mode",
+        "graph_mode",
         # Builder-shape projections (Task C1.1) — the same superset columns
         # the retired `/agents` builder router (`app/api/agents.py`, deleted
         # in Task C1.2) used to write.
@@ -161,6 +163,7 @@ class CreateAgentRequest(BaseModel):
     template_entity_id: str | None = None
     sign_in_modes: dict[str, str] | None = None
     action_policy: dict[str, dict[str, Any]] | None = None
+    graph_mode: str | None = None
 
 
 class UpdateAgentRequest(BaseModel):
@@ -177,6 +180,7 @@ class UpdateAgentRequest(BaseModel):
     tables_mode: str | None = None
     memory_mode: str | None = None
     memory_write_mode: str | None = None
+    graph_mode: str | None = None
     sign_in_modes: dict[str, str] | None = None
     action_policy: dict[str, dict[str, Any]] | None = None
     # --- Builder-shape projections (Task C1.1), see CreateAgentRequest.
@@ -429,6 +433,7 @@ def _serialize(
         if out.get(key) is not None:
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
+    out["graph_mode"] = out.get("graph_mode") or "all"
     if voice_enabled_ids is not None:
         out["voice_enabled"] = str(out.get("id") or "") in voice_enabled_ids
     else:
@@ -618,6 +623,13 @@ def _validate_mode_values(updates: dict[str, Any]) -> None:
             400,
             "invalid_mode",
             f"memory_write_mode must be one of {sorted(_MEMORY_WRITE_MODE_VALUES)}, got '{memory_write_mode}'",
+        )
+    graph_mode = updates.get("graph_mode")
+    if graph_mode is not None and graph_mode not in _GRAPH_MODE_VALUES:
+        raise _err(
+            400,
+            "invalid_mode",
+            f"graph_mode must be one of {sorted(_GRAPH_MODE_VALUES)}, got '{graph_mode}'",
         )
 
 
@@ -844,6 +856,8 @@ async def create_agent(
     _validated_connections(payload.connections, user["id"])
     sign_in_modes = _validated_sign_in_modes(payload.sign_in_modes)
     action_policy = _validated_action_policy(payload.action_policy)
+    graph_mode = payload.graph_mode or "all"
+    _validate_mode_values({"graph_mode": graph_mode})
 
     agent_id = str(uuid.uuid4())
     try:
@@ -863,6 +877,7 @@ async def create_agent(
             connections_mode="selected",
             tables_mode="selected",
             memory_mode="selected",
+            graph_mode=graph_mode,
             status=status,
             # Builder-shape projections (Task C1.1) — same columns, same
             # opaque JSON-text encoding the retired `/agents` builder router

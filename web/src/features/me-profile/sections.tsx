@@ -183,10 +183,16 @@ export function profileAside(profile: Profile, access: AccessQuery): DetailSecti
       value: `${identity.provider_type} · ${identity.subject}`,
     })
   return [
-    { id: 'glance', title: 'At a glance', body: <FactList facts={facts} layout="rows" /> },
+    {
+      id: 'glance',
+      title: 'At a glance',
+      frame: true,
+      body: <FactList facts={facts} layout="rows" />,
+    },
     {
       id: 'elsewhere',
       title: 'Elsewhere',
+      frame: true,
       body: (
         <ul>
           <li>
