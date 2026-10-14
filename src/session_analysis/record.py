@@ -113,6 +113,7 @@ class Message:
 
     role: str
     content: str
+    by_other_person: bool = False
 
 
 @dataclass(frozen=True)

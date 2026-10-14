@@ -511,6 +511,12 @@ def _memory_entry(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _by_other_person(sender_email: Any, owner_email: str | None) -> bool:
+    if not sender_email or not owner_email:
+        return False
+    return str(sender_email).strip().lower() != owner_email.strip().lower()
+
+
 def build_conversation_record(
     session: Mapping[str, Any],
     messages: Sequence[Mapping[str, Any]],
@@ -520,6 +526,7 @@ def build_conversation_record(
     *,
     content_mode: str,
     anonymizer: Callable[[str], str] | None = None,
+    owner_email: str | None = None,
 ) -> dict[str, Any]:
     """One conversation-corpus record (spec 3.12's field table).
 
@@ -557,6 +564,7 @@ def build_conversation_record(
                 "turn_id": m.get("turn_id"),
                 "created_at": created_at_iso,
                 "parts": transformed_parts,
+                "by_other_person": _by_other_person(m.get("sender_email"), owner_email),
             }
         )
         if raw_parts:
@@ -743,6 +751,7 @@ def iter_conversations(
             memories_by_session.get(sid, []),
             content_mode=repo_bundle.content_mode,
             anonymizer=repo_bundle.anonymizer,
+            owner_email=row.get("user_email"),
         )
         records.append(record)
     return records, next_cursor, keys
@@ -822,6 +831,7 @@ def records_for_session_ids(
             memories_by_session.get(sid, []),
             content_mode=repo_bundle.content_mode,
             anonymizer=repo_bundle.anonymizer,
+            owner_email=getattr(session, "user_email", None),
         )
         records.append(record)
     return records

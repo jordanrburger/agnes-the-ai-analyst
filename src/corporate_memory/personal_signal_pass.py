@@ -139,7 +139,9 @@ def run_personal_signal_pass(
 ) -> MemorySignalDraft | None:
     indices = excerpt_indices(ref.turn_ids, len(record.messages))
     user_turns = [
-        (i, typed_text(record.messages[i].content)) for i in indices if record.messages[i].role == "user"
+        (i, typed_text(record.messages[i].content))
+        for i in indices
+        if record.messages[i].role == "user" and not record.messages[i].by_other_person
     ]
     user_turns = [(i, text) for i, text in user_turns if text.strip()]
     excerpt = "\n".join(f"[t{i}] user: {text}" for i, text in user_turns)

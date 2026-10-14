@@ -351,7 +351,11 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
     """Map a conversation-export record onto the shared input contract."""
     raw_messages = conv.get("messages_json") or []
     messages = tuple(
-        Message(role=str(m.get("role") or ""), content=str(m.get("content") or ""))
+        Message(
+            role=str(m.get("role") or ""),
+            content=str(m.get("content") or ""),
+            by_other_person=bool(m.get("by_other_person")),
+        )
         for m in raw_messages
         if isinstance(m, dict)
     )
