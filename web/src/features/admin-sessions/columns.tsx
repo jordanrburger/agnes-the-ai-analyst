@@ -1,14 +1,19 @@
 import { Badge, ButtonInline } from '@keboola/design'
-import { TitleCell, type Column, type Facet, type FacetSelection } from '../../patterns'
+import {
+  TitleCell,
+  Timestamp,
+  formatTimestamp,
+  type Column,
+  type Facet,
+  type FacetSelection,
+} from '../../patterns'
 import { sessionHref, type SessionFacets, type SessionRow, type SessionsFilters } from './api'
 import {
   costTitle,
   fmtCost,
   fmtDuration,
   fmtN,
-  fmtTime,
   fmtTokens,
-  fmtWhen,
   tokensTitle,
   toolCallsTitle,
 } from './format'
@@ -150,7 +155,7 @@ function WhenCell({ row }: { row: SessionRow }) {
   return (
     <TitleCell
       href={sessionHref(row)}
-      title={fmtTime(row.started_at)}
+      title={<Timestamp value={row.started_at} />}
       description={matchText(row)}
       badge={
         resumed ? (
@@ -194,7 +199,7 @@ function OutcomeCell({ row }: { row: SessionRow }) {
 function ReviewCell({ row, onAnnotate }: { row: SessionRow; onAnnotate: (r: SessionRow) => void }) {
   const a = row.annotation
   const title = a?.updated_at
-    ? `Last changed by ${a.updated_by_email ?? 'someone'} ${fmtWhen(String(a.updated_at))}`
+    ? `Last changed by ${a.updated_by_email ?? 'someone'} ${formatTimestamp(a.updated_at)}`
     : 'Nobody has annotated this session'
   const parts: string[] = []
   if (a?.rating) parts.push(a.rating)

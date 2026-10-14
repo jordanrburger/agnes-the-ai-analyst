@@ -38,16 +38,6 @@ export function fmtCost(usd: number | null | undefined): string {
   return `$${Math.round(usd).toLocaleString()}`
 }
 
-export function fmtTime(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
-}
-
-export function fmtWhen(iso: string | null | undefined): string {
-  return iso ? `on ${fmtTime(iso)}` : ''
-}
-
 function plural(n: number, one: string, many: string): string {
   return `${fmtN(n)} ${n === 1 ? one : many}`
 }

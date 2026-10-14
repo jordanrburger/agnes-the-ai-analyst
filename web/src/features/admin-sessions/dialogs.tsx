@@ -1,10 +1,10 @@
 import { Button, FormGroup, Label, RadioGroup, Textarea, TextInput } from '@keboola/design'
 import { useEffect, useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
-import { Note } from '../../patterns'
+import { Note, Timestamp } from '../../patterns'
 import type { SessionAnnotation, SessionRow, SessionsFilters } from './api'
 import { currentView } from './api'
-import { describeView, fmtWhen } from './format'
+import { describeView } from './format'
 
 type ReviewState = '' | 'needs_review' | 'reviewed'
 type Rating = '' | 'good' | 'bad'
@@ -179,7 +179,7 @@ export function AnnotateDialog({
       </FormGroup>
       {base?.updated_at && (
         <p>
-          Last changed by {base.updated_by_email ?? 'someone'} {fmtWhen(String(base.updated_at))}
+          Last changed by {base.updated_by_email ?? 'someone'} <Timestamp value={base.updated_at} />
         </p>
       )}
     </DialogShell>
