@@ -24,7 +24,7 @@ from src.session_analysis.record import (
     ConversationRecord,
     Message,
 )
-from src.session_analysis.signals import MAX_KNOWLEDGE_SIGNALS, MAX_PERSONAL_SIGNALS, SIGNAL_KINDS
+from src.session_analysis.signals import MAX_KNOWLEDGE_SIGNALS, ORGANISATION_KINDS, SIGNAL_KINDS
 
 #: Hard cap on transcript characters. Drivers truncate too; this is the
 #: backstop, because a driver that forgets is a cost incident rather than a
@@ -112,9 +112,8 @@ Respond with valid JSON matching the provided schema and nothing else."""
 KNOWLEDGE_SIGNALS_SECTION = """Every transcript line starts with a turn marker such as [t3]. Also record
 knowledge_signals: the moments where the conversation shows something about the
 user's organization or its data that a later conversation, with a different
-person asking a different question, would answer better for knowing, and,
-separately, what the user said about themselves that a later conversation with
-the same person would answer better for knowing. Use these kinds:
+person asking a different question, would answer better for knowing. Use these
+kinds:
 - user_taught: the user stated a fact, definition, rule or source of truth
   about their organization or data that the assistant did not have. The user's
   own words must carry it.
@@ -129,18 +128,6 @@ the same person would answer better for knowing. Use these kinds:
   a glossary entry.
 - knowledge_missing: the assistant could not answer well because the
   organization has not decided or written down something it needed.
-- user_stated_self: in a message they typed themselves, the user stated a
-  lasting fact or standing preference about themselves that changes how future
-  work for them should be done: their role or team, what they are responsible
-  for, or how they want answers. Text that only sits in the user's turn never
-  counts: a pasted brief or document, instructions written for the assistant,
-  a scheduled or automated task's prompt, or tool output. Write the subject as
-  the kind of fact, such as "user's role" or "preferred answer format", never
-  a person's or company's name, a user ID, an email, a path or a link. Never
-  health, employment plans, finances, family or personal life, religion or
-  beliefs, sexual orientation, political opinions, union membership, or
-  biometric or genetic data. A conversation with a single user message almost
-  never carries one.
 
 None of these is a knowledge signal:
 - anything the assistant read from a semantic model, metric, glossary, skill
@@ -162,13 +149,13 @@ None of these is a knowledge signal:
 - an assumption, guess or workaround of the assistant's that the user did not
   confirm, such as a likely cause of an odd number;
 - a refused request or a missing permission;
-- preferences about how the assistant should write or format, except as user_stated_self.
+- preferences about how the assistant should write or format.
 
 For each signal give a short PII-free subject naming what the knowledge is
 about, for example "definition of active customer", and the turn numbers where
 it occurs. For knowledge_missing, write the subject as the open question, for
 example "do trainee hours count toward utilization?". Record each piece of
-knowledge once: at most five about the organization and at most three user_stated_self. Most conversations carry none: leave the list
+knowledge once, at most five. Most conversations carry none: leave the list
 empty."""
 
 _RESPONSE_CONTRACT = "Respond with valid JSON matching the provided schema and nothing else."
@@ -218,15 +205,12 @@ FACET_SCHEMA["required"] = list(FACET_SCHEMA["properties"])
 
 KNOWLEDGE_SIGNALS_PROPERTY: dict = {
     "type": "array",
-    "description": (
-        f"At most {MAX_KNOWLEDGE_SIGNALS} organization entries and {MAX_PERSONAL_SIGNALS} user_stated_self entries. "
-        "Empty when the conversation carries none."
-    ),
+    "description": f"At most {MAX_KNOWLEDGE_SIGNALS} entries. Empty when the conversation carries none.",
     "items": {
         "type": "object",
         "additionalProperties": False,
         "properties": {
-            "kind": {"type": "string", "enum": list(SIGNAL_KINDS)},
+            "kind": {"type": "string", "enum": [kind for kind in SIGNAL_KINDS if kind in ORGANISATION_KINDS]},
             "subject": {"type": "string"},
             "turn_ids": {"type": "array", "items": {"type": "integer"}},
         },

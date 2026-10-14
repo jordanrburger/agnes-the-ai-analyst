@@ -12,9 +12,8 @@
   off and to 5 with it on, so each instance re-analyses its conversations
   once, at the per-conversation cost the backfill estimate on
   `/admin/session-analysis` shows.
-- **Session analysis notices what users say about themselves.** With
-  corporate memory on, the signals prompt records a personal
-  `user_stated_self` signal (a user's role, team, work, plans or standing
-  preferences; never sensitive categories), at most three per conversation
-  and outside the organization's cap of five. Capture discards it until
-  personal memory capture ships.
+
+### Internal
+- Session analysis keeps the personal `user_stated_self` knowledge-signal kind
+  out of the facet row and the memory capture ledger, and parses it under its
+  own cap of three. The prompt does not ask for it yet.
