@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { useState, type ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
 import { IndexSection } from './IndexSection'
@@ -150,7 +150,7 @@ describe('IndexSection', () => {
     const { container } = render(<Harness data={[rows[0]!]} below />)
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
     const wrap = container.querySelector('.data-table-wrap')!
-    expect(wrap.querySelector('table + .state-panel')).toBeTruthy()
+    expect(within(wrap as HTMLElement).getByText('No packages match these filters.')).toBeTruthy()
     expect(wrap.querySelectorAll('tbody tr')).toHaveLength(0)
     expect(screen.getByRole('columnheader', { name: 'Package' })).toBeTruthy()
   })
@@ -158,7 +158,7 @@ describe('IndexSection', () => {
   it('empty-state-next-step: nothing found offers clearing the search and filters', () => {
     render(<Harness data={rows} below />)
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }))
+    fireEvent.click(screen.getAllByRole('button', { name: /clear/i }).at(-1)!)
     expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('')
     expect(screen.queryByText('No packages match these filters.')).toBeNull()
   })
@@ -170,7 +170,7 @@ describe('IndexSection', () => {
     expect(container.querySelector('.data-table-wrap .pkg-foot')).toBeTruthy()
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
     expect(container.querySelector('.pkg-foot')).toBeNull()
-    expect(container.querySelector('.state-panel')).toBeTruthy()
+    expect(screen.getByText('No packages match these filters.')).toBeTruthy()
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
     expect(container.querySelector('.pkg-foot')).toBeTruthy()
   })

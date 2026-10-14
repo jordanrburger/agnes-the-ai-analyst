@@ -30,10 +30,6 @@ export interface IndexSectionProps<T> {
   toolbarLabel?: string
   /** Replaces the whole toolbar + body when the query returned no rows. */
   empty?: ReactNode
-  /** When search or facets match nothing: the header row stays and this
-      message renders under the table, with the clear action and
-      `nothingFoundActions`. Without it the body's `messages.nothingFound`
-      fills a row inside the table. */
   nothingFound?: string
   nothingFoundActions?: ReactNode
   /** Controls beside Filter in the toolbar (a Display menu). */
@@ -105,9 +101,10 @@ export function IndexSection<T>({
   const belowTable = state === 'nothing_found' && nothingFound !== undefined
   const clearable =
     !shared &&
+    !(filter?.active === true && filter.clear === undefined) &&
     (term !== '' ||
       (facets ? appliedCount(facets.selection) > 0 : false) ||
-      (filter?.active === true && filter.clear !== undefined))
+      filter?.active === true)
   const onClear = clearable
     ? () => {
         if (search && term !== '') search.onChange('')

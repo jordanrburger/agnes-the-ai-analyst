@@ -124,10 +124,15 @@ export interface IndexPageSections {
 
 export type IndexPageProps<T> = IndexPageBase & (IndexPageSingle<T> | IndexPageSections)
 
-function deriveState<T>(query: QueryLike<T[]>, rows: T[], narrowed: boolean): ViewState | 'ready' {
+function deriveState<T>(
+  query: QueryLike<T[]>,
+  rows: T[],
+  narrowed: boolean,
+  narrowedOnServer: boolean,
+): ViewState | 'ready' {
   if (query.isPending) return 'loading'
   if (query.isError) return 'failed'
-  if ((query.data ?? []).length === 0) return 'empty'
+  if ((query.data ?? []).length === 0 && !narrowedOnServer) return 'empty'
   if (narrowed && rows.length === 0) return 'nothing_found'
   return 'ready'
 }
@@ -371,7 +376,7 @@ function SingleList<T>({
   const searched = searchRows(all, search)
   const rows = facets ? applyFacets(searched, facets.list, facets.selection) : searched
   const narrowed = term.trim() !== '' || (facets ? appliedCount(facets.selection) > 0 : false)
-  const state = deriveState(query, rows, narrowed)
+  const state = deriveState(query, rows, narrowed, search?.server === true && term.trim() !== '')
   const clear = () => {
     if (search && term !== '') search.onChange('')
     if (facets && appliedCount(facets.selection) > 0) facets.onChange({})

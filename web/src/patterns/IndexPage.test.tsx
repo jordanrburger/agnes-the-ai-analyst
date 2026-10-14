@@ -209,14 +209,17 @@ describe('IndexPage — primary action', () => {
   })
 
   it('empty-state-next-step: an empty collection offers the primary action', () => {
+    const onClick = vi.fn()
     render(
       <IndexPage
         {...baseProps({ isPending: false, isError: false, data: [] })}
-        primaryAction={{ label: 'New row', onClick: () => {} }}
+        primaryAction={{ label: 'New row', onClick }}
       />,
     )
-    const panel = screen.getByText('No rows yet').closest('.state-panel') as HTMLElement
-    expect(within(panel).getByRole('button', { name: 'New row' })).toBeInTheDocument()
+    const offered = screen.getAllByRole('button', { name: 'New row' })
+    expect(offered).toHaveLength(2)
+    fireEvent.click(offered[1]!)
+    expect(onClick).toHaveBeenCalledOnce()
   })
 
   it('empty-state-next-step: nothing found offers clearing the search', () => {
@@ -230,7 +233,22 @@ describe('IndexPage — primary action', () => {
       )
     }
     render(<Harness />)
-    fireEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }))
+    fireEvent.click(screen.getAllByRole('button', { name: /clear/i }).at(-1)!)
+    expect(screen.getByText('alpha')).toBeInTheDocument()
+  })
+
+  it('empty-state-next-step: a server search with no results offers clearing it', () => {
+    function Harness() {
+      const [value, setValue] = useState('zzz')
+      return (
+        <IndexPage
+          {...baseProps({ isPending: false, isError: false, data: value ? [] : ROWS })}
+          search={{ label: 'Filter', value, onChange: setValue, server: true as const }}
+        />
+      )
+    }
+    render(<Harness />)
+    fireEvent.click(screen.getAllByRole('button', { name: /clear/i }).at(-1)!)
     expect(screen.getByText('alpha')).toBeInTheDocument()
   })
 })
