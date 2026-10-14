@@ -17,6 +17,8 @@ from src.models.memory_checks import MemoryCheckEvaluation
 from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
 
 TARGET_KIND_MEMORY = "memory"
+TARGET_KIND_SOURCE_GAP = "source_gap"
+SOURCE_GAP_SIGNAL = "source_gap"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 EVIDENCE_KIND_WITHDRAWAL = "withdrawal"
 EVIDENCE_KIND_RECHECK = "recheck"
@@ -160,6 +162,13 @@ class ImprovementProposalsPgRepository:
                 self._evidence.c.confirmed_by_user.is_not(False),
                 self._evidence.c.withdrawn_at.is_(None),
                 self._evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
+                sa.or_(
+                    self._evidence.c.signal_kind.is_distinct_from(SOURCE_GAP_SIGNAL),
+                    sa.exists().where(
+                        self._proposals.c.id == proposal_id,
+                        self._proposals.c.target_kind == TARGET_KIND_SOURCE_GAP,
+                    ),
+                ),
             )
             .scalar_subquery()
         )
@@ -341,7 +350,9 @@ class ImprovementProposalsPgRepository:
                 self._refresh_support(conn, proposal_id)
         return deleted
 
-    def handled_statements(self, *, source: str, thread_id: str, include_unconfirmed: bool = True) -> set[str]:
+    def handled_statements(
+        self, *, source: str, thread_id: str, include_unconfirmed: bool = True, target_kind: str = TARGET_KIND_MEMORY
+    ) -> set[str]:
         evidence, proposals = self._evidence, self._proposals
         stmt = (
             sa.select(evidence.c.statement)
@@ -350,7 +361,7 @@ class ImprovementProposalsPgRepository:
                 evidence.c.source == source,
                 evidence.c.thread_id == thread_id,
                 evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
-                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.target_kind == target_kind,
             )
         )
         if not include_unconfirmed:
@@ -358,7 +369,7 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return {normalise_statement(row[0]) for row in conn.execute(stmt)}
 
-    def open_proposal_with_statement(self, statement_norm: str) -> str | None:
+    def open_proposal_with_statement(self, statement_norm: str, *, target_kind: str = TARGET_KIND_MEMORY) -> str | None:
         evidence, proposals = self._evidence, self._proposals
         stmt = (
             sa.select(evidence.c.proposal_id)
@@ -366,7 +377,7 @@ class ImprovementProposalsPgRepository:
             .where(
                 _normalised(evidence.c.statement) == statement_norm,
                 evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
-                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.target_kind == target_kind,
                 proposals.c.status.in_(OPEN_STATUSES),
             )
             .order_by(proposals.c.created_at, proposals.c.id)
@@ -375,16 +386,16 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return conn.execute(stmt).scalar()
 
-    def rejected_lessons(self, *, limit: int) -> list[dict]:
+    def rejected_lessons(self, *, limit: int, target_kind: str = TARGET_KIND_MEMORY) -> list[dict]:
         proposals = self._proposals
         reopened = sa.select(proposals.c.payload[REOPENS_PROPOSAL_KEY].astext).where(
-            proposals.c.target_kind == TARGET_KIND_MEMORY,
+            proposals.c.target_kind == target_kind,
             proposals.c.payload[REOPENS_PROPOSAL_KEY].astext.is_not(None),
         )
         stmt = (
             sa.select(proposals)
             .where(
-                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.target_kind == target_kind,
                 proposals.c.status == STATUS_REJECTED,
                 proposals.c.id.notin_(reopened),
             )
@@ -435,6 +446,9 @@ class ImprovementProposalsPgRepository:
             .order_by(self._evidence.c.created_at, self._evidence.c.id)
         )
         return [dict(r._mapping) for r in rows]
+
+    def evidence_rows(self, proposal_id: str, *, conn: Connection) -> list[dict]:
+        return self._evidence_rows(conn, proposal_id)
 
     def _get(self, conn: Connection, proposal_id: str) -> dict | None:
         row = conn.execute(sa.select(self._proposals).where(self._proposals.c.id == proposal_id)).first()
@@ -562,6 +576,22 @@ class ImprovementProposalsPgRepository:
                 updated_at=sa.func.now(),
             )
         )
+
+    def move_to_memory(
+        self, proposal_id: str, *, payload: dict[str, Any], directive_findings: list[dict], conn: Connection
+    ) -> None:
+        conn.execute(
+            sa.update(self._proposals)
+            .where(self._proposals.c.id == proposal_id)
+            .values(
+                target_kind=TARGET_KIND_MEMORY,
+                status=STATUS_DRAFTED,
+                payload=payload,
+                directive_findings=directive_findings,
+                updated_at=sa.func.now(),
+            )
+        )
+        self._refresh_support(conn, proposal_id)
 
     def claim_for_evaluation(self, *, limit: int, proposal_ids: Sequence[str] | None = None) -> list[dict]:
         proposals = self._proposals

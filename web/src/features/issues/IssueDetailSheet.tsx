@@ -22,7 +22,7 @@ import { issueRef, statusBadge, type IssueViewer } from './columns'
 import type { IssueComment, IssueCommentUpload, IssueDetail } from './types'
 import type { CommentComposer, PendingFile } from './useCommentComposer'
 import { IssueMarkdown } from './IssueMarkdown'
-import { REMOVED_NOTE, useRemovedAttachmentComponents } from './removedAttachments'
+import { REMOVED_NOTE, useAttachmentPlaceholders } from './attachmentPlaceholders'
 import {
   CHIP,
   CHIP_ERROR,
@@ -208,10 +208,11 @@ function CommentItem({
   onAskDelete: (upload: IssueCommentUpload) => void
 }) {
   const uploads = comment.uploads ?? []
-  const components = useRemovedAttachmentComponents(
-    comment.issue_id,
-    comment.removed_attachments ?? [],
-  )
+  const components = useAttachmentPlaceholders(comment.issue_id, {
+    removed: comment.removed_attachments,
+    unavailable: comment.unavailable_attachments,
+    pending: comment.pending_attachments,
+  })
 
   const facet = commentFacet(comment.author_kind)
 

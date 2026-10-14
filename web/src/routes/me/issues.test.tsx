@@ -91,6 +91,8 @@ const COMMENT = {
   created_at: '2026-09-20T11:00:00Z',
   uploads: [],
   removed_attachments: [],
+  unavailable_attachments: [],
+  pending_attachments: [],
 }
 
 const DETAIL = {
@@ -935,6 +937,44 @@ describe('MyIssuesPage attachments', () => {
       ).toBeInTheDocument()
       expect(within(panel).queryByText(/Removed by support/)).toBeNull()
     })
+  })
+
+  it('names a support file that will not arrive, and one on its way until it lands', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let served = 0
+      const panel = await openPanel({
+        'GET /api/issues/i1': () => {
+          served += 1
+          return json({
+            ...DETAIL,
+            comments: [
+              {
+                ...COMMENT,
+                body: '![late.png](/api/issues/i1/attachments/att3) [report.pdf](/api/issues/i1/attachments/att2) ![big.png](/api/issues/i1/attachments/att5)',
+                unavailable_attachments: [
+                  { id: 'att2', filename: 'report.pdf' },
+                  { id: 'att5', filename: 'big.png' },
+                ],
+                pending_attachments: served > 1 ? [] : [{ id: 'att3', filename: 'late.png' }],
+              },
+            ],
+          })
+        },
+      })
+      expect(within(panel).getByText(/report\.pdf/)).toBeInTheDocument()
+      expect(within(panel).getByText(/big\.png/)).toBeInTheDocument()
+      expect(within(panel).getByText(/late\.png/)).toBeInTheDocument()
+      expect(within(panel).queryByRole('link', { name: 'report.pdf' })).toBeNull()
+      expect(within(panel).queryByRole('img')).toBeNull()
+
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await within(panel).findByRole('img', { name: 'late.png' })).toBeInTheDocument()
+      expect(within(panel).queryByText(/late\.png/)).toBeNull()
+      expect(within(panel).getByText(/big\.png/)).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('deletes an unsent upload after confirmation and refetches', async () => {

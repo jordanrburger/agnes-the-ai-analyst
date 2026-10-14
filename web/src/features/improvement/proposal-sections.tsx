@@ -22,7 +22,7 @@ import {
   WAITING_STATUSES,
   whyText,
 } from './format'
-import { IMPROVEMENT_PATH, itemPath } from './paths'
+import { IMPROVEMENT_PATH, itemPath, SOURCE_GAPS_PATH } from './paths'
 import type { Domain, Item, Proposal } from './types'
 
 const REEVALUABLE = ['unverified', 'verified']
@@ -33,6 +33,7 @@ export interface ProposalHandlers {
   reject: () => void
   requeue: () => void
   retarget: () => void
+  promote: () => void
 }
 
 export function isOpen(proposal: Proposal): boolean {
@@ -46,17 +47,21 @@ export function proposalHeader(
 ): DetailHeader {
   const open = isOpen(proposal)
   const semantic = proposal.target_kind === 'semantic_model'
+  const gap = proposal.target_kind === 'source_gap'
   const menu: OverflowMenuItem[] = []
-  if (open) menu.push({ label: 'Reject', danger: true, onSelect: handlers.reject })
-  if (!semantic && REEVALUABLE.includes(proposal.status))
+  if (open)
+    menu.push({ label: gap ? 'Dismiss' : 'Reject', danger: true, onSelect: handlers.reject })
+  if (!semantic && !gap && REEVALUABLE.includes(proposal.status))
     menu.push({ label: 'Re-run checks', onSelect: handlers.requeue })
   if (semantic && open && handlers.isAdmin)
     menu.push({ label: 'Move to memory', onSelect: handlers.retarget })
   return {
-    eyebrow: 'Improvement proposal',
+    eyebrow: gap ? 'Source gap' : 'Improvement proposal',
     title: proposal.semantic?.address || proposal.title,
     subtitle: proposalChange(proposal, true),
-    back: { href: IMPROVEMENT_PATH, label: 'Review' },
+    back: gap
+      ? { href: SOURCE_GAPS_PATH, label: 'Source gaps' }
+      : { href: IMPROVEMENT_PATH, label: 'Review' },
     status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
     facts: [
       { label: 'Why', value: whyText(proposal) },
@@ -66,13 +71,17 @@ export function proposalHeader(
         ? [{ label: 'Decided', value: <Timestamp value={proposal.decided_at} /> }]
         : []),
     ],
-    primaryAction: open ? <Button onClick={handlers.approve}>Approve</Button> : undefined,
+    primaryAction: !open ? undefined : gap ? (
+      <Button onClick={handlers.promote}>Promote</Button>
+    ) : (
+      <Button onClick={handlers.approve}>Approve</Button>
+    ),
     menu: menu.length ? menu : undefined,
   }
 }
 
 export function proposalNotes(proposal: Proposal, domains: Domain[]) {
-  const step = nextStep(proposal, domains)
+  const step = proposal.target_kind === 'source_gap' ? null : nextStep(proposal, domains)
   return (
     <>
       {step && (
@@ -86,10 +95,22 @@ export function proposalNotes(proposal: Proposal, domains: Domain[]) {
           )}
         </Note>
       )}
+      {proposal.target_kind === 'source_gap' && (
+        <Note tone="neutral">
+          A source gap found in conversation. It enters Review only when an admin promotes it, into
+          memory or the semantic layer.
+        </Note>
+      )}
       {proposal.retargeted_from && (
         <Note tone="neutral">
           Moved over from the semantic layer. Only admins see this proposal, because its evidence
           may quote conversations about data a domain's curators cannot read.
+        </Note>
+      )}
+      {proposal.promoted_from_source_gap && (
+        <Note tone="neutral">
+          Promoted from Source gaps. Only admins see this proposal, because its evidence may quote
+          conversations about data a domain's curators cannot read.
         </Note>
       )}
       {proposal.decision_note && (

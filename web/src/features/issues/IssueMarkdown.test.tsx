@@ -4,7 +4,7 @@ import { Markdown, TooltipProvider, getChatInlineIconName } from '@keboola/desig
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IssueMarkdown, type Components } from './IssueMarkdown'
 import { MAX_NESTING, limitMarkdown } from './markdownLimits'
-import { useRemovedAttachmentComponents } from './removedAttachments'
+import { useAttachmentPlaceholders } from './attachmentPlaceholders'
 
 const reportError = vi.fn()
 
@@ -240,7 +240,9 @@ describe('IssueMarkdown links and images', () => {
 })
 
 function ThreadComment({ body }: { body: string }) {
-  const components = useRemovedAttachmentComponents('i1', [{ id: 'gone', filename: 'old.png' }])
+  const components = useAttachmentPlaceholders('i1', {
+    removed: [{ id: 'gone', filename: 'old.png' }],
+  })
   return <IssueMarkdown components={components}>{body}</IssueMarkdown>
 }
 
@@ -253,7 +255,7 @@ describe('IssueMarkdown with removed attachments', () => {
         }
       />,
     )
-    expect(container.querySelector('.iss-file-removed-inline')?.textContent).toContain('old.png')
+    expect(within(container).getByText(/old\.png/)).toBeInTheDocument()
     expect(container.querySelector('img')?.getAttribute('src')).toBe(
       '/api/issues/i1/attachments/kept',
     )

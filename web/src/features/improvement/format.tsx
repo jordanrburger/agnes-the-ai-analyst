@@ -31,6 +31,7 @@ export const ACTION_LABELS: Record<string, string> = {
 export const TARGET_LABELS: Record<string, string> = {
   memory: 'Memory',
   semantic_model: 'Semantic layer',
+  source_gap: 'Source gap',
 }
 
 export const SIGNAL_LABELS: Record<string, string> = {

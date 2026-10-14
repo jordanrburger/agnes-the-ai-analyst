@@ -22,6 +22,17 @@ export const GAP_COLUMNS: Column<ProposalSummary>[] = [
   { id: 'created', header: 'Created', cell: (row) => <Timestamp value={row.created_at} /> },
 ]
 
+export const CONVERSATION_GAP_COLUMNS: Column<ProposalSummary>[] = [
+  {
+    id: 'title',
+    header: 'Gap',
+    cell: (row) => <AppLink href={proposalPath(row.id)}>{row.title}</AppLink>,
+  },
+  { id: 'statement', header: 'Rule it implies', cell: (row) => row.statement || '–' },
+  { id: 'support', header: 'People', cell: (row) => row.support_distinct_users },
+  { id: 'created', header: 'Found', cell: (row) => formatDay(row.created_at) },
+]
+
 export const ANNOTATION_COLUMNS: Column<Annotation>[] = [
   { id: 'address', header: 'Address', cell: (row) => row.address },
   { id: 'model', header: 'Model', cell: (row) => row.model_id },
