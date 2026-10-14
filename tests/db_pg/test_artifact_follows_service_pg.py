@@ -456,7 +456,7 @@ def test_manual_follow_enqueues_provisioning(env, pg_engine):
     follow_manual(READER, pub["id"])
 
     queued = (
-        pg_engine.connect().execute(sa.text("SELECT payload FROM jobs WHERE kind = 'personal-agent-provision'")).all()
+        pg_engine.connect().execute(sa.text("SELECT payload_json FROM jobs WHERE kind = 'personal-agent-provision'")).all()
     )
     assert [row[0]["user_id"] for row in queued] == [READER]
 
