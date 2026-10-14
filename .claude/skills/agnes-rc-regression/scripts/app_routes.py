@@ -7,7 +7,43 @@ from pathlib import Path
 from fastapi.routing import APIRoute, APIWebSocketRoute
 from starlette.routing import Mount, Route, WebSocketRoute
 
+MAX_WRAPPERS = 8
 KEPT_ENVIRONMENT = {"PATH", "HOME", "LANG", "PYTHONPATH", "VIRTUAL_ENV", "TMPDIR", "SYSTEMROOT"}
+
+
+def mounted_routes(mount: Mount) -> list:
+    app = mount.app
+    for _ in range(MAX_WRAPPERS):
+        routes = getattr(app, "routes", None)
+        if routes:
+            return list(routes)
+        app = getattr(app, "app", None)
+        if app is None:
+            break
+    return []
+
+
+def walk(routes: list, prefix: str, top_level: bool) -> list[dict]:
+    rows: list[dict] = []
+    for route in routes:
+        path = prefix + route.path if hasattr(route, "path") else prefix
+        if isinstance(route, (APIWebSocketRoute, WebSocketRoute)):
+            rows.append({"kind": "ws", "method": "WS", "path": path})
+        elif isinstance(route, APIRoute):
+            if not top_level or not route.include_in_schema:
+                rows += [{"kind": "hidden", "method": m, "path": path} for m in sorted(route.methods - {"HEAD"})]
+        elif isinstance(route, Mount):
+            if path.startswith("/static"):
+                continue
+            children = mounted_routes(route)
+            if children:
+                rows += walk(children, path, top_level=False)
+            else:
+                rows.append({"kind": "mount", "method": "ANY", "path": path})
+        elif isinstance(route, Route):
+            methods = sorted((route.methods or {"GET"}) - {"HEAD"})
+            rows += [{"kind": "hidden", "method": m, "path": path} for m in methods]
+    return rows
 
 
 def main() -> None:
@@ -32,17 +68,7 @@ def main() -> None:
         from app.main import create_app
 
         app = create_app()
-    rows = []
-    for route in app.routes:
-        if isinstance(route, (APIWebSocketRoute, WebSocketRoute)):
-            rows.append({"kind": "ws", "method": "WS", "path": route.path})
-        elif isinstance(route, APIRoute) and not route.include_in_schema:
-            rows += [{"kind": "hidden", "method": m, "path": route.path} for m in sorted(route.methods - {"HEAD"})]
-        elif isinstance(route, Mount) and not route.path.startswith("/static"):
-            rows.append({"kind": "mount", "method": "ANY", "path": route.path})
-        elif isinstance(route, Route) and not isinstance(route, APIRoute):
-            methods = sorted((route.methods or {"GET"}) - {"HEAD"})
-            rows += [{"kind": "hidden", "method": m, "path": route.path} for m in methods]
+    rows = walk(app.routes, "", top_level=True)
     args.out.write_text(json.dumps(rows, indent=1))
     print(len(rows), "routes outside OpenAPI")
 

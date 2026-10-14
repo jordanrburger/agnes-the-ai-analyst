@@ -198,9 +198,15 @@ def take_snapshot(client: Client) -> dict:
         return snap
     groups = extract_list(client.get("/api/admin/groups"))
     admin = next((g for g in groups if g.get("name") == ADMIN_GROUP), None)
-    members = extract_list(client.get(f"/api/admin/groups/{admin['id']}/members")) if admin else []
+    if admin is None:
+        raise SystemExit("no Admin group in /api/admin/groups; the guard cannot protect it")
+    members = extract_list(client.get(f"/api/admin/groups/{admin['id']}/members"))
+    if not members:
+        raise SystemExit("the Admin group lists no members; the guard cannot protect it")
     snap["admin_members"] = sorted(member_key(m) for m in members)
     snap["flags"] = flags_state(client.get("/api/admin/server-config"))
+    if not snap["flags"]:
+        raise SystemExit("server-config lists no feature flags; the guard cannot protect them")
     return snap
 
 
