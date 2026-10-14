@@ -639,7 +639,11 @@ indexed scope columns. There is no unscoped list method. The readers:
 
 - `MemoryReader.member(group_ids)` (M10) and the session readers `agent_run`,
   `agent_shared` and `export_metadata` (M11): what a person or a session may
-  read (§3, §8.1);
+  read (§3, §8.1). A session whose audience is public, a Slack channel
+  thread today, reads an agent's notes with `agent_shared` only, never
+  `agent_run`: the `shared_only` rule #4484 introduced. Agent notes reach
+  the model as `.claude/rules/agent_memory.md`, inside an `<agent_notes>`
+  data fence (#4484);
 - `MemoryReader.organisation()`: `all` and `group:*` only, and signals of no
   routed origin (neither M9's personal nor M9a's agent-capture origins) and
   with `owner_user_id IS NULL`. The improvement agent, the check job, the

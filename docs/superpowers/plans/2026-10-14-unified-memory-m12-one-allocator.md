@@ -59,7 +59,7 @@
     If wrong, an admin cannot exclude a scope through its share. They turn the scope off instead (`memory_write_mode`, personal setting).
   - **Ruling 6: one unit.** A cost is `ceil(len(rendered text) / 4)` tokens, the estimate `token_estimate` already uses (`src/corporate_memory/delivery.py:67`). For a note, the rendered text is its whole line, id and date included, so 6,000 personal tokens hold slightly less than 24,000 characters of note text. If wrong, a person with a notebook at exactly today's limit loses its oldest note from delivery; `in_budget` shows which.
   - **Ruling 7: `in_budget` and the composer's count measure the scope's guaranteed share, without flow.** Whether flow helps depends on the session; the guaranteed share is the honest promise. If wrong, the over-limit notice can appear while a session still delivers the note.
-  - **Ruling 8: M12 does not move the agent notes file; it renders at the path main already has.** A probe on 2026-10-14 confirmed that a note at `.claude/agent-memory.md` never reaches the model, on either runtime, while one at `.claude/rules/agent_memory.md` does. The move to `.claude/rules/agent_memory.md`, in the native workdir and the kai tarball, ships ahead of M12 in its own fix PR (link added to this plan once it opens). M12 builds after it. Task 6 reuses the path constant that PR defines, if it defines one, and Task 7 Step 1 confirms the move is on `main` before anything else. If wrong (the fix has not landed when M12 starts), M12 waits for it rather than re-doing the move.
+  - **Ruling 8: M12 does not move the agent notes file; it renders at the path main already has.** A probe on 2026-10-14 confirmed that a note at `.claude/agent-memory.md` never reaches the model, on either runtime, while one at `.claude/rules/agent_memory.md` does. The move to `.claude/rules/agent_memory.md`, in the native workdir and the kai tarball, ships ahead of M12 in [#4484](https://github.com/keboola/agnes-the-ai-analyst/pull/4484) ("Agents now use their memory notes"). M12 builds after it. #4484 also fences the notes in `<agent_notes>` (Task 6's `render_agent_notes` keeps that fence name) and gives a Slack channel thread only the agent's shared notes (`shared_only` from `agent_profile.memory_audience_is_public(session)`; M11 maps it onto `MemoryReader.agent_shared`), which Task 5 carries as `SessionMemoryContext.agent_shared_only`. #4484's constants live in `app/chat/workdir.py` (`AGENT_MEMORY_FILENAME`) and `app/api/kai.py` (`_AGENT_MEMORY_ARCNAME`); `src/memory_rules.py` must stay importable by the CLI wheel, so Task 6 spells `AGENT_NOTES_PATH` itself and Task 7 deletes the two server-side copies with the code that used them. Task 7 Step 1 confirms the move is on `main` before anything else. If wrong (the fix has not landed when M12 starts), M12 waits for it rather than re-doing the move.
   - **Ruling 9: the precedence rule is written once and rendered into both note files, not into `km_approved.md`.** `src/memory_rules.py`'s module docstring records why the organisation file states provenance only: a reading instruction above colleagues' notes cost trust in two adversarial reviews. The conflict the rule settles arises when a note is read. If wrong, the organisation file never states precedence itself.
   - **Ruling 10: a note line stays `- [id] (YYYY-MM-DD) text`.** No revision appears in it, because `remember`'s `replaces` takes the bare id the line shows. If wrong, nothing records which revision of a note a session received; M12 records no note usage (Ruling 12).
   - **Ruling 11: the rendered date is `observed_at`, falling back to `created_at`.** M11's migration sets `observed_at` for every migrated note. M11's `create` takes no `observed_at`, so a new note uses the fallback until its writer passes one (a spec gap, listed in Self-review).
@@ -613,7 +613,7 @@ git commit -m "feat(memory): an agent's owner may refuse callers' notes; a calle
   - Task 3's `agent_opt_in`.
 - Produces:
   - `PRIVATE_ORIGINS = frozenset({"session", "user_pat", "slack_dm"})`
-  - `class SessionMemoryContext` (frozen: `organisation_subject: Any`, `narrowed: bool`, `personal_user_id: str | None`, `agent_id: str | None`, `reader_ids: tuple[str, ...]`, `as_of: datetime | None = None`, `personal_write_mode: str | None = None`)
+  - `class SessionMemoryContext` (frozen: `organisation_subject: Any`, `narrowed: bool`, `personal_user_id: str | None`, `agent_id: str | None`, `reader_ids: tuple[str, ...]`, `as_of: datetime | None = None`, `personal_write_mode: str | None = None`, `agent_shared_only: bool = False`)
   - `context_for_session(session: Any, person: Mapping | None) -> SessionMemoryContext | None` (`None`: the identity cannot be resolved, deliver nothing)
   - `context_for_person(person: Mapping) -> SessionMemoryContext` (a person outside any session: the analyst CLI, the web search box, the benchmark)
   - `context_for_request(request: Any, user: Any) -> SessionMemoryContext | None`
@@ -755,6 +755,7 @@ class SessionMemoryContext:
     reader_ids: tuple[str, ...]
     as_of: datetime | None = None
     personal_write_mode: str | None = None
+    agent_shared_only: bool = False
 
 
 def _personal_on(user_id: str) -> bool:
@@ -810,7 +811,7 @@ def _notes_allowed(session: Any, readers: tuple[str, ...]) -> bool:
 
 
 def context_for_session(session: Any, person: Mapping | None) -> SessionMemoryContext | None:
-    from app.chat.agent_profile import memory_reader_ids
+    from app.chat.agent_profile import memory_audience_is_public, memory_reader_ids
     from app.chat.session_identity import content_principal, narrows_the_caller
     from src.repositories import use_pg
 
@@ -846,6 +847,7 @@ def context_for_session(session: Any, person: Mapping | None) -> SessionMemoryCo
         reader_ids=readers,
         as_of=getattr(session, "started_at", None),
         personal_write_mode=write_mode,
+        agent_shared_only=memory_audience_is_public(session),
     )
 
 
@@ -1022,7 +1024,10 @@ def _agent_notes(context: SessionMemoryContext) -> list[dict]:
     agent = agents_repo().get_by_id(context.agent_id)
     if agent is None:
         return []
-    return _until(active_memories_for_readers(agent, list(context.reader_ids)), context.as_of)
+    return _until(
+        active_memories_for_readers(agent, list(context.reader_ids), shared_only=context.agent_shared_only),
+        context.as_of,
+    )
 
 
 def admitted(context: SessionMemoryContext) -> tuple[list[dict], list[dict], list[dict]]:
@@ -1565,7 +1570,7 @@ The spawn seam (`:4188-4214`) becomes:
 
 - [ ] **Step 7: Delete what is gone, port what still guards something**
 
-- `app/chat/agent_profile.py` loses the render path listed under Files, and its module docstring's paragraph 3. `git grep -n "materialize_memories\|render_memories\|select_in_budget\|record_session_memory_delivery" -- app src scripts` must find nothing.
+- `app/chat/agent_profile.py` loses the render path listed under Files, and its module docstring's paragraph 3. It keeps `memory_audience_is_public` (#4484), which Task 5 calls. `tests/db_pg/test_agent_memory_caller_scope_pg.py::test_a_shared_caller_gets_only_their_own_notes_until_the_owner_shares` is not deleted or ported: it drives a Slack-thread session through the API and must pass unchanged, now through Task 5's selection. `git grep -n "materialize_memories\|render_memories\|select_in_budget\|record_session_memory_delivery" -- app src scripts` must find nothing.
 - `tests/test_agent_memory_materialize.py` pins the deleted helpers. Port its three containment tests to `write_session_memory_files`, keeping their assertions:
   - `never_writes_through_the_shared_claude_link`;
   - `copies_the_workspace_not_a_repointed_link`;
