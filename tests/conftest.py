@@ -1202,11 +1202,9 @@ def duckdb_backend_pinned(monkeypatch, tmp_path, shared_app):
     A test that asserts a DuckDB-only outcome — most commonly the typed
     ``501 requires_postgres_backend`` fail-clean shape on a PG-only
     repository — normally gets that for free, since the DEFAULT (no env,
-    no overlay) resolution is DuckDB. But two things a ``tests/db_pg/``
-    fixture leaves behind do NOT reset on their own within one worker
-    process: a stale ``instance.yaml`` overlay at the frozen ``src.
-    db_state_machine._OVERLAY_PATH``, and the effects of ``importlib.
-    reload(src.repositories)``. Request this fixture (rather than relying on
+    no overlay) resolution is DuckDB. But the effects of ``importlib.
+    reload(src.repositories)`` a ``tests/db_pg/`` fixture leaves behind do
+    NOT reset on their own within one worker process. Request this fixture (rather than relying on
     ambient env) whenever a test's correctness depends on resolving DuckDB.
 
     Depends on ``shared_app`` (not ``seeded_app``) so it composes with
