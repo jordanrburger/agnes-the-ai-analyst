@@ -2317,11 +2317,6 @@ def run_catalog_query(
     otherwise. A non-HTTP caller on Postgres — where artifacts live, PG-only
     under the A3 ratchet — passes nothing and gets the same ``None`` the
     dependency would have yielded.
-
-    ``dry_run`` runs every check a real run applies and stops before any
-    execution: the result carries a :class:`QueryDryRunResponse` and no rows,
-    and the only engine call made is the BigQuery dry run the scan cap already
-    needs.
     """
     _assert_sql_within_length_cap(sql)
     _t0 = time.monotonic()
@@ -5340,10 +5335,6 @@ def _execute_policied_remote_bq(
     Returns the full `pyarrow.Table` (labeled cost-attribution job, #752
     -- same shape `run_bq_query_to_arrow` always returns); callers needing
     a row/column/truncated triple convert via `_arrow_table_to_rows`.
-
-    `dry_run=True` stops after every check short of the BigQuery job -- policy
-    substitution, parameter building and the service-statement gate -- and
-    returns the substituted BigQuery SQL, which a caller must not show.
     """
     bq_sql, policy_params, policied_table_ids = _bq_policied_execution_sql(
         sql, principal, bq, name_lookups=name_lookups
@@ -5799,10 +5790,6 @@ def _bq_quota_and_cap_guard(
     `user` (the full dict, distinct from `user_id`) is threaded through only
     to label the dry-run BQ jobs via `job_labels_for(user, "query")` — the
     quota/cap logic itself keys exclusively on `user_id`.
-
-    `enforce_cap=False` (a `dry_run` request) still measures and still checks
-    the daily budget and the concurrent slot; it only skips the 400, because
-    the caller reports the cap verdict instead of refusing on it.
 
     Flow:
     1. `check_daily_budget` — over-cap users get 429 BEFORE any BQ work.
