@@ -15,7 +15,7 @@ Goal: test EVERYTHING you own on <rc-instance>; report new problems and pre-exis
 Setup
 - RUN=<RUN>. Work only inside $RUN/<N>/ (create it). Python with httpx and playwright: <python>.
 - Binding rules: $RUN/rules.md (read it first). Your must-check list: $RUN/scope/must_check_<N>.md (second-pass and wave agents have none; their add-on is the checklist).
-- Your inventory slice: rows of $RUN/coverage/coverage.csv with owner=<N> (columns id,surface,item,owner,source,note). Live surface: $RUN/coverage/live/ (openapi.json, mcp_tools.json, routes.<persona>.json, cli_commands.json).
+- Your inventory slice: rows of $RUN/coverage/coverage.csv with owner=<N> (columns id,surface,item,owner,source,note). In patch mode only C1 works through its whole slice; every other agent checks only the rows its must-check items name. Live surface: $RUN/coverage/live/ (openapi.json, mcp_tools.json, routes.<persona>.json, cli_commands.json).
 - Source (read-only): $RUN/src. Finding format: $RUN/src/.claude/skills/agnes-rc-regression/references/findings.md.
 
 Credentials and secrets

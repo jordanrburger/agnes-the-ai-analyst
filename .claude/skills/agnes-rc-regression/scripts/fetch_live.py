@@ -91,13 +91,18 @@ def main() -> None:
     print("openapi paths:", len(spec.json().get("paths", {})), "| mcp tools:", len(tools))
     if args.state:
         state = json.loads(args.state.read_text())
+        missing = []
         for key, persona in sorted(state["personas"].items()):
+            target = args.out / f"routes.{key}.json"
+            target.unlink(missing_ok=True)
             routes = bootstrap_routes(base_url, persona["session_token"], args.page)
             if routes is None:
-                print(f"{key}: no bootstrap on {args.page}")
+                missing.append(key)
                 continue
-            (args.out / f"routes.{key}.json").write_text(json.dumps(routes, indent=1))
+            target.write_text(json.dumps(routes, indent=1))
             print(f"{key}: {len(routes)} bootstrap routes")
+        if missing:
+            raise SystemExit(f"no bootstrap on {args.page} for: {', '.join(missing)}")
 
 
 if __name__ == "__main__":
