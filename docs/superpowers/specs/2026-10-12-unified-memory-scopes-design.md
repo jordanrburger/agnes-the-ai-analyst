@@ -1047,9 +1047,17 @@ Each has the design's default, which stands unless the review changes it.
 4. **Backfill of personal capture.** Decided for M9 (ruling 2): new or
    continued conversations, plus re-extracted ones that ended within the last
    14 days (§5.4).
-5. **Both corpora.** Default: personal capture reads chat and uploaded analyst
-   sessions alike, with the uploader as the owner. B2 depends on the analyst
-   corpus.
+5. **Which corpus.** **Reversed 2026-10-14** (memory coordinator, for Jordan
+   Burger's confirmation): personal capture reads **only conversations a person
+   typed**, Agnes web chat and Slack direct messages (session origin `session`
+   or `slack_dm`), and within them only the owner's own turns
+   (`chat_messages.sender_email`). Uploaded Claude Code sessions are not read
+   until a typed-text marker exists: in them, briefs, skill text and scheduled
+   prompts sit in the user role, and a v5 sample on 80 real transcripts showed
+   the facet model cannot tell them from what the person typed (the kind fired
+   in 64 of 80 even with a tightened definition). Schedules, API-key sessions,
+   webhooks and shared threads are never read. B2 relays through chat instead
+   of uploads (§12).
 6. **Personal items in `agnes pull`.** Default: yes from M12, but never into a
    file a repository commits. The analyst workspace is usually a git
    repository, and `agnes init` writes no `.gitignore` for `.claude/rules/`, so
