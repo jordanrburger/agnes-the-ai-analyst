@@ -96,7 +96,7 @@ export function DetailPage<T>({
   variant = 'default',
   children,
 }: DetailPageProps<T>) {
-  useScrollToHash(query.data)
+  useScrollToHash(query.data !== undefined)
   if (query.isPending) return <PageSkeleton kind="detail" label={loading} />
   if (query.isError) {
     if (isNotFound(query.error)) return <>{notFound}</>
