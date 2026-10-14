@@ -756,7 +756,7 @@ class TestTheVerdictDeepLinkOpensSomethingVisible:
     first and the load has to be awaited."""
 
     def _analysis_page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_deep_link_switches_view_before_rendering(self, seeded_app):
         text = self._analysis_page(seeded_app)
@@ -835,7 +835,7 @@ class TestADeepLinkedConversationIsInTheListBesideIt:
     pages down — opened beside a list that excluded it."""
 
     def _analysis_page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_link_pins_the_thread_for_the_list_query(self, seeded_app):
         text = self._analysis_page(seeded_app)
@@ -909,7 +909,7 @@ class TestAPinnedDeepLinkKeepsItsCorpus:
     link had just opened."""
 
     def _analysis_page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_pin_carries_the_corpus(self, seeded_app):
         text = self._analysis_page(seeded_app)
