@@ -340,6 +340,16 @@ The card needs the Postgres app-state backend. The same actions are
 available as `agnes admin process restart` and `agnes admin process
 restarts`.
 
+The Slack bot's secrets (`SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and, for
+Socket Mode, `SLACK_APP_TOKEN`) are saved on the **Slack bot** card in
+[Server config](/admin/server-config) and kept only in the secrets vault;
+those three environment variables are not read (`SLACK_TRANSPORT` still is).
+A saved, replaced or removed secret applies without a restart. With Socket
+Mode, a new app or bot token reconnects within seconds and removing either
+turns Socket Mode off; the signing secret only verifies requests Slack sends
+to the HTTP endpoints. How often the server rechecks the saved tokens is
+`chat.slack_recheck_seconds` (default 15 seconds).
+
 When the Cloud chat provider is `kai-agent` and its engine secret is set,
 **Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
 there to store it in the secrets vault; it is never shown again. The key takes

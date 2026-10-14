@@ -69,10 +69,10 @@ settings:
 The `commands` scope backs the three slash commands, which live under
 `features.slash_commands` — Slack rejects a top-level `slash_commands` key.
 
-## Required environment
+## Required configuration
 
 - `SLACK_BOT_TOKEN` (`xoxb-…`)
 - `SLACK_SIGNING_SECRET`
 - `chat.slack.transport: http` in `instance.yaml` (or `SLACK_TRANSPORT=http`,
   or leave unset — `http` is the default).
-- These tokens may instead be set from the admin UI (`/admin/server-config` → Slack bot secrets), stored encrypted in the vault (`AGNES_VAULT_KEY` required). Environment variables, if present, take precedence.
+- The tokens above are set in the admin UI (`/admin/server-config` → Slack bot), stored encrypted in the vault (`AGNES_VAULT_KEY` required). The three token environment variables are not read.
