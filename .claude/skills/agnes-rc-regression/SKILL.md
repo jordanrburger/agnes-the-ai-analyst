@@ -61,7 +61,7 @@ for pair in rc:<rc-profile> baseline:<baseline-profile>; do
     ~/.config/agnes/profiles/${pair#*:}/token.json > "$RUN/${pair%%:*}.env" \
     || { echo "no token for ${pair#*:}" >&2; rm -f "$RUN/${pair%%:*}.env"; }
 done
-[ -s "$RUN/rc.env" ] && [ -s "$RUN/baseline.env" ] && echo "credentials set" || echo "setup incomplete: stop" >&2
+if [ -s "$RUN/rc.env" ] && [ -s "$RUN/baseline.env" ]; then echo "credentials set"; else echo "setup incomplete: stop" >&2; false; fi
 ```
 
 Use two named profiles (never `default`, whose token lives elsewhere). Do not
