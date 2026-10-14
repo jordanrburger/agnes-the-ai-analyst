@@ -191,17 +191,21 @@ def test_a_named_decider_without_rights_is_refused(env):
     resource_grants_repo().create(hr_deciders, "decision_domain", hr, assigned_by="admin1")
     resource_grants_repo().create(hr_deciders, "memory_domain", hr, assigned_by="admin1")
     original = _record(client, tokens["owner"], finance).json()
-    moved = client.post(
-        f"{BASE}/{original['id']}/supersession",
-        json={
-            "title": "Travel policy",
-            "statement": "HR owns travel.",
-            "domain_id": hr,
-            "decided_by_user_id": "hrhead1",
-        },
-        headers=_h(tokens["owner"]),
-    ).json()
+    move = {
+        "title": "Travel policy",
+        "statement": "HR owns travel.",
+        "domain_id": hr,
+        "decided_by_user_id": "hrhead1",
+    }
+    unconfirmable = client.post(f"{BASE}/{original['id']}/supersession", json=move, headers=_h(tokens["owner"]))
+    assert unconfirmable.status_code == 422
+    assert unconfirmable.json()["detail"]["code"] == "decider_lacks_decision_rights"
+    finance_deciders = user_groups_repo().create(name="Finance deciders too", created_by="admin1")["id"]
+    resource_grants_repo().create(finance_deciders, "decision_domain", finance, assigned_by="admin1")
+    user_group_members_repo().add_member("hrhead1", finance_deciders, source="admin", added_by="admin1")
+    moved = client.post(f"{BASE}/{original['id']}/supersession", json=move, headers=_h(tokens["owner"])).json()
     assert moved["status"] == "pending"
+    user_group_members_repo().remove_member("hrhead1", finance_deciders)
     hr_head = create_access_token("hrhead1", "hrhead@example.com")
     across = client.post(f"{BASE}/{moved['id']}/confirmation", headers=_h(hr_head))
     assert across.status_code == 403

@@ -95,6 +95,8 @@ def record(user: Any, payload: dict[str, Any], *, supersedes_id: str | None = No
     on_behalf = decider_id != actor
     if on_behalf and not user_holds_rights(decider_id, domain_id):
         raise DecisionError("decider_lacks_decision_rights", 422)
+    if on_behalf and predecessor is not None and not user_holds_rights(decider_id, predecessor["domain_id"]):
+        raise DecisionError("decider_lacks_decision_rights", 422)
     now = datetime.now(UTC)
     decided_at = _aware(payload.get("decided_at") or now)
     if decided_at > now + _FUTURE_SLACK:

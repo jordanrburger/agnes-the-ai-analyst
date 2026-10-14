@@ -297,6 +297,7 @@ def substitute(text: str, *, brand: str, server_url: str) -> str:
 GATED_PATHS: dict[str, str] = {
     "/agents": "agent_profiles",
     "/artifacts": "artifacts",
+    "/decisions": "company_decisions",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",
     "/mcp-connect": "mcp_connector_ui",
