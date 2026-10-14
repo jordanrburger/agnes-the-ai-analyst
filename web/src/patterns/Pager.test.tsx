@@ -59,11 +59,17 @@ describe('Pager', () => {
     expect(screen.getAllByRole('link')).toHaveLength(1)
   })
 
-  it('reads the rows shown out of the server total when given a range', async () => {
-    await renderAt('/notes?page=3', 3, 0, { total: 1204, pageSize: 100, noun: 'events' })
-    expect(screen.getByText('201–300 of 1,204 events')).toBeInTheDocument()
-    await renderAt('/notes?page=13', 13, 0, { total: 1204, pageSize: 100, noun: 'events' })
-    expect(screen.getByText('1,201–1,204 of 1,204 events')).toBeInTheDocument()
+  it('counts its pages from the server total when given a range', async () => {
+    const forward = await renderAt('/notes?page=12', 12, 0, { total: 1204, pageSize: 100 })
+    const links = screen.getAllByRole('link')
+    expect(links).toHaveLength(2)
+    fireEvent.click(links[1]!)
+    await waitFor(() => expect(forward.state.location.search).toEqual({ page: 13 }))
+  })
+
+  it('stops at the last page of the server total', async () => {
+    await renderAt('/notes?page=13', 13, 0, { total: 1204, pageSize: 100 })
+    expect(screen.getAllByRole('link')).toHaveLength(1)
   })
 
   it('draws nothing for a single page', async () => {

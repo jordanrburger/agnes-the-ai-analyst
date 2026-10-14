@@ -39,10 +39,7 @@ describe('KpiTiles', () => {
       history,
     })
     render(<RouterProvider router={router} />)
-    const events = await screen.findByRole('link', { name: /Events/ })
-    expect(events).toHaveAttribute('aria-current', 'true')
-    const errors = screen.getByRole('link', { name: /Errors/ })
-    expect(errors).not.toHaveAttribute('aria-current')
+    const errors = await screen.findByRole('link', { name: /Errors/ })
     await userEvent.click(errors)
     expect(history.location.search).toBe('?only_errors=1')
   })

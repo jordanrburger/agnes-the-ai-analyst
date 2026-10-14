@@ -57,7 +57,7 @@ export function KpiTiles({ label, tiles, columns }: KpiTilesProps) {
             ) : null}
           </StatCard>
         )
-        if (!tile.href) return card
+        if (tile.href === undefined) return card
         return (
           <AppLink
             key={tile.label}

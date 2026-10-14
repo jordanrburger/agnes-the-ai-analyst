@@ -49252,6 +49252,30 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** SessionAnnotation */
+        SessionAnnotation: {
+            /** Created At */
+            created_at?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Rating */
+            rating?: string | null;
+            /** Review State */
+            review_state?: string | null;
+            /** Session File */
+            session_file?: string | null;
+            /**
+             * Tags
+             * @default []
+             */
+            tags: string[];
+            /** Updated At */
+            updated_at?: string | null;
+            /** Updated By */
+            updated_by?: string | null;
+            /** Updated By Email */
+            updated_by_email?: string | null;
+        };
         /**
          * SessionArchivedResponse
          * @description ``PUT /api/chat/sessions/{chat_id}/archived``: the session's new
@@ -49263,12 +49287,68 @@ export interface components {
             /** Id */
             id: string;
         };
+        /** SessionAvailability */
+        SessionAvailability: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
+        /** SessionCostModel */
+        SessionCostModel: {
+            /** Cost Usd */
+            cost_usd?: number | null;
+            /** Model */
+            model?: string | null;
+            /** Priced As */
+            priced_as?: string | null;
+            /** Total Tokens */
+            total_tokens?: number | null;
+        };
         /** SessionCounts */
         SessionCounts: {
             /** Last 24H */
             last_24h: number;
             /** Total */
             total: number;
+        };
+        /** SessionDurationPercentiles */
+        SessionDurationPercentiles: {
+            /** P50 */
+            p50?: number | null;
+            /** P95 */
+            p95?: number | null;
+        };
+        /** SessionFacetValue */
+        SessionFacetValue: {
+            /** Count */
+            count: number;
+            /** Value */
+            value?: string | null;
+        };
+        /** SessionFacetsResponse */
+        SessionFacetsResponse: {
+            /** Models */
+            models: components["schemas"]["SessionFacetValue"][];
+            /** Sources */
+            sources: components["schemas"]["SessionFacetValue"][];
+            /** Tags */
+            tags: components["schemas"]["SessionTagCount"][];
+            /** Tags Read Failed */
+            tags_read_failed: boolean;
+            /** Users */
+            users: components["schemas"]["SessionFacetValue"][];
+        };
+        /** SessionFailingTool */
+        SessionFailingTool: {
+            /** Errors */
+            errors: number;
+            /** Invocations */
+            invocations: number;
+            /** Rate */
+            rate: number;
+            /** Tool Name */
+            tool_name: string;
         };
         /** SessionFileEntry */
         SessionFileEntry: {
@@ -49357,6 +49437,90 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** SessionKpisResponse */
+        SessionKpisResponse: {
+            /** Cache Accounting */
+            cache_accounting: string;
+            /** Cost Basis */
+            cost_basis?: string | null;
+            /** Cost Usd Total */
+            cost_usd_total?: number | null;
+            /** Default Priced Sessions */
+            default_priced_sessions: number;
+            /** Distinct Users */
+            distinct_users: number;
+            duration_seconds: components["schemas"]["SessionDurationPercentiles"];
+            /** Error Sessions */
+            error_sessions: number;
+            /** Failing Tools */
+            failing_tools: components["schemas"]["SessionFailingTool"][];
+            /** Measured Sessions */
+            measured_sessions: number;
+            /** Per Model Sessions */
+            per_model_sessions: number;
+            /** Session Coverage */
+            session_coverage: string;
+            /** Sessions Total */
+            sessions_total: number;
+            /** Tokens Total */
+            tokens_total?: number | null;
+            /** Tool Calls Total */
+            tool_calls_total: number;
+            /** Tool Error Rate */
+            tool_error_rate: number;
+            /** Tool Errors Total */
+            tool_errors_total: number;
+            trend: components["schemas"]["SessionTrend"];
+            /** Unmeasured Sessions */
+            unmeasured_sessions: number;
+        };
+        /** SessionListResponse */
+        SessionListResponse: {
+            annotations: components["schemas"]["SessionAvailability"];
+            /** Limit */
+            limit: number;
+            /** Next Offset */
+            next_offset?: number | null;
+            /** Offset */
+            offset: number;
+            outcomes: components["schemas"]["SessionOutcomeAvailability"];
+            /** Rows */
+            rows: components["schemas"]["SessionRow"][];
+            /** Total */
+            total: number;
+        };
+        /** SessionOutcome */
+        SessionOutcome: {
+            /** Category */
+            category?: string | null;
+            /** Confidence */
+            confidence?: number | null;
+            /** Decided By */
+            decided_by?: string | null;
+            /** Failure Type */
+            failure_type?: string | null;
+            /** Label */
+            label?: string | null;
+            /** Outcome Type */
+            outcome_type?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Succeeded */
+            succeeded?: boolean | null;
+            /** Summary */
+            summary?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SessionOutcomeAvailability */
+        SessionOutcomeAvailability: {
+            /** Available */
+            available: boolean;
+            /** Extraction Enabled */
+            extraction_enabled: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
         /**
          * SessionPinnedResponse
          * @description ``PUT /api/chat/sessions/{chat_id}/pin``: the session's new pin state.
@@ -49390,112 +49554,119 @@ export interface components {
             /** Status */
             status: string;
         };
-        /** SessionsAnnotationsAvailability */
-        SessionsAnnotationsAvailability: {
-            /** Available */
-            available: boolean;
-            /** Reason */
-            reason?: string | null;
-        };
-        /** SessionsFacetCount */
-        SessionsFacetCount: {
-            /** Count */
-            count: number;
-            /** Value */
-            value?: string | null;
-        };
-        /** SessionsFacetsResponse */
-        SessionsFacetsResponse: {
-            /** Models */
-            models: components["schemas"]["SessionsFacetCount"][];
-            /** Sources */
-            sources: components["schemas"]["SessionsFacetCount"][];
-            /** Tags */
-            tags: {
-                [key: string]: unknown;
-            }[];
-            /** Tags Read Failed */
-            tags_read_failed: boolean;
-            /** Users */
-            users: components["schemas"]["SessionsFacetCount"][];
-        };
-        /** SessionsKpisResponse */
-        SessionsKpisResponse: {
+        /** SessionRow */
+        SessionRow: {
+            /** Active Seconds */
+            active_seconds?: number | null;
+            annotation?: components["schemas"]["SessionAnnotation"] | null;
+            /** Assistant Messages */
+            assistant_messages?: number | null;
             /** Cache Accounting */
-            cache_accounting: string;
+            cache_accounting?: string | null;
+            /** Cache Creation Tokens */
+            cache_creation_tokens?: number | null;
+            /** Cache Read Tokens */
+            cache_read_tokens?: number | null;
+            /** Client */
+            client?: string | null;
             /** Cost Basis */
-            cost_basis?: unknown;
-            /** Cost Usd Total */
-            cost_usd_total?: number | null;
-            /** Default Priced Sessions */
-            default_priced_sessions: number;
-            /** Distinct Users */
-            distinct_users: number;
-            /** Duration Seconds */
-            duration_seconds?: unknown;
-            /** Error Sessions */
-            error_sessions: number;
-            /** Failing Tools */
-            failing_tools: {
-                [key: string]: unknown;
-            }[];
-            /** Measured Sessions */
-            measured_sessions: number;
-            /** Per Model Sessions */
-            per_model_sessions: number;
-            /** Session Coverage */
-            session_coverage: string;
-            /** Sessions Total */
-            sessions_total: number;
-            /** Tokens Total */
-            tokens_total: number;
+            cost_basis?: string | null;
+            /** Cost Models */
+            cost_models?: components["schemas"]["SessionCostModel"][] | null;
+            /** Cost Usd */
+            cost_usd?: number | null;
+            /** Distinct Skills */
+            distinct_skills?: number | null;
+            /** Distinct Tools */
+            distinct_tools?: number | null;
+            /** Ended At */
+            ended_at?: string | null;
+            /** Identity */
+            identity?: string | null;
+            /** Input Tokens */
+            input_tokens?: number | null;
+            /** Match */
+            match?: string | null;
+            /** Match Role */
+            match_role?: string | null;
+            /** Mcp Calls */
+            mcp_calls?: number | null;
+            /** Origin */
+            origin?: string | null;
+            outcome?: components["schemas"]["SessionOutcome"] | null;
+            /** Output Tokens */
+            output_tokens?: number | null;
+            /** Priced As */
+            priced_as?: string | null;
+            /** Primary Model */
+            primary_model?: string | null;
+            /**
+             * Session Dir
+             * @default
+             */
+            session_dir: string;
+            /** Session File */
+            session_file?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Skill Invocations */
+            skill_invocations?: number | null;
+            /** Slash Commands */
+            slash_commands?: number | null;
+            /** Snippet */
+            snippet?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Subagent Dispatches */
+            subagent_dispatches?: number | null;
+            /** Subagent Tokens */
+            subagent_tokens?: number | null;
+            /** Tool Calls */
+            tool_calls?: number | null;
             /** Tool Calls Total */
-            tool_calls_total: number;
-            /** Tool Error Rate */
-            tool_error_rate: number;
-            /** Tool Errors Total */
-            tool_errors_total: number;
-            trend: components["schemas"]["SessionsKpisTrend"];
-            /** Unmeasured Sessions */
-            unmeasured_sessions: number;
+            tool_calls_total?: number | null;
+            /** Tool Errors */
+            tool_errors?: number | null;
+            /** Total Tokens */
+            total_tokens?: number | null;
+            /** Uploaded At */
+            uploaded_at?: string | null;
+            /** User Messages */
+            user_messages?: number | null;
+            /** Username */
+            username?: string | null;
+            /** Wall Seconds */
+            wall_seconds?: number | null;
+        } & {
+            [key: string]: unknown;
         };
-        /** SessionsKpisTrend */
-        SessionsKpisTrend: {
-            /** Bucket */
-            bucket: string;
-            /** Points */
-            points: {
+        /** SessionSavedView */
+        SessionSavedView: {
+            /** Created At */
+            created_at?: string | null;
+            /** Id */
+            id?: string | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Query
+             * @default {}
+             */
+            query: {
                 [key: string]: unknown;
-            }[];
+            };
+            /** Updated At */
+            updated_at?: string | null;
         };
-        /** SessionsListResponse */
-        SessionsListResponse: {
-            annotations: components["schemas"]["SessionsAnnotationsAvailability"];
-            /** Limit */
-            limit: number;
-            /** Next Offset */
-            next_offset?: number | null;
-            /** Offset */
-            offset: number;
-            outcomes: components["schemas"]["SessionsOutcomesAvailability"];
-            /** Rows */
-            rows: {
-                [key: string]: unknown;
-            }[];
-            /** Total */
-            total: number;
+        /** SessionSavedViewsResponse */
+        SessionSavedViewsResponse: {
+            /** Views */
+            views: components["schemas"]["SessionSavedView"][];
         };
-        /** SessionsOutcomesAvailability */
-        SessionsOutcomesAvailability: {
-            /** Available */
-            available: boolean;
-            /** Extraction Enabled */
-            extraction_enabled: boolean;
-            /** Reason */
-            reason?: string | null;
-        };
-        /** SessionsSearchReport */
-        SessionsSearchReport: {
+        /** SessionSearchReport */
+        SessionSearchReport: {
             /** Candidates */
             candidates: number;
             /** Complete */
@@ -49517,24 +49688,64 @@ export interface components {
             /** Unsearched */
             unsearched: number;
         };
-        /** SessionsSearchResponse */
-        SessionsSearchResponse: {
-            annotations: components["schemas"]["SessionsAnnotationsAvailability"];
+        /** SessionSearchResponse */
+        SessionSearchResponse: {
+            annotations: components["schemas"]["SessionAvailability"];
             /** Limit */
             limit: number;
-            outcomes: components["schemas"]["SessionsOutcomesAvailability"];
+            outcomes: components["schemas"]["SessionOutcomeAvailability"];
             /** Rows */
-            rows: {
-                [key: string]: unknown;
-            }[];
-            search: components["schemas"]["SessionsSearchReport"];
+            rows: components["schemas"]["SessionRow"][];
+            search: components["schemas"]["SessionSearchReport"];
         };
-        /** SessionsViewsResponse */
-        SessionsViewsResponse: {
-            /** Views */
-            views: {
-                [key: string]: unknown;
-            }[];
+        /** SessionTagCount */
+        SessionTagCount: {
+            /** Count */
+            count: number;
+            /** Tag */
+            tag: string;
+        };
+        /** SessionTrend */
+        SessionTrend: {
+            /** Bucket */
+            bucket: string;
+            /** Points */
+            points: components["schemas"]["SessionTrendPoint"][];
+        };
+        /** SessionTrendPoint */
+        SessionTrendPoint: {
+            /**
+             * Cost Usd
+             * @default 0
+             */
+            cost_usd: number | null;
+            /**
+             * Measured Sessions
+             * @default 0
+             */
+            measured_sessions: number;
+            /**
+             * Sessions
+             * @default 0
+             */
+            sessions: number;
+            /** T */
+            t: string;
+            /**
+             * Tokens
+             * @default 0
+             */
+            tokens: number | null;
+            /**
+             * Tool Calls
+             * @default 0
+             */
+            tool_calls: number;
+            /**
+             * Tool Errors
+             * @default 0
+             */
+            tool_errors: number;
         };
         /** SetCredentialBody */
         SetCredentialBody: {
@@ -71328,7 +71539,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionsFacetsResponse"];
+                    "application/json": components["schemas"]["SessionFacetsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -71391,7 +71602,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionsKpisResponse"];
+                    "application/json": components["schemas"]["SessionKpisResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -71458,7 +71669,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionsListResponse"];
+                    "application/json": components["schemas"]["SessionListResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -71524,7 +71735,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionsSearchResponse"];
+                    "application/json": components["schemas"]["SessionSearchResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -71569,7 +71780,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionsViewsResponse"];
+                    "application/json": components["schemas"]["SessionSavedViewsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -71620,7 +71831,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SessionSavedView"];
                 };
             };
             /** @description Not authenticated */
@@ -71719,7 +71930,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SessionAnnotation"];
                 };
             };
             /** @description Not authenticated */
