@@ -515,6 +515,23 @@ class ClientSessionsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def owners_by_client_session_id(self, client_session_ids: Sequence[str]) -> dict[str, set[str | None]]:
+        ids = [i for i in dict.fromkeys(client_session_ids) if i]
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "select client_session_id, owner_user_id from client_sessions "
+                    "where client = any(:clients) and client_session_id = any(:ids)"
+                ),
+                {"clients": ["claude_code", "codex"], "ids": ids},
+            ).all()
+        owners: dict[str, set[str | None]] = {}
+        for client_session_id, owner in rows:
+            owners.setdefault(client_session_id, set()).add(owner)
+        return owners
+
     def find(self, client: str, client_session_id: str) -> dict | None:
         with self._engine.connect() as conn:
             row = (

@@ -12,3 +12,10 @@
   budget and uploaded files the rest, so a backlog of one cannot starve the
   other. The analysis preview for a thread reads telemetry sessions as well.
   Postgres instances only. See `docs/session-analysis.md`.
+
+### Fixed
+- **A forged upload can no longer erase someone else's session analysis.**
+  Purging or retracting an uploaded transcript used to delete the analysis,
+  memory signals and proposal evidence for every session id written inside
+  it, unless another uploaded transcript claimed that id. A session received
+  over OpenTelemetry for a different person is now spared as well.

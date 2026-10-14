@@ -115,6 +115,14 @@ before anything else happens:
     records, system owners) cost no attempt in either pass.
   - **Postgres only.** The store does not exist on a DuckDB app-state
     instance, so the store pass and the file skip are both off there.
+  - **Purge.** Purging or retracting an uploaded transcript deletes the
+    `('analyst', <session id>)` facets, memory signals and proposal evidence
+    for the session ids its content names. A session id another transcript
+    still claims is spared, and so is one the session store holds for
+    someone other than the transcript's owner (its directory and the account
+    that resolves to, the same owner set the memory-usage purge uses). A
+    forged upload cannot erase a telemetry session's analysis, even after
+    usage retention has dropped that session's summary row.
 
 Both are scheduled — see [Scheduling](#scheduling) below.
 

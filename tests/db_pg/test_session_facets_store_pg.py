@@ -180,3 +180,34 @@ def test_a_backlog_in_one_source_leaves_the_other_its_share_of_the_cap(store, tm
     assert stats["store"]["processed"] == 1
     assert stats["processed"] - stats["store"]["processed"] == 1
     assert stats["capped"] == store_sessions + files - 2
+
+
+def test_a_forged_upload_cannot_purge_the_facets_of_someone_elses_telemetry_session(store, tmp_path):
+    from services.session_processors.facets_store import run_facets_tick
+    from src.repositories import client_sessions_repo, users_repo
+    from src.session_purge import purge_session_files
+
+    sid = _store_session(store, [("logs", claude_prompt_batch("anna-1", "explain how churn is calculated here"))])
+    _settle(store)
+    run_facets_tick(
+        None, _processor(_Extractor()), max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions"
+    )
+    thread_id = client_sessions_repo().get(sid)["client_session_id"]
+    assert [row["thread_id"] for row in _analyst_rows()] == [thread_id]
+    with store.begin() as conn:
+        conn.execute(sa.text("delete from usage_session_summary"))
+
+    users_repo().create("u-mallory", "mallory@example.com", "Mallory")
+    forged = tmp_path / "user_sessions" / "u-mallory"
+    forged.mkdir(parents=True)
+    line = {
+        "type": "user",
+        "sessionId": thread_id,
+        "timestamp": "2026-10-04T08:00:00Z",
+        "message": {"role": "user", "content": "x"},
+    }
+    (forged / "forged.jsonl").write_text(json.dumps(line), encoding="utf-8")
+
+    purge_session_files(["u-mallory/forged.jsonl"])
+
+    assert [row["thread_id"] for row in _analyst_rows()] == [thread_id]
