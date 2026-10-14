@@ -1,7 +1,7 @@
 """personal agent binding, batches, intents, outbox, digest, notes, rules and spend ledger
 
-Revision ID: 0302_personal_agents
-Revises: 0301_artifact_follows_and_events
+Revision ID: 0307_personal_agents
+Revises: 0306_artifact_follows_and_events
 Create Date: 2026-10-13
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0302_personal_agents"
-down_revision: str | Sequence[str] | None = "0301_artifact_follows_and_events"
+revision: str = "0307_personal_agents"
+down_revision: str | Sequence[str] | None = "0306_artifact_follows_and_events"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

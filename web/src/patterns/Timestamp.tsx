@@ -1,0 +1,26 @@
+import { Tooltip, TooltipProvider } from '@keboola/design'
+import { formatExact, formatTimestamp, parseTimestamp, type TimestampInput } from './timeFormat'
+
+export interface TimestampProps {
+  value: TimestampInput
+  mode?: 'auto' | 'absolute' | 'relative'
+  dateOnly?: boolean
+  now?: Date
+  empty?: string
+}
+
+export function Timestamp({ value, mode = 'auto', dateOnly, now, empty = '—' }: TimestampProps) {
+  const date = parseTimestamp(value)
+  if (!date) return <span className="timestamp timestamp--empty">{empty}</span>
+  const label = formatTimestamp(value, { mode, dateOnly, now })
+  const exact = formatExact(value, { dateOnly })
+  return (
+    <TooltipProvider>
+      <Tooltip tooltip={exact} placement="top">
+        <time className="timestamp" dateTime={date.toISOString()} tabIndex={0}>
+          {label}
+        </time>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}

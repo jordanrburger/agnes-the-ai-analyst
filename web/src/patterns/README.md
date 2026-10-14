@@ -87,6 +87,7 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 | ----------------------------------------------- | ------------------------------------------------------------ |
 | Label/value facts of a record                   | `FactList`                                                   |
 | A short row of headline facts under a header    | `FactStrip`                                                  |
+| A point in time (created, updated, last run)    | `Timestamp` (text only: `formatTimestamp` from the barrel)   |
 | "Good fit / Not a fit" guidance                 | `FitGuide`                                                   |
 | A titled block of content on a page             | `SectionCard` (a `DetailPage` section is already one)        |
 | Long text clamped behind "Read more"            | `ReadMore`                                                   |

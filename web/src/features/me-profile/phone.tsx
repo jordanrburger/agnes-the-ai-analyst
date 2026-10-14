@@ -1,10 +1,17 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import { CollapsibleList, ConfirmAction, Note, RowActions, StateView } from '../../patterns'
+import {
+  CollapsibleList,
+  ConfirmAction,
+  Note,
+  RowActions,
+  StateView,
+  Timestamp,
+  formatTimestamp,
+} from '../../patterns'
 import type { FormSections } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
-import { formatDate, formatDateTime } from '../admin-users/format'
 import {
   PhoneRequestError,
   profileKeys,
@@ -133,7 +140,7 @@ function AddNumber({
 
 function callSummary(call: PhoneCall): string {
   const who = `${call.agent_name || 'Agent'} · ${call.caller_number ?? 'unknown number'}`
-  const when = formatDateTime(call.started_at)
+  const when = formatTimestamp(call.started_at)
   return `${who} — ${when}${call.reported_at ? ' · reported' : ''}`
 }
 
@@ -262,7 +269,8 @@ export function PhoneBody({
                 summary: (
                   <span className="tw:flex tw:items-center tw:justify-between tw:gap-3">
                     <span>
-                      <strong>{n.e164}</strong> — Verified {formatDate(n.verified_at)}
+                      <strong>{n.e164}</strong> — Verified{' '}
+                      <Timestamp value={n.verified_at} dateOnly />
                     </span>
                     <RowActions
                       actions={[

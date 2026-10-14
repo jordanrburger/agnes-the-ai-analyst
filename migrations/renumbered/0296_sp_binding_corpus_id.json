@@ -1,0 +1,11 @@
+{
+  "apply": [
+    "0295_sharepoint_freshness",
+    "0296_memory_signal_consumption",
+    "0297_client_sessions_os_type",
+    "0298_attachment_fetch_faults",
+    "0299_source_gaps_off_review",
+    "0300_agents_graph_mode"
+  ],
+  "stamp": "0305_sp_binding_corpus_id"
+}
