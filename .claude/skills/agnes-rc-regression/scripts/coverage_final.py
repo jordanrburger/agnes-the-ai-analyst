@@ -54,6 +54,9 @@ def main() -> None:
     final = merge(run)
     if args.patch_scope:
         in_scope = {line.strip() for line in args.patch_scope.read_text().splitlines() if line.strip()}
+        unknown = sorted(in_scope - set(inventory))
+        if unknown:
+            raise SystemExit(f"--patch-scope ids not in the inventory: {', '.join(unknown[:10])}")
         for row_id, row in inventory.items():
             if row_id not in final and row_id not in in_scope and row["owner"] != "C1":
                 final[row_id] = ("n/a:patch mode, outside the diff", "lead")

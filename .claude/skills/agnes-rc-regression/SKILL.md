@@ -58,7 +58,7 @@ agnes --profile <baseline-profile> auth login --server <baseline-instance> --no-
 umask 077
 for pair in rc:<rc-profile> baseline:<baseline-profile>; do
   jq -er 'select(.access_token != null and .server != null) | "AGNES_RC_URL=\(.server)\nAGNES_RC_TOKEN=\(.access_token)"' \
-    ~/.config/agnes/profiles/${pair#*:}/token.json > "$RUN/${pair%%:*}.env" \
+    "${AGNES_CONFIG_DIR:-$HOME/.config/agnes}/profiles/${pair#*:}/token.json" > "$RUN/${pair%%:*}.env" \
     || { echo "no token for ${pair#*:}" >&2; rm -f "$RUN/${pair%%:*}.env"; }
 done
 if [ -s "$RUN/rc.env" ] && [ -s "$RUN/baseline.env" ]; then echo "credentials set"; else echo "setup incomplete: stop" >&2; false; fi

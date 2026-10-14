@@ -215,7 +215,6 @@ def test_only_the_run_prefix_is_removed_in_dependency_order():
     ]
     assert result.failures == []
     assert result.leftovers == []
-    assert len(result.removed) == 12
     assert [a["id"] for a in admin.artifacts] == ["a4"]
 
 

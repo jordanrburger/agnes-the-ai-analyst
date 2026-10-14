@@ -28,7 +28,9 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
   arguments. A persona's token goes into a header file you create with
   `printf` inside the same command (mode 0600, under $RUN/<charter>/).
 - NEVER print, echo, log or save a token, password, cookie, reset/invite/setup
-  token or Authorization header. Select response fields explicitly with jq.
+  token or Authorization header, except into the approved mode-0600 credential
+  stores: `$RUN/rc.auth`, `$RUN/baseline.auth`, your persona header files
+  `$RUN/<charter>/*.auth` and the state files. Select response fields explicitly with jq.
   No `curl -v` or `-i` on auth endpoints; when a header matters, print only its
   name or a redacted value (Location on auth redirects, Set-Cookie).
 - Run `python scripts/rc/scan_secrets.py <file>` on every evidence file before
