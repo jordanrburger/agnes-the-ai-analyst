@@ -3290,6 +3290,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "lapses or is released. Read on every call, so a save applies without a restart."
             ),
         },
+        "slack_recheck_seconds": {
+            "kind": "int",
+            "default": 15,
+            "hint": (
+                "Seconds between the gateway's checks of the Slack tokens in the vault. A saved token "
+                "is picked up at once; this check catches a missed change, retries a failed Socket Mode "
+                "connect and bounds how long a connect or disconnect may take. Positive integer; read on "
+                "every check, so a save applies without a restart."
+            ),
+        },
         "durable_turn_retention_days": {
             "kind": "int",
             "default": 30,

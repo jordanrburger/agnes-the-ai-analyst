@@ -922,14 +922,14 @@ async def _start_slack_socket_transport(app) -> None:
         logger.error("Slack Socket Mode disabled: %s", reason)
         return
 
-    lease_ttl_s = _SLACK_RECHECK_S
+    lease_ttl_s = 15
     if not hasattr(app.state, "slack_socket_wake"):
         app.state.slack_socket_wake = asyncio.Event()
     app.state.slack_socket_supervisor = None
 
     async def _start() -> None:
         app.state.slack_socket_supervisor = asyncio.create_task(
-            _supervise_slack_dispatcher(app, recheck_s=lease_ttl_s), name="slack-socket-supervisor"
+            _supervise_slack_dispatcher(app), name="slack-socket-supervisor"
         )
 
     async def _stop() -> None:
@@ -948,7 +948,18 @@ async def _start_slack_socket_transport(app) -> None:
     await asyncio.sleep(0)
 
 
-_SLACK_RECHECK_S = 15
+def _slack_recheck_s() -> float:
+    from app.instance_config import get_value
+
+    raw = get_value("chat", "slack_recheck_seconds", default=15)
+    try:
+        seconds = int(raw)
+    except (TypeError, ValueError):
+        seconds = 0
+    if seconds <= 0:
+        logger.warning("chat.slack_recheck_seconds=%r is not a positive integer; using 15", raw)
+        return 15.0
+    return float(seconds)
 
 
 def _uvicorn_workers() -> int:
@@ -1026,12 +1037,13 @@ async def _hand_off_slack_lease(app, *, backoff_s: float) -> None:
         await _start_slack_socket_transport(app)
 
 
-async def _supervise_slack_dispatcher(app, *, recheck_s: float) -> None:
+async def _supervise_slack_dispatcher(app) -> None:
     connected_tokens: tuple[str, str] | None = None
     refused_reason = ""
     wake: asyncio.Event = app.state.slack_socket_wake
     try:
         while True:
+            recheck_s = _slack_recheck_s()
             try:
                 tokens = await asyncio.to_thread(_read_slack_socket_tokens)
             except Exception:
@@ -1069,7 +1081,7 @@ async def _supervise_slack_dispatcher(app, *, recheck_s: float) -> None:
                 await asyncio.wait_for(wake.wait(), recheck_s)
             wake.clear()
     finally:
-        await _disconnect_slack_dispatcher(app, timeout_s=recheck_s)
+        await _disconnect_slack_dispatcher(app, timeout_s=_slack_recheck_s())
 
 
 async def _close_slack_socket_transport(app) -> None:
@@ -1107,7 +1119,7 @@ async def _close_slack_socket_transport(app) -> None:
             await supervisor
 
 
-async def _reconcile_slack_bot_identity(app, *, recheck_s: float) -> None:
+async def _reconcile_slack_bot_identity(app) -> None:
     from services.slack_bot.identity import resolve_bot_user_id
     from services.slack_bot.secrets import read_slack_secret
 
@@ -1133,7 +1145,7 @@ async def _reconcile_slack_bot_identity(app, *, recheck_s: float) -> None:
                         "Slack bot user id could not be refreshed; keeping %r", app.state.slack_bot_user_id
                     )
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(wake.wait(), recheck_s)
+            await asyncio.wait_for(wake.wait(), _slack_recheck_s())
         wake.clear()
 
 
@@ -1144,7 +1156,7 @@ def _follow_slack_secret_changes(app) -> None:
     loop = asyncio.get_running_loop()
     app.state.slack_identity_wake = asyncio.Event()
     app.state.slack_identity_reconciler = loop.create_task(
-        _reconcile_slack_bot_identity(app, recheck_s=_SLACK_RECHECK_S), name="slack-identity-reconciler"
+        _reconcile_slack_bot_identity(app), name="slack-identity-reconciler"
     )
 
     def _apply_slack_secret_change() -> None:
