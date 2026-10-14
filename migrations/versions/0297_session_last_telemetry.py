@@ -5,7 +5,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0297_client_sessions_last_telemetry_at"
+revision: str = "0297_session_last_telemetry"
 down_revision: str | None = "0296_memory_signal_consumption"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
