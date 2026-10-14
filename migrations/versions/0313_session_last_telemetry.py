@@ -5,8 +5,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0307_session_last_telemetry"
-down_revision: str | None = "0306_artifact_follows_and_events"
+revision: str = "0313_session_last_telemetry"
+down_revision: str | None = "0312_sharepoint_graph_aliases"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

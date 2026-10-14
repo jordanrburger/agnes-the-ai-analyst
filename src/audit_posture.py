@@ -194,6 +194,7 @@ POSTURE: dict[str, str] = {
     # were rebuilt and whether the call was scoped — more than the fallback
     # middleware could say (it never sees the response body).
     "POST /api/admin/graph/stats/rebuild": "graph.stats.rebuild",
+    "POST /api/admin/graph/alias-provenance/rebuild": "graph.alias_provenance.rebuild",
     # -- app.api.admin_session_analysis --
     # A dry-run diagnostic: reports what a backfill would cost, spends and
     # writes nothing. POST only because it takes no cacheable identity.
@@ -2020,6 +2021,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/telemetry": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/adoption/users/{user_id}": "exempt:ui_support",
+    "GET /_legacy/admin/sessions": "exempt:ui_support",
     "GET /_legacy/admin/sessions/{username}/{session_file}": "exempt:ui_support",
     # Lists other people's agents (owner, reach, grants, live tokens) — new
     # admin reach, so a real read action rather than the HTML-shell exemption.
