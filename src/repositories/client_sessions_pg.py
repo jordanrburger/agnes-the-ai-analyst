@@ -494,6 +494,23 @@ class ClientSessionsPgRepository:
             )
         return dict(row) if row else None
 
+    def analysis_candidates(self, settled_before: datetime) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "select id, client, client_session_id, legacy_key, owner_user_id, revision "
+                        "from client_sessions where has_telemetry and legacy_key is not null "
+                        "and owner_user_id is not null and last_received_at < :settled "
+                        "order by last_received_at desc, id"
+                    ),
+                    {"settled": settled_before},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def find(self, client: str, client_session_id: str) -> dict | None:
         with self._engine.connect() as conn:
             row = (

@@ -62,6 +62,49 @@ before anything else happens:
   `message_count` and `last_message_role` until the conversation is
   re-extracted.
 
+  The analyst corpus has a second producer: Claude Code and Codex sessions
+  received over OpenTelemetry and stored in `client_sessions` /
+  `client_session_events` (see
+  [the telemetry ingest spec](superpowers/specs/2026-10-03-session-telemetry-ingest-design.md)).
+  `services/session_processors/facets_store.py` reads them. It is a third thin
+  driver: it rebuilds the transcript lines with
+  `src/session_telemetry/legacy_turns.py` (main thread only; subagent rows are
+  left out, so the transcript matches what an uploaded file holds), maps them
+  with the same `record_from_turns`, and hands the record to
+  `FacetsProcessor.analyse`, the same cache check, extraction, upsert and
+  memory capture the file driver uses. The row is `source='analyst'`, keyed
+  by the Claude Code (or Codex) session id, the same key an uploaded file of
+  that session would get.
+
+  - **Candidates.** A store session with telemetry, a usage projection
+    (`legacy_key`) and an owner, quiet for 30 minutes (`last_received_at`),
+    so an active session is not billed every tick. Unowned sessions wait
+    until an admin assigns their client identity.
+  - **Ledger.** `session_processor_state` under the processor name
+    `facets-store`, keyed by `legacy_key`, with the fingerprint
+    `r<revision>:<owner>` and the facets `version` inside it. Any write to
+    the session bumps `revision` and re-offers it, and a prompt-version bump
+    re-offers every store session once. Purge, file retraction and key
+    adoption clear the row through the store's own `legacy_key` cleanup.
+  - **One source per conversation.** When the store holds a session, the
+    store wins: the file driver returns a free skip for an uploaded file
+    whose own session (`telemetry_merge.own_session`) is in the store with
+    telemetry. After a merge the store holds the union of both producers,
+    with the file's full text. A file that lands after telemetry replaces the
+    telemetry rows' timestamps, so `conversation_end` can move by a few
+    seconds and the conversation is re-extracted once, on the merged
+    transcript. A file analysed before its telemetry arrived is likewise
+    re-extracted once by the store pass. Either way there is one row.
+  - **Budget.** Both producers run in the same `facets` tick. The store pass
+    runs first with half the attempt cap (rounded up) and half the time
+    budget; the file pass gets the rest of the cap and of the time. A
+    backlog in either producer cannot take the other's share: with the
+    default cap of 50 and 150 s, files keep at least 25 attempts and 75 s,
+    and the store at most 25 and 75 s. Free returns (cache hits, empty
+    records, system owners) cost no attempt in either pass.
+  - **Postgres only.** The store does not exist on a DuckDB app-state
+    instance, so the store pass and the file skip are both off there.
+
 Both are scheduled — see [Scheduling](#scheduling) below.
 
 Both corpora funnel through one shared core in `src/session_analysis/` —
@@ -438,7 +481,10 @@ first experience.
   half was not applicable.
 - **Analyst corpus**:
   `POST /api/admin/run-session-processor?processor=facets` — the same
-  parametrized entry every session-pipeline processor uses. Returns `400`
+  parametrized entry every session-pipeline processor uses. For `facets` it
+  runs the session-store pass first, then the files (see
+  [The two corpora](#the-two-corpora)); the audit row's `store` field holds
+  the store pass's own counts. Returns `400`
   if the processor isn't registered (e.g. the feature is off, or no LLM
   extractor is configured) and `409` if it's already running.
 - **Chat corpus**: enqueue the worker job directly —

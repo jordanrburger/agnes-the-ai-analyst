@@ -155,8 +155,9 @@ When your admin has turned on corporate memory, session analysis notes the
 moments in your conversations where you teach or correct the agent, such as
 how a metric is really calculated. Those notes can become shared knowledge
 that other analysts draw on, but only after an admin or a domain curator
-reviews and approves them. A session marked private
-with `/agnes-private` is never uploaded, so it is never used, unless live
+reviews and approves them. Sessions your tools send as live telemetry are
+analysed the same way as uploaded ones. A session marked private with
+`/agnes-private` is never uploaded, so it is never used, unless live
 telemetry already sent it. For more, see
 [Knowledge and memory](/documentation/corporate-memory).
 

@@ -416,7 +416,7 @@ apiSessionTelemetry -> appState "client_sessions and usage rows" "SQL"
 apiSessionPipeline -> wkLlmClient "Verification and facet extraction" "in-process"
 apiSessionPipeline -> wkSessionAnalysis "Facet decisions shared with the chat driver" "in-process"
 apiSessionPipeline -> stateDisk "Parses session transcripts" "File"
-apiSessionPipeline -> appState "Processor state, knowledge, usage and usage_turns" "SQL"
+apiSessionPipeline -> appState "Processor state, knowledge, usage, usage_turns and telemetry session events" "SQL"
 apiSessionPipeline -> wkMemoryCapture "Captures memory signals" "in-process"
 apiSessionPipeline -> gwChatManager "Exports stale web-chat sessions to JSONL transcripts" "in-process"
 

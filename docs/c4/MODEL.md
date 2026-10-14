@@ -1468,13 +1468,13 @@ Ingests Claude Code and Codex OTLP logs and traces from analyst machines into cl
 
 *Component · Python*
 
-A per-processor runner over Claude Code and Codex session transcripts in /data/user_sessions that keeps one state row per processor and file, so a failing processor never blocks another: verification (corporate-memory fact detection behind a trust-boundary prompt), usage and facets. The scheduler triggers it; session upload runs it too.
+A per-processor runner over Claude Code and Codex session transcripts in /data/user_sessions that keeps one state row per processor and file, so a failing processor never blocks another: verification (corporate-memory fact detection behind a trust-boundary prompt), usage and facets. Facets also analyses Claude Code and Codex sessions received over OpenTelemetry, read from the session store; when the store holds a session, its uploaded file is not analysed again. The scheduler triggers it; session upload runs it too.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Verification and facet extraction [in-process]
   - → `wkSessionAnalysis` Session facet analysis — Facet decisions shared with the chat driver [in-process]
   - → `stateDisk` Instance data disk — Parses session transcripts [File]
-  - → `appState` App state — Processor state, knowledge, usage and usage_turns [SQL]
+  - → `appState` App state — Processor state, knowledge, usage, usage_turns and telemetry session events [SQL]
   - → `wkMemoryCapture` Corporate memory capture — Captures memory signals [in-process]
   - → `gwChatManager` ChatManager — Exports stale web-chat sessions to JSONL transcripts [in-process]
 - Used by:
@@ -2782,7 +2782,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiOnboarding` Onboarding and self-service API — Onboarding state, prompts, notifications and setup tokens [SQL]
   - ← `apiUsage` Usage and sessions admin API — audit_log, usage, llm_calls, sessions and client telemetry [SQL]
   - ← `apiSessionTelemetry` Session telemetry and search — client_sessions and usage rows [SQL]
-  - ← `apiSessionPipeline` Session pipeline — Processor state, knowledge, usage and usage_turns [SQL]
+  - ← `apiSessionPipeline` Session pipeline — Processor state, knowledge, usage, usage_turns and telemetry session events [SQL]
   - ← `apiLlmObservability` LLM observability and cost — llm_calls ledger [SQL]
   - ← `apiIssues` Issue reports and support mirror — issue_reports and comments [SQL]
   - ← `apiNotify` Notifications and operator mirrors — Inbox rows and delivery markers [SQL]

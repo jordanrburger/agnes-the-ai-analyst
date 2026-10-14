@@ -1919,7 +1919,7 @@ flowchart LR
   e_apiSessionPipeline -->|"Verification and facet extraction [in-process]"| e_wkLlmClient
   e_apiSessionPipeline -->|"Facet decisions shared with the chat driver [in-process]"| e_wkSessionAnalysis
   e_apiSessionPipeline -->|"Parses session transcripts [File]"| e_stateDisk
-  e_apiSessionPipeline -->|"Processor state, knowledge, usage and usage_turns [SQL]"| e_appState
+  e_apiSessionPipeline -->|"Processor state, knowledge, usage, usage_turns and telemetry session events…"| e_appState
   e_apiSessionPipeline -->|"Captures memory signals [in-process]"| e_wkMemoryCapture
   e_apiSessionPipeline -->|"Exports stale web-chat sessions to JSONL transcripts [in-process]"| e_gwChatManager
   e_apiLlmObservability -->|"Anonymizes exported content [in-process]"| e_wkAnonymize

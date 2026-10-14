@@ -42,6 +42,16 @@ def own_session(file_name: str, turns: Sequence[Mapping[str, Any]]) -> tuple[str
     return ("claude_code", session_id) if file_name == f"{session_id}.jsonl" else None
 
 
+def store_owns_file(file_name: str, turns: Sequence[Mapping[str, Any]]) -> bool:
+    if not repositories.use_pg():
+        return False
+    own = own_session(file_name, turns)
+    if own is None:
+        return False
+    session = repositories.client_sessions_repo().find(*own)
+    return bool(session and session["has_telemetry"])
+
+
 def uploaded_file_path(session_key: str) -> Path | None:
     directory, _, name = session_key.rpartition("/")
     if not directory or "/" in directory or not name:
