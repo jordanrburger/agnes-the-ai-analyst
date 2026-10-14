@@ -5,8 +5,8 @@ from pathlib import Path
 import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_PREV = "0297_client_sessions_os_type"
-_THIS = "0298_source_gaps_off_review"
+_PREV = "0298_attachment_fetch_faults"
+_THIS = "0299_source_gaps_off_review"
 
 
 def _cfg(db_url: str):

@@ -1551,10 +1551,11 @@ _MAX_FETCH_BYTES = 50_000_000
 
 
 class _FetchStopped(Exception):
-    def __init__(self, *, stamp: str | None = None, backoff: bool = True) -> None:
+    def __init__(self, *, stamp: str | None = None, backoff: bool = True, file_fault: bool = True) -> None:
         super().__init__(stamp)
         self.stamp = stamp
         self.backoff = backoff
+        self.file_fault = file_fault
 
 
 def _count_is(value: Any, expected: int) -> bool:
@@ -1575,7 +1576,7 @@ def _attachment_get(row: dict[str, Any], offset: int | None) -> dict[str, Any]:
         return answer
     if answer.permanent_error:
         raise _FetchStopped(stamp=answer.permanent_error)
-    raise _FetchStopped(backoff=answer.attempted)
+    raise _FetchStopped(backoff=answer.attempted, file_fault=bool(offset))
 
 
 def _decoded_piece(answer: dict[str, Any], attachment_id: str, owed: int) -> bytes:
@@ -1642,11 +1643,32 @@ def _receive_attachment(row: dict[str, Any], out: BinaryIO, declared: int, deadl
             return offset
 
 
-def _back_off_attachment(repo: Any, attachment_id: str) -> None:
-    attempts = repo.record_failed_attachment_fetch(
-        attachment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
+_FETCH_WARN_ATTEMPTS = 10
+_FETCH_GIVE_UP_ATTEMPTS = 17
+_FETCH_GAVE_UP_ERROR = f"not fetched: {_FETCH_GIVE_UP_ATTEMPTS} attempts failed, so the instance stopped trying"
+
+
+def _back_off_attachment(repo: Any, attachment_id: str, *, file_fault: bool) -> None:
+    attempts, faults = repo.record_failed_attachment_fetch(
+        attachment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS, file_fault=file_fault
     )
-    logger.info("support attachment %s failed (attempt %d); backing off", attachment_id, attempts)
+    if faults >= _FETCH_GIVE_UP_ATTEMPTS:
+        repo.mark_attachment_error(attachment_id, error=_FETCH_GAVE_UP_ERROR)
+        logger.error(
+            "support attachment %s failed %d times (%d of them its own); giving up, it is stamped and not fetched again",
+            attachment_id,
+            attempts,
+            faults,
+        )
+        return
+    logger.log(
+        logging.WARNING if attempts >= _FETCH_WARN_ATTEMPTS else logging.INFO,
+        "support attachment %s failed (attempt %d, %d of %d toward giving up); backing off",
+        attachment_id,
+        attempts,
+        faults,
+        _FETCH_GIVE_UP_ATTEMPTS,
+    )
 
 
 def _fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> bool:
@@ -1658,7 +1680,6 @@ def _fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> 
     * A permanent refusal -> ``fetch_error``. The tracker has said this file
       will never be handed over — it is past the response ceiling it enforces,
       or it is gone — and retrying cannot change that.
-    * Anything else -> a backoff, and the row stays in the queue.
 
     **Safe to call twice.** The tracker's fetch operation reads; it writes
     nothing and holds no state, so a crash between a successful response and
@@ -1701,11 +1722,11 @@ def _fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> 
         if stopped.stamp is not None:
             repo.mark_attachment_error(attachment_id, error=stopped.stamp)
         elif stopped.backoff:
-            _back_off_attachment(repo, attachment_id)
+            _back_off_attachment(repo, attachment_id, file_fault=stopped.file_fault)
         return False
     except OSError:
         logger.warning("support attachment %s could not be written to disk", attachment_id, exc_info=True)
-        _back_off_attachment(repo, attachment_id)
+        _back_off_attachment(repo, attachment_id, file_fault=False)
         return False
 
     if not repo.mark_attachment_stored(attachment_id, stored_path=attachment_rel_path(issue_id, external_id)):
