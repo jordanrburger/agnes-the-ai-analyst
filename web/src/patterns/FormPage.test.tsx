@@ -245,6 +245,32 @@ describe('FormPage — leave guard', () => {
     expect(await screen.findByText('Somewhere else')).toBeInTheDocument()
   })
 
+  it('asks before leaving while a pattern section body has unsaved changes', async () => {
+    const user = userEvent.setup()
+    renderPage(
+      props({
+        sections: () => [
+          {
+            id: 'rows',
+            title: 'Rows',
+            intro: 'Edited together.',
+            body: (onDirtyChange) => (
+              <button type="button" onClick={() => onDirtyChange(true)}>
+                Edit a row
+              </button>
+            ),
+          },
+        ],
+      }),
+    )
+    expect(await screen.findByText('Edited together.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Edit a row' }))
+    await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
+    expect(await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })).toHaveClass(
+      'is-open',
+    )
+  })
+
   it('does not block navigation when nothing changed', async () => {
     const user = userEvent.setup()
     renderPage(props())

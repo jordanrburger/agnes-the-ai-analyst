@@ -447,6 +447,9 @@ class ImprovementProposalsPgRepository:
         )
         return [dict(r._mapping) for r in rows]
 
+    def evidence_rows(self, proposal_id: str, *, conn: Connection) -> list[dict]:
+        return self._evidence_rows(conn, proposal_id)
+
     def _get(self, conn: Connection, proposal_id: str) -> dict | None:
         row = conn.execute(sa.select(self._proposals).where(self._proposals.c.id == proposal_id)).first()
         if row is None:
@@ -573,6 +576,22 @@ class ImprovementProposalsPgRepository:
                 updated_at=sa.func.now(),
             )
         )
+
+    def move_to_memory(
+        self, proposal_id: str, *, payload: dict[str, Any], directive_findings: list[dict], conn: Connection
+    ) -> None:
+        conn.execute(
+            sa.update(self._proposals)
+            .where(self._proposals.c.id == proposal_id)
+            .values(
+                target_kind=TARGET_KIND_MEMORY,
+                status=STATUS_DRAFTED,
+                payload=payload,
+                directive_findings=directive_findings,
+                updated_at=sa.func.now(),
+            )
+        )
+        self._refresh_support(conn, proposal_id)
 
     def claim_for_evaluation(self, *, limit: int, proposal_ids: Sequence[str] | None = None) -> list[dict]:
         proposals = self._proposals

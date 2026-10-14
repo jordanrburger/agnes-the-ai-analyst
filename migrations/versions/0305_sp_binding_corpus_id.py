@@ -1,7 +1,7 @@
 """sharepoint binding corpus id: link each bound file's ACL set to its collection
 
 Revision ID: 0305_sp_binding_corpus_id
-Revises: 0299_source_gaps_off_review
+Revises: 0300_agents_graph_mode
 Create Date: 2026-10-13
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0305_sp_binding_corpus_id"
-down_revision: str | Sequence[str] | None = "0299_source_gaps_off_review"
+down_revision: str | Sequence[str] | None = "0300_agents_graph_mode"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
