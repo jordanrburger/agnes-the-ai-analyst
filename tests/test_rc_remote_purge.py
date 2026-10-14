@@ -15,7 +15,7 @@ WRAPPED = {
     _purge.CONTRIBUTED_SKILLS_PATH: "plugins",
     _purge.METRICS_PATH: "metrics",
 }
-BARE = (_purge.SEMANTIC_SOURCES_PATH, _purge.SEMANTIC_MODELS_PATH, _purge.MEMORY_DOMAINS_PATH)
+BARE = (_purge.SEMANTIC_SOURCES_PATH, _purge.SEMANTIC_MODELS_PATH, _purge.MEMORY_DOMAINS_PATH, _purge.MCP_SOURCES_PATH)
 CONTENT_PATHS = (*WRAPPED, *BARE, _purge.STORE_ENTITIES_PATH)
 
 
@@ -42,6 +42,7 @@ class FakeAdmin:
             {"id": "u1", "email": f"{PREFIX}analyst_a@example.com"},
             {"id": "u2", "email": "someone-rcqa-run1-@example.com"},
             {"id": "u3", "email": "admin@example.com"},
+            {"id": "u4", "email": "aaaa@example.com", "name": f"{PREFIX}X1-long-local-part"},
         ]
         self.groups = [{"id": "g1", "name": f"{PREFIX}A"}, {"id": "g2", "name": "Everyone"}]
         self.artifacts = [
@@ -80,7 +81,9 @@ class FakeAdmin:
             return _response("GET", path, 200, self.tokens[offset : offset + limit])
         if path == _purge.USERS_PATH:
             search = (params or {}).get("search", "")
-            return _response("GET", path, 200, [u for u in self.users if search in u["email"]])
+            return _response(
+                "GET", path, 200, [u for u in self.users if search in u["email"] or search in u.get("name", "")]
+            )
         if path == _purge.GROUPS_PATH:
             return _response("GET", path, 200, self.groups)
         if path == _purge.ARTIFACTS_PATH:
@@ -189,6 +192,10 @@ class FakeAdmin:
 
 def test_only_the_run_prefix_is_removed_in_dependency_order():
     admin = FakeAdmin()
+    admin.content[_purge.MCP_SOURCES_PATH] = [
+        {"id": "m1", "name": f"{SQL}X6_mcp"},
+        {"id": "m2", "name": "Company wiki"},
+    ]
     result = purge(admin, PREFIX)
     assert admin.deleted == [
         "/api/artifacts/a1",
@@ -198,15 +205,17 @@ def test_only_the_run_prefix_is_removed_in_dependency_order():
         "/api/artifacts/a3/purge",
         "/api/admin/data-packages/p1",
         "/api/collections/c1",
+        "/api/admin/mcp-sources/m1",
         "/auth/admin/tokens/t1",
         "/auth/admin/tokens/t2",
         "/auth/admin/tokens/t3",
         "/api/users/u1?hard=true",
+        "/api/users/u4?hard=true",
         "/api/admin/groups/g1",
     ]
     assert result.failures == []
     assert result.leftovers == []
-    assert len(result.removed) == 10
+    assert len(result.removed) == 12
     assert [a["id"] for a in admin.artifacts] == ["a4"]
 
 
