@@ -5,6 +5,8 @@
   `/admin/improvement/source-gaps` tab under "Found in conversations", where an
   admin can open or dismiss it. Review keeps only what people taught or
   corrected, "Suggest for everyone" captures and Kai notes. On upgrade, open
-  proposals whose only evidence is source gaps move from Review to that tab.
+  proposals whose only evidence is source gaps move from Review to that tab,
+  and source-gap evidence no longer counts toward the support that lets a
+  memory proposal be approved automatically.
   `GET /api/memory/proposals?target_kind=source_gap` and
   `agnes admin memory proposals list --target source_gap` list them.

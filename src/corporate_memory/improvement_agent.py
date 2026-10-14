@@ -218,10 +218,11 @@ class _Run:
         else:
             self._write(decision, signal)
 
-    def handle(self, signal: dict, handled: set[str]) -> str | None:
+    def handle(self, signal: dict, handled: set[tuple[str, str]]) -> str | None:
         self._last_touched = None
         norm = normalise(signal.get("statement") or "")
-        if signal.get("signal_kind") in SKIPPED_KINDS or not norm or norm in handled:
+        key = (_target_kind(signal), norm)
+        if signal.get("signal_kind") in SKIPPED_KINDS or not norm or key in handled:
             self.stats["skipped"] += 1
             return None
         if belongs_to_semantic_layer(signal, self.semantic_coverage):
@@ -231,7 +232,7 @@ class _Run:
         if existing is not None and signal.get("signal_kind") == SOURCE_GAP and not self._states_a_rule(existing):
             existing = None
         if existing is not None and self._attach(existing, signal):
-            handled.add(norm)
+            handled.add(key)
             return self._last_touched
         remaining = self.deadline - time.monotonic()
         if remaining < MIN_CALL_SECONDS:
@@ -258,7 +259,7 @@ class _Run:
                 self._write_unless_finding(fallback_decision(signal, "attach target closed"), signal)
         else:
             self._write(decision, signal)
-        handled.add(norm)
+        handled.add(key)
         return self._last_touched
 
     def snapshot(self) -> dict:
@@ -268,7 +269,13 @@ class _Run:
         source, thread_id = conversation["source"], conversation["thread_id"]
         proposal_ids: dict[str, str | None] = {}
         try:
-            handled = self.proposals.handled_statements(source=source, thread_id=thread_id, include_unconfirmed=False)
+            handled = {
+                (kind, norm)
+                for kind in (TARGET_KIND_MEMORY, TARGET_KIND_SOURCE_GAP)
+                for norm in self.proposals.handled_statements(
+                    source=source, thread_id=thread_id, include_unconfirmed=False, target_kind=kind
+                )
+            }
             for signal in signals:
                 proposal_ids[signal["id"]] = self.handle(
                     {**signal, "conversation_end": conversation["conversation_end"]}, handled

@@ -48,6 +48,7 @@ function ProposalRoute() {
   const queryKey = ['improvement', 'proposal', proposal_id]
   const proposal = useQuery({ queryKey, queryFn: () => client.proposal(proposal_id) })
   const targetId = proposal.data?.target_id ?? null
+  const gap = proposal.data?.target_kind === 'source_gap'
   const current = useQuery({
     queryKey: ['improvement', 'item', targetId],
     queryFn: () => client.item(targetId ?? ''),
@@ -72,7 +73,14 @@ function ProposalRoute() {
     onSuccess: (result) => {
       setDialog(null)
       setRejectNote('')
-      toast(result.proposal.status === 'applied' ? 'Approved and applied.' : 'Rejected.', 'success')
+      toast(
+        result.proposal.status === 'applied'
+          ? 'Approved and applied.'
+          : gap
+            ? 'Dismissed.'
+            : 'Rejected.',
+        'success',
+      )
       void refresh()
       if (result.item) void navigate({ to: itemPath(result.item.id) })
     },
@@ -166,10 +174,14 @@ function ProposalRoute() {
       )}
       <ConfirmAction
         open={dialog === 'reject'}
-        title="Reject this proposal?"
-        body="Nothing changes in memory. The proposal and its evidence stay, marked rejected."
-        confirmLabel="Reject"
-        busyLabel="Rejecting…"
+        title={gap ? 'Dismiss this source gap?' : 'Reject this proposal?'}
+        body={
+          gap
+            ? 'Nothing reaches Review. The gap and its evidence stay, marked dismissed.'
+            : 'Nothing changes in memory. The proposal and its evidence stay, marked rejected.'
+        }
+        confirmLabel={gap ? 'Dismiss' : 'Reject'}
+        busyLabel={gap ? 'Dismissing…' : 'Rejecting…'}
         busy={decide.isPending}
         tone="danger"
         onCancel={() => setDialog(null)}

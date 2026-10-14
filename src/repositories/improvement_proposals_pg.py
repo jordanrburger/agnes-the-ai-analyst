@@ -18,7 +18,7 @@ from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
 
 TARGET_KIND_MEMORY = "memory"
 TARGET_KIND_SOURCE_GAP = "source_gap"
-SIGNAL_TARGET_KINDS = (TARGET_KIND_MEMORY, TARGET_KIND_SOURCE_GAP)
+SOURCE_GAP_SIGNAL = "source_gap"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 EVIDENCE_KIND_WITHDRAWAL = "withdrawal"
 EVIDENCE_KIND_RECHECK = "recheck"
@@ -161,6 +161,13 @@ class ImprovementProposalsPgRepository:
                 self._evidence.c.confirmed_by_user.is_not(False),
                 self._evidence.c.withdrawn_at.is_(None),
                 self._evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
+                sa.or_(
+                    self._evidence.c.signal_kind.is_distinct_from(SOURCE_GAP_SIGNAL),
+                    sa.exists().where(
+                        self._proposals.c.id == proposal_id,
+                        self._proposals.c.target_kind == TARGET_KIND_SOURCE_GAP,
+                    ),
+                ),
             )
             .scalar_subquery()
         )
@@ -342,7 +349,9 @@ class ImprovementProposalsPgRepository:
                 self._refresh_support(conn, proposal_id)
         return deleted
 
-    def handled_statements(self, *, source: str, thread_id: str, include_unconfirmed: bool = True) -> set[str]:
+    def handled_statements(
+        self, *, source: str, thread_id: str, include_unconfirmed: bool = True, target_kind: str = TARGET_KIND_MEMORY
+    ) -> set[str]:
         evidence, proposals = self._evidence, self._proposals
         stmt = (
             sa.select(evidence.c.statement)
@@ -351,7 +360,7 @@ class ImprovementProposalsPgRepository:
                 evidence.c.source == source,
                 evidence.c.thread_id == thread_id,
                 evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
-                proposals.c.target_kind.in_(SIGNAL_TARGET_KINDS),
+                proposals.c.target_kind == target_kind,
             )
         )
         if not include_unconfirmed:
