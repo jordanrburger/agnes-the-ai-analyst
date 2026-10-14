@@ -138,26 +138,29 @@ class CompanyDecisionsPgRepository:
             ).first()
             if taken is not None:
                 raise DecisionStateError("successor_exists")
-            return self._insert(conn, row)
+            return self._insert(conn, {**row, "status": PENDING})
 
     def insert_superseding(self, row: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         with self._engine.begin() as conn:
             predecessor_id = row["supersedes_id"]
             self._require(conn, predecessor_id, ACTIVE)
             rejected = self._reject_pending_successors(conn, predecessor_id, "predecessor superseded")
-            created = self._insert(conn, row)
+            created = self._insert(conn, {**row, "status": ACTIVE})
             self._update(conn, predecessor_id, status=SUPERSEDED, superseded_at=sa.func.now())
             return created, rejected
 
     def confirm(self, decision_id: str) -> dict[str, Any]:
         confirmed: dict[str, Any] | None = None
         with self._engine.begin() as conn:
-            row = self._require(conn, decision_id, PENDING)
-            predecessor_id = row["supersedes_id"]
+            unlocked = self._one(conn, decision_id)
+            if unlocked is None:
+                raise DecisionStateError("decision_not_found")
+            predecessor_id = unlocked["supersedes_id"]
             predecessor_active = True
             if predecessor_id is not None:
                 predecessor = self._one(conn, predecessor_id, lock=True)
                 predecessor_active = predecessor is not None and predecessor["status"] == ACTIVE
+            self._require(conn, decision_id, PENDING)
             if predecessor_active:
                 confirmed = self._update(conn, decision_id, status=ACTIVE, confirmed_at=sa.func.now())
                 if predecessor_id is not None:
