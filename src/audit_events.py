@@ -1658,7 +1658,8 @@ CATALOG: dict[str, AuditEvent] = {
     "decision.reject": AuditEvent(
         "decision.reject",
         "mutation",
-        "A pending company decision was rejected by its decider or withdrawn by its recorder.",
+        "A pending company decision was rejected by its decider, withdrawn by its recorder, "
+        "or rejected automatically when its decider confirmed it after its predecessor stopped being active.",
     ),
     "decision.update": AuditEvent(
         "decision.update", "mutation", "A decision owner edited a decision's title, rationale or review date."
@@ -1671,6 +1672,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "decision.reaffirm": AuditEvent(
         "decision.reaffirm", "mutation", "A decision owner confirmed a decision still holds."
+    ),
+    "decision.browse": AuditEvent(
+        "decision.browse", "read", "Someone listed or read company decisions, the binding choices agents follow."
     ),
     "certification_request.file": AuditEvent(
         "certification_request.file",
