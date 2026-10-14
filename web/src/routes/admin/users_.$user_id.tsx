@@ -202,6 +202,7 @@ function AdminUserDetailRoute() {
 
   return (
     <DetailPage
+      wide
       query={query}
       header={(user) => ({
         eyebrow: 'People',
