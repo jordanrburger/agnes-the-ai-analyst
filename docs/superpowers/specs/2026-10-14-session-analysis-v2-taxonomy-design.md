@@ -9,8 +9,7 @@
 This spec covers increments 3–6 of the facet-extraction plan (naming,
 hierarchy, name QA, flattening) and links the result to corporate memory. It
 replaces the nine-value `task_category` with a three-level taxonomy that every
-instance discovers from its own conversations, keeps stable between runs, and
-labels with two fleet-wide attributes.
+instance discovers from its own conversations and keeps stable between runs.
 
 ## Decisions
 
@@ -22,7 +21,7 @@ everything below and are not reopened here.
 | D1 | Three levels, **Conversation Theme → Conversation Category → Conversation Topic**, all specific to the instance. | KIO, the pipeline Agnes's session analysis was ported from, already uses these three levels. Two instances' Topics barely overlap (below), so a fleet-wide tree would not fit either. |
 | D2 | The taxonomy stays **free-form but anchored**: when the LLM names a Topic it sees the current taxonomy and reuses what exists. | KIO rebuilds and renames every level daily, so Categories and Topics change more than the conversations behind them. A fixed list cannot describe what a given organization does. |
 | D3 | The taxonomy is injected **at Topic naming**, never into the per-conversation facet prompt. | No re-extraction, no prompt that differs per instance, no coupling with the knowledge signals that share the facet call. |
-| D4 | **Business area** and **Task type** are set per Topic from short, defined, fleet-wide lists. | Instance-specific trees still need a comparable layer across the fleet. |
+| D4 | **No hand-written work-type or business-area lists.** Everything about what the work is gets discovered per instance. Only the how-it-went scales (outcome, failure, sentiment) stay hand-defined. | Fixed fleet-wide vocabularies bring back the generic, identical categories this design removes. Only 15% of Topics overlap across instances, and no consumer needs cross-instance comparison (Jordan, 2026-10-14). |
 | D5 | Clustering is required and on by default. The embeddings extra ships in the **standard image** (CPU torch, bge-small weights baked in). | Owned by the clustering card (#4330). This spec only says what a custom build without the extra shows. |
 | D6 | The page is React (#4332). The hierarchy UI is React-only and ships behind the page's switch to React. | #4332 is the parity port; this spec defines the target. |
 | D7 | Full memory linkage, **including skill proposals** (`target_kind='skill'`), which brings rebuild phase 2 forward. | Topics with low success are the strongest signal Agnes has for missing procedure. |
@@ -69,11 +68,12 @@ definitions and no validation, and put 91 of 121 clusters in one value.
 **Goals.** An admin can see what their organization uses Agnes for at three
 levels of detail, with names that hold still from week to week. They can see
 which Topics fail, and why. Memory gets per-Topic evidence it can act on, up
-to drafting a skill. Instances stay comparable on two defined attributes.
+to drafting a skill.
 
 **Non-goals.**
-- A fleet-wide aggregation pipeline. This spec defines the comparable fields;
-  collecting them across instances is fleet work.
+- Comparing instances. Themes, Categories and Topics are local by design;
+  only 15% of one instance's Topics had a counterpart in the other at
+  cos ≥ 0.95, and those were platform noise (greetings, probes, CLI setup).
 - Analyst-facing surfaces. This stays admin-only.
 - A 2D map projection (KIO's UMAP stage). Nothing here needs coordinates.
 - Changing what gets embedded. Clustering input stays `task_label` +
@@ -94,16 +94,11 @@ Decided by Jordan on 2026-10-14 (D9).
 - **Full names** are used on any settings or config surface (the settings
   shell shows the UI theme picker), and on any page that shows memory or
   Artifacts terms beside them: Improvement, Impact, an Artifact list.
-- **Business area** and **Memory Domain** are different things:
-  - a Business area is a fixed, fleet-wide label on a Conversation Topic;
-  - a Memory Domain is an admin-created label on knowledge that also controls
-    who receives it.
-  - Where both appear, both are shown under their full names.
 
 Alternatives considered: Session Theme/Category/Topic ("session" already means
 a chat session or a Claude Code session), and Topic Area / Topic Group / Topic
 (no precedent in KIO, and two coinages). `GLOSSARY.md` changes in the same PR;
-see [Glossary](#14-glossary).
+see [Glossary](#12-glossary).
 
 In code the existing `session_topics` tables keep their names; they hold
 per-run clusters, now linked to durable Conversation Topics.
@@ -149,8 +144,6 @@ Theme, Category or Topic, durable across runs.
 | `name_pinned` | set when an admin renames; the LLM never renames a pinned node |
 | `status` | `active` \| `dormant` \| `retired` \| `merged` |
 | `merged_into_id` | the surviving node, for `merged` |
-| `business_area`, `task_type` | Topics only; values from §2 |
-| `lists_version` | the version of the §2 lists those two values come from |
 | `centroid` | Topics only, `REAL[]` 384, from the last run that matched it |
 | `named_centroid` | Topics only, the centroid when the name was last written |
 | `absent_cold_refits` | consecutive cold refits with no match |
@@ -159,7 +152,7 @@ Theme, Category or Topic, durable across runs.
 **`session_taxonomy_events`**, primary key `id`. Columns:
 - `created_at`;
 - `kind`: `created`, `renamed`, `moved`, `merged`, `split`, `dormant`,
-  `reactivated`, `retired`, `attributes_changed`;
+  `reactivated`, `retired`;
 - `node_id`, `related_node_id`, `run_id`;
 - `actor_user_id` (null for a job);
 - `before` and `after` (JSONB).
@@ -245,8 +238,6 @@ There is **one LLM call per new or drifted Topic**, made by a
   instruction.
 - **Current taxonomy:** every active Theme and Category with its
   description, and up to five Topic names under each Category.
-- **Fleet lists:** Business areas and Task types with their definitions
-  (§2).
 - **For a drifted Topic:** its current name and description.
 
 **Output** (JSON schema):
@@ -255,7 +246,6 @@ There is **one LLM call per new or drifted Topic**, made by a
 - `category`: an existing Category id, or `new` with a name, description and
   `theme`. The theme is likewise an existing Theme id or `new` with a name
   and description;
-- `business_area` and `task_type`: enums;
 - for a drifted Topic, `keep_name: bool`.
 
 **Validation** (deterministic, after the call):
@@ -279,8 +269,9 @@ There is **one LLM call per new or drifted Topic**, made by a
 2. **One induction call** receives every Topic's name, description and size,
    and returns Categories and Themes with descriptions, assigning each Topic
    exactly once. Topics it misses go through a second call.
-3. Above `induction_max_topics` (default 400) the call is batched by
-   Business area.
+3. Above `induction_max_topics` (default 400) the call is batched in
+   groups of Topics ordered by centroid similarity, then a final call
+   reconciles the batches' Categories.
 
 Centroid clustering is **not** used for the middle and top levels.
 Agglomerative clustering of Topic centroids chained half of one corpus into a
@@ -309,7 +300,6 @@ Every admin edit writes a taxonomy event with the admin as actor.
 - **Merge** two nodes at the same level. Children move to the survivor.
 - **Retire** a node. Its Topics become Unplaced until the next fit places
   them.
-- **Set** a Topic's Business area or Task type. This pins the attribute.
 - **Rebuild categories** (§1.5).
 - **Cold refit now**.
 
@@ -361,65 +351,7 @@ switch. A new `taxonomy` section is classified in
 `_SECTION_BASELINE_EFFECT`. The settings shell labels it "Conversation
 taxonomy", never "Themes".
 
-## 2. Fleet-comparable attributes
-
-Two attributes are set on each Conversation Topic by the naming call, and
-every conversation inherits them through its Topic.
-
-**Business area:**
-- **What it says:** which part of an organization the work serves.
-- **Primary area only.** Asked for a second area only where two fit about
-  equally, the model added one for 91–100% of Topics, so a second area would
-  be noise.
-- **Fit:** good for 85–94% of Topics. Every weak fit on dev was a probe
-  Topic.
-- **Values:**
-
-| value | definition |
-|---|---|
-| Finance | accounting, billing, revenue, cost, budgeting, financial reporting |
-| Sales | pipeline, deals, accounts, quotas, sales enablement |
-| Marketing | campaigns, acquisition, brand, web and content performance |
-| Product | product usage, features, roadmap, product analytics |
-| Operations | internal processes, supply, logistics, workforce and utilization |
-| People | hiring, headcount, compensation, people analytics |
-| Engineering & data | data platform, pipelines, data modelling, infrastructure, internal tooling |
-| Customer support | tickets, customer issues, service quality |
-| Client delivery & professional services | work delivered to an organization's own clients: engagements, due diligence, client deliverables |
-| No business area | platform and test traffic, and work about Agnes itself |
-
-**Task type:**
-- **What it says:** the kind of work.
-- **Replaces `task_category`.** It moves from per-conversation to per-Topic,
-  because the per-conversation enum was applied inconsistently for the same
-  task.
-- **Values:**
-
-| value | definition |
-|---|---|
-| Analyse & report | answer a business question from data, with numbers, a table or a chart |
-| Explore & look up | find data, a definition, or where something lives, without computing an answer |
-| Write or fix queries | author, debug or optimize SQL or code against data |
-| Build & run pipelines | set up, change, run or repair extraction, transformation or loading |
-| Model metrics & semantics | define metrics, semantic models, relationships or business rules |
-| Create documents & deliverables | produce a document, deck, report, app or other artifact for people to use |
-| Configure Agnes & agents | set up the platform, agents, access, connectors or settings |
-| Learn & get help | understand how something works or how to do something |
-
-- **Versioning.** Both lists are constants beside the naming prompt, with
-  `TAXONOMY_LISTS_VERSION`.
-  - Changing a list bumps the version.
-  - Topics named under an older version keep their values, and are
-    re-attributed on their next naming call or by a one-off backfill job.
-  - A fleet rollup groups by version.
-- **Admin override.** An admin can set either attribute on a Topic, which
-  pins it (§1.6).
-
-Proposed list edits beyond the eight areas of the evidence run ("Client
-delivery & professional services", "No business area") are an open decision
-for Jordan in the PR.
-
-## 3. The facet definitions change (prompt version 4)
+## 2. The facet definitions change (prompt version 4)
 
 The taxonomy needs no prompt change (D3). Three facets are still undefined,
 and one is redundant, so one deliberate bump follows:
@@ -440,8 +372,8 @@ and one is redundant, so one deliberate bump follows:
 
   The page reports sentiment over multi-turn conversations only, where there
   is a reaction to read.
-- **`task_category` leaves the prompt and the schema.** Task type comes from
-  the Topic (§2).
+- **`task_category` leaves the prompt and the schema.** What the work is
+  comes from the discovered taxonomy (D4).
 - **`estimated_satisfaction` leaves the prompt and the schema.** It was the
   extractor's 1–5 guess, mostly over single-turn conversations, so it carried
   no more than the sentiment it duplicated. Its one reader, the Audit
@@ -463,25 +395,26 @@ and one is redundant, so one deliberate bump follows:
   stay minimal, because M9's rebase touches the same lines.
 
 **Readers of `task_category` move first** (slice SA2-5). Each switches to the
-Topic's Task type through `session_conversation_paths`. A row with no Topic
-reads "Unplaced".
+conversation's discovered Conversation Category (or Theme, where a coarser
+grouping reads better) through `session_conversation_paths`. A row with no
+Topic reads "Unplaced".
 
 | reader | today | after |
 |---|---|---|
-| `src/repositories/usage_pg.py` `facet_category` filter (usage and sessions browser) | `f.task_category = :facet_category` | `task_type` through the path view |
-| `src/repositories/session_facets_pg.py` `summary()` `by_category` | groups on `task_category` | `by_task_type` and `by_business_area` through the path view |
+| `src/repositories/usage_pg.py` `facet_category` filter (usage and sessions browser) | `f.task_category = :facet_category` | Conversation Category id through the path view |
+| `src/repositories/session_facets_pg.py` `summary()` `by_category` | groups on `task_category` | `by_theme` and `by_category` through the path view |
 | `session_facets_pg.py` Audit "uncategorised" check | null/blank/`other` category | conversations with no Topic, excluding probes and empty |
-| `session_facets_pg.py` `outcomes_for` and `agnes admin sessions --category` | `task_category` | `--task-type`. `--category` stays as a frozen alias that maps through the Topic. |
-| `src/repositories/session_topics_pg.py` per-topic category breakdown | counts `task_category` per cluster | removed; a Topic has one Task type |
+| `session_facets_pg.py` `outcomes_for` and `agnes admin sessions --category` | `task_category` | `--category` keeps its name and now means Conversation Category, matched by id or name. |
+| `src/repositories/session_topics_pg.py` per-topic category breakdown | counts `task_category` per cluster | removed; a Topic has one Category |
 | `src/session_analysis/reconcile.py` `LLMVerdict.task_category`, `.estimated_satisfaction` | dataclass fields, no rule reads them | removed |
-| the page (#4332 React head, and the Jinja twin until the switch) | Task categories table | Business area and Task type breakdowns (§6) |
+| the page (#4332 React head, and the Jinja twin until the switch) | Task categories table | Theme breakdown and the taxonomy table (§4) |
 
 **Ordering on an instance.** Version 4 must not stop extracting
-`task_category` until Topic-level Task type is live there: the image with the
+`task_category` until the discovered taxonomy is live there: the image with the
 embeddings extra has shipped and a first fit has been named. Otherwise the
 breakdown goes blank between two releases. The bump PR therefore depends on
 SA2-5 having shipped. SA2-5's own readers handle an instance with no fit by
-showing the gate's reason (§8).
+showing the gate's reason (§6).
 
 **Signal consumption carries across the bump** (slice SA2-6, a hard
 prerequisite):
@@ -504,30 +437,9 @@ about $1.60 per 700-conversation instance and $60 at 25k. The labelled-corpus
 re-score that memory requires for a signals bump is a separate paid run,
 gated on the benchmark budget, which returns 2026-11-01.
 
-## 4. Cross-instance comparability
+## 3. Memory linkage
 
-**Comparable across the fleet:**
-- Business area and Task type, which are per-Topic, defined, versioned and
-  inherited by conversations;
-- outcome, failure type and category (technical/behavioural), success and
-  sentiment, which are per-conversation and defined from version 4.
-
-A fleet rollup can read these, grouped by `TAXONOMY_LISTS_VERSION` and prompt
-version.
-
-**Not comparable, by design:** Themes, Categories and Topic names and ids.
-- Only 15% of one instance's Topics had a counterpart in the other at
-  cos ≥ 0.95.
-- The shared ones were platform noise: greetings, probes, CLI setup and tool
-  discovery.
-
-The two-backend embedding rejection from increment 2 still holds: every
-instance uses the same model, so vectors are comparable in principle, but
-nothing here relies on that.
-
-## 5. Memory linkage
-
-### 5.1 Per-node health
+### 3.1 Per-node health
 
 One repository query (`session_taxonomy_pg.node_health(window, level)`)
 serves both pages. For every node it returns:
@@ -541,7 +453,7 @@ Signals get their Topic at read time, through the conversation's row in
 `session_conversation_paths`. `memory_signals` gains no column, because
 Topics move and a stored Topic id would go stale.
 
-### 5.2 Impact per node
+### 3.2 Impact per node
 
 `src/corporate_memory/impact.py` keeps its definition: attributed
 conversations' success against unattributed conversations in the same Topics.
@@ -550,10 +462,10 @@ conversations' success against unattributed conversations in the same Topics.
   `provisional_name`, so the comparison holds across refits.
 - It rolls up to Category and Theme.
 - `CORPUS = "chat"` and `_CHAT_CONVERSATIONS`' source filter are lifted once
-  analyst attribution exists (5.3). Until then the analyst corpus is shown as
+  analyst attribution exists (3.3). Until then the analyst corpus is shown as
   "not attributable yet", never silently left out.
 
-### 5.3 Analyst attribution
+### 3.3 Analyst attribution
 
 Today every `memory_item_usage` row is written by `usage.py` with `source =
 'chat'`. The analyst corpus receives memory through the `agnes pull` bundle
@@ -576,25 +488,30 @@ and CLI `knowledge_search`, and neither records usage.
     attribution for analysts is dropped and the page says so.
 - `usage.py` stops hard-coding `chat`.
 
-### 5.4 What memory reads from facets
+### 3.4 What memory reads from facets
 
 - **`failure_category`** and **`failure_type`**. Technical failures (tool
   error, rate limit, technical error, context overflow, abrupt termination)
   are platform problems. They never count toward a finding and never become a
   proposal.
-- **Task type**, through the Topic. It routes a finding to a skill or to
-  memory (5.6).
+- **What a finding's evidence is**, which routes it to a skill or to memory
+  (3.6). Procedural evidence goes to `skill`: repeated behavioural failures
+  (misunderstanding, incomplete response, quality issue, capability gap)
+  around tool or step sequences, and `knowledge_missing` signals about how to
+  do something. Organizational facts and definitions (`user_taught`,
+  `user_corrected`, `source_gap`, `knowledge_missing` about what is true) go
+  to `memory` through the existing improvement agent.
 - **Sentiment is not read.** It describes how a person reacted, not what the
   organization knows.
 
-### 5.5 Topic Findings
+### 3.5 Topic Findings
 
 A daily, deterministic `session-topic-findings` job evaluates each active
 Topic, and each Category, over a window (default 30 days).
 
 | kind | condition (defaults are `instance.yaml` keys under `session_analysis.findings`) | goes to |
 |---|---|---|
-| low success | success ≥ 15 pp below the instance's rate, n ≥ 20, ≥ 3 users, behavioural failures ≥ 60% | Improvement page; a skill proposal when the Task type is procedural (5.6) |
+| low success | success ≥ 15 pp below the instance's rate, n ≥ 20, ≥ 3 users, behavioural failures ≥ 60% | Improvement page; a skill proposal when its evidence is procedural (3.6) |
 | recurring missing knowledge | ≥ 3 `knowledge_missing` signals from ≥ 2 users in the Topic | Open Knowledge Questions show the Topic and sort higher |
 | repeated teaching | `user_taught` + `user_corrected` per conversation ≥ 2× the instance's rate, ≥ 3 users | memory proposals from the Topic carry it as context for the reviewer |
 
@@ -609,17 +526,15 @@ There is at most one open finding per node and kind. A finding resolves itself
 when its condition stays clear for a full window. A finding never changes
 anything by itself.
 
-### 5.6 Skill proposals (`target_kind = 'skill'`)
+### 3.6 Skill proposals (`target_kind = 'skill'`)
 
 Rebuild spec §11 (phase 2), brought forward by D7.
 
-- **Trigger.** A low-success finding on a Topic whose Task type is
-  procedural:
-  - Write or fix queries;
-  - Build & run pipelines;
-  - Model metrics & semantics;
-  - Configure Agnes & agents;
-  - Create documents & deliverables.
+- **Trigger.** A low-success finding. The drafter first decides, from the
+  finding's evidence (3.4), whether the failures are procedural: how to do
+  something, not what is true. It records the decision and its reason on the
+  finding, and drafts only when the answer is procedural. Otherwise the
+  finding stays with memory.
 
   A `knowledge_missing` signal whose subject is procedural (how to do
   something, not what is true) feeds the same drafter when its Topic has an
@@ -639,8 +554,6 @@ Rebuild spec §11 (phase 2), brought forward by D7.
   readers filter on `memory`.
   - The payload carries the candidate skill, the source finding, the Topic
     node and the target: a marketplace repository path or a Store item.
-  - The Business area → Memory Domain mapping (5.7) suggests the domain
-    shown to the reviewer.
 - **Checks.**
   - Skill checks reuse the memory-check runner's with/without shape on a
     **shadow agent profile** that carries the candidate skill (there is no
@@ -659,15 +572,7 @@ Rebuild spec §11 (phase 2), brought forward by D7.
 - **Lineage.** M13's planned `memory_item_links` records the applied target
   with no change: `skill` is one more `target_kind` value.
 
-### 5.7 Business area → Memory Domain mapping
-
-An admin-editable mapping, seeded by matching names: Finance→finance,
-Product→product, Operations→operations, Engineering & data→engineering and
-data. It is built in the skill-proposal slice, because its only consumer is
-the domain suggestion on proposals born from findings. It is a hint shown to
-the reviewer and to the improvement agent, never an access rule.
-
-## 6. UI target
+## 4. UI target
 
 Built on #4332's React page: a wide `DetailPage`, with Overview,
 Conversations and Audit as `ViewTabs` whose state lives in the URL. The
@@ -678,30 +583,28 @@ or the API drops it.
 
 **Overview:**
 - the headline numbers, as today;
-- **Business area** and **Task type** breakdowns, each with conversations,
-  share and success. They replace the Task categories table;
+- a **Theme breakdown** with conversations, share and success. It replaces
+  the Task categories table;
 - the **taxonomy table**: Themes expand to Categories, Categories to Topics.
   Each row shows conversations, share, success with a 4-week trend,
-  behavioural failure share, signals per conversation, and (Topics only)
-  Business area and Task type;
+  behavioural failure share and signals per conversation;
 - **Unplaced** and **Probe & test** as their own lines;
 - **What changed**: taxonomy events since a chosen date, defaulting to 7
   days ago;
 - a fit status line (fitted, kind, drift, pending embeddings), as today.
 
 **Topic drill-through**, in a `SidePanel`:
-- the path, description, Business area and Task type;
+- the path and description;
 - metrics, sample conversations nearest the centroid, and a link to the
   Conversations tab filtered to the Topic;
 - a **memory panel** with signals by kind, open findings, linked proposals
   and Impact;
-- for admins: rename/pin, move, merge, retire, and set Business area or Task
-  type.
+- for admins: rename/pin, move, merge and retire.
 
 Category and Theme drill-throughs show the same metrics, aggregated.
 
 **Conversations tab:**
-- Theme, Category, Topic, Business area and Task type filters;
+- Theme, Category and Topic filters;
 - a `q` text search over `task_label` and `task_summary` (a new `q` parameter
   on `/facets`);
 - paging with the `Pager` pattern (#4368).
@@ -713,7 +616,7 @@ full names.
 No layout here needs a pattern the catalogue lacks once `Pager` lands. If the
 slice finds one, it is a pattern PR first.
 
-## 7. API, CLI, MCP
+## 5. API, CLI, MCP
 
 New routes under `/api/admin/session-analysis/taxonomy`, all `require_admin`,
 each with an audit posture in `src/audit_posture.py` and a `response_model`.
@@ -730,25 +633,24 @@ each with an audit posture in `src/audit_posture.py` and a `response_model`.
   failing", classified `_COHORT`.
 - **Writes:**
   - rename, move, merge, retire;
-  - set an attribute;
   - rebuild categories;
   - cold refit now;
   - dismiss a finding.
 
   Each is an audited action registered in `src/audit_events.py` and written
   through `log_safe`. CLI: `agnes admin session-analysis taxonomy
-  rename|move|merge|retire|set|rebuild|refit`. These are taxonomy curation by
+  rename|move|merge|retire|rebuild|refit`. These are taxonomy curation by
   an admin, not agent work, so they are classified `_EXEMPT` from MCP with
   that reason.
-- `/facets` gains `q`, and the existing `--category` filter keeps working as
-  a frozen alias (§3).
+- `/facets` gains `q`. The existing `--category` filter keeps its name and
+  now means Conversation Category (§2).
 - `docs/api-reference.md` and the OpenAPI snapshot are updated in the same
   slice.
 
 Skill-proposal routes reuse the improvement-proposal API; `target_kind`
 gains `skill` in its `Literal`.
 
-## 8. An image without the embeddings extra
+## 6. An image without the embeddings extra
 
 With D5 the standard image has the extra, so this path covers only a custom
 on-prem build that strips it.
@@ -760,16 +662,16 @@ on-prem build that strips it.
   the taxonomy would be.
 - Per-conversation facets (outcome, failure, sentiment, success) work as
   before.
-- Business area and Task type show "needs Conversation Topics" instead of
-  vanishing.
+- The taxonomy table and the Theme breakdown show "needs Conversation
+  Topics" instead of vanishing.
 - Impact falls back to its all-conversations baseline, and Topic Findings do
   not run. Both say so in place.
 
-On a standard-image instance, Business area and Task type appear only once
+On a standard-image instance, the taxonomy appears only once
 the release with the extra has arrived and its first fit has been named.
 Until then the same "needs Conversation Topics" state shows.
 
-## 9. Security
+## 7. Security
 
 - **Sample text is untrusted.** Every naming, induction and skill-drafting
   prompt fences the sampled labels and summaries as data, keeps every rule in
@@ -785,7 +687,7 @@ Until then the same "needs Conversation Topics" state shows.
   so there is no new outbound destination for `docs/on-prem-deployment.md`
   Appendix A. The embedding weights are baked in (D5).
 
-## 10. Testing
+## 8. Testing
 
 Verified mainly by running it: the evidence corpora replayed locally, the page,
 and the CLI. New tests only under the rule's named exceptions:
@@ -806,7 +708,7 @@ and the CLI. New tests only under the rule's named exceptions:
 
 No assertions on names the LLM writes, on copy, or on markup.
 
-## 11. Build slices
+## 9. Build slices
 
 Labelled SA2-n. M8–M14 belong to the memory track (#4123). ⓜ marks a
 memory-facing slice, whose PR carries `Refs TEAG-293`. Every slice carries
@@ -816,17 +718,17 @@ memory-facing slice, whose PR carries `Refs TEAG-293`. Every slice carries
 |---|---|---|
 | SA2-1 | Fit stability: warm-start refits from the active run's centroids, scheduled and admin cold refits, deterministic `is_probe` (no LLM call, not clustered). Full KMeans, the √n sizing and default-on are already in #4351. | #4351, standard image with the extra |
 | SA2-2 | Taxonomy store and matching: one Alembic revision (`session_taxonomy_nodes`, `session_taxonomy_events`, `session_topics.node_id`/`match_*`, `session_conversation_paths` view); Hungarian match; dormant/retire; events. No LLM. | SA2-1 |
-| SA2-3 | Naming and placement: the naming job, cold-start induction, Business area and Task type lists, validation, dedup, caps, backfill hold, `session_analysis.taxonomy.*` config | SA2-2 |
+| SA2-3 | Naming and placement: the naming job, cold-start induction, validation, dedup, caps, backfill hold, `session_analysis.taxonomy.*` config | SA2-2 |
 | SA2-4 | Taxonomy API, CLI and MCP read tool, admin edits, audit catalog, API reference | SA2-3 |
-| SA2-5 | Move every `task_category` reader to Task type through the path view; "Unplaced"; `--task-type` with the `--category` alias | SA2-3 |
+| SA2-5 | Move every `task_category` reader to the discovered Conversation Category (or Theme) through the path view; "Unplaced"; `--category` now means Conversation Category | SA2-3 |
 | SA2-6 ⓜ | Signal consumption carries across a prompt-version change | none |
 | SA2-7 ⓜ | Definitions change: `SIGNALS_PROMPT_VERSION` 4 + `PROMPT_VERSION` 2, sentiment levels, outcome/failure definitions, remove `task_category` and `estimated_satisfaction`, rebase the Audit contradiction check, multi-turn sentiment reporting | SA2-5 shipped, SA2-6, labelled-corpus re-score (budget from 2026-11-01) |
 | SA2-8 | Node health query, used by the API | SA2-2 |
-| SA2-9 | Hierarchy UI (§6) and `q` on `/facets` | SA2-4, SA2-8, #4332, `Pager` (#4368); ships behind the page's switch to React (batch 7 at the earliest — ask the switch owner to include the page) |
+| SA2-9 | Hierarchy UI (§4) and `q` on `/facets` | SA2-4, SA2-8, #4332, `Pager` (#4368); ships behind the page's switch to React (batch 7 at the earliest — ask the switch owner to include the page) |
 | SA2-10 ⓜ | Analyst attribution: bundle manifest on pull and push, session id on CLI search, `usage.py` source | none |
 | SA2-11 ⓜ | Impact per node, both corpora | SA2-8, SA2-10 |
 | SA2-12 ⓜ | Topic Findings: job, table, Improvement-page list, Topic on Open Knowledge Questions and proposals | SA2-8 |
-| SA2-13 ⓜ | Skill proposals: `target_kind='skill'`, drafter, overlap check, review on the Improvement page, Business area → Memory Domain hint | SA2-12 |
+| SA2-13 ⓜ | Skill proposals: `target_kind='skill'`, the procedural-or-not decision, drafter, overlap check, review on the Improvement page | SA2-12 |
 | SA2-14 ⓜ | Shadow agent profile, skill checks, apply via marketplace PR or Store revision; `skill` joins `CHECKED_TARGET_KINDS` | SA2-13 |
 
 **Where the skill slices sit relative to the M-series.** SA2-13 and SA2-14
@@ -838,14 +740,14 @@ against M10–M14 in the rebuild spec's §14.
 Memory slices SA2-6, SA2-10 and SA2-12 can run in parallel with the taxonomy
 track.
 
-## 12. Rollout
+## 10. Rollout
 
 On each instance, in order:
 
 1. A release with the embeddings extra in the standard image arrives (D5).
 2. The first fit runs (SA2-1, SA2-2) and is named (SA2-3). Themes,
-   Categories, Topics, Business area and Task type appear.
-3. SA2-5's readers show Task type instead of the old categories.
+   Categories and Topics appear.
+3. SA2-5's readers show discovered Categories instead of the old ones.
 4. Only after SA2-5 has shipped fleet-wide does SA2-7's version bump stop
    extracting `task_category`. Re-extraction runs once, and SA2-6 keeps the
    improvement agent from seeing old lessons again.
@@ -854,41 +756,34 @@ User documentation (`app/user_docs/`) changes in each slice that changes the
 page, and `docs/session-analysis.md` changes with each slice. Every
 user-visible slice adds a `changelog.d/` fragment.
 
-## 13. Open decisions
+## 11. Open decisions
 
-Tracked in #4330's "Open decisions" section.
-
-1. **Business-area list edits**: whether to add "Client delivery &
-   professional services" and "No business area" to the eight areas the
-   evidence run used. Recommended: both.
-2. **Task type values** as listed in §2. Recommended as written; the evidence
-   run did not test them, so SA2-3's first real run on two instances confirms
-   or corrects them before the list is versioned 1.
+None. Every decision raised during design is settled.
 
 Decided during the review and recorded here so they are not reopened:
+- no hand-written work-type or business-area lists; everything is
+  discovered (D4, Jordan, 2026-10-14);
 - names (D9);
 - the prompt version (D8);
 - dropping `estimated_satisfaction` (coordinator and memory owner,
   2026-10-14);
 - the embeddings extra in the standard image (D5).
 
-## 14. Glossary
+## 12. Glossary
 
 `GLOSSARY.md` gains a **Session Analysis** area:
 - Session Analysis and Conversation Facet, which exist today;
-- Conversation Topic, Conversation Category, Conversation Theme, Business
-  Area, Task Type and Topic Finding, marked _(not built yet)_.
+- Conversation Topic, Conversation Category, Conversation Theme and Topic
+  Finding, marked _(not built yet)_.
 
 Three _Avoid_ lists change so the words cannot drift together:
-- Memory Domain lists Conversation Topic and Business Area;
+- Memory Domain lists Conversation Topic;
 - the Artifacts Topic lists Conversation Topic;
 - Design system's "Theme" note points at Conversation Theme.
 
-## 15. Out of scope
+## 13. Out of scope
 
-- A fleet-wide collection of the comparable fields.
+- Fleet-wide comparison labels, if a concrete consumer appears.
 - A 2D map or projection of the taxonomy.
 - Clustering on anything but `task_label` + `task_summary`.
 - `target_kind = prompt` (rebuild phase 3).
-- Per-conversation Business area or Task type. Both come from the Topic, by
-  design.

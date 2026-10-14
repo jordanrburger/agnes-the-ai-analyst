@@ -421,7 +421,7 @@ _Avoid_: Moderator, knowledge admin
 
 **Memory Domain**:
 A named label an admin creates (Finance, Engineering) that a memory item or improvement proposal carries to say what it is about, and that also limits who receives the item: an item in a domain reaches only the groups the domain is shared with, through a `memory_domain` grant, and admins. An item in no domain reaches everyone its audience names. A domain shared with nobody keeps its items from everyone but admins, which the admin pages say in plain words ("Shared with: admins only").
-_Avoid_: Conversation Topic (what a conversation is about), Business Area (the fixed, fleet-wide label on a Conversation Topic; it controls no access), Topic, category, bucket, collection, memory collection
+_Avoid_: Conversation Topic (what a conversation is about), Topic, category, bucket, collection, memory collection
 
 **Improvement Agent**:
 The scheduled job that turns memory signals into improvement proposals: it compares each signal with the nearest memory items and open proposals and proposes the smallest change, or none. Its policy is the editable instructions of the seeded `memory-improvement` agent profile. It can never apply a proposal.
@@ -664,14 +664,6 @@ _Avoid_: Category (alone), task category, subtheme
 **Conversation Theme** _(not built yet)_:
 The broadest group on one instance: a set of related Conversation Categories. Themes, Categories and Topics differ from instance to instance and are never compared across instances.
 _Avoid_: Theme (alone; that is the Agnes UI's colour scheme), domain, area
-
-**Business Area** _(not built yet)_:
-Which part of an organization a Conversation Topic's work serves, from one short, fixed list shared by every instance, so instances can be compared. A Topic has exactly one; platform and test traffic has none.
-_Avoid_: Domain, Memory Domain (an admin-created label on knowledge that also controls who receives it), department
-
-**Task Type** _(not built yet)_:
-The kind of work a Conversation Topic is, such as analysing and reporting or building pipelines, from one short, fixed list shared by every instance.
-_Avoid_: Task category (the retired per-conversation list), work type, activity
 
 **Topic Finding** _(not built yet)_:
 A recorded observation that a Conversation Topic stands out: it fails more often than the instance as a whole, keeps running into missing knowledge, or keeps having people teach the agent the same things. It changes nothing by itself; it is evidence a reviewer or an improvement proposal can use.
