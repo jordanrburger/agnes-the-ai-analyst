@@ -1206,11 +1206,13 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             if len(params) > 1 and lookup.exists_params is not None:
                 found = await run_in_threadpool(lookup.exists_params, request.path_params, user)
             elif splat and lookup.splat_exists is not None:
-                found = lookup.splat_exists(value, request.path_params[_SPLAT_PARAM], user, request.query_params)
+                found = await run_in_threadpool(
+                    lookup.splat_exists, value, request.path_params[_SPLAT_PARAM], user, request.query_params
+                )
             elif lookup.exists_for_query is not None:
-                found = lookup.exists_for_query(value, user, request.query_params)
+                found = await run_in_threadpool(lookup.exists_for_query, value, user, request.query_params)
             else:
-                found = lookup.exists(value, user)
+                found = await run_in_threadpool(lookup.exists, value, user)
             if not found:
                 raise HTTPException(status_code=404, detail=lookup.not_found)
             if lookup.denied is not None:
