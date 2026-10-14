@@ -1053,7 +1053,6 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
     probe_s = deadline_s / 3
     next_read_at = loop.time()
     next_probe_at = loop.time()
-    read_task: asyncio.Future | None = None
     woken = True
 
     def _hand_off() -> None:
@@ -1065,11 +1064,10 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
     try:
         while True:
             recheck_s = _slack_recheck_s()
-            if read_task is None and (woken or loop.time() >= next_read_at):
-                read_task = asyncio.ensure_future(asyncio.to_thread(_read_slack_socket_tokens))
-                woken = False
             fresh: tuple[str, str] | None = None
+            read_task = getattr(app.state, "slack_socket_token_read", None)
             if read_task is not None and read_task.done():
+                app.state.slack_socket_token_read = None
                 try:
                     fresh = read_task.result()
                     next_read_at = loop.time() + recheck_s
@@ -1077,6 +1075,11 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
                     logger.warning("Slack Socket Mode: the vault could not be read; keeping the current connection")
                     next_read_at = loop.time() + probe_s
                 read_task = None
+            if read_task is None and (woken or loop.time() >= next_read_at):
+                read_task = asyncio.ensure_future(asyncio.to_thread(_read_slack_socket_tokens))
+                read_task.add_done_callback(lambda done: done.cancelled() or done.exception())
+                app.state.slack_socket_token_read = read_task
+                woken = False
             if fresh is not None and fresh != connected_tokens:
                 ok, reason = socket_mode_preflight(
                     workers=_uvicorn_workers(),
@@ -1128,8 +1131,6 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
                 woken = True
                 wake.clear()
     finally:
-        if read_task is not None:
-            read_task.add_done_callback(lambda done: done.cancelled() or done.exception())
         await _disconnect_slack_dispatcher(app, timeout_s=deadline_s)
 
 
