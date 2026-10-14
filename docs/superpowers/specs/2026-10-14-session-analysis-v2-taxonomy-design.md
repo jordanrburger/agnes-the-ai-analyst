@@ -25,7 +25,7 @@ everything below and are not reopened here.
 | D5 | Clustering is required and on by default. The embeddings extra ships in the **standard image** (CPU torch, bge-small weights baked in). | Owned by the clustering card (#4330). This spec only says what a custom build without the extra shows. |
 | D6 | The page is React (#4332). The hierarchy UI is React-only and ships behind the page's switch to React. | #4332 is the parity port; this spec defines the target. |
 | D7 | Full memory linkage, **including skill proposals** (`target_kind='skill'`), which brings rebuild phase 2 forward. | Topics with low success are the strongest signal Agnes has for missing procedure. |
-| D8 | The facet definitions change ships as `SIGNALS_PROMPT_VERSION` 4 on its own. M9 (#4314) rebases onto it as 5. | Ruled by the memory track's owner on 2026-10-14. M9 stays parked under Jordan's 2026-10-13 hold. |
+| D8 | The facet definitions change ships as `SIGNALS_PROMPT_VERSION` 5 on its own. A standalone 3 → 4 bump comes first, to re-capture signals after #4198, #4315 and #4333 changed the signals prompt without a bump. M9 (#4314) rebases onto this change as 6. | Ruled by the memory track's owner on 2026-10-14. M9 stays parked under Jordan's 2026-10-13 hold. |
 | D9 | Names: Conversation Theme / Category / Topic (Jordan, 2026-10-14). | The bare words are taken in `GLOSSARY.md`: Theme is the UI colour scheme, Topic is the Artifacts term. See [Names](#names). |
 
 ## Problem
@@ -351,7 +351,7 @@ switch. A new `taxonomy` section is classified in
 `_SECTION_BASELINE_EFFECT`. The settings shell labels it "Conversation
 taxonomy", never "Themes".
 
-## 2. The facet definitions change (prompt version 4)
+## 2. The facet definitions change (prompt version 5)
 
 The taxonomy needs no prompt change (D3). Three facets are still undefined,
 and one is redundant, so one deliberate bump follows:
@@ -381,12 +381,14 @@ and one is redundant, so one deliberate bump follows:
   `SATISFIED_AT_OR_ABOVE`), is rebased on sentiment `negative`/`frustrated`
   against `task_succeeded`, plus explicit feedback. Multi-turn only.
 - **Columns stay.** Both columns stay nullable for history. Rows extracted at
-  version 4 or later leave them null.
+  version 5 or later leave them null.
 
 **Versions and the shared call:**
-- `SIGNALS_PROMPT_VERSION` 3 → 4 and `PROMPT_VERSION` 1 → 2 move in the same
-  PR, so both corpora re-extract once.
-- M9 (#4314) rebases onto this as version 5. Its fifth signal kind
+- `SIGNALS_PROMPT_VERSION` 4 → 5 and `PROMPT_VERSION` 1 → 2 move in the same
+  PR, so both corpora re-extract once. Version 4 is a separate, earlier bump
+  that only re-captures signals; it is gated on SA2-6 and the memory track's
+  fix for rejected lessons that come back reworded.
+- M9 (#4314) rebases onto this as version 6. Its fifth signal kind
   `user_stated_self` is not taken here.
 - The `knowledge_signals` section and property are edited only where the
   definitions require, and nothing assumes exactly four kinds.
@@ -409,7 +411,7 @@ Topic reads "Unplaced".
 | `src/session_analysis/reconcile.py` `LLMVerdict.task_category`, `.estimated_satisfaction` | dataclass fields, no rule reads them | removed |
 | the page (#4332 React head, and the Jinja twin until the switch) | Task categories table | Theme breakdown and the taxonomy table (§4) |
 
-**Ordering on an instance.** Version 4 must not stop extracting
+**Ordering on an instance.** Version 5 must not stop extracting
 `task_category` until the discovered taxonomy is live there: the image with the
 embeddings extra has shipped and a first fit has been named. Otherwise the
 breakdown goes blank between two releases. The bump PR therefore depends on
@@ -417,7 +419,8 @@ SA2-5 having shipped. SA2-5's own readers handle an instance with no fit by
 showing the gate's reason (§6).
 
 **Signal consumption carries across the bump** (slice SA2-6, a hard
-prerequisite):
+prerequisite, together with the memory track's fix for rejected lessons that
+come back reworded):
 - Capture and consumption are keyed by `prompt_version`. A bump with no
   carry-over would hand the improvement agent every conversation again as
   unconsumed. Every lesson rejected earlier would return as a new proposal
@@ -739,7 +742,7 @@ memory-facing slice, whose PR carries `Refs TEAG-293`. Every slice carries
 | SA2-4 | Taxonomy API, CLI and MCP read tool, admin edits, audit catalog, API reference | SA2-3 |
 | SA2-5 | Move every `task_category` reader to the discovered Conversation Category (or Theme) through the path view; "Unplaced"; `--category` now means Conversation Category | SA2-3 |
 | SA2-6 ⓜ | Signal consumption carries across a prompt-version change | none |
-| SA2-7 ⓜ | Definitions change: `SIGNALS_PROMPT_VERSION` 4 + `PROMPT_VERSION` 2, sentiment levels, outcome/failure definitions, remove `task_category` and `estimated_satisfaction`, rebase the Audit contradiction check, multi-turn sentiment reporting | SA2-5 shipped, SA2-6, labelled-corpus re-score (budget from 2026-11-01) |
+| SA2-7 ⓜ | Definitions change: `SIGNALS_PROMPT_VERSION` 5 + `PROMPT_VERSION` 2, sentiment levels, outcome/failure definitions, remove `task_category` and `estimated_satisfaction`, rebase the Audit contradiction check, multi-turn sentiment reporting | SA2-5 shipped, SA2-6, the memory track's rejected-reworded-lessons fix, the standalone version 4 bump, labelled-corpus re-score (budget from 2026-11-01) |
 | SA2-8 | Node health query, used by the API | SA2-2 |
 | SA2-9 | Hierarchy UI (§4) and `q` on `/facets` | SA2-4, SA2-8, #4332, `Pager` (#4368); ships behind the page's switch to React (batch 7 at the earliest — ask the switch owner to include the page) |
 | SA2-10 ⓜ | Analyst attribution: bundle manifest on pull and push, session id on CLI search, `usage.py` source | none |
@@ -765,7 +768,7 @@ On each instance, in order:
 2. The first fit runs (SA2-1, SA2-2) and is named (SA2-3). Themes,
    Categories and Topics appear.
 3. SA2-5's readers show discovered Categories instead of the old ones.
-4. Only after SA2-5 has shipped fleet-wide does SA2-7's version bump stop
+4. Only after SA2-5 has shipped fleet-wide does SA2-7's version 5 bump stop
    extracting `task_category`. Re-extraction runs once, and SA2-6 keeps the
    improvement agent from seeing old lessons again.
 
