@@ -1,4 +1,4 @@
-"""agents.graph_mode: per-agent fact-graph access, all or none
+"""agents.graph_mode: per-agent knowledge graph access, all or none
 
 Revision ID: 0297_agents_graph_mode
 Revises: 0296_memory_signal_consumption
