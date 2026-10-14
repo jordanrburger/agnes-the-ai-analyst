@@ -45,7 +45,6 @@ from app.services import usage_stats
 from app.switches import switch_value
 from src.repositories import (
     audit_repo,
-    session_processor_state_repo,
     users_repo,
 )
 from src.session_telemetry.stored import owned_stored_keys
@@ -74,8 +73,6 @@ class SelfSessionRow(BaseModel):
     tokens_total: int
     primary_model: str | None = None
     processed: bool
-    pipeline_status: Literal["pending", "processed", "extracted"]
-    items_extracted: int | None = None
     download_url: str | None = None
 
 
@@ -301,9 +298,8 @@ def list_self_sessions(
 
     Joins ``usage_session_summary`` (processed=true) with a filesystem
     scan of un-processed JSONL so a session appears immediately even
-    before the UsageProcessor runs.  Additionally enriches each row
-    with verification-pipeline status (from ``session_processor_state``)
-    and a ``download_url`` when the uploaded JSONL exists in
+    before the UsageProcessor runs; ``processed`` is false until it has.
+    Each row carries a ``download_url`` when the uploaded JSONL exists in
     ``${DATA_DIR}/user_sessions/<user_id>/``.
     """
     user_id: str = user["id"]
@@ -368,22 +364,6 @@ def list_self_sessions(
                 "processed": False,
             }
         )
-
-    # --- Enrich with verification-pipeline status ---
-    # State table keys rows by ``<dir>/<filename>`` (the pipeline runner's
-    # session_key). Build the same keys here, fetch their state rows via the
-    # factory, then enrich.
-    def _state_key(session_file: str) -> str:
-        return session_file if "/" in session_file else f"{user_id}/{session_file}"
-
-    state_keys = [_state_key(r["session_file"]) for r in all_rows]
-    state_map: dict[str, dict] = {}
-    if state_keys:
-        try:
-            state_map = session_processor_state_repo().get_states_for_session_files("verification", state_keys)
-        except Exception:
-            state_map = {}
-    _enrich_pipeline_status(all_rows, user_id, state_map)
 
     since = _since(days)
     if since is not None:
@@ -457,37 +437,6 @@ def get_activity_summary(
         "strip": strip,
         "leaderboard": leaderboard,
     }
-
-
-def _enrich_pipeline_status(
-    rows: list[dict],
-    user_id: str,
-    state_map: dict[str, dict],
-) -> None:
-    """Add ``pipeline_status`` and ``items_extracted`` from
-    ``session_processor_state`` (verification processor) to each row
-    in-place.  *state_map* maps the pipeline runner's session_key
-    (``<dir>/<filename>``) to its state row (``{'processed_at': ...,
-    'items_extracted': ...}``); processed rows already carry that
-    prefixed value in ``session_file``, filesystem rows carry a bare
-    name uploaded under the user_id dir — prefixing unconditionally
-    double-prefixed the former and matched nothing (#640 review).
-    """
-    if not rows:
-        return
-
-    def _state_key(session_file: str) -> str:
-        return session_file if "/" in session_file else f"{user_id}/{session_file}"
-
-    for row in rows:
-        state = state_map.get(_state_key(row["session_file"]))
-        if state is None:
-            row["pipeline_status"] = "pending"
-            row["items_extracted"] = None
-        else:
-            items = state.get("items_extracted")
-            row["items_extracted"] = items
-            row["pipeline_status"] = "extracted" if items and items > 0 else "processed"
 
 
 # ---------------------------------------------------------------------------
