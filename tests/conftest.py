@@ -21,6 +21,9 @@ import pytest
 # before any module-level code in app.auth.jwt caches the secret.
 os.environ.setdefault("TESTING", "1")
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
+for _blas_env_var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_blas_env_var, "1")
+del _blas_env_var
 
 # Ensure DATA_DIR-derived directories exist for modules that read DATA_DIR
 # at import time (e.g. services/telegram_bot/config.py builds NOTIFICATIONS_DIR
