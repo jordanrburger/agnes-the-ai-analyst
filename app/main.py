@@ -967,10 +967,12 @@ def _uvicorn_workers() -> int:
         return 1
 
 
-def _read_slack_socket_tokens() -> tuple[str, str]:
+def _read_slack_socket_tokens(timeout_s: float) -> tuple[str, str]:
     from services.slack_bot.secrets import read_slack_secret
+    from src.db_pg import bounded_statements
 
-    return read_slack_secret("SLACK_APP_TOKEN") or "", read_slack_secret("SLACK_BOT_TOKEN") or ""
+    with bounded_statements(int(timeout_s * 1000)):
+        return read_slack_secret("SLACK_APP_TOKEN") or "", read_slack_secret("SLACK_BOT_TOKEN") or ""
 
 
 async def _settle(task: asyncio.Future, *, timeout_s: float | None = None) -> bool:
@@ -1099,7 +1101,7 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
                     woken = True
                 read_task = None
             if read_task is None and (woken or loop.time() >= next_read_at):
-                read_task = asyncio.ensure_future(asyncio.to_thread(_read_slack_socket_tokens))
+                read_task = asyncio.ensure_future(asyncio.to_thread(_read_slack_socket_tokens, probe_s))
                 read_task.add_done_callback(lambda done: done.cancelled() or done.exception())
                 app.state.slack_socket_token_read = (read_task, app.state.slack_socket_token_generation, loop.time())
                 woken = False
@@ -1146,7 +1148,6 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
             elif read_task is not None:
                 stalled_at = app.state.slack_socket_token_read[2] + deadline_s
                 if loop.time() >= stalled_at:
-                    app.state.slack_socket_token_read = None
                     _vault_unreadable("Slack Socket Mode: the vault read is not finishing; releasing the lease")
                     _hand_off(max(deadline_s, recheck_s))
                     return
