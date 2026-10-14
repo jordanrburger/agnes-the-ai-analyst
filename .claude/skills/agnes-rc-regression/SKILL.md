@@ -304,12 +304,12 @@ The monitor script prints one line per event: a new or changed
 row. Re-arm it when it expires.
 
 ```bash
-setopt nullglob 2>/dev/null; set -a; . $RUN/rc.env; set +a; seen=""; bad=0
+set -a; . $RUN/rc.env; set +a; seen=""; bad=0
 while true; do
   t=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' -m 20 "$AGNES_RC_URL/api/health" || echo "000 20")
   if [ "${t%% *}" != 200 ] || awk -v s="${t##* }" 'BEGIN{exit !(s>2)}'; then bad=$((bad+1)); else bad=0; fi
   [ $bad -eq 2 ] && echo "rc health degraded: $t at $(date -u +%H:%M:%S)"
-  for f in $RUN/*/URGENT.md; do h=$(md5 -q "$f" 2>/dev/null || md5sum "$f" | cut -d' ' -f1)
+  for f in $RUN/*/URGENT.md; do [ -f "$f" ] || continue; h=$(md5 -q "$f" 2>/dev/null || md5sum "$f" | cut -d' ' -f1)
     case "$seen" in *"$f:$h"*) ;; *) seen="$seen $f:$h"; echo "URGENT changed: $f";; esac; done
   sleep 60
 done
@@ -325,7 +325,7 @@ When an agent finishes, before reading its report, the lead runs two guards:
 ```bash
 S=.claude/skills/agnes-rc-regression/scripts
 python -I $S/rc_guard.py leakcheck --env-file $RUN/rc.env --env-file $RUN/baseline.env <the agent's output file> $RUN/<id>
-(set -a; . $RUN/rc.env; set +a; python -I $S/rc_guard.py verify $RUN/baseline/guard.rc.json --allow-prefix rcqa-<run_id>-)
+(set -a; . $RUN/rc.env; set +a; python -I $S/rc_guard.py verify $RUN/baseline/guard.rc.json --allow rcqa-<run_id>-uiadmin@example.com)
 ```
 
 `leakcheck` counts occurrences of both operator tokens in the agent's
@@ -336,7 +336,7 @@ only; a missing path is an error, never a clean result. Any hit stops the run: s
 every agent, tell the operator which token leaked and where, and have it
 revoked before anything else. `verify` reports drift from the snapshot: the
 operator account no longer admin, an Admin member removed or added (the run's
-own `uiadmin` is allowed by `--allow-prefix`), or a flag different from the
+own `uiadmin`, and only it, is allowed by `--allow`), or a flag different from the
 snapshot that no running C7/C7b explains. Drift stops the remaining agents;
 the lead tells the operator exactly what changed and never repairs Admin
 membership with another credential.
@@ -580,12 +580,12 @@ S=.claude/skills/agnes-rc-regression/scripts
 (set -a; . <env-file>; set +a; python -I $S/rc_guard.py chats <run start, UTC ISO> <run end, UTC ISO> --yes)
 ```
 
-Then the final check, without `--allow-prefix`, must report no drift: the
+Then the final check on each instance, against that instance's own snapshot and without `--allow`, must report no drift: the
 operator account is admin, the Admin group has exactly its original members
 (`uiadmin` is gone with the purge) and every flag matches the snapshot:
 
 ```bash
-(set -a; . <env-file>; set +a; python -I $S/rc_guard.py verify $RUN/baseline/guard.rc.json)
+for i in rc baseline; do (set -a; . $RUN/$i.env; set +a; python -I $S/rc_guard.py verify $RUN/baseline/guard.$i.json); done
 ```
 
 The lead then deletes `$RUN/state.json`,

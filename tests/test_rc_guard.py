@@ -90,11 +90,19 @@ def test_only_chats_started_inside_the_run_window_are_selected():
     assert [s["id"] for s in picked] == ["c1"]
 
 
-def test_verify_during_the_run_tolerates_only_the_runs_throwaway_admin():
+def test_verify_during_the_run_tolerates_only_the_runs_local_admin():
     after = {
         **BEFORE,
-        "admin_members": [*BEFORE["admin_members"], "rcqa-run1-throwaway-admin@example.com", "intruder@example.com"],
+        "admin_members": [
+            *BEFORE["admin_members"],
+            "rcqa-run1-uiadmin@example.com",
+            "rcqa-run1-analyst_a@example.com",
+            "intruder@example.com",
+        ],
     }
 
-    assert guard.drift(BEFORE, after, allow_added_prefix="rcqa-run1-") == ["admin member added: intruder@example.com"]
-    assert "admin member added: rcqa-run1-throwaway-admin@example.com" in guard.drift(BEFORE, after)
+    assert guard.drift(BEFORE, after, frozenset({"rcqa-run1-uiadmin@example.com"})) == [
+        "admin member added: intruder@example.com",
+        "admin member added: rcqa-run1-analyst_a@example.com",
+    ]
+    assert "admin member added: rcqa-run1-uiadmin@example.com" in guard.drift(BEFORE, after)

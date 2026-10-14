@@ -1,25 +1,3 @@
-"""Guards around an exploratory RC run on an Agnes test instance.
-
-Reads AGNES_RC_URL and AGNES_RC_TOKEN from the environment and never prints either.
-
-  rc_guard.py snapshot <out.json>
-      Before the run: record the lead account id, the Admin group members and every
-      feature flag's effective value and source.
-  rc_guard.py verify <snapshot.json> [--allow-prefix <prefix>]
-      Exit 1 when the lead account lost admin, the Admin group changed or a flag differs
-      from the snapshot. During the run, --allow-prefix rcqa-<run_id>- tolerates the
-      run's throwaway admin; the final check after cleanup runs without it.
-  rc_guard.py chats <since_iso> <until_iso> [--yes]
-      List (and with --yes archive and permanently delete) the lead account's chats started
-      inside the run window. Prints ids and start times only, never titles.
-  rc_guard.py leakcheck [--env-file <file>]... <file or directory>...
-      Count occurrences of the operator tokens (AGNES_RC_TOKEN from each --env-file, or from
-      the environment) in agent outputs and evidence, directories recursively. A *.auth or
-      *.env file is skipped (and named) only when every line is a bearer header or an
-      AGNES_RC_URL/AGNES_RC_TOKEN assignment; prints counts only and exits 1 on any hit, a
-      missing path or nothing to scan.
-"""
-
 from __future__ import annotations
 
 import json
@@ -32,6 +10,28 @@ import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+USAGE = """Guards around an exploratory RC run on an Agnes test instance.
+
+Reads AGNES_RC_URL and AGNES_RC_TOKEN from the environment and never prints either.
+
+  rc_guard.py snapshot <out.json>
+      Before the run: record the lead account id, the Admin group members and every
+      feature flag's effective value and source.
+  rc_guard.py verify <snapshot.json> [--allow <admin member>]...
+      Exit 1 when the lead account lost admin, the Admin group changed or a flag differs
+      from the snapshot. During the run, --allow rcqa-<run_id>-uiadmin@example.com
+      tolerates exactly the run's local admin; the final check after cleanup runs without it.
+  rc_guard.py chats <since_iso> <until_iso> [--yes]
+      List (and with --yes archive and permanently delete) the lead account's chats started
+      inside the run window. Prints ids and start times only, never titles.
+  rc_guard.py leakcheck [--env-file <file>]... <file or directory>...
+      Count occurrences of the operator tokens (AGNES_RC_TOKEN from each --env-file, or from
+      the environment) in agent outputs and evidence, directories recursively. A *.auth or
+      *.env file is skipped (and named) only when every line is a bearer header or an
+      AGNES_RC_URL/AGNES_RC_TOKEN assignment; prints counts only and exits 1 on any hit, a
+      missing path or nothing to scan.
+"""
 
 ADMIN_GROUP = "Admin"
 CREDENTIAL_STORE_SUFFIXES = (".auth", ".env")
@@ -57,7 +57,7 @@ def member_key(row: dict) -> str:
     return str(row.get("email") or row.get("user_email") or row.get("user_id") or row.get("id"))
 
 
-def drift(before: dict, after: dict, allow_added_prefix: str = "") -> list[str]:
+def drift(before: dict, after: dict, allowed_added: frozenset[str] = frozenset()) -> list[str]:
     out: list[str] = []
     if not after.get("lead_is_admin", False):
         out.append("lead account is no longer admin")
@@ -68,7 +68,7 @@ def drift(before: dict, after: dict, allow_added_prefix: str = "") -> list[str]:
     out += [
         f"admin member added: {m}"
         for m in sorted(a_admins - b_admins)
-        if not (allow_added_prefix and m.lower().startswith(allow_added_prefix.lower()))
+        if m.lower() not in {a.lower() for a in allowed_added}
     ]
     b_flags, a_flags = before.get("flags", {}), after.get("flags", {})
     out += [
@@ -206,13 +206,13 @@ def take_snapshot(client: Client) -> dict:
 
 def main(argv: list[str]) -> int:
     if len(argv) < 3:
-        print(__doc__)
+        print(USAGE)
         return 2
     cmd, args = argv[1], [a for a in argv[2:] if a != "--yes"]
-    allow_prefix = ""
-    if "--allow-prefix" in args:
-        at = args.index("--allow-prefix")
-        allow_prefix = args[at + 1]
+    allowed: set[str] = set()
+    while "--allow" in args:
+        at = args.index("--allow")
+        allowed.add(args[at + 1])
         args = args[:at] + args[at + 2 :]
     if cmd == "leakcheck":
         env_files = []
@@ -241,7 +241,7 @@ def main(argv: list[str]) -> int:
         return 0
     if cmd == "verify":
         with open(args[0]) as fh:
-            diffs = drift(json.load(fh), take_snapshot(client), allow_prefix)
+            diffs = drift(json.load(fh), take_snapshot(client), frozenset(allowed))
         print("\n".join(diffs) if diffs else "no drift: lead admin, Admin members and flags match the snapshot")
         return 1 if diffs else 0
     if cmd == "chats":
@@ -258,7 +258,7 @@ def main(argv: list[str]) -> int:
                     failed += 1
         print(f"{len(hits)} chat(s) in the window" + (f", {failed} with cleanup errors (check them)" if failed else ""))
         return 1 if failed else 0
-    print(__doc__)
+    print(USAGE)
     return 2
 
 
