@@ -903,6 +903,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_semantic_coverage",
     "admin_telemetry_ingest_status",
     "admin_telemetry_identities",
+    "admin_telemetry_required",
     "admin_telemetry_identity_assign",
     "admin_telemetry_identity_unassign",
     # Cross-domain, cross-SOURCE completeness (F4.1) — what each connected
@@ -5932,6 +5933,22 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/admin/telemetry/ingest", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="List Required Telemetry Members")
+    async def admin_telemetry_required(stale_after_days: int = 7) -> dict:
+        """Members of the groups that must send session telemetry and when each one's last session arrived (admin only); `stale` when none arrived within `stale_after_days`.
+
+        Mirrors ``GET /api/admin/telemetry/required`` and ``agnes admin telemetry required``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/telemetry/required",
+                headers=headers_fn(),
+                params={"stale_after_days": stale_after_days},
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

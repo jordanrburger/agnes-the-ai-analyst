@@ -97,6 +97,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/telemetry/identities": (
         "reads client_sessions / client_identities, PG-only tables (0197_client_sessions, A3 ratchet)"
     ),
+    "GET /api/admin/telemetry/required": "reads client_sessions, a PG-only table (0197_client_sessions, A3 ratchet)",
     "GET /api/admin/processes/restarts": (
         "process_restart_requests_repo() is PG-only (0174_process_restart_requests, spec "
         "2026-09-29, A3 ratchet) -- DuckDB has no implementation to resolve; see "
@@ -407,7 +408,8 @@ _HARNESS_SERVER_ERRORS: dict[str, tuple[int, str]] = {
     "GET /chats": (
         -1,
         "reads app.state.chat_config, which only the ASGI lifespan sets; the docker smoke run covers it",
-    ),    "GET /_legacy/chats": (
+    ),
+    "GET /_legacy/chats": (
         -1,
         "reads app.state.chat_config, which only the ASGI lifespan sets; the docker smoke run covers it",
     ),

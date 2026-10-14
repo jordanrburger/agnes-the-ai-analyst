@@ -2423,6 +2423,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/kai/e2b-key": "kai.e2b_key.read",
     "GET /api/admin/telemetry/ingest": "telemetry.ingest_status.read",
     "GET /api/admin/telemetry/identities": "telemetry.identities.read",
+    "GET /api/admin/telemetry/required": "telemetry.required.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -2459,6 +2460,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/telemetry/export",
         "GET /api/admin/telemetry/identities",
         "GET /api/admin/telemetry/ingest",
+        "GET /api/admin/telemetry/required",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",
         "GET /api/admin/users/{user_id}/sessions/download-all",
@@ -2884,6 +2886,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "store_delete": "store.entity.archive",
     "admin_telemetry_ingest_status": "telemetry.ingest_status.read",
     "admin_telemetry_identities": "telemetry.identities.read",
+    "admin_telemetry_required": "telemetry.required.read",
     "admin_telemetry_identity_assign": "telemetry.identity.assign",
     "admin_telemetry_identity_unassign": "telemetry.identity.unassign",
     "admin_store_lint_findings": "exempt:ui_support",

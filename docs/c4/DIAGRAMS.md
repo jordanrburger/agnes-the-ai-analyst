@@ -739,7 +739,7 @@ flowchart LR
   e_apiAppFactory -->|"Rebuilds master views before serving when AGNES_REBUILD_ON_BOOT is set and the…"| e_wkOrchestrator
   e_apiAppFactory -->|"Upgrades the Postgres schema to head and takes the seed lease at boot…"| e_apiAppStateSchema
   e_apiAppFactory -->|"Sets up JSON logging, HTTP metrics, the /metrics route and dev debug panels…"| e_apiTelemetry
-  e_apiAppFactory -->|"slack-socket-mode leader lease [Redis]"| e_coordination
+  e_apiAppFactory -->|"slack-socket-mode leader lease; restarts Socket Mode on slack-secrets-changed…"| e_coordination
   e_apiConfig -->|"Reads instance.yaml and its overlay; writes the .env overlay [File]"| e_stateDisk
   e_apiConfig -->|"Fernet-encrypted system_secrets rows; first-boot seed of source_connections…"| e_appState
   e_apiConfig -->|"Announces a rotated secret so other replicas re-read it [Redis]"| e_coordination
@@ -1906,6 +1906,7 @@ flowchart LR
   e_apiInstanceAdmin -->|"Rebuilds the master views in the request after a remote Keboola row is…"| e_wkOrchestrator
   e_apiVaultSecrets -->|"Fernet-encrypted system_secrets [in-process]"| e_apiConfig
   e_apiVaultSecrets -->|"Vault rows and audit [SQL]"| e_appState
+  e_apiVaultSecrets -->|"Publishes slack-secrets-changed [Redis]"| e_coordination
   e_apiOnboarding -->|"Initial workspace template and CLAUDE.md rendering [in-process]"| e_apiWorkspaceTemplates
   e_apiOnboarding -->|"Notification inbox [in-process]"| e_apiNotify
   e_apiOnboarding -->|"CLI login state [Redis]"| e_coordination
