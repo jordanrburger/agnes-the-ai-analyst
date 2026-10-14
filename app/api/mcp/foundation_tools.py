@@ -6478,9 +6478,9 @@ def register_foundation_tools(
 
         ``scope="personal"`` (the default) is for a standing preference about how this person wants
         answers (units, language, level of detail, preferred breakdowns), for what they work on
-        (their brands, markets, products, team, role and plans), or for the people they work with
-        as those people bear on them (who their manager is, what a colleague or a client asked of
-        them). Write one standalone sentence that names who it is about, never "she" or "they".
+        (their brands, markets, products, team, role and plans), or for standing facts about the
+        people they work with (who their manager is, a client's or a colleague's standing
+        requirement), never for a request about the task at hand. Write one standalone sentence that names who it is about, never "she" or "they".
         Write dates as calendar dates: turn "yesterday" or "next Friday" into the date it means,
         counted from the date the user gives for the conversation or the event, or from today's
         date when you know it, and a date the user gives in their message wins over one you were

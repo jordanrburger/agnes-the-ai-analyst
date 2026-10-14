@@ -23,8 +23,8 @@ _HEADER = (
 
 _RECIPE_OPENING = (
     "When the user's message states a standing preference (\"from now on\", \"always\", \"never\", in any "
-    "language), tells you what they work on, or tells you something about a person they work with that "
-    "bears on them, your first tool call in that turn is `remember` — before "
+    "language), tells you what they work on, or tells you a standing fact about a person they work with, "
+    "your first tool call in that turn is `remember` — before "
     "any other tool and before the answer. The tool may be listed with a prefix, such as "
     "`mcp__host__remember`. "
 )
@@ -33,8 +33,9 @@ _RECIPE_SCOPE = (
     "- a standing preference about how this person wants answers — units, language, level of detail, "
     "preferred breakdowns;\n"
     "- what they work on — their brands, markets, products, team, role and plans;\n"
-    "- the people they work with, as those people bear on them — who their manager is, who they report "
-    "to, what a colleague or a client asked of them.\n\n"
+    "- standing facts about the people they work with — who their manager is, who they report to, a "
+    "client's or a colleague's standing requirement (\"Acme's reports always exclude VAT\"); never a "
+    "request for the task at hand (\"my manager wants this by region\").\n\n"
     'Write each note as one standalone sentence that names who it is about: "Jana Novak, the user\'s '
     'manager, wants the weekly report on Mondays", never "she wants it on Mondays". Write dates as '
     'calendar dates ("On 2026-10-06 the user moved to the pricing team"): turn "yesterday" or '
