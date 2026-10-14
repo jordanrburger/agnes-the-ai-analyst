@@ -258,7 +258,9 @@ git commit -m "feat(memory): hold automatic capture to waiting in one constant t
   - `list_notes` (`:196-211`, as M13 Tasks 6 and 7 left it) gains `q` and `limit`;
   - `remove_note` (`:233-249`) gains `erase`;
   - new `GET` and `PATCH /notes/{memory_id}`.
+- Modify: `app/api/agents_admin.py::list_agent_memories` (as M11 left it; the `shared` filter)
 - Test: `tests/db_pg/test_me_memory_notes_pg.py` (one new test; the three existing tests pass unchanged)
+- Test: `tests/test_agent_memory_admin_api.py` (one new test, exception 2: a caller's private note never reaches the owner's lessons list)
 
 **Interfaces:**
 - Consumes:
@@ -275,6 +277,7 @@ git commit -m "feat(memory): hold automatic capture to waiting in one constant t
     - `GET /api/me/memory/notes/{memory_id}` → `NoteRow`;
     - `PATCH /api/me/memory/notes/{memory_id}` → `NoteRow`;
     - `DELETE /api/me/memory/notes/{memory_id}?erase=` → `204`.
+  - in `app/api/agents_admin.py`: `GET /api/v1/agents/{agent_id}/memories?status=&shared=` — with `shared=true`, every reader (owner or admin) reads with M11's `MemoryReader.agent_shared(agent_id)`; without it, M11's `notebook_reader` as before.
 
 Refusals, all in today's `{"detail": {"code", "message"}}` shape:
 
@@ -633,15 +636,54 @@ def remove_note(memory_id: str, erase: bool = Query(False), user: dict = Depends
 
 `remove_note` without `erase` behaves as it does today: `409 memory_suggested` comes from `apply_note_action`, and a second removal keeps the first `archived_at`. So `test_a_laptop_token_saves_an_active_note_with_its_session_and_takes_it_back` passes unchanged.
 
+- [ ] **Step 4b: The façade's `shared` filter, test first**
+
+*Your agents* (Task 8) lists an owner's agents' lessons through the façade. M11's `notebook_reader` gives the owner `notebook_of_agent(agent_id)`, which admits the callers' `agent:<id>/user:*` notes, so without a filter the page would fetch a caller's private notes. Append to `tests/test_agent_memory_admin_api.py`, using M11's `client_with_owner_and_admin` fixture (its named agent holds one shared note, `shared_note_id`, and one note written by another caller):
+
+```python
+def test_an_owners_shared_list_leaves_out_every_callers_private_note(client_with_owner_and_admin):
+    world = client_with_owner_and_admin
+    url = f"/api/v1/agents/{world.named_agent_id}/memories"
+    everything = world.client.get(url, headers=world.owner_headers).json()["data"]
+    assert world.shared_note_id in {note["id"] for note in everything}
+    assert len(everything) > 1
+    shared = world.client.get(url, params={"shared": "true"}, headers=world.owner_headers)
+    assert shared.status_code == 200
+    assert {note["id"] for note in shared.json()["data"]} == {world.shared_note_id}
+```
+
+Run: `.venv/bin/pytest tests/test_agent_memory_admin_api.py -q -k shared_list`
+Expected: FAIL: the unknown query parameter is ignored and the caller's note is listed.
+
+In `app/api/agents_admin.py::list_agent_memories`, as M11 left it, add the parameter after `status` and pick the reader from it:
+
+```python
+    shared: bool | None = None,
+```
+
+```python
+    reader = MemoryReader.agent_shared(agent_id) if shared else notebook_reader(agent, str(user["id"]))
+```
+
+replacing the line where M11 computes the reader (keep M11's admin branch for the unfiltered read: an admin who is not the owner already gets `agent_shared`). Give the route's docstring the sentence `With shared=true, only the agent's own notes are listed, never a note a caller's conversation wrote for that caller.` On a person's default agent, `shared=true` lists nothing: `agent_shared` admits no `user:<owner>` note.
+
+Run: `.venv/bin/pytest tests/test_agent_memory_admin_api.py -q`
+Expected: PASS, the new test and every existing one.
+
+Regenerate the OpenAPI snapshot and the web types now, so Task 8's `query: { status: 'pending', shared: true }` type-checks:
+
+Run: `make update-openapi-snapshot`
+Expected: `tests/snapshots/openapi.json` and `web/src/api/schema.d.ts` both gain the `shared` query parameter on `GET /api/v1/agents/{agent_id}/memories`.
+
 - [ ] **Step 5: Run the file**
 
-Run: `.venv/bin/pytest tests/db_pg/test_me_memory_notes_pg.py -q`
-Expected: PASS, the new test and the three existing ones unchanged.
+Run: `.venv/bin/pytest tests/db_pg/test_me_memory_notes_pg.py tests/test_agent_memory_admin_api.py -q`
+Expected: PASS, the new tests and the existing ones unchanged.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add app/api/me_memory.py tests/db_pg/test_me_memory_notes_pg.py
+git add app/api/me_memory.py app/api/agents_admin.py tests/db_pg/test_me_memory_notes_pg.py tests/test_agent_memory_admin_api.py tests/snapshots/openapi.json web/src/api/schema.d.ts
 git commit -m "feat(memory): a person approves, edits, removes, restores, erases and promotes their notes through /api/me/memory/notes"
 ```
 
@@ -655,7 +697,7 @@ git commit -m "feat(memory): a person approves, edits, removes, restores, erases
 - Consumes:
   - Task 1's `automatic_capture_state()`;
   - M11's `user_memory_settings_repo().get_mode(user_id) -> str` and `.set_mode(user_id, mode) -> None`;
-  - `src.corporate_memory.delivery.delivery_enabled()` and `app.chat.agent_profile._MEMORY_BUDGET_CHARS`;
+  - `src.corporate_memory.delivery.delivery_enabled()`; from M12, `app.instance_config.get_memory_rules_budget()` and `PERSONAL`, `CHARS_PER_TOKEN` (`src/corporate_memory/allocation.py`); from M9a, `agent_capture.agent_capture_on()`;
   - from M13: `PromotionDraftOut`, `_PROMOTION_REFUSALS`, `promotion.draft_statement` and `promotion.promotion_available`, and the scripted-extractor test pattern of `tests/db_pg/test_memory_promotion_route_pg.py`.
 - Produces:
   - `class MemorySettingsOut`: `mode: Literal["off", "propose", "auto"] | None`, `personal_available: bool`, `organisation_available: bool`, `agent_lessons_available: bool` (corporate memory, agent profiles and `agent_memory_capture` on), `automatic_capture: Literal["off", "held", "gated"]`, `budget_chars: int`;
@@ -745,6 +787,7 @@ class MemorySettingsOut(BaseModel):
     mode: Literal["off", "propose", "auto"] | None
     personal_available: bool
     organisation_available: bool
+    agent_lessons_available: bool
     automatic_capture: Literal["off", "held", "gated"]
     budget_chars: int
 
@@ -754,7 +797,9 @@ class MemorySettingsIn(BaseModel):
 
 
 def _settings(user: dict[str, Any]) -> MemorySettingsOut:
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS
+    from app.instance_config import get_memory_rules_budget
+    from src.corporate_memory.agent_capture import agent_capture_on
+    from src.corporate_memory.allocation import CHARS_PER_TOKEN, PERSONAL
     from src.corporate_memory.delivery import delivery_enabled
     from src.corporate_memory.personal_capture import automatic_capture_state
 
@@ -767,8 +812,9 @@ def _settings(user: dict[str, Any]) -> MemorySettingsOut:
         mode=mode,
         personal_available=mode is not None,
         organisation_available=delivery_enabled(),
+        agent_lessons_available=agent_capture_on(),
         automatic_capture=automatic_capture_state() if mode is not None else "off",
-        budget_chars=_MEMORY_BUDGET_CHARS,
+        budget_chars=get_memory_rules_budget().quota(PERSONAL) * CHARS_PER_TOKEN,
     )
 
 
@@ -1539,7 +1585,7 @@ M13's `PromoteNoteDialog.tsx` and `columns.tsx` (its marks and the organisation 
 In `web/src/routes/me/memories.test.tsx`:
 - **The fetch stub.** It records `url.search` beside `path`.
 - **`mount`.** It takes `{ rows, mode, capture, agents, lessons, received, initial, overrides }` and registers these handlers:
-  - `GET /api/me/memory/settings`, returning `{ mode, personal_available: true, organisation_available: true, automatic_capture: capture ?? 'held', budget_chars: 24000 }`;
+  - `GET /api/me/memory/settings`, returning `{ mode, personal_available: true, organisation_available: true, agent_lessons_available: true, automatic_capture: capture ?? 'held', budget_chars: 24000 }`;
   - `PUT /api/me/memory/settings`;
   - `GET /api/me/memory/notes`, returning `{ data: rows, has_more: false, next_cursor: null, can_suggest: true }`, and `POST /api/me/memory/notes`;
   - `PATCH /api/me/memory/notes/<id>` and `DELETE /api/me/memory/notes/<id>` for each row;

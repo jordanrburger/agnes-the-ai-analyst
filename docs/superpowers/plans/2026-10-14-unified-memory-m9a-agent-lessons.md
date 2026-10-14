@@ -14,7 +14,7 @@
 
 - **Cross-plan review of 2026-10-14** (supersedes anything below that contradicts it):
   - **Retention, as M9's.** A dropped lesson's signal (duplicate, declined, refused) is deleted, unconsumed ones older than 14 days are deleted at each routing, and deleting an agent's note deletes the signal behind it. `src/session_purge.py::purge_user` also deletes `memory_signals` with `origin = 'agent_capture' AND user_id = :user` (the caller's words). Task 3's test asserts the `agent_capture` rows left after the duplicate, the stale and the deleted cases, as M9's `test_a_personal_subject_never_lingers_after_routing_expiry_or_deletion` does.
-  - **No lesson is lost to a failed write** (Devin review). The agent lessons are stored in the same transaction as the conversation's organisation set: `replace_for_conversation` gains a keyword `agent_rows: list[dict] = ()` and inserts them under `origin='agent_capture'` (idempotent, as `record_agent_signals`) before it commits, so either both are stored or neither is and the capture stays pending for its retry. Only routing runs outside that transaction, and a routing failure leaves the signals unconsumed: `route_pending_agents()` (in `agent_capture.py`, routing every agent with unconsumed signals inside the window) runs at the end of every improvement run, so a lesson whose routing failed is routed within one run. Task 4's test gains one case: when `route_agent` raises, the capture is still `STORED`, the signal stays unconsumed, and `route_pending_agents()` then routes it.
+  - **No lesson is lost to a failed write** (Devin review). The agent lessons are stored in the same transaction as the conversation's organisation set: `replace_for_conversation` gains a keyword `agent_rows: list[dict] = ()` and inserts them under `origin='agent_capture'` (idempotent, as `record_agent_signals`) before it commits, so either both are stored or neither is and the capture stays pending for its retry. Only routing runs outside that transaction, and a routing failure leaves the signals unconsumed: `route_pending_agents()` (in `agent_capture.py`, routing every agent with unconsumed signals inside the window) runs at the end of every improvement run, so a lesson whose routing failed is routed within one run. Task 4's test gains one case: when `route_agent` raises, the capture is still `STORED` with its lessons in `agent_rows`; `route_pending_agents()` (Task 3) routes them at the end of the next improvement run.
   - **The organisation reads keep `owner_user_id IS NULL`** beside the routed-origin exclusion.
   - **Readers.** Once M10 lands, the router's reads take `MemoryReader.agent_router(agent_id)` (M10 adds it).
 
@@ -113,7 +113,9 @@ git commit -m "feat(session-analysis): a conversation record keeps its agent"
 - Produces, on `MemorySignalsPgRepository`:
   - `ORIGIN_AGENT_CAPTURE = "agent_capture"`, `ORIGIN_AGENT_DECLINE = "agent_decline"`, and `ROUTED_ORIGINS = frozenset({ORIGIN_PERSONAL_CAPTURE, ORIGIN_PERSONAL_DECLINE, ORIGIN_AGENT_CAPTURE, ORIGIN_AGENT_DECLINE})`
   - `record_agent_signals(*, source: str, thread_id: str, conversation_end: datetime | None, prompt_version: int, rows: list[dict]) -> int` — idempotent on `(agent_id, source, thread_id, content_hash)` where `origin = 'agent_capture'`; returns how many were new
+  - `replace_for_conversation(..., agent_rows: Sequence[dict] = ())` — stores `agent_rows` under `origin='agent_capture'` in the same transaction as the organisation set, with the same idempotency as `record_agent_signals`
   - `unconsumed_agent_signals(*, agent_id: str, since: datetime, limit: int = 50) -> list[dict]`
+  - `agents_with_unconsumed_signals(*, since: datetime) -> list[str]`
   - `mark_agent_routed(signal_id: str, *, note_id: str | None) -> None`
   - `record_agent_decline(*, agent_id: str, content_hash: str) -> None` (idempotent), `agent_declined(*, agent_id: str, content_hash: str) -> bool`
   - `agent_routing_lock(agent_id: str) -> ContextManager[None]`
@@ -262,6 +264,21 @@ ROUTED_ORIGINS = frozenset(
 
 Add `ORIGIN_AGENT_CAPTURE: (("agent_id", "source", "thread_id", "content_hash"), "origin = 'agent_capture'")` and `ORIGIN_AGENT_DECLINE: (("agent_id", "content_hash"), "origin = 'agent_decline'")` to `_CONFLICT_KEYS`.
 
+Give `replace_for_conversation` a keyword `agent_rows: Sequence[dict[str, Any]] = ()` after `rows`, and store them inside its existing `with self._engine.begin() as conn:` block, after the loop that inserts the organisation `rows` and before the block ends:
+
+```python
+            self._insert_agent_rows(
+                conn,
+                source=source,
+                thread_id=thread_id,
+                conversation_end=conversation_end,
+                prompt_version=prompt_version,
+                rows=agent_rows,
+            )
+```
+
+The stale branch returns before it, so a stale capture stores neither set; a failure anywhere rolls both back and the capture stays pending for its retry. `Connection` comes from `sqlalchemy.engine` and `Sequence` from `collections.abc`, if the module does not import them already.
+
 Add `table.c.origin.notin_(ROUTED_ORIGINS)` beside the `table.c.owner_user_id.is_(None)` conditions M9 added to `list_signals`, `counts_by_kind`, `claim_direct` and `volume_since`; keep both. Leave `signals_for_conversation` as it is: it reads only `origin = 'session_analysis'`, and its `owner_user_id IS NULL` and `consumed_at IS NULL` filters stay.
 
 Add the agent methods, mirroring M9's personal ones with `agent_id` in place of `owner_user_id`:
@@ -276,26 +293,60 @@ Add the agent methods, mirroring M9's personal ones with `agent_id` in place of 
         prompt_version: int,
         rows: list[dict[str, Any]],
     ) -> int:
-        inserted = 0
         with self._engine.begin() as conn:
-            for row in rows:
-                stmt = pg_insert(self._table).values(
-                    id="msig_" + secrets.token_hex(8),
-                    origin=ORIGIN_AGENT_CAPTURE,
-                    source=source,
-                    thread_id=thread_id,
-                    prompt_version=prompt_version,
-                    conversation_end=conversation_end,
-                    **row,
-                )
-                created = conn.execute(
-                    stmt.on_conflict_do_nothing(
-                        index_elements=["agent_id", "source", "thread_id", "content_hash"],
-                        index_where=sa.text("origin = 'agent_capture'"),
-                    ).returning(self._table.c.id)
-                ).first()
-                inserted += created is not None
+            return self._insert_agent_rows(
+                conn,
+                source=source,
+                thread_id=thread_id,
+                conversation_end=conversation_end,
+                prompt_version=prompt_version,
+                rows=rows,
+            )
+
+    def _insert_agent_rows(
+        self,
+        conn: Connection,
+        *,
+        source: str,
+        thread_id: str,
+        conversation_end: datetime | None,
+        prompt_version: int,
+        rows: Sequence[dict[str, Any]],
+    ) -> int:
+        inserted = 0
+        for row in rows:
+            stmt = pg_insert(self._table).values(
+                id="msig_" + secrets.token_hex(8),
+                origin=ORIGIN_AGENT_CAPTURE,
+                source=source,
+                thread_id=thread_id,
+                prompt_version=prompt_version,
+                conversation_end=conversation_end,
+                **row,
+            )
+            created = conn.execute(
+                stmt.on_conflict_do_nothing(
+                    index_elements=["agent_id", "source", "thread_id", "content_hash"],
+                    index_where=sa.text("origin = 'agent_capture'"),
+                ).returning(self._table.c.id)
+            ).first()
+            inserted += created is not None
         return inserted
+
+    def agents_with_unconsumed_signals(self, *, since: datetime) -> list[str]:
+        table = self._table
+        stmt = (
+            sa.select(table.c.agent_id)
+            .where(
+                table.c.origin == ORIGIN_AGENT_CAPTURE,
+                table.c.consumed_at.is_(None),
+                table.c.created_at >= since,
+            )
+            .distinct()
+            .order_by(table.c.agent_id)
+        )
+        with self._engine.connect() as conn:
+            return [str(agent_id) for agent_id in conn.execute(stmt).scalars()]
 
     def unconsumed_agent_signals(self, *, agent_id: str, since: datetime, limit: int = 50) -> list[dict[str, Any]]:
         table = self._table
@@ -418,6 +469,7 @@ git commit -m "feat(memory): agent signals and declines in memory_signals, hidde
   - `agent_capture_on() -> bool`
   - `capturing_agent(record: ConversationRecord, *, arrived_at: datetime | None) -> dict | None` — the named agent whose conversation this is, when its lessons stay with it
   - `route_agent(agent_id: str) -> dict[str, int]` — counts `written`, `duplicate`, `declined`, `refused`, `deferred`
+  - `route_pending_agents() -> dict[str, int]` — routes every agent with unconsumed signals inside the lookback window and sums the counts; never raises
 
 - [ ] **Step 1: Write the failing test** (basic coverage of a new feature: the main case, the refusals and the boundary)
 
@@ -721,6 +773,26 @@ def route_agent(agent_id: str) -> dict[str, int]:
                 return counts
 
 
+def route_pending_agents() -> dict[str, int]:
+    totals = {"written": 0, "duplicate": 0, "declined": 0, "refused": 0, "deferred": 0}
+    if not agent_capture_on():
+        return totals
+    try:
+        agent_ids = memory_signals_repo().agents_with_unconsumed_signals(since=_lookback_start())
+    except Exception:
+        logger.exception("agent-capture: listing agents with pending lessons failed")
+        return totals
+    for agent_id in agent_ids:
+        try:
+            counts = route_agent(agent_id)
+        except Exception:
+            logger.exception("agent-capture: routing failed for %s; the next improvement run retries", agent_id)
+            continue
+        for key, value in counts.items():
+            totals[key] += value
+    return totals
+
+
 def _route_batch(signals, pending, agent, cfg, counts) -> bool:
     from app.api.agent_memory import MemoryWriteRefused, write_memory
 
@@ -817,23 +889,16 @@ git commit -m "feat(memory): route a named agent's lessons to its notebook behin
 **Files:**
 - Modify: `src/corporate_memory/signal_pass.py` (`MemorySignalDraft.agent_id: str | None = None`; `to_row` writes it)
 - Modify: `src/corporate_memory/capture.py` (`capture_signals`)
-- Test: `tests/corporate_memory/test_capture.py` (one new test; `FakeRepo` gains `record_agent_signals`)
+- Modify: `src/corporate_memory/improvement_agent.py` (`run_improvement` calls `route_pending_agents`)
+- Test: `tests/corporate_memory/test_capture.py` (one new test; `FakeRepo.replace_for_conversation` already records its keyword arguments, `agent_rows` among them)
 
 **Interfaces:**
-- Consumes: Task 1's `ConversationRecord.agent_id`; Task 3's `capturing_agent`, `route_agent`; Task 2's `record_agent_signals`.
+- Consumes: Task 1's `ConversationRecord.agent_id`; Task 3's `capturing_agent`, `route_agent`, `route_pending_agents`; Task 2's `replace_for_conversation(..., agent_rows=...)`.
 - Produces: no new public name. `capture_signals` keeps its signature.
 
 - [ ] **Step 1: Write the failing test** (basic coverage of the new feature's wiring)
 
-In `tests/corporate_memory/test_capture.py`, give `FakeRepo` `self.agent = []` in `__init__` and:
-
-```python
-    def record_agent_signals(self, **kwargs):
-        self.agent.extend(kwargs["rows"])
-        return len(kwargs["rows"])
-```
-
-and add:
+In `tests/corporate_memory/test_capture.py`, add:
 
 ```python
 def test_a_named_agents_lesson_goes_to_the_agent_and_its_open_question_to_the_organisation(memory_on, monkeypatch):
@@ -855,15 +920,29 @@ def test_a_named_agents_lesson_goes_to_the_agent_and_its_open_question_to_the_or
     )
     assert status is capture_mod.CaptureStatus.STORED
     assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["knowledge_missing"]
-    assert [(row["signal_kind"], row["agent_id"]) for row in repo.agent] == [("user_corrected", "agent_7")]
+    assert [(row["signal_kind"], row["agent_id"]) for row in repo.calls[0]["agent_rows"]] == [
+        ("user_corrected", "agent_7")
+    ]
     assert routed == ["agent_7"]
+
+    def fail(agent_id):
+        raise RuntimeError("router down")
+
+    monkeypatch.setattr(capture_mod, "route_agent", fail)
+    extractor = Sequenced(facets_reply, SIGNAL_REPLY)
+    repo = FakeRepo()
+    status = capture_mod.capture_memory_signals(
+        _facets(extractor), extractor, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
+    )
+    assert status is capture_mod.CaptureStatus.STORED
+    assert [row["signal_kind"] for row in repo.calls[0]["agent_rows"]] == ["user_corrected"]
 
     monkeypatch.setattr(capture_mod, "capturing_agent", lambda record, *, arrived_at: None)
     extractor = Sequenced(facets_reply, SIGNAL_REPLY)
     repo = FakeRepo()
     capture_mod.capture_memory_signals(_facets(extractor), extractor, model="m", repo_factory=lambda: repo)
     assert sorted(row["signal_kind"] for row in repo.calls[0]["rows"]) == ["knowledge_missing", "user_corrected"]
-    assert repo.agent == []
+    assert list(repo.calls[0]["agent_rows"]) == []
 ```
 
 - [ ] **Step 2: Run it to verify it fails**
@@ -897,29 +976,42 @@ In `capture_signals`, after the incomplete branch, split the organisation drafts
         organisation = [d for d in organisation if d.signal_kind not in EXCERPTABLE_KINDS]
 ```
 
-`replace_for_conversation` stores `organisation` as before. After it, beside M9's personal block and under the same `if stored` guard:
+The `replace_for_conversation` call stores `organisation` as `rows` and the lessons as `agent_rows`, in one transaction, so a lesson is never lost while its conversation is marked stored:
 
 ```python
-    if stored and agent is not None:
+    row_model = extractor_model(extractor) or model
+    stored = repo.replace_for_conversation(
+        source=record.source,
+        thread_id=record.thread_id,
+        conversation_end=record.conversation_end,
+        prompt_version=prompt_version,
+        rows=[draft.to_row(record, model=row_model) for draft in organisation],
+        agent_rows=[
+            {**draft.to_row(record, model=row_model), "content_hash": content_hash(draft.statement)}
+            for draft in lessons
+        ],
+    )
+```
+
+Only routing runs after it, guarded, beside M9's personal block and under the same `if stored` guard. A routing failure leaves the lessons stored and unconsumed:
+
+```python
+    if stored and agent is not None and lessons:
         try:
-            if lessons:
-                repo.record_agent_signals(
-                    source=record.source,
-                    thread_id=record.thread_id,
-                    conversation_end=record.conversation_end,
-                    prompt_version=prompt_version,
-                    rows=[
-                        {
-                            **draft.to_row(record, model=extractor_model(extractor) or model),
-                            "content_hash": content_hash(draft.statement),
-                        }
-                        for draft in lessons
-                    ],
-                )
             logger.info("agent-capture: %s %s", agent["id"], route_agent(agent["id"]))
         except Exception:
-            logger.exception("agent-capture: storing or routing failed for %s/%s", record.source, record.thread_id)
+            logger.exception("agent-capture: routing failed for %s/%s; the next improvement run routes it", record.source, record.thread_id)
 ```
+
+`src/corporate_memory/improvement_agent.py::run_improvement`, after `stats = run.snapshot()`, routes whatever a failed routing left behind:
+
+```python
+    from src.corporate_memory.agent_capture import route_pending_agents
+
+    stats["agent_lessons_routed"] = route_pending_agents()["written"]
+```
+
+The import is inside the function because `agent_capture` imports `app.api.agent_memory`, which imports the improvement modules.
 
 `EXCERPTABLE_KINDS` is `user_taught`, `user_corrected`, `source_gap`: exactly U17's organisation-kind lessons. `knowledge_missing` drafts stay in `organisation`.
 
@@ -931,7 +1023,7 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/corporate_memory/signal_pass.py src/corporate_memory/capture.py tests/corporate_memory/test_capture.py
+git add src/corporate_memory/signal_pass.py src/corporate_memory/capture.py src/corporate_memory/improvement_agent.py tests/corporate_memory/test_capture.py
 git commit -m "feat(memory): capture keeps a named agent's lessons with the agent"
 ```
 
@@ -1000,5 +1092,5 @@ The PR body carries `Refs #3258`, `Refs #3113`, `Refs TEAG-293`, names each test
   - Consent and switch (§18 Q13): Task 3 Step 3 and `capturing_agent`'s `memory_write_mode` check.
   - Delivery: unchanged by design; approved shared notes reach every run through today's notebook delivery.
 - **Not in M9a:** the review page showing the agent's name (the API carries `agent_id`; the page uses it in M14); M13's linked promotion, which keeps the source note; agent-scoped open questions (§18 Q14); the channel scope (#4465 R3, M10 if ruled).
-- **Type consistency.** `record_agent_signals`, `unconsumed_agent_signals`, `mark_agent_routed`, `record_agent_decline`, `agent_declined`, `agent_routing_lock` are defined in Task 2 and used under those names in Task 3; `capturing_agent` and `route_agent` are defined in Task 3 and used in Task 4; `MemorySignalDraft.agent_id` and `ConversationRecord.agent_id` are used as defined.
+- **Type consistency.** `replace_for_conversation(..., agent_rows=...)` and `agents_with_unconsumed_signals` are defined in Task 2 and used in Task 4 and Task 3; `route_pending_agents` is defined in Task 3 and used in Task 4. `record_agent_signals`, `unconsumed_agent_signals`, `mark_agent_routed`, `record_agent_decline`, `agent_declined`, `agent_routing_lock` are defined in Task 2 and used under those names in Task 3; `capturing_agent` and `route_agent` are defined in Task 3 and used in Task 4; `MemorySignalDraft.agent_id` and `ConversationRecord.agent_id` are used as defined.
 - **Review Focus.** Line 1 is pinned in Task 2's test (a promoted signal is claimed); line 2 in Task 3's test (the default agent returns `None`); line 3 in Task 3's test (`written_by_user_id == owner`, no session id); line 4 in Tasks 2 and 3 (idempotent insert, duplicate count); line 5 in Task 3's test (a 15-day-old arrival returns `None`).

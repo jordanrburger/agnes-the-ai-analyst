@@ -690,7 +690,8 @@ git commit -m "feat(memory): submit a note's generalised statement as a confirme
 - Consumes: Task 3; M9a's `improvement_proposal_evidence.agent_id`, `_EVIDENCE_FIELDS` and `retarget.EVIDENCE_FIELDS` carrying `agent_id`; `DIRECT_MAX_ATTEMPTS` (`improvement_agent.py:46`), `RETARGETED` (`retarget.py:12`), `PROMOTED` (`source_gap_promotion.py:13`).
 - Produces:
   - `EVIDENCE_KIND_PROMOTION = "promotion"`, in `EVIDENCE_KINDS`; it counts as distinct-user support.
-  - `MemoryItemLinksPgRepository.reconcile(*, max_attempts: int, moved_decisions: Sequence[str], proposal_id: str | None = None, limit: int = 500) -> int` (a write; returns how many links reached a terminal status).
+  - `ReconcileKey(created_at: datetime, id: str)` and `ReconcilePage(changed: int, scanned: int, last: ReconcileKey | None)` in `memory_item_links_pg.py`.
+  - `MemoryItemLinksPgRepository.reconcile(*, max_attempts: int, moved_decisions: Sequence[str], proposal_id: str | None = None, after: ReconcileKey | None = None, limit: int = 500) -> ReconcilePage` (a write; scans the next `limit` submitted links after `after` in `(created_at, id)` order and returns how many reached a terminal status, how many it scanned, and the last key scanned).
   - `settle_promotions(*, proposal_id: str | None = None) -> int` in `promotion.py`; never raises.
   - `MemoryReader.organisation().signal_clause` admits a confirmed explicit capture whatever its `agent_id`.
 
@@ -920,9 +921,11 @@ _OPEN = ("drafted", "evaluating", "unverified", "verified")
 _RECONCILE = sa.text(
     """
     WITH pending AS (
-        SELECT l.id, l.signal_id, :prefix || l.id AS thread
+        SELECT l.id, l.created_at, l.signal_id, :prefix || l.id AS thread
         FROM memory_item_links l
         WHERE l.status = 'submitted'
+          AND (CAST(:after_created_at AS TIMESTAMPTZ) IS NULL
+               OR (l.created_at, l.id) > (CAST(:after_created_at AS TIMESTAMPTZ), CAST(:after_id AS TEXT)))
           AND (CAST(:proposal_id AS TEXT) IS NULL OR EXISTS (
               SELECT 1 FROM improvement_proposal_evidence e
               WHERE e.proposal_id = :proposal_id AND e.source = :source AND e.thread_id = :prefix || l.id))
@@ -966,12 +969,21 @@ _RECONCILE = sa.text(
         LEFT JOIN held h ON h.link_id = p.id
         LEFT JOIN memory_signals s ON s.id = p.signal_id
     )
-    UPDATE memory_item_links l
-    SET status = o.status, target_kind = o.target_kind, target_action = o.target_action,
-        target_ref = o.target_ref, decided_at = now()
-    FROM outcome o
-    WHERE l.id = o.id AND o.status <> 'submitted' AND l.status = 'submitted'
-    RETURNING l.id
+    changed AS (
+        UPDATE memory_item_links l
+        SET status = o.status, target_kind = o.target_kind, target_action = o.target_action,
+            target_ref = o.target_ref, decided_at = now()
+        FROM outcome o
+        WHERE l.id = o.id AND o.status <> 'submitted' AND l.status = 'submitted'
+        RETURNING l.id
+    ),
+    last_key AS (
+        SELECT created_at, id FROM pending ORDER BY created_at DESC, id DESC LIMIT 1
+    )
+    SELECT (SELECT count(*) FROM changed) AS changed,
+           (SELECT count(*) FROM pending) AS scanned,
+           (SELECT created_at FROM last_key) AS last_created_at,
+           (SELECT id FROM last_key) AS last_id
     """
 )
 ```
@@ -983,26 +995,48 @@ _RECONCILE = sa.text(
         max_attempts: int,
         moved_decisions: Sequence[str],
         proposal_id: str | None = None,
+        after: ReconcileKey | None = None,
         limit: int = 500,
-    ) -> int:
+    ) -> ReconcilePage:
         params = {
             "prefix": PROMOTION_THREAD_PREFIX,
             "source": PROMOTION_SOURCE,
             "proposal_id": proposal_id,
+            "after_created_at": after.created_at if after else None,
+            "after_id": after.id if after else None,
             "limit": limit,
             "max_attempts": max_attempts,
             "moved": list(moved_decisions),
             "open": list(_OPEN),
         }
         with self._engine.begin() as conn:
-            return len(conn.execute(_RECONCILE, params).all())
+            row = conn.execute(_RECONCILE, params).mappings().one()
+        last = ReconcileKey(row["last_created_at"], row["last_id"]) if row["last_id"] else None
+        return ReconcilePage(changed=row["changed"], scanned=row["scanned"], last=last)
 ```
 
-importing `PROMOTION_SOURCE` and `PROMOTION_THREAD_PREFIX` from `memory_signals_pg`. Add `reconcile` to `WRITES` in `tests/test_memory_reader_guard.py`. `reconcile` reads proposals and signals only to compute an outcome and returns a count; it exposes no row, which is why it is a write and takes no reader.
+with, at module level:
+
+```python
+@dataclass(frozen=True)
+class ReconcileKey:
+    created_at: datetime
+    id: str
+
+
+@dataclass(frozen=True)
+class ReconcilePage:
+    changed: int
+    scanned: int
+    last: ReconcileKey | None
+```
+
+importing `PROMOTION_SOURCE` and `PROMOTION_THREAD_PREFIX` from `memory_signals_pg`, `dataclass` from `dataclasses` and `datetime` from `datetime`. Add `reconcile` to `WRITES` in `tests/test_memory_reader_guard.py`. `reconcile` reads proposals and signals only to compute an outcome and returns counts and a page cursor; it exposes no row, which is why it is a write and takes no reader.
 
 Rulings:
 - **Precedence: an open holder keeps the link `submitted`; else the latest applied holder; else a rejection.** A proposal rejected because a reviewer moved it elsewhere (`retargeted`, `promoted`) is skipped, since its evidence lives on in the new proposal. That is spec §9's "the proposal that last held the signal" made deterministic when two proposals hold copies. Cost if wrong: none observed on `main`, where a promotion is held by two proposals only after a retarget.
 - **A signal the improvement agent gave up on** (three attempts, unclaimed) is `not_applied`. Spec §9 names no outcome for it, and leaving it `submitted` would block the note forever. Cost if wrong: if an operator later re-drives the signal, its proposal is not reflected on the note; the person can suggest the note again.
+- **Pages by key, not by what changed.** Each call scans the next `limit` submitted links after the cursor, in `(created_at, id)` order, and reports how many it scanned; the caller stops on a short page. Counting only changed rows would stop early whenever the oldest page is all open links, leaving every later link `submitted`. Cost if wrong: one extra empty call per settle when the last page is exactly full.
 - **Outcomes are written, never derived on a read.** `settle_promotions` runs after every review decision and at the end of every improvement run, so the owner's list only reads stored status and no GET mutates. Cost if wrong: a signal consumed with no proposal reads `submitted` until the run that consumed it finishes, which is the same run.
 
 - [ ] **Step 6: Settle after decisions and runs**
@@ -1020,13 +1054,19 @@ def settle_promotions(*, proposal_id: str | None = None) -> int:
 
     try:
         settled = 0
+        after = None
         while True:
-            done = memory_item_links_repo().reconcile(
-                max_attempts=DIRECT_MAX_ATTEMPTS, moved_decisions=(RETARGETED, PROMOTED), proposal_id=proposal_id
+            page = memory_item_links_repo().reconcile(
+                max_attempts=DIRECT_MAX_ATTEMPTS,
+                moved_decisions=(RETARGETED, PROMOTED),
+                proposal_id=proposal_id,
+                after=after,
+                limit=RECONCILE_BATCH,
             )
-            settled += done
-            if done < RECONCILE_BATCH:
+            settled += page.changed
+            if page.scanned < RECONCILE_BATCH or page.last is None:
                 return settled
+            after = page.last
     except Exception:
         logger.exception("promotion links: settling failed; the next improvement run settles them")
         return 0
