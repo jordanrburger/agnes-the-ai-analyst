@@ -17,6 +17,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -126,6 +127,7 @@ export interface FormSection {
   intro?: ReactNode
   fields: FormField[]
   values: FormValues
+  revision?: string
   submitLabel?: string
   submitDisabled?: boolean
   submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm)
@@ -608,6 +610,24 @@ function useSectionForm(section: FormSection) {
 
 type SectionForm = ReturnType<typeof useSectionForm>
 
+function RevisionSync({
+  form,
+  section,
+  dirty,
+}: {
+  form: SectionForm
+  section: FormSection
+  dirty: boolean
+}) {
+  const synced = useRef(section.revision)
+  useEffect(() => {
+    if (dirty || synced.current === section.revision) return
+    synced.current = section.revision
+    form.reset(initialValues(section))
+  }, [form, section, dirty])
+  return null
+}
+
 function DirtyReporter({
   id,
   dirty,
@@ -731,7 +751,12 @@ function SectionForm({
     <>
       {section.intro && <div className="form-page__intro">{section.intro}</div>}
       <form.Subscribe selector={(state) => !state.isDefaultValue}>
-        {(dirty) => <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />}
+        {(dirty) => (
+          <>
+            <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />
+            <RevisionSync form={form} section={section} dirty={dirty} />
+          </>
+        )}
       </form.Subscribe>
       <form.AppForm>
         <form.FormBody id={formId} aria-label={section.title} onSubmitCapture={askFirst}>
