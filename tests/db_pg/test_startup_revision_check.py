@@ -317,10 +317,7 @@ def test_pg_revisions_no_migrationcontext_log_noise(pg_under_app, caplog):
 
 @pytest.fixture
 def parallel_heads_scripts(tmp_path, monkeypatch):
-    """Swap the script directory for a tiny chain with two parallel heads:
-    ``0001_base`` <- ``0002_left`` and ``0001_base`` <- ``0002_right``."""
     from alembic.config import Config
-    from alembic.script import ScriptDirectory
 
     from src import db_pg
 
@@ -333,9 +330,10 @@ def parallel_heads_scripts(tmp_path, monkeypatch):
         )
     cfg = Config()
     cfg.set_main_option("script_location", str(tmp_path))
-    script = ScriptDirectory.from_config(cfg)
-    monkeypatch.setattr(db_pg, "_script_directory", lambda: script)
-    return script
+    monkeypatch.setattr(db_pg, "_alembic_config", lambda: cfg)
+    db_pg._build_script_directory.cache_clear()
+    yield db_pg._script_directory()
+    db_pg._build_script_directory.cache_clear()
 
 
 def _stamp_rows(engine, *rows: str) -> None:
@@ -349,8 +347,6 @@ def _stamp_rows(engine, *rows: str) -> None:
 
 
 def test_database_at_two_parallel_heads_is_at_head(pg_under_app, parallel_heads_scripts):
-    """Several ``alembic_version`` rows and several script heads: at head by
-    revision closure, no raise; a database on only one branch is still behind."""
     from src.db_pg import _pg_revisions, assert_pg_at_head
 
     _stamp_rows(pg_under_app, "0002_left", "0002_right")
@@ -365,8 +361,6 @@ def test_database_at_two_parallel_heads_is_at_head(pg_under_app, parallel_heads_
 
 
 def test_unknown_row_next_to_known_heads_is_refused(pg_under_app, parallel_heads_scripts):
-    """A row the script directory does not know is AHEAD even when the other
-    rows are exactly the heads."""
     from src.db_pg import _pg_revisions, assert_pg_at_head
 
     _stamp_rows(pg_under_app, "0002_left", "0002_right", "0009_from_a_newer_image")
@@ -551,3 +545,21 @@ def test_assert_pg_at_head_raises_stranded_not_ahead_on_the_legacy_state(pg_unde
     with pg_under_app.connect() as conn:
         stamped = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()
     assert stamped == "0077_facts_ingest_runs"
+
+
+def test_ensure_refuses_before_any_repair_when_another_row_is_unknown(pg_under_app):
+    import sqlalchemy as sa
+
+    from src.db_pg import ensure_pg_at_head
+
+    _build_legacy_pre_renumber_state(pg_under_app)
+    with pg_under_app.begin() as conn:
+        conn.execute(sa.text("INSERT INTO alembic_version (version_num) VALUES ('0999_from_the_future')"))
+
+    with pytest.raises(RuntimeError, match="AHEAD"):
+        ensure_pg_at_head()
+
+    assert not sa.inspect(pg_under_app).has_table("ontology_drafts")
+    with pg_under_app.connect() as conn:
+        rows = set(conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalars())
+    assert rows == {"0077_facts_ingest_runs", "0999_from_the_future"}

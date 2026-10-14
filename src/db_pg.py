@@ -334,15 +334,6 @@ def _script_directory():
 
 
 class _PgRevisions(NamedTuple):
-    """Result of :func:`_pg_revisions`.
-
-    ``current`` is the set of ``alembic_version`` rows (empty when never
-    stamped), ``heads`` the set of heads of the migration scripts shipped in
-    this image. ``unknown`` is the subset of ``current`` this image's scripts
-    do not contain, and ``at_head`` is True when the ancestor closure of
-    ``heads`` equals the closure of ``current`` (#4441).
-    """
-
     current: frozenset[str]
     heads: frozenset[str]
     unknown: frozenset[str]
@@ -365,23 +356,6 @@ def _revisions_label(revisions) -> str:
 
 
 def _pg_revisions() -> _PgRevisions:
-    """Read the database's stamped revisions and this image's script heads.
-
-    "At head" is decided by revision closure, never by comparing single ids:
-    the database is at head when the ancestor closure of the script heads
-    equals the closure of its ``alembic_version`` rows, so a database sitting
-    on several parallel heads is at head (#4441). A row this image's scripts
-    do not contain lands in ``unknown`` — either a genuine app rollback (a
-    newer image already migrated past this one) or a database stranded by a
-    since-renumbered/deleted revision id (issue #2086). This function does not
-    distinguish the two; ``assert_pg_at_head`` does, using the repo's strict
-    ``NNNN_name`` numbering (see ``_unknown_revision_is_stranded`` below).
-
-    The rows are read with a plain SELECT rather than
-    ``MigrationContext.configure()``, which logs INFO lines on every call and
-    the 30s ``/api/health`` probe calls this continuously. Only SQLSTATE 42P01
-    (UndefinedTable) reads as "never stamped"; a permission failure re-raises.
-    """
     import sqlalchemy as sa
 
     engine = get_engine()
@@ -587,7 +561,7 @@ def assert_pg_at_head() -> None:
         logger.warning(
             "%s=1 — skipping the Postgres Alembic revision check. "
             "The DB may be behind the app's expected schema; writes to "
-            "newer columns/tables may 500. Apply `python -m app.db_migrate` "
+            "newer columns/tables may 500. Apply `alembic upgrade heads` "
             "(or the compose `migrate` one-shot) and unset this flag.",
             _SKIP_REVISION_CHECK_ENV,
         )
@@ -653,7 +627,7 @@ def assert_pg_at_head() -> None:
         f"revision {current_label} but this image expects head {head}. "
         "Writes touching columns/tables added after the DB's revision will "
         "fail (issue #636). Apply the pending migrations before serving:\n"
-        "  - one-shot:  python -m app.db_migrate\n"
+        "  - one-shot:  alembic upgrade heads\n"
         "  - compose:   docker compose -f docker-compose.postgres.yml run --rm migrate\n"
         "Set AGNES_SKIP_PG_REVISION_CHECK=1 to boot anyway (emergency only)."
     )
@@ -818,6 +792,9 @@ def ensure_pg_at_head() -> None:
         return
 
     revisions = _pg_revisions()
+    if revisions.unknown - RENUMBERED_REVISION_REPAIRS.keys():
+        assert_pg_at_head()
+        return
     if not (revisions.current & RENUMBERED_REVISION_REPAIRS.keys()) and (revisions.at_head or revisions.db_ahead):
         assert_pg_at_head()  # no-op, or the AHEAD/STRANDED refusal
         return
@@ -832,6 +809,8 @@ def ensure_pg_at_head() -> None:
             # Re-check under the lock — a sibling replica may have finished
             # the repair and/or upgrade while this one waited.
             revisions = _pg_revisions()
+            if revisions.unknown - RENUMBERED_REVISION_REPAIRS.keys():
+                return
             repairable = sorted(revisions.current & RENUMBERED_REVISION_REPAIRS.keys())
             if repairable:
                 current = repairable[0]
@@ -879,7 +858,7 @@ def ensure_pg_at_head() -> None:
                         f"({exc}); refusing to serve on a half-migrated "
                         "schema (issue #636). Apply the migrations "
                         "manually:\n"
-                        "  - one-shot:  python -m app.db_migrate\n"
+                        "  - one-shot:  alembic upgrade heads\n"
                         "  - compose:   docker compose -f "
                         "docker-compose.postgres.yml run --rm migrate\n"
                         "Set AGNES_SKIP_PG_REVISION_CHECK=1 to boot anyway "
