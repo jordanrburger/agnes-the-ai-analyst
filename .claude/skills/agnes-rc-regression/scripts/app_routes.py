@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 from fastapi.routing import APIRoute, APIWebSocketRoute
-from starlette.routing import WebSocketRoute
+from starlette.routing import Route, WebSocketRoute
 
 KEPT_ENVIRONMENT = {"PATH", "HOME", "LANG", "PYTHONPATH", "VIRTUAL_ENV", "TMPDIR", "SYSTEMROOT"}
 
@@ -38,6 +38,9 @@ def main() -> None:
             rows.append({"kind": "ws", "method": "WS", "path": route.path})
         elif isinstance(route, APIRoute) and not route.include_in_schema:
             rows += [{"kind": "hidden", "method": m, "path": route.path} for m in sorted(route.methods - {"HEAD"})]
+        elif isinstance(route, Route) and not isinstance(route, APIRoute):
+            methods = sorted((route.methods or {"GET"}) - {"HEAD"})
+            rows += [{"kind": "hidden", "method": m, "path": route.path} for m in methods]
     args.out.write_text(json.dumps(rows, indent=1))
     print(len(rows), "routes outside OpenAPI")
 

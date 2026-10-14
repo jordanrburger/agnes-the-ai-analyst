@@ -1,6 +1,6 @@
 ---
 name: agnes-rc-regression
-description: Run the manual release regression of an Agnes release candidate deployed on a test instance, by one operator, in full mode (minor release, the whole app) or patch mode (the diff only) — scope from the diff since the last tag, seed, charter agents C1–C8 plus an ISTQB wave, 2-repro findings, regression triage against a baseline instance that runs the previous release (code comparison as the fallback), a bilingual report and, when the operator asks, an informational comment on the cut PR. Use only when a person explicitly asks to regression-test a release candidate before a release.
+description: Run the manual release regression of an Agnes release candidate deployed on a test instance, by one operator, in full mode (minor release, the whole app) or patch mode (the diff plus C1's route sweep over every page) — scope from the diff since the last tag, seed, charter agents C1–C8 plus an ISTQB wave, 2-repro findings, regression triage against a baseline instance that runs the previous release (code comparison as the fallback), a bilingual report and, when the operator asks, an informational comment on the cut PR. Use only when a person explicitly asks to regression-test a release candidate before a release.
 disable-model-invocation: true
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob, Agent
 ---
