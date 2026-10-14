@@ -15,7 +15,7 @@ export function semanticModelBuilderApi(api: ApiClient) {
     apply: (document: string, description: string): Promise<ApplyResult> =>
       unwrap(api.POST('/api/semantic-models/apply', { body: { document, description } })),
     packages: (): Promise<BuilderLinkOption[]> =>
-      unwrap(api.GET('/api/admin/data-packages', { params: { query: { limit: 1000 } } })).then(
+      unwrap(api.GET('/api/admin/data-packages', { params: { query: { limit: 5000 } } })).then(
         (rows) => rows.map(packageOption).filter((option) => option.value),
       ),
     linkPackage: (slug: string, packageId: string) =>

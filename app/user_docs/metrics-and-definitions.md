@@ -93,6 +93,15 @@ You can attach the number you expect (at most 500 characters), and a request fil
 
 An admin works the queue under **Certification requests** in the metric catalog, where each request shows a short id and a link to the artifact that reported it, or with `agnes certification-request list`, and resolves each request as an approved metric, a certified query, a duplicate of another request or declined. You are notified when a request you filed or voted for is resolved.
 
+### Building a semantic model
+
+Open [New semantic model](/semantic-layer/new) to build a model with the agent. Describe what the model should answer and the agent fills in a draft beside the conversation: the tables, the metrics and the terms it defines. You can edit the draft by hand at any point, and nothing is saved until you press the button in the page header.
+
+- **Admins publish.** **Publish** makes the model live at once. Right after it is published, **Link to a Data Package** attaches the model to a package, so everyone who gets that package also gets the model's definitions.
+- **Everyone else submits for review.** **Submit for review** files the model in the review queue, and an admin publishes it. When the review queue is turned off on your instance, the page says so and you can ask an admin to author the model for you.
+
+If you leave the page with an unsaved draft, {{ brand }} asks before discarding it.
+
 ### Glossary terms
 
 A glossary term is a short, authoritative definition of a business word. When your question uses such a word, the agent looks it up before writing a query, so "active customer" means the same thing in your answer as it does in everyone else's.
