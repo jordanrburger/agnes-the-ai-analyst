@@ -167,6 +167,7 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # registry rebuild directly above; "rebuild" isn't a state change on
         # a single addressable resource.
         "/api/admin/graph/stats/rebuild",
+        "/api/admin/graph/alias-provenance/rebuild",
         # Store submission rescan — re-runs guardrail scan on an existing submission
         "/api/admin/store/submissions/{submission_id}/rescan",
         # Telemetry export — GET because it streams a report, not a resource collection
