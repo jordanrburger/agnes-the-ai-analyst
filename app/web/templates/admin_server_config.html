@@ -522,10 +522,8 @@
       <div>
         <h3>Slack bot secrets</h3>
         <div class="section-help">
-          Tokens for the Slack bot, stored encrypted in the server vault.
-          Environment variables (e.g. set via Terraform) always take
-          precedence — a token shown as <code>env</code> can't be changed
-          here. Storing a token requires <code>AGNES_VAULT_KEY</code> on the
+          Tokens for the Slack bot, stored encrypted in the server vault and
+          read only from there. Storing a token requires <code>AGNES_VAULT_KEY</code> on the
           server.
           <br>
           Create the Slack app from the manifest below (api.slack.com/apps →

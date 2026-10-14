@@ -1,7 +1,7 @@
 """session analysis: is_probe on facets, fit_mode on topic runs
 
-Revision ID: 0313_session_probe_and_fit_mode
-Revises: 0312_sharepoint_graph_aliases
+Revision ID: 0314_session_probe_and_fit_mode
+Revises: 0313_session_last_telemetry
 Create Date: 2026-10-14
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0313_session_probe_and_fit_mode"
-down_revision: str | Sequence[str] | None = "0312_sharepoint_graph_aliases"
+revision: str = "0314_session_probe_and_fit_mode"
+down_revision: str | Sequence[str] | None = "0313_session_last_telemetry"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

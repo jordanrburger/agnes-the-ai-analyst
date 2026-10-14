@@ -7214,6 +7214,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/semantic-layer/page-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Semantic Layer Page Context
+         * @description The vocabulary /admin/semantic-layer renders around its four reports: the
+         *     coverage domains, the feedback statuses, what can be tagged to a source,
+         *     the sources a check can be muted for, and the semantic sync status.
+         */
+        get: operations["get_semantic_layer_page_context_api_admin_semantic_layer_page_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/semantic-model/coverage": {
         parameters: {
             query?: never;
@@ -10936,7 +10958,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Slack Secret
-         * @description Drop the vault row for ``name``. Resolution falls back to env / disabled.
+         * @description Drop the vault row for ``name``.
          */
         delete: operations["delete_slack_secret_api_admin_slack_secrets__name__delete"];
         options?: never;
@@ -12227,6 +12249,26 @@ export interface paths {
          *     Audit-logged with deleted-row counts.
          */
         post: operations["reprocess_usage_api_admin_telemetry_reprocess_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/telemetry/required": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Required Telemetry
+         * @description Members of the groups that must send session telemetry, with when each one's last session arrived; `stale` when none arrived within `stale_after_days`.
+         */
+        get: operations["required_telemetry_api_admin_telemetry_required_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -36768,12 +36810,16 @@ export interface components {
              */
             image: string;
         };
+        /** CoverageAction */
+        CoverageAction: {
+            /** Href */
+            href: string;
+            /** Label */
+            label: string;
+        };
         /** CoverageDomainCell */
         CoverageDomainCell: {
-            /** Action */
-            action?: {
-                [key: string]: unknown;
-            } | null;
+            action?: components["schemas"]["CoverageAction"] | null;
             /** Detail */
             detail: string;
             /** Raw */
@@ -36795,6 +36841,23 @@ export interface components {
             source_id: string;
             /** Source Type */
             source_type: string;
+        };
+        /** CoverageTag */
+        CoverageTag: {
+            /** Id */
+            id: string;
+            /** Resource Id */
+            resource_id: string;
+            /** Resource Type */
+            resource_type: string;
+            /** Source Id */
+            source_id: string;
+            /** Tagged At */
+            tagged_at?: string | null;
+            /** Tagged By */
+            tagged_by?: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /** CoverageTagCreate */
         CoverageTagCreate: {
@@ -47583,6 +47646,43 @@ export interface components {
              */
             mentions?: string[] | null;
         };
+        /** RequiredGroupRow */
+        RequiredGroupRow: {
+            /** Found */
+            found: boolean;
+            /** Members */
+            members: number;
+            /** Name */
+            name: string;
+        };
+        /** RequiredMemberRow */
+        RequiredMemberRow: {
+            /** Email */
+            email: string;
+            /** Groups */
+            groups: string[];
+            /** Last Telemetry At */
+            last_telemetry_at: string | null;
+            /** Name */
+            name: string | null;
+            /** Stale */
+            stale: boolean;
+            /** Telemetry Token */
+            telemetry_token: boolean;
+            /** User Id */
+            user_id: string;
+        };
+        /** RequiredTelemetryResponse */
+        RequiredTelemetryResponse: {
+            /** Groups */
+            groups: components["schemas"]["RequiredGroupRow"][];
+            /** Members */
+            members: components["schemas"]["RequiredMemberRow"][];
+            /** Stale After Days */
+            stale_after_days: number;
+            /** Stale Members */
+            stale_members: number;
+        };
         /** RescopeSurfaceResponse */
         RescopeSurfaceResponse: {
             /** Email */
@@ -48352,14 +48452,41 @@ export interface components {
             /** Supersedes Memory Item Ids */
             supersedes_memory_item_ids: string[];
         };
+        /** SemanticFeedbackItem */
+        SemanticFeedbackItem: {
+            /** Comment */
+            comment?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind?: string | null;
+            /** Metric Id */
+            metric_id?: string | null;
+            /** Question */
+            question?: string | null;
+            /** Resolution Note */
+            resolution_note?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Resolved By */
+            resolved_by?: string | null;
+            /** Sql */
+            sql?: string | null;
+            /** Status */
+            status: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** SemanticFeedbackListResponse */
         SemanticFeedbackListResponse: {
             /** Count */
             count: number;
             /** Items */
-            items: {
-                [key: string]: unknown;
-            }[];
+            items: components["schemas"]["SemanticFeedbackItem"][];
         };
         /** SemanticFieldRow */
         SemanticFieldRow: {
@@ -48415,44 +48542,123 @@ export interface components {
             /** See Also */
             see_also: string[];
         };
+        /** SemanticHealthCoverageSummary */
+        SemanticHealthCoverageSummary: {
+            /**
+             * Missing Count
+             * @default 0
+             */
+            missing_count: number;
+            /**
+             * Partial Count
+             * @default 0
+             */
+            partial_count: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticHealthDuplicateMetric */
+        SemanticHealthDuplicateMetric: {
+            /** Expressions */
+            expressions?: string[];
+            /** Name */
+            name: string;
+            /** Sources */
+            sources?: (string | null)[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticHealthFailingMetric */
+        SemanticHealthFailingMetric: {
+            /** Error */
+            error: string;
+            /** Metric Id */
+            metric_id: string;
+            /** Name */
+            name?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticHealthInvalidModel */
+        SemanticHealthInvalidModel: {
+            /** Model Id */
+            model_id: string;
+            /** Slug */
+            slug?: string | null;
+            /** Validation Errors */
+            validation_errors?: unknown;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticHealthMetricRef */
+        SemanticHealthMetricRef: {
+            /** Metric Id */
+            metric_id: string;
+            /** Name */
+            name?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticHealthMissingRelationship */
+        SemanticHealthMissingRelationship: {
+            /** Datasets */
+            datasets?: string[];
+            /** Metric Name */
+            metric_name?: string | null;
+            /** Model Id */
+            model_id: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticHealthMute */
+        SemanticHealthMute: {
+            /** Expires At */
+            expires_at?: string | null;
+            /** Id */
+            id: string;
+            /** Muted At */
+            muted_at?: string | null;
+            /** Muted By */
+            muted_by: string;
+            /** Reason */
+            reason?: string | null;
+            /** Scope */
+            scope: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticHealthOrphanedModel */
+        SemanticHealthOrphanedModel: {
+            /** Model Id */
+            model_id: string;
+            /** Slug */
+            slug?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Source Ref */
+            source_ref?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** SemanticHealthResponse */
         SemanticHealthResponse: {
-            /** Coverage Summary */
-            coverage_summary: {
-                [key: string]: unknown;
-            };
+            coverage_summary: components["schemas"]["SemanticHealthCoverageSummary"];
             /** Duplicate Metric Names */
-            duplicate_metric_names: {
-                [key: string]: unknown;
-            }[];
+            duplicate_metric_names: components["schemas"]["SemanticHealthDuplicateMetric"][];
             /** Invalid Models */
-            invalid_models: {
-                [key: string]: unknown;
-            }[];
+            invalid_models: components["schemas"]["SemanticHealthInvalidModel"][];
             /** Metrics Fail To Execute */
-            metrics_fail_to_execute: {
-                [key: string]: unknown;
-            }[];
+            metrics_fail_to_execute: components["schemas"]["SemanticHealthFailingMetric"][];
             /** Metrics Missing Description */
-            metrics_missing_description: {
-                [key: string]: unknown;
-            }[];
+            metrics_missing_description: components["schemas"]["SemanticHealthMetricRef"][];
             /** Metrics Missing Relationships */
-            metrics_missing_relationships: {
-                [key: string]: unknown;
-            }[];
+            metrics_missing_relationships: components["schemas"]["SemanticHealthMissingRelationship"][];
             /** Mutes */
-            mutes: {
-                [key: string]: unknown;
-            }[];
+            mutes: components["schemas"]["SemanticHealthMute"][];
             /** Orphaned Models */
-            orphaned_models: {
-                [key: string]: unknown;
-            }[];
+            orphaned_models: components["schemas"]["SemanticHealthOrphanedModel"][];
             /** Orphaned Table Bindings */
-            orphaned_table_bindings: {
-                [key: string]: unknown;
-            }[];
+            orphaned_table_bindings: components["schemas"]["SemanticHealthTableBinding"][];
             /** Sources */
             sources: components["schemas"]["SemanticHealthSyncRow"][];
         };
@@ -48472,6 +48678,23 @@ export interface components {
             scan_scope?: unknown;
             /** Source Id */
             source_id: string;
+        };
+        /** SemanticHealthTableBinding */
+        SemanticHealthTableBinding: {
+            /** Binding */
+            binding: string;
+            /** Column Count */
+            column_count?: number | null;
+            /** Metric Id */
+            metric_id?: string | null;
+            /** Missing Tables */
+            missing_tables?: string[];
+            /** Name */
+            name?: string | null;
+            /** Table Id */
+            table_id?: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /** SemanticLayerFacet */
         SemanticLayerFacet: {
@@ -48645,6 +48868,34 @@ export interface components {
              */
             relationships: number;
         };
+        /** SemanticLayerMuteSource */
+        SemanticLayerMuteSource: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+        };
+        /** SemanticLayerOption */
+        SemanticLayerOption: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+        };
+        /** SemanticLayerPageContext */
+        SemanticLayerPageContext: {
+            /** Domains */
+            domains: components["schemas"]["SemanticLayerOption"][];
+            /** Feedback Statuses */
+            feedback_statuses: string[];
+            /** Mute Sources */
+            mute_sources: components["schemas"]["SemanticLayerMuteSource"][];
+            /** Sources */
+            sources: components["schemas"]["SemanticLayerSource"][];
+            sync: components["schemas"]["SemanticLayerSyncSummary"];
+            /** Tag Types */
+            tag_types: components["schemas"]["SemanticLayerTagType"][];
+        };
         /** SemanticLayerSeeAlso */
         SemanticLayerSeeAlso: {
             /** Kind */
@@ -48652,12 +48903,47 @@ export interface components {
             /** Label */
             label: string;
         };
+        /** SemanticLayerSource */
+        SemanticLayerSource: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Source Type */
+            source_type: string;
+        };
         /** SemanticLayerSourceFilter */
         SemanticLayerSourceFilter: {
             /** Name */
             name: string;
             /** Ref */
             ref: string;
+        };
+        /** SemanticLayerSyncSummary */
+        SemanticLayerSyncSummary: {
+            /** Fallback Last Sync At */
+            fallback_last_sync_at?: string | null;
+            /**
+             * Fallback Source Count
+             * @default 0
+             */
+            fallback_source_count: number;
+            /**
+             * Fallback Synced Count
+             * @default 0
+             */
+            fallback_synced_count: number;
+            /**
+             * Fallback Unavailable
+             * @default false
+             */
+            fallback_unavailable: boolean;
+            /** Last Completed At */
+            last_completed_at?: string | null;
+            /** Last Result */
+            last_result?: unknown;
+            /** Last Status */
+            last_status?: string | null;
         };
         /** SemanticLayerTab */
         SemanticLayerTab: {
@@ -48667,6 +48953,24 @@ export interface components {
             key: string;
             /** Label */
             label: string;
+        };
+        /** SemanticLayerTagResource */
+        SemanticLayerTagResource: {
+            /** Label */
+            label: string;
+            /** Resource Id */
+            resource_id: string;
+        };
+        /** SemanticLayerTagType */
+        SemanticLayerTagType: {
+            /** Id Format */
+            id_format: string;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Resources */
+            resources: components["schemas"]["SemanticLayerTagResource"][];
         };
         /** SemanticMetricDetail */
         SemanticMetricDetail: {
@@ -48839,9 +49143,7 @@ export interface components {
             /** Count */
             count: number;
             /** Items */
-            items: {
-                [key: string]: unknown;
-            }[];
+            items: components["schemas"]["SemanticHealthMute"][];
         };
         /** SemanticObjectDetail */
         SemanticObjectDetail: {
@@ -49144,6 +49446,49 @@ export interface components {
             enabled?: boolean | null;
             /** Name */
             name?: string | null;
+        };
+        /** SemanticSourcesRefreshResult */
+        SemanticSourcesRefreshResult: {
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /** Migrated */
+            migrated?: string[];
+            /**
+             * Skipped Disabled
+             * @default 0
+             */
+            skipped_disabled: number;
+            /**
+             * Skipped Duplicate Project
+             * @default 0
+             */
+            skipped_duplicate_project: number;
+            /**
+             * Skipped Not Configured
+             * @default 0
+             */
+            skipped_not_configured: number;
+            /**
+             * Skipped Running
+             * @default 0
+             */
+            skipped_running: number;
+            /** Sources */
+            sources?: {
+                [key: string]: unknown;
+            }[];
+            /** Status */
+            status: string;
+            /**
+             * Synced
+             * @default 0
+             */
+            synced: number;
+        } & {
+            [key: string]: unknown;
         };
         /** SendSessionMessageBody */
         SendSessionMessageBody: {
@@ -68839,7 +69184,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticSourcesRefreshResult"];
                 };
             };
             /** @description Not authenticated */
@@ -69216,7 +69561,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticFeedbackItem"];
                 };
             };
             /** @description Not authenticated */
@@ -69453,7 +69798,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticHealthMute"];
                 };
             };
             /** @description Not authenticated */
@@ -69500,6 +69845,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_semantic_layer_page_context_api_admin_semantic_layer_page_context_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticLayerPageContext"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -69594,7 +69984,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["CoverageTag"];
                 };
             };
             /** @description Not authenticated */
@@ -77388,6 +77778,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    required_telemetry_api_admin_telemetry_required_get: {
+        parameters: {
+            query?: {
+                stale_after_days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequiredTelemetryResponse"];
                 };
             };
             /** @description Not authenticated */

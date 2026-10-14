@@ -13,6 +13,7 @@ imported lazily inside `start()` so HTTP-only deployments never need it.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 # events' and commands' _run_logged/_schedule are INCOMPATIBLE variants:
@@ -85,6 +86,58 @@ def socket_mode_preflight(
     return True, ""
 
 
+def socket_mode_runtime_preflight(*, workers: int, backend: str = "memory") -> tuple[bool, str]:
+    if workers > 1 and backend != "redis":
+        return False, (
+            "Socket Mode requires a single worker (UVICORN_WORKERS > 1) "
+            "unless coordination.backend='redis' — without shared "
+            "coordination state, N workers fracture dedup"
+        )
+    if not _slack_sdk_importable():
+        return False, ("Socket Mode requires the 'slack-socket' extra — install with: pip install '.[slack-socket]'")
+    return True, ""
+
+
+def _tracked_socket_mode_client_class():
+    from slack_sdk.socket_mode.aiohttp import SocketModeClient
+
+    class TrackedSocketModeClient(SocketModeClient):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.stopping = False
+            self.reconnect_runs: set[asyncio.Task] = set()
+
+        async def run_message_listeners(self, message, raw_message):
+            if message.get("type") != "disconnect":
+                await super().run_message_listeners(message, raw_message)
+                return
+            if self.stopping:
+                return
+            task = asyncio.current_task()
+            if task is not None:
+                self.reconnect_runs.add(task)
+            try:
+                await super().run_message_listeners(message, raw_message)
+            finally:
+                if task is not None:
+                    self.reconnect_runs.discard(task)
+
+    return TrackedSocketModeClient
+
+
+def _cancel_sdk_background_work(client) -> None:
+    client.stopping = True
+    client.auto_reconnect_enabled = False
+    client.default_auto_reconnect_enabled = False
+    owned = [
+        *getattr(client, "reconnect_runs", ()),
+        getattr(client, "current_session_monitor", None),
+    ]
+    for task in owned:
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+
+
 class SocketModeImportError(RuntimeError):
     """Raised when transport=socket but slack_sdk is not importable."""
 
@@ -142,18 +195,16 @@ class SocketModeDispatcher:
         """Connect the WS. Lazy-imports slack_sdk; ImportError -> actionable
         fail-closed error the lifespan gate turns into 'Slack disabled'."""
         try:
-            from slack_sdk.socket_mode.aiohttp import SocketModeClient
+            client_class = _tracked_socket_mode_client_class()
         except ImportError as e:  # noqa: F841
             raise SocketModeImportError(
                 "chat.slack.transport=socket requires the 'slack-socket' "
                 "extra — install with: pip install '.[slack-socket]'"
             ) from e
 
-        self._client = SocketModeClient(
+        self._client = client_class(
             app_token=self._app_token,
             # web_client=None → slack_sdk builds an UNAUTHENTICATED AsyncWebClient.
-            # Fine for Phase 0: inbound event receipt only; outbound replies
-            # resolve SLACK_BOT_TOKEN via slack_secret (env > vault) in sender.py.
             # self._bot_token is collected now
             # and gets wired here (AsyncWebClient(token=self._bot_token)) when Web API
             # calls are needed in a later phase.
@@ -163,13 +214,17 @@ class SocketModeDispatcher:
         await self._client.connect()
         logger.info("Slack Socket Mode connected")
 
+    async def is_connected(self) -> bool:
+        return self._client is not None and await self._client.is_connected()
+
     async def stop(self) -> None:
         """Clean shutdown of the WS at app teardown."""
         if self._client is not None:
             try:
-                await self._client.disconnect()
+                _cancel_sdk_background_work(self._client)
+                await self._client.close()
             except Exception:
-                logger.exception("Slack Socket Mode disconnect failed (non-fatal)")
+                logger.exception("Slack Socket Mode close failed (non-fatal)")
             finally:
                 self._client = None
                 logger.info("Slack Socket Mode disconnected")
