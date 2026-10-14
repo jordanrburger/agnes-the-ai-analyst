@@ -32,7 +32,10 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
   stores: `$RUN/rc.env`, `$RUN/baseline.env`, `$RUN/rc.auth`,
   `$RUN/baseline.auth`, `$RUN/state.json`, `$RUN/state.baseline-instance.json`,
   your persona header files `$RUN/<charter>/*.auth`, and the CLI's own token
-  store under an isolated HOME inside `$RUN/<charter>/` when you sign it in. Select response fields explicitly with jq.
+  store inside `$RUN/<charter>/`: every CLI call runs with both `HOME` and
+  `AGNES_CONFIG_DIR` set inside `$RUN/<charter>/` (for example
+  `HOME=$RUN/<charter>/home AGNES_CONFIG_DIR=$RUN/<charter>/home/.config/agnes`),
+  so it never writes to the operator's own profiles. Select response fields explicitly with jq.
   No `curl -v` or `-i` on auth endpoints; when a header matters, print only its
   name or a redacted value (Location on auth redirects, Set-Cookie).
 - Run `python scripts/rc/scan_secrets.py <file>` on every evidence file before
