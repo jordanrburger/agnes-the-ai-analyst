@@ -4550,6 +4550,17 @@ filename. Each comment carries the thread's `removed_attachments: [{id, filename
 comment), and each upload `sent` (it may have reached the tracker),
 `removed` and `deletable` (whether the caller may delete it now).
 
+**Files support attached that are not here.** Each comment also carries the
+thread's `unavailable_attachments` and `pending_attachments`, both
+`[{id, filename}]`, for the inbound files a body may link that the attachment
+route cannot serve. `unavailable_attachments` holds a file the instance
+stopped fetching (every copy of it is stamped `fetch_error`);
+`pending_attachments` holds one not fetched yet. A file is in at most one of
+the three lists, and a removed one is only in `removed_attachments`. The
+`fetch_error` text itself is never returned. The thread draws "Not available"
+and "On its way" with the filename, and an open report refreshes every 10
+seconds, so a pending file shows once it lands.
+
 `POST /api/issues/{issue_id}/comments` takes an optional `attachment_count`
 (default `0`) saying how many uploads are coming on follow-up requests. It is
 what stops the outbound mirror sending the comment before its files exist —

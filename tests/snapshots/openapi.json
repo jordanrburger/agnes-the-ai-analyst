@@ -18316,6 +18316,31 @@
         "title": "CloneConnectionBody",
         "type": "object"
       },
+      "ClusteringAvailability": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "title": "ClusteringAvailability",
+        "type": "object"
+      },
       "CodeReviewAuthor": {
         "properties": {
           "approved": {
@@ -33259,9 +33284,27 @@
         "title": "InvokeResponse",
         "type": "object"
       },
+      "IssueAttachmentRef": {
+        "properties": {
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "filename"
+        ],
+        "title": "IssueAttachmentRef",
+        "type": "object"
+      },
       "IssueComment": {
         "additionalProperties": true,
-        "description": "One comment in a report's thread, with the files uploaded onto it.",
+        "description": "One comment in a report's thread, with the files uploaded onto it.\n\nThe three attachment lists name files support attached that the thread\ncannot show, by the tracker id in their URL. ``removed_attachments``:\nsupport removed the file. ``unavailable_attachments``: the instance\nstopped trying to fetch it. ``pending_attachments``: it has not been\nfetched yet. A file is in at most one list, removed first.",
         "properties": {
           "author_display_name": {
             "anyOf": [
@@ -33317,13 +33360,28 @@
             "title": "Issue Id",
             "type": "string"
           },
+          "pending_attachments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/IssueAttachmentRef"
+            },
+            "title": "Pending Attachments",
+            "type": "array"
+          },
           "removed_attachments": {
             "default": [],
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/IssueAttachmentRef"
             },
             "title": "Removed Attachments",
+            "type": "array"
+          },
+          "unavailable_attachments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/IssueAttachmentRef"
+            },
+            "title": "Unavailable Attachments",
             "type": "array"
           },
           "uploads": {
@@ -49383,6 +49441,119 @@
         "title": "RecipeDetail",
         "type": "object"
       },
+      "RecipeOut": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "related_table_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Related Table Ids",
+            "type": "array"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "sql_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sql Template"
+          },
+          "status": {
+            "default": "prod",
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title"
+        ],
+        "title": "RecipeOut",
+        "type": "object"
+      },
       "RecipeRelatedTable": {
         "properties": {
           "id": {
@@ -55833,6 +56004,9 @@
             "title": "Analyzed Count",
             "type": "integer"
           },
+          "clustering": {
+            "$ref": "#/components/schemas/ClusteringAvailability"
+          },
           "corpora": {
             "items": {
               "type": "string"
@@ -55906,6 +56080,7 @@
         },
         "required": [
           "enabled",
+          "clustering",
           "corpora",
           "interval_minutes",
           "interval_label",
@@ -90527,7 +90702,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RecipeOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -90597,7 +90774,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RecipeOut"
+                }
               }
             },
             "description": "Successful Response"

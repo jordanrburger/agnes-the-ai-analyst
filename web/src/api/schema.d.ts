@@ -35905,6 +35905,13 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** ClusteringAvailability */
+        ClusteringAvailability: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason: string | null;
+        };
         /** CodeReviewAuthor */
         CodeReviewAuthor: {
             /** Approved */
@@ -41149,9 +41156,22 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** IssueAttachmentRef */
+        IssueAttachmentRef: {
+            /** Filename */
+            filename: string;
+            /** Id */
+            id: string;
+        };
         /**
          * IssueComment
          * @description One comment in a report's thread, with the files uploaded onto it.
+         *
+         *     The three attachment lists name files support attached that the thread
+         *     cannot show, by the tracker id in their URL. ``removed_attachments``:
+         *     support removed the file. ``unavailable_attachments``: the instance
+         *     stopped trying to fetch it. ``pending_attachments``: it has not been
+         *     fetched yet. A file is in at most one list, removed first.
          */
         IssueComment: {
             /** Author Display Name */
@@ -41174,12 +41194,20 @@ export interface components {
             /** Issue Id */
             issue_id: string;
             /**
+             * Pending Attachments
+             * @default []
+             */
+            pending_attachments: components["schemas"]["IssueAttachmentRef"][];
+            /**
              * Removed Attachments
              * @default []
              */
-            removed_attachments: {
-                [key: string]: unknown;
-            }[];
+            removed_attachments: components["schemas"]["IssueAttachmentRef"][];
+            /**
+             * Unavailable Attachments
+             * @default []
+             */
+            unavailable_attachments: components["schemas"]["IssueAttachmentRef"][];
             /**
              * Uploads
              * @default []
@@ -46733,6 +46761,39 @@ export interface components {
             /** Updated At */
             updated_at?: string | null;
         };
+        /** RecipeOut */
+        RecipeOut: {
+            /** Color */
+            color?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Related Table Ids
+             * @default []
+             */
+            related_table_ids: string[];
+            /** Slug */
+            slug: string;
+            /** Sql Template */
+            sql_template?: string | null;
+            /**
+             * Status
+             * @default prod
+             */
+            status: string;
+            /** Title */
+            title: string;
+            /** Updated At */
+            updated_at?: string | null;
+        };
         /** RecipeRelatedTable */
         RecipeRelatedTable: {
             /** Id */
@@ -48904,6 +48965,7 @@ export interface components {
         SessionAnalysisStatus: {
             /** Analyzed Count */
             analyzed_count: number;
+            clustering: components["schemas"]["ClusteringAvailability"];
             /** Corpora */
             corpora: string[];
             /** Enabled */
@@ -66785,7 +66847,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RecipeOut"];
                 };
             };
             /** @description Not authenticated */
@@ -66836,7 +66898,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RecipeOut"];
                 };
             };
             /** @description Not authenticated */
