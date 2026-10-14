@@ -8182,9 +8182,13 @@ record of what it read, is refused the same way. See
 `POST /api/query` accepts `dry_run: true`, which answers what a real run
 would do and executes nothing. The statement goes through every check a real
 run applies (SELECT-only, access and stack, catalog names, access policies,
-cross-engine, the BigQuery guards), so a statement a real run refuses is
-refused the same way with the same error; the only engine call is the
-BigQuery dry run the scan cap already needs. The `200` body is
+cross-engine, the BigQuery guards) and, for a statement the server's DuckDB
+runs, binds it with `EXPLAIN` so an unknown table or column is refused too, so
+a statement a real run refuses is refused the same way with the same status
+and reason (the excerpt of the statement DuckDB quotes in a bind error starts
+with `EXPLAIN`); the only engine calls are the BigQuery dry run the scan cap
+already needs and that bind. A statement on the internal telemetry tables is
+checked for access and joins but not bound. The `200` body is
 `QueryDryRunResponse`, not `QueryResponse`: `dry_run: true`; `engine`
 (`duckdb`, `bigquery` or `databricks`), where a real run would execute it;
 `estimated_bytes` (BigQuery's dry-run scan size; `null` for DuckDB and
@@ -8204,9 +8208,11 @@ the chat-session budget is charged. Each dry run writes the audit action
 `query.dry_run` (SQL hash, engine, estimate; never the SQL text); refusals
 write it with an error result. A server that predates the field would ignore
 `dry_run` and run the statement, so the server advertises the `query-dry-run`
-token in `X-Agnes-Accepts` and clients check it first (the CLI and the stdio
-MCP server do). CLI: `agnes query --dry-run [--scope auto|local|server]
-[--json]`; MCP: the `query` tool's `dry_run` argument.
+token in `X-Agnes-Accepts` and clients check it against the live server
+before every dry run, never from a cached value (the CLI and the stdio MCP
+server do). CLI: `agnes query --dry-run [--scope auto|local|server] [--json]`;
+a statement that would run on the caller's machine is reported with
+`check_note` and not checked. MCP: the `query` tool's `dry_run` argument.
 
 - /api/query
 - /api/query/hybrid

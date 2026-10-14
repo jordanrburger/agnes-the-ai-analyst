@@ -466,3 +466,22 @@ class TestDryRunNeverRevealsPolicySql:
             assert body["rewritten_sql"] is None
             assert body["rewritten_sql_withheld"] == "access_policy"
             assert "list_contains" not in r.text
+
+    def test_a_policy_body_the_service_gate_refuses_is_refused_by_the_dry_run_too(
+        self, policied_bq_invoices, stub_bq_for_endpoint, monkeypatch
+    ):
+        from src.source_access.refusals import SourceAccessRefusal
+
+        def _refused(*_args, **_kwargs):
+            raise SourceAccessRefusal("protected_in_source")
+
+        monkeypatch.setattr("app.api.query.bq_references.assert_service_statement", _refused)
+        headers = _auth(policied_bq_invoices["team_a_token"])
+        client = policied_bq_invoices["client"]
+
+        real = client.post("/api/query", json={"sql": "SELECT * FROM invoices"}, headers=headers)
+        dry = client.post("/api/query", json={"sql": "SELECT * FROM invoices", "dry_run": True}, headers=headers)
+
+        assert real.status_code == 403, real.text
+        assert dry.status_code == real.status_code
+        assert dry.json() == real.json()

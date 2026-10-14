@@ -904,12 +904,9 @@ def _run_internal_query(
     # passes the username regex but matches no real session. Together the
     # filter yields zero rows for every internal table — correct behaviour
     # (co-sessions should not see any single user's internal rows).
+    is_admin = _internal_caller_is_admin(user, conn)
     if isinstance(user, PRINCIPAL_TYPES):
-        is_admin = False
         filter_user = {"id": "session.none", "email": "session.none@internal"}
-    else:
-        uid = user.get("id")
-        is_admin = is_user_admin(uid, conn) if uid else False
     try:
         columns, rows, truncated = execute_internal_query(
             system_db_path=system_db_path,
@@ -960,6 +957,13 @@ def _run_internal_query(
         truncated=truncated,
         row_scope=None if is_admin else _internal_row_scope(internal_refs),
     )
+
+
+def _internal_caller_is_admin(user, conn) -> bool:
+    if isinstance(user, PRINCIPAL_TYPES):
+        return False
+    uid = user.get("id")
+    return is_user_admin(uid, conn) if uid else False
 
 
 def _internal_row_scope(internal_refs: list[str]) -> dict:
@@ -2066,12 +2070,23 @@ def _audit_dry_run(user, sql: str, report: "QueryDryRunResponse", t0: float, *, 
     )
 
 
-def _policy_tables_touched(sql: str, sql_lower: str, policied_table_ids, bq_referenced: list) -> list[str]:
+def _without_literals_and_comments(sql_lower: str, engine: str) -> str:
+    from src.sql_masking import UnterminatedSqlLiteralError, mask_engine_sql
+
+    if engine == "duckdb":
+        return _mask_sql_noise(sql_lower)
+    try:
+        return mask_engine_sql(sql_lower, dialect=engine, mask_identifiers=False)
+    except UnterminatedSqlLiteralError:
+        return sql_lower
+
+
+def _policy_tables_touched(sql: str, sql_lower: str, policied_table_ids, bq_referenced: list, engine: str) -> list[str]:
     touched = set(policied_table_ids or ())
     touched.update(r["id"] for r in bq_referenced if r.get("id") and r.get("access_policy_sql"))
     for rows in referenced_remote_rows(sql, sql_lower).values():
         touched.update(r["id"] for r in rows if r.get("id") and r.get("access_policy_sql"))
-    masked = mask_backticks(sql_lower)
+    masked = mask_backticks(_without_literals_and_comments(sql_lower, engine))
     for row in table_registry_repo().list_all():
         name = row.get("name")
         if not (row.get("id") and row.get("access_policy_sql") and name):
@@ -2096,6 +2111,24 @@ def _policy_errors_as_http(sql: str, conn, user, allowed):
         _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
 
 
+def _attach_remote_catalogs_if_referenced(analytics, sql: str, sql_lower: str, dry_run_set: list) -> None:
+    if (
+        dry_run_set
+        or _REMOTE_ALIAS_RE.search(sql_lower)
+        or referenced_remote_rows(sql, sql_lower)
+        or _names_attach_only_remote_row(sql_lower)
+    ):
+        attach_remote_catalogs(analytics)
+
+
+def _bind_without_running(analytics, sql: str, params) -> None:
+    statements = analytics.extract_statements(sql)
+    if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
+        return
+    planned = analytics.execute(f"EXPLAIN {sql}", params) if params else analytics.execute(f"EXPLAIN {sql}")
+    planned.fetchall()
+
+
 def _dry_run_report(
     *,
     request: "QueryRequest",
@@ -2112,6 +2145,8 @@ def _dry_run_report(
     name_lookups: list,
     bq_referenced: list,
     policied_table_ids: list,
+    policy_rewritten_sql: str,
+    policy_params,
     scanned_bytes: int | None,
     service_bq,
 ) -> "QueryDryRunResponse":
@@ -2160,6 +2195,8 @@ def _dry_run_report(
             _assert_service_bigquery_rows(user, _bigquery_rows_in(bq_referenced))
             if policied_table_ids:
                 assert_policied_reads_unique(analytics, policied_table_ids, user)
+            _attach_remote_catalogs_if_referenced(analytics, request.sql, sql_lower, dry_run_set)
+            _bind_without_running(analytics, policy_rewritten_sql, policy_params)
             shown_sql = request.sql
         if dry_run_set:
             report.estimated_bytes = scanned_bytes
@@ -2169,7 +2206,7 @@ def _dry_run_report(
                 report.scan_cap_suggestion = _scan_cap_suggestion(_view_targets_in(dry_run_set))
         else:
             report.estimated_bytes_note = _DRY_RUN_NOTE_LOCAL
-    if _policy_tables_touched(request.sql, sql_lower, policied_table_ids, bq_referenced):
+    if _policy_tables_touched(request.sql, sql_lower, policied_table_ids, bq_referenced, report.engine):
         report.rewritten_sql_withheld = _DRY_RUN_WITHHELD_ACCESS_POLICY
     else:
         report.rewritten_sql = shown_sql
@@ -2241,7 +2278,10 @@ def _catalog_request_prelude(
                 )
         if dry_run:
             report = QueryDryRunResponse(
-                engine="duckdb", estimated_bytes_note=_DRY_RUN_NOTE_LOCAL, rewritten_sql=request.sql
+                engine="duckdb",
+                estimated_bytes_note=_DRY_RUN_NOTE_LOCAL,
+                rewritten_sql=request.sql,
+                row_scope=None if _internal_caller_is_admin(user, conn) else _internal_row_scope(internal_refs),
             )
             _audit_dry_run(user, request.sql, report, _t0)
             return request, sql_lower, QueryResult.planned(report, _t0)
@@ -2561,6 +2601,8 @@ def run_catalog_query(
                     name_lookups=name_lookups,
                     bq_referenced=_bq_referenced,
                     policied_table_ids=policied_table_ids,
+                    policy_rewritten_sql=policy_rewritten_sql,
+                    policy_params=policy_params,
                     scanned_bytes=_guard_bytes,
                     service_bq=get_bq_access,
                 )
@@ -2705,13 +2747,7 @@ def run_catalog_query(
                     else:
                         if policied_table_ids:
                             assert_policied_reads_unique(analytics, policied_table_ids, user)
-                        if (
-                            dry_run_set
-                            or _REMOTE_ALIAS_RE.search(sql_lower)
-                            or referenced_remote_rows(request.sql, sql_lower)
-                            or _names_attach_only_remote_row(sql_lower)
-                        ):
-                            attach_remote_catalogs(analytics)
+                        _attach_remote_catalogs_if_referenced(analytics, request.sql, sql_lower, dry_run_set)
                         if policy_params:
                             result = analytics.execute(policy_rewritten_sql, policy_params).fetchmany(request.limit + 1)
                         else:
