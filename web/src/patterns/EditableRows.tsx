@@ -82,18 +82,33 @@ function cellValue(column: EditableColumn, values: RowValues, typed: RowValues):
   return value
 }
 
+interface NormalisedRow {
+  values: RowValues
+  seen: Readonly<Record<string, RowValues>>
+}
+
+function normalised(columns: EditableColumn[], typed: RowValues): NormalisedRow {
+  let values = typed
+  const seen: Record<string, RowValues> = {}
+  for (const column of columns) {
+    seen[column.id] = values
+    values = { ...values, [column.id]: cellValue(column, values, typed) }
+  }
+  return { values, seen }
+}
+
 function errorsOf<R>(
   columns: EditableColumn[],
   entries: EditableRowEntry<R>[],
   rowKey: (row: R) => string,
 ): CellErrors {
-  const sent = submitted(columns, entries)
-  const all = sent.map((entry) => entry.values)
+  const rows = entries.map(({ row, values }) => ({ row, ...normalised(columns, values) }))
+  const all = rows.map((entry) => entry.values)
   const errors: CellErrors = {}
-  for (const { row, values } of sent) {
+  for (const { row, values, seen } of rows) {
     for (const column of columns) {
       if (column.kind === 'choice' || column.kind === 'toggle') continue
-      if (!column.validate || !isEnabled(column, values)) continue
+      if (!column.validate || !isEnabled(column, seen[column.id] ?? values)) continue
       const error = column.validate(values[column.id] ?? '', values, all)
       if (error) errors[rowKey(row)] = { ...errors[rowKey(row)], [column.id]: error }
     }
@@ -101,23 +116,8 @@ function errorsOf<R>(
   return errors
 }
 
-function normalised(columns: EditableColumn[], values: RowValues): RowValues {
-  let current = values
-  for (let pass = 0; pass <= columns.length; pass += 1) {
-    const next = {
-      ...current,
-      ...Object.fromEntries(
-        columns.map((column) => [column.id, cellValue(column, current, values)]),
-      ),
-    }
-    if (columns.every((column) => next[column.id] === current[column.id])) return next
-    current = next
-  }
-  return current
-}
-
 function submitted<R>(columns: EditableColumn[], entries: EditableRowEntry<R>[]) {
-  return entries.map(({ row, values }) => ({ row, values: normalised(columns, values) }))
+  return entries.map(({ row, values }) => ({ row, values: normalised(columns, values).values }))
 }
 
 function useReportDirty(dirty: boolean, onDirtyChange: ((dirty: boolean) => void) | undefined) {
@@ -259,15 +259,16 @@ export function EditableRows<R>({
             </thead>
             <Table.Body>
               {entries.map(({ row, values }) => {
-                const shownValues = normalised(columns, values)
+                const cells = normalised(columns, values)
                 const key = rowKey(row)
                 const name = rowLabel(row)
                 return (
                   <Table.Row key={key}>
                     {describe && <Table.Cell>{describe.cell(row)}</Table.Cell>}
                     {columns.map((column) => {
-                      const enabled = isEnabled(column, shownValues)
-                      const value = shownValues[column.id] ?? ''
+                      const context = cells.seen[column.id] ?? cells.values
+                      const enabled = isEnabled(column, context)
+                      const value = cells.values[column.id] ?? ''
                       const cellLabel = `${column.header} for ${name}`
                       const cellDisabled = !enabled || locked
                       if (column.kind === 'choice')
@@ -317,7 +318,7 @@ export function EditableRows<R>({
                         </span>
                       )
                       if (column.kind === 'select') {
-                        const options = optionsOf(column, shownValues)
+                        const options = optionsOf(column, context)
                         return (
                           <Table.Cell key={column.id}>
                             <Combobox<EditableChoice>

@@ -166,6 +166,30 @@ describe('EditableRows', () => {
     ])
   })
 
+  it('keeps a typed value when two cells enable each other', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    render(
+      <EditableRows<Proposal>
+        label="Pair"
+        rows={PROPOSALS.slice(0, 1)}
+        rowKey={(p) => p.name}
+        rowLabel={(p) => p.name}
+        columns={[
+          { id: 'a', header: 'A', kind: 'text', enabledWhen: (values) => !!values.b },
+          { id: 'b', header: 'B', kind: 'text', enabledWhen: (values) => !values.a },
+        ]}
+        initial={() => ({ a: '', b: 'b' })}
+        submitLabel="Save"
+        onSubmit={onSubmit}
+      />,
+    )
+    const user = userEvent.setup()
+    await user.type(screen.getByRole('textbox', { name: 'A for list_orders' }), 'a')
+    expect(screen.getByRole('textbox', { name: 'B for list_orders' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onSubmit).toHaveBeenCalledWith([expect.objectContaining({ values: { a: 'a', b: '' } })])
+  })
+
   it('submits every column and keeps values outside the columns', async () => {
     const { user, onSubmit } = renderRows({
       columns: [...COLUMNS.slice(0, 1), { id: 'alias', header: 'Alias', kind: 'text' }],
