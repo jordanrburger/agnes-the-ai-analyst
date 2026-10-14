@@ -217,7 +217,8 @@ instance with no public https address set takes files up to 3.5 MB only.
 Files support attaches to a reply appear in the thread with it. One that
 could not be brought over, such as one larger than 50 MB, shows by its name
 only. {{ brand }} keeps trying a file that fails to arrive for about two days
-and then stops; if you still need it, ask support to attach it to a new reply.
+and then stops, so if a file still does not show after two days, ask support
+to attach it to a new reply.
 When support replies, you also get a notification in your [Inbox](/inbox) that
 opens the report.
 If your instance sends reports to a support team, you also get one when that

@@ -733,7 +733,12 @@ class TestChunkedFetch:
         import app.services.support_sender as sender
 
         self._failed(repo, ref, sender._FETCH_GIVE_UP_ATTEMPTS - 1)
-        monkeypatch.setattr(sender, "_post", lambda payload, *, op: sender.SendResult())
+        pieces, _ = _sender_in_pieces(PNG, self.STEP)
+        monkeypatch.setattr(
+            sender,
+            "_post",
+            lambda payload, *, op: pieces(payload, op=op) if payload["offset"] == 0 else sender.SendResult(),
+        )
         with caplog.at_level("INFO", logger=sender.__name__):
             assert sender.fetch_attachment(ref) is False
 
@@ -744,6 +749,23 @@ class TestChunkedFetch:
         [gave_up] = [r for r in caplog.records if r.name == sender.__name__ and r.levelname == "ERROR"]
         assert ref["id"] in gave_up.getMessage()
         assert str(sender._FETCH_GIVE_UP_ATTEMPTS) in gave_up.getMessage()
+
+    def test_a_tracker_that_answers_nothing_never_gives_a_file_up(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, repo, ref = self._queued(c, tok, tmp_path, monkeypatch)
+
+        import app.services.support_sender as sender
+
+        self._failed(repo, ref, sender._FETCH_GIVE_UP_ATTEMPTS + 3)
+        monkeypatch.setattr(sender, "_post", lambda payload, *, op: sender.SendResult())
+        assert sender.fetch_attachment(ref) is False
+
+        assert repo.get_attachment(row["id"], "26793")["fetch_error"] is None
+        make_attachments_due(row["id"])
+        assert ref["id"] in {p["id"] for p in repo.list_pending_attachments()}
 
     def test_a_file_that_lands_on_its_last_allowed_attempt_is_stored(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch

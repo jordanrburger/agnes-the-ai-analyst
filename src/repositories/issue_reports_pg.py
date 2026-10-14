@@ -1098,13 +1098,6 @@ class IssueReportsPgRepository:
             )
 
     def mark_attachment_error(self, attachment_id: str, *, error: str | None) -> None:
-        """Stamp a NON-retryable fetch failure, and stay clearable.
-
-        For a file the tracker will never hand over: one past its response
-        ceiling, or one deleted over there. Everything else backs off
-        instead — stamp a blip here and that file is stranded for ever, which
-        is the contract ``external_error`` already carries one level up.
-        """
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE issue_comment_attachments SET fetch_error = :err WHERE id = :id"),
