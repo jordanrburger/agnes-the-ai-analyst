@@ -5,8 +5,8 @@ from pathlib import Path
 import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_PREV = "0295_sharepoint_freshness"
-_THIS = "0296_source_gaps_off_review"
+_PREV = "0296_memory_signal_consumption"
+_THIS = "0297_source_gaps_off_review"
 
 
 def _cfg(db_url: str):
