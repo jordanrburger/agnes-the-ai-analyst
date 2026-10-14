@@ -77,7 +77,7 @@ def test_index_page_head_fits_a_phone(open_page, seeded_app):
 
 
 def test_admin_card_headers_stay_left_aligned_rows_on_a_phone(open_page, seeded_app):
-    page = open_page("/admin/prompts?tab=repo", PHONE, seeded_app["admin_token"])
+    page = open_page("/_legacy/admin/prompts?tab=repo", PHONE, seeded_app["admin_token"])
     page.wait_for_selector(".iw-card header")
     page.wait_for_load_state("networkidle")
 
