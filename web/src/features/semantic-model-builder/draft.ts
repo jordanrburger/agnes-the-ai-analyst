@@ -63,8 +63,7 @@ export function applyPatch(draft: ModelDraft, patch: ModelPatch, sent: ModelDraf
   if (patch.name != null && draft.name === sent.name) next.name = patch.name
   if (patch.description != null && draft.description === sent.description)
     next.description = patch.description
-  if (patch.datasets)
-    next.datasets = keyedUpsert(draft.datasets, patch.datasets, completeDataset)
+  if (patch.datasets) next.datasets = keyedUpsert(draft.datasets, patch.datasets, completeDataset)
   if (patch.metrics) next.metrics = keyedUpsert(draft.metrics, patch.metrics, completeMetric)
   return next
 }
