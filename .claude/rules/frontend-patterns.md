@@ -62,6 +62,10 @@ another archetype (a settings form in a `DetailPage` section body) comes from
 (a new `recordKey` starts it over from the new record's values), `onDirtyChange`
 takes any other editor's dirty state
 and `guard`, passed once as the archetype's children, keeps the leave warning.
+A `FormPage` section whose content is another pattern rather than fields (an
+`EditableRows` table saved as one draft) passes `body(onDirtyChange)` instead of
+`fields`: the section keeps its card, title and `intro`, the pattern owns its own
+submit, and the `onDirtyChange` it is handed feeds the page's leave warning.
 Import
 `ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
 `FormPage`. Its renderer is exported from the same module as `ProseBlock`:
