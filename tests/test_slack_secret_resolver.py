@@ -3,27 +3,18 @@ from __future__ import annotations
 import pytest
 
 from services.slack_bot.secrets import SLACK_SECRET_NAMES, slack_secret
+from tests._slack_vault import slack_vault_fixture  # noqa: F401
 
 
-def test_environment_is_never_read(monkeypatch):
+def test_environment_is_never_read(monkeypatch, slack_vault):
     monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-from-env")
-
-    class _Repo:
-        def get(self, name):
-            return None
-
-    monkeypatch.setattr("src.repositories.system_secrets_repo", lambda: _Repo())
+    slack_vault()
     assert slack_secret("SLACK_BOT_TOKEN") is None
 
 
-def test_vault_value_is_used(monkeypatch):
+def test_vault_value_is_used(monkeypatch, slack_vault):
     monkeypatch.setenv("SLACK_APP_TOKEN", "xapp-from-env")
-
-    class _Repo:
-        def get(self, name):
-            return "xapp-from-vault" if name == "SLACK_APP_TOKEN" else None
-
-    monkeypatch.setattr("src.repositories.system_secrets_repo", lambda: _Repo())
+    slack_vault(SLACK_APP_TOKEN="xapp-from-vault")
     assert slack_secret("SLACK_APP_TOKEN") == "xapp-from-vault"
 
 
