@@ -125,7 +125,12 @@ async def submit_semantic_feedback(
     return row
 
 
-@router.get("/api/admin/semantic-feedback")
+class SemanticFeedbackListResponse(BaseModel):
+    items: list[dict[str, Any]]
+    count: int
+
+
+@router.get("/api/admin/semantic-feedback", response_model=SemanticFeedbackListResponse)
 async def list_semantic_feedback(
     status: Optional[str] = None,
     _admin: dict = Depends(require_admin),
