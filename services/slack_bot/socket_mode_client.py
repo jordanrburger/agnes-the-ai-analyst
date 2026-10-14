@@ -13,6 +13,7 @@ imported lazily inside `start()` so HTTP-only deployments never need it.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 # events' and commands' _run_logged/_schedule are INCOMPATIBLE variants:
@@ -97,6 +98,41 @@ def socket_mode_runtime_preflight(*, workers: int, backend: str = "memory") -> t
     return True, ""
 
 
+def _tracked_socket_mode_client_class():
+    from slack_sdk.socket_mode.aiohttp import SocketModeClient
+
+    class TrackedSocketModeClient(SocketModeClient):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.listener_runs: set[asyncio.Task] = set()
+
+        async def run_message_listeners(self, message, raw_message):
+            task = asyncio.current_task()
+            if task is not None:
+                self.listener_runs.add(task)
+            try:
+                await super().run_message_listeners(message, raw_message)
+            finally:
+                if task is not None:
+                    self.listener_runs.discard(task)
+
+    return TrackedSocketModeClient
+
+
+def _cancel_sdk_background_work(client) -> None:
+    client.auto_reconnect_enabled = False
+    client.default_auto_reconnect_enabled = False
+    owned = [
+        *getattr(client, "listener_runs", ()),
+        getattr(client, "current_session_monitor", None),
+        getattr(client, "message_receiver", None),
+        getattr(client, "message_processor", None),
+    ]
+    for task in owned:
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+
+
 class SocketModeImportError(RuntimeError):
     """Raised when transport=socket but slack_sdk is not importable."""
 
@@ -154,14 +190,14 @@ class SocketModeDispatcher:
         """Connect the WS. Lazy-imports slack_sdk; ImportError -> actionable
         fail-closed error the lifespan gate turns into 'Slack disabled'."""
         try:
-            from slack_sdk.socket_mode.aiohttp import SocketModeClient
+            client_class = _tracked_socket_mode_client_class()
         except ImportError as e:  # noqa: F841
             raise SocketModeImportError(
                 "chat.slack.transport=socket requires the 'slack-socket' "
                 "extra — install with: pip install '.[slack-socket]'"
             ) from e
 
-        self._client = SocketModeClient(
+        self._client = client_class(
             app_token=self._app_token,
             # web_client=None → slack_sdk builds an UNAUTHENTICATED AsyncWebClient.
             # self._bot_token is collected now
@@ -177,6 +213,7 @@ class SocketModeDispatcher:
         """Clean shutdown of the WS at app teardown."""
         if self._client is not None:
             try:
+                _cancel_sdk_background_work(self._client)
                 await self._client.close()
             except Exception:
                 logger.exception("Slack Socket Mode close failed (non-fatal)")

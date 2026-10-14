@@ -974,7 +974,9 @@ async def _settle(task: asyncio.Future, *, timeout_s: float | None = None) -> bo
         except asyncio.CancelledError:
             caller_cancelled = True
     if task.done() and not task.cancelled():
-        task.exception()
+        failure = task.exception()
+        if caller_cancelled and failure is not None:
+            logger.error("background cleanup failed while its caller was cancelled", exc_info=failure)
     if caller_cancelled:
         raise asyncio.CancelledError
     return task.done()
@@ -1044,6 +1046,7 @@ async def _supervise_slack_dispatcher(app, *, recheck_s: float) -> None:
                     connected_tokens = None
                     if reason != refused_reason:
                         logger.error("Slack Socket Mode off: %s", reason)
+                        await _refresh_slack_bot_identity(app)
                     refused_reason = reason
                 elif tokens != connected_tokens or app.state.slack_socket_dispatcher is None:
                     refused_reason = ""
@@ -1052,6 +1055,7 @@ async def _supervise_slack_dispatcher(app, *, recheck_s: float) -> None:
                     try:
                         await _connect_slack_dispatcher(app, *tokens, timeout_s=recheck_s)
                         connected_tokens = tokens
+                        await _refresh_slack_bot_identity(app)
                     except Exception:
                         logger.exception("Slack Socket Mode connect failed; releasing the lease for %ss", recheck_s)
                         if getattr(app.state, "slack_socket_closed", False):
@@ -1104,8 +1108,18 @@ async def _close_slack_socket_transport(app) -> None:
 
 async def _refresh_slack_bot_identity(app) -> None:
     from services.slack_bot.identity import resolve_bot_user_id
+    from services.slack_bot.secrets import slack_secret
 
-    app.state.slack_bot_user_id = await resolve_bot_user_id()
+    if getattr(app.state, "slack_socket_closed", False):
+        return
+    if not await asyncio.to_thread(slack_secret, "SLACK_BOT_TOKEN"):
+        app.state.slack_bot_user_id = None
+        return
+    resolved = await resolve_bot_user_id()
+    if resolved:
+        app.state.slack_bot_user_id = resolved
+    else:
+        logger.warning("Slack bot user id could not be refreshed; keeping %r", app.state.slack_bot_user_id)
 
 
 def _follow_slack_secret_changes(app) -> None:
@@ -1115,6 +1129,8 @@ def _follow_slack_secret_changes(app) -> None:
     loop = asyncio.get_running_loop()
 
     def _apply_slack_secret_change() -> None:
+        if getattr(app.state, "slack_socket_closed", False):
+            return
         wake = getattr(app.state, "slack_socket_wake", None)
         if wake is not None:
             wake.set()
