@@ -92,6 +92,7 @@ export function usePackageBuilder(
     },
     enabled: editing,
     staleTime: Infinity,
+    gcTime: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
