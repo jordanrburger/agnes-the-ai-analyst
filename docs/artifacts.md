@@ -1984,6 +1984,84 @@ create a channel or a watch (`403 watch_requires_user_credential`): a standing
 subscription is set up by a person. An admin may list every user's watches on
 an artifact (`GET /api/artifacts/{id}/watches?all=true`, audited) for support.
 
+## Follows and the event feed
+
+A **follow** is a person's own interest in an artifact. It is separate from a
+**watch**, which is a delivery subscription (a channel plus the changes routed
+into it): a follow decides which events concern a person, a watch decides where
+a delivery goes. Both belong to the person; an owner never sees who follows.
+Off by default behind the `personal_artifact_agent` switch (`docs/feature-flags.md`):
+with it off no event is recorded, no follow is created and every follow route
+answers `409 personal_artifact_agent_disabled`. Postgres only (`501` on a
+DuckDB-backed instance).
+
+**Events.** Every version published, status change, comment, reply, mention and
+named share writes a row to `artifact_events` in the same transaction as the
+change, so a change that rolls back leaves no event. The row's `position` (the
+reader's cursor) is stamped after commit by the `artifact-event-sequence` job
+(also queued every minute by the scheduler), in commit order, so a transaction
+that commits late always gets a later position than one a reader already passed.
+A `version` event is recorded for every live version published, whether or not
+the head moved (`detail.head_moved`, with `from_version` and `to_version` when it
+did), and for a head change on its own. A `status` event is recorded only for a
+real move between `draft` and `final`: trashing, restoring and expiry are not
+status events for followers, and the feed hides an artifact the reader can no
+longer open. `version`, `status` and `comment` events have the `followers` audience; `mention`
+and `share` have the `recipient` audience and reach only the person named.
+`artifact-follow-maintenance` (hourly) deletes events older than
+`artifacts.follows.events_retention_days` (90) and requeues backfills stuck in
+`running` for over an hour.
+
+**How a follow is made.** Creating or publishing an artifact, commenting or
+replying on it, being mentioned in a comment, being named in a share and opening
+it in a browser each follow it for the person, strongest source first:
+`manual`, `created`, `published`, `share`, `mention`, `comment`, `reply`,
+`open`. Only `open` expires (`artifacts.follows.open_expiry_days`, 14); any other
+source on the same artifact clears the expiry. Opening is recorded only on the
+head document fetch of a signed-in human: a browser navigation
+(`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`), no prefetch or
+`Origin` header, not an admin view-as, and only when the person can read the
+artifact through their own access (a public-link-only reader does not follow).
+An agent credential (`AgentPrincipal`, an actor carrying `agent_id` or
+`principal`, an `agent_pat` token) never creates a follow and is refused on every
+follow route with `403 follow_requires_user_credential`.
+
+**States.** `active`; `suppressed` after an unfollow, which no automatic
+interaction clears and only a manual follow does; `skipped_limit` when an
+automatic follow was refused at `artifacts.follows.max_per_user` (500) and kept
+so the person can see it. At the cap a new automatic follow is skipped, an old
+one is never evicted. A person can turn automatic following off in
+`/api/me/personal-agent/settings` (`auto_follow`).
+
+**Backfill.** The first automatic follow of a person queues
+`artifact-follow-backfill`: it follows, newest first and up to the cap,
+artifacts they created, commented or replied on, were mentioned in or were
+shared in the last `artifacts.follows.backfill_days` (30), skipping what they
+cannot read, trashed artifacts, suppressed ones and artifacts made by an agent.
+Historical comments do not record whether an agent wrote them, so they are taken
+as the human author's. The job is idempotent: a retry after a crash repeats
+without adding anything.
+
+**The feed.** `GET /api/me/artifact-events?after=&limit=` (`agnes artifact
+events`, MCP `artifact_events`) returns events after a cursor, built by
+`src/artifacts/feed.py::authorized_feed`, the only place access is applied.
+It scans at most `artifacts.follows.feed_scan_limit` (1000) candidates in
+position order, and drops a caller's own actions, events on an artifact they can
+no longer read, and `comment` and `mention` events whose thread they cannot read
+or which was deleted. `next_after` advances to the last scanned position even
+when everything was dropped. A follow only delivers events committed after it
+began and, once expired, before it expired; an unfollow cancels the `mention` and `share` events
+sent to the person before it; a mention or share addressed to them afterwards is
+still delivered.
+
+Surfaces: `GET|POST /api/me/artifact-follows`, `DELETE
+/api/me/artifact-follows/{artifact_id}`, `GET /api/me/artifact-events`,
+`GET|PATCH /api/me/personal-agent/settings`; CLI `agnes artifact follow
+list|add|remove|settings` and `agnes artifact events`; MCP `artifact_follow_list`,
+`artifact_follow_add`, `artifact_follow_remove`, `artifact_events`,
+`personal_agent_settings`. Audit: `artifact.follow.add`,
+`artifact.follow.remove`, `personal_agent.settings.update`.
+
 ## Comments
 
 Comments are the **one way someone who is not an Editor contributes** —
