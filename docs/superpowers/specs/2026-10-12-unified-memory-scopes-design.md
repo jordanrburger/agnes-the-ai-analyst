@@ -875,8 +875,9 @@ an MCP classification, per the `CONTRIBUTING.md` sync-map.
 ## 12. Measurement
 
 **B2 against B1.** From M9, the memory benchmark's B2 arm runs as designed
-(benchmarks design §3.3, §4.1): sessions uploaded as analyst JSONL with their
-dates, session analysis run under the bench user's `auto` setting (notes that
+(benchmarks design §3.3, §4.1), but through the chat corpus (§18 Q5, revised
+2026-10-14): each session relayed through the chat surface, as B1 does, then
+chat-corpus session analysis run under the bench user's `auto` setting (notes that
 pass §5.4.1's gates land active; the harness approves the ones that wait, so B2
 measures what is captured, and reports how many waited), then the same
 retrieval as B1 (§4.2 there), which reads the
