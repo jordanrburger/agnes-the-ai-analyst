@@ -1207,6 +1207,10 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/semantic-layer/page-context": (
+        "the /admin/semantic-layer page's own form vocabulary and sync status strip; the data it labels is "
+        "already reachable as `agnes admin semantic coverage|health|mutes` and their MCP tools, so it is REST-only"
+    ),
     "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": (
         "preparing a report action freezes the reader's own results into a task and shows them on the trusted page; "
         "it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has no CLI command "

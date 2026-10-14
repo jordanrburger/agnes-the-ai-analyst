@@ -4318,6 +4318,17 @@ silently missing the one field F4.3 exists to keep visible.
 
 CLI: `agnes admin semantic health [--json]`. MCP: `semantic_layer_health`.
 
+### `/api/admin/semantic-layer/page-context` — what the admin page offers
+
+- /api/admin/semantic-layer/page-context
+
+`GET /api/admin/semantic-layer/page-context` (admin) returns the vocabulary the
+`/admin/semantic-layer` page builds its pickers from: the coverage `domains`
+with their labels, the `feedback_statuses`, the `tag_types` a resource can be
+tagged as, the connected `sources` and the `mute_sources` a mute can name, and
+a `sync` summary of the last semantic-source refresh. It works on either
+app-state backend.
+
 ### `/api/admin/semantic-layer/mutes` — silencing a check, on the record
 
 - /api/admin/semantic-layer/mutes
