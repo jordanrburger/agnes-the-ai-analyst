@@ -454,9 +454,10 @@ def test_pg_an_approval_that_waited_for_the_lock_is_stamped_after_the_wait(repo)
     if not hasattr(repo, "_engine"):
         pytest.skip("PG side only")
     import threading
-    import time
 
     import sqlalchemy as sa
+
+    from tests._wait import wait_until
 
     repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
     repo.create(id="new", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
@@ -467,16 +468,17 @@ def test_pg_an_approval_that_waited_for_the_lock_is_stamped_after_the_wait(repo)
         )
         worker = threading.Thread(target=repo.approve, args=("new",))
         worker.start()
-        deadline = time.monotonic() + 10
-        waiting = 0
-        while waiting == 0 and time.monotonic() < deadline:
+
+        def queued() -> int:
             with repo._engine.connect() as probe:
-                waiting = probe.execute(
-                    sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+                return probe.execute(
+                    sa.text(
+                        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+                        "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+                    )
                 ).scalar()
-            if waiting == 0:
-                time.sleep(0.05)
-        assert waiting == 1, "approve never queued on the agent's memory lock"
+
+        wait_until(lambda: queued() == 1, timeout=10)
         released_at = datetime.now(UTC)
     worker.join(timeout=10)
     assert repo.get("new")["activated_at"] >= released_at

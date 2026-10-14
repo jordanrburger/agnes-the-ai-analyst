@@ -204,9 +204,7 @@ def test_empty_session_gc_spares_every_excluded_id(repo):
     open_elsewhere = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
     abandoned = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
 
-    n = repo.archive_empty_user_sessions(
-        "u@x.com", surface=Surface.WEB, exclude_ids={created.id, open_elsewhere.id}
-    )
+    n = repo.archive_empty_user_sessions("u@x.com", surface=Surface.WEB, exclude_ids={created.id, open_elsewhere.id})
     assert n == 1
     assert repo.get_session(created.id).archived is False
     assert repo.get_session(open_elsewhere.id).archived is False
@@ -225,7 +223,7 @@ def test_empty_session_gc_with_no_exclusions_archives_every_empty(repo):
     assert repo.get_session(b.id).archived is True
 
 
-def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(repo, request):
+def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(repo, request, monkeypatch):
     """Devin #2529 round 11: the conditional delete must be all-or-nothing.
 
     The dangerous interleaving is a restore landing between the archived
@@ -241,7 +239,9 @@ def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(re
     deletes and its parent delete — precisely the gap the old code left open.
     """
     import threading
-    import time
+
+    from app.chat import persistence
+    from tests._wait import wait_until
 
     on_postgres = request.node.callspec.params["repo"] == "pg"
     s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
@@ -266,6 +266,22 @@ def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(re
         # `execute` is read-only.
         real_conn = repo._shared_conn  # noqa: SLF001 - test-only instrumentation
 
+        class _CountingLock:
+            def __init__(self):
+                self._inner = threading.RLock()
+                self.contenders: list[int] = []
+
+            def __enter__(self):
+                self.contenders.append(threading.get_ident())
+                self._inner.acquire()
+                return self
+
+            def __exit__(self, *exc):
+                self._inner.release()
+
+        lifecycle_lock = _CountingLock()
+        monkeypatch.setattr(persistence, "_SESSION_LIFECYCLE_LOCK", lifecycle_lock)
+
         class _PausingConn:
             def __init__(self, inner):
                 self._inner = inner
@@ -285,7 +301,7 @@ def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(re
                 # between the probe and the first child delete.)
                 if "SELECT 1 FROM chat_sessions" in str(sql):
                     t.start()
-                    time.sleep(0.3)
+                    wait_until(lambda: t.ident in lifecycle_lock.contenders or restored.is_set(), timeout=5)
                 return out
 
         repo._conn = _PausingConn(real_conn)  # noqa: SLF001

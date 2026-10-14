@@ -341,12 +341,14 @@ def test_a_service_override_on_the_row_a_twin_shares_needs_confirmation(bq):
 
 
 def test_concurrent_unregisters_cannot_widen_a_twin_unconfirmed(bq, monkeypatch):
+    import contextlib
     import threading
-    import time
 
     import app.api.admin as admin
+    from src import db_pg
     from src.repositories import table_registry_repo
     from src.source_access import modes
+    from tests._wait import wait_until
 
     if not bq["pg"]:
         pytest.skip("table overrides are Postgres-only")
@@ -356,23 +358,28 @@ def test_concurrent_unregisters_cannot_widen_a_twin_unconfirmed(bq, monkeypatch)
     table_registry_repo().set_enforcement_mode("bq_pt_b", "passthrough")
     monkeypatch.setattr(admin, "_materialize_bigquery_extract_bg", lambda: None)
     real_gate = modes.gate_table_change
-    in_flight = {row_id: threading.Event() for row_id in ("bq_pt_a", "bq_pt_b")}
+    real_lease = db_pg.bigquery_enforcement_lease
+    lease_attempts: list[int] = []
 
-    def slow_gate(*args, **kwargs):
+    @contextlib.contextmanager
+    def counting_lease():
+        lease_attempts.append(threading.get_ident())
+        with real_lease():
+            yield
+
+    def gate_held_until_both_contend(*args, **kwargs):
         change = real_gate(*args, **kwargs)
-        for event in in_flight.values():
-            event.wait(timeout=10)
-        time.sleep(0.3)
+        wait_until(lambda: len(set(lease_attempts)) >= 2, timeout=10)
         return change
 
-    monkeypatch.setattr(modes, "gate_table_change", slow_gate)
+    monkeypatch.setattr(db_pg, "bigquery_enforcement_lease", counting_lease)
+    monkeypatch.setattr(modes, "gate_table_change", gate_held_until_both_contend)
     results: dict[str, object] = {}
 
     def unregister(row_id):
-        in_flight[row_id].set()
         results[row_id] = bq["client"].delete(f"/api/admin/registry/{row_id}", headers=_auth(bq["token"]))
 
-    threads = [threading.Thread(target=unregister, args=(row_id,)) for row_id in in_flight]
+    threads = [threading.Thread(target=unregister, args=(row_id,)) for row_id in ("bq_pt_a", "bq_pt_b")]
     for t in threads:
         t.start()
     for t in threads:
