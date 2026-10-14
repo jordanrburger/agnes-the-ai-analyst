@@ -1626,7 +1626,8 @@ def run_pull(
         # ``local_tables[stem]`` sync_state row. The unconditional view
         # rebuild in step 6 then drops the now-orphaned view automatically
         # (it DROPs all views, then recreates only from parquets still on
-        # disk). Materialized tables DO have a flat parquet and are pruned like any
+        # disk).
+        # materialized tables DO have a flat parquet and are pruned like any
         # other table when they leave the stack (intended). User-created BASE
         # TABLEs live in analytics.duckdb (not under server/parquet/) so they're
         # never pruned. Done before
@@ -1640,7 +1641,9 @@ def run_pull(
         server_only_names = {
             tid for tid, info in server_tables.items() if info.get("server_only") and not info.get("stored_withheld")
         }
-        remote_names = {tid for tid, info in server_tables.items() if info.get("query_mode") == "remote"}
+        remote_names = {
+            tid for tid, info in server_tables.items() if info.get("query_mode") == "remote" and tid in previously_local
+        }
         no_local_copy_names = server_only_names | remote_names
         # `server_only` alone doesn't mean a policy is attached (a registry
         # table can be globally server_only with no policy at all) -- kept

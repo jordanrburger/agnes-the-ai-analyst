@@ -408,11 +408,13 @@ def test_pull_prunes_local_copies_of_tables_switched_to_remote(tmp_path, monkeyp
             {"name": "flat_tbl", "query_mode": "remote"},
             {"name": "part_tbl", "query_mode": "remote"},
             {"name": "kept_tbl", "query_mode": "local"},
+            {"name": "foreign_tbl", "query_mode": "remote"},
         ],
         "tables": {
             "flat_tbl": {"hash": "", "rows": 0, "size_bytes": 0, "query_mode": "remote", "server_only": False},
             "part_tbl": {"hash": "", "rows": 0, "size_bytes": 0, "query_mode": "remote", "server_only": False},
             "kept_tbl": {"hash": "h_kept", "rows": 0, "size_bytes": 0, "query_mode": "local", "server_only": False},
+            "foreign_tbl": {"hash": "", "rows": 0, "size_bytes": 0, "query_mode": "remote", "server_only": False},
         },
     }
 
@@ -450,6 +452,8 @@ def test_pull_prunes_local_copies_of_tables_switched_to_remote(tmp_path, monkeyp
     (parquet_dir / "flat_tbl.parquet").write_bytes(parquet_bytes)
     (parquet_dir / "part_tbl" / "part-0.parquet").write_bytes(parquet_bytes)
     (parquet_dir / "kept_tbl.parquet").write_bytes(parquet_bytes)
+    (parquet_dir / "foreign_tbl").mkdir()
+    (parquet_dir / "foreign_tbl" / "part-0.parquet").write_bytes(parquet_bytes)
     snapshot = tmp_path / "user" / "snapshots" / "flat_tbl_slice.parquet"
     snapshot.parent.mkdir(parents=True)
     snapshot.write_bytes(parquet_bytes)
@@ -459,6 +463,7 @@ def test_pull_prunes_local_copies_of_tables_switched_to_remote(tmp_path, monkeyp
     assert not (parquet_dir / "flat_tbl.parquet").exists()
     assert not (parquet_dir / "part_tbl").exists()
     assert (parquet_dir / "kept_tbl.parquet").exists()
+    assert (parquet_dir / "foreign_tbl" / "part-0.parquet").exists()
     assert snapshot.exists()
     assert result.tables_removed == 2
     assert result.remote_removed == ["flat_tbl", "part_tbl"]

@@ -881,6 +881,11 @@ def _step_pull(workspace: Path, *, server_url: str, token: str, quiet: bool, rep
             unattributed = list(getattr(result, "passthrough_unattributed", []) or [])
             quarantine = getattr(result, "passthrough_quarantine", None)
             detail += f"; {passthrough_copies_removed_notice(passthrough_removed, unattributed, quarantine)}"
+        remote_removed = list(getattr(result, "remote_removed", []) or [])
+        if remote_removed:
+            from cli.query_hints import remote_copies_removed_notice
+
+            detail += f"; {remote_copies_removed_notice(remote_removed)}"
         auto_snapshotted = list(getattr(result, "access_policy_auto_snapshots", []) or [])
         if auto_snapshotted:
             detail += f"; auto-fetched your own filtered slice of {len(auto_snapshotted)} access-policied table(s)"
