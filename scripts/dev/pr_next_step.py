@@ -411,7 +411,8 @@ RULES: tuple[Rule, ...] = (
         "The merge queue ejected it on failed checks. Read the merge-group run: "
         "gh run list --workflow ci.yml --event merge_group --limit 5. The ejection turned auto-merge off. Your "
         "change: fix and push, and this command leads you back to arming it. Not your change: name the failing "
-        "test in the PR body and arm it again: gh pr merge {n} --merge --auto",
+        "test in the PR body, add the queue-retry label (the queue re-entry guard takes an unchanged PR back out "
+        "without it) and arm it again: gh pr edit {n} --add-label queue-retry && gh pr merge {n} --merge --auto",
     ),
     Rule(
         State.QUEUE_EJECTED_CONFLICT,
