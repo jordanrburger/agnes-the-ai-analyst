@@ -217,6 +217,26 @@ the per-file cap and the five files per comment, so one comment can hold
 250 MB; there is no per-reporter quota and no retention sweep. Size the data
 disk for it, or watch its usage.
 
+**Files support attaches.** A push from the support tracker names each file
+on a support comment, and the instance fetches the bytes afterwards with the
+outbound credentials: right after the push for up to three files and about a
+minute, then on every `support-sync` tick for the rest. A file is fetched in
+pieces, each one response of the tracker's (up to 3.5 MB), written to a
+temporary file and published under `{DATA_DIR}/issues/<id>/attachments/` only
+once the last piece has arrived and the total matches the size the push
+declared. Every piece is checked: its offset, the file's size, that it does
+not run past the end and that the next piece starts where it ended. A bad
+piece or a failed request discards what arrived and the file is fetched again
+from the start after a backoff; a refusal from the tracker stamps it
+`fetch_error`, and the thread names the file instead of showing it. A fetch
+that runs into the end of its time between two pieces is dropped the same
+way and starts again from the beginning after the backoff, so a file that
+keeps running out of time does not hold up the ones queued behind it. The
+instance holds up to 50 MB (50,000,000 bytes) per file and stamps a larger
+one before asking for it. A tracker that does not hand a file over in pieces
+sends it whole, which works as before for a file of up to 3.5 MB. These files
+count toward the same data disk as the uploads above.
+
 **What identifies a row.** Once the outbound send lands, the support
 tracker's own key (`external_key`) is the identifier shown on the list and in
 the detail drawer; until then — and for every report filed before a tracker

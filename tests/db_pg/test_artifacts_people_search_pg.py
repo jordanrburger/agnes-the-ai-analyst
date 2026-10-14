@@ -12,36 +12,24 @@ from __future__ import annotations
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
 from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg
-from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 
 # ---------------------------------------------------------------------------
 # repository-level tests
 # ---------------------------------------------------------------------------
 
 
-def _upgrade(pg_engine) -> None:
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-
 @pytest.fixture
-def repo(pg_engine):
-    _upgrade(pg_engine)
+def repo(pg_engine_at_head):
     from src.repositories.users_pg import UsersPgRepository
 
-    return UsersPgRepository(pg_engine)
+    return UsersPgRepository(pg_engine_at_head)
 
 
-def _mk_user(pg_engine, *, id, email, name=None, active=True, kind=None):
+def _mk_user(pg_engine_at_head, *, id, email, name=None, active=True, kind=None):
     import sqlalchemy as sa
 
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text(
                 "INSERT INTO users (id, email, name, active, kind, created_at) "
@@ -52,11 +40,11 @@ def _mk_user(pg_engine, *, id, email, name=None, active=True, kind=None):
         )
 
 
-def test_percent_and_underscore_are_literal(pg_engine, repo):
+def test_percent_and_underscore_are_literal(pg_engine_at_head, repo):
     # "underscore_bob" contains a literal "_b"; "axbxyz" contains "xb" but no
     # literal underscore -- only an ESCAPEd search tells them apart.
-    _mk_user(pg_engine, id="u-lit1", email="underscore_bob@example.com", name="Bob")
-    _mk_user(pg_engine, id="u-lit2", email="axbxyz@example.com", name="Ann")
+    _mk_user(pg_engine_at_head, id="u-lit1", email="underscore_bob@example.com", name="Bob")
+    _mk_user(pg_engine_at_head, id="u-lit2", email="axbxyz@example.com", name="Ann")
 
     matches = repo.search_people("_b", exclude_user_id="caller", limit=10)
     assert [m["user_id"] for m in matches] == ["u-lit1"]
@@ -65,39 +53,39 @@ def test_percent_and_underscore_are_literal(pg_engine, repo):
     assert none_matches == []
 
 
-def test_excludes_service_inactive_and_caller(pg_engine, repo):
-    _mk_user(pg_engine, id="u-active", email="active-match@example.com", name="Match")
-    _mk_user(pg_engine, id="u-inactive", email="inactive-match@example.com", name="Match", active=False)
-    _mk_user(pg_engine, id="u-service", email="service-match@example.com", name="Match", kind="service")
-    _mk_user(pg_engine, id="u-system", email="system-match@example.com", name="Match", kind="system")
-    _mk_user(pg_engine, id="u-caller", email="caller-match@example.com", name="Match")
+def test_excludes_service_inactive_and_caller(pg_engine_at_head, repo):
+    _mk_user(pg_engine_at_head, id="u-active", email="active-match@example.com", name="Match")
+    _mk_user(pg_engine_at_head, id="u-inactive", email="inactive-match@example.com", name="Match", active=False)
+    _mk_user(pg_engine_at_head, id="u-service", email="service-match@example.com", name="Match", kind="service")
+    _mk_user(pg_engine_at_head, id="u-system", email="system-match@example.com", name="Match", kind="system")
+    _mk_user(pg_engine_at_head, id="u-caller", email="caller-match@example.com", name="Match")
 
     matches = repo.search_people("match", exclude_user_id="u-caller", limit=10)
     assert {m["user_id"] for m in matches} == {"u-active"}
 
 
-def test_returns_only_human_accounts_like_the_share_resolver(pg_engine, repo):
+def test_returns_only_human_accounts_like_the_share_resolver(pg_engine_at_head, repo):
     """The picker must offer exactly the accounts ``_resolve_share_users``
     will accept as a grantee — human only. It used to exclude just the
     service and system kinds, so any other non-human kind was offered and
     then refused on save (PR #2961 review, round 2)."""
-    _mk_user(pg_engine, id="u-human", email="kind-match@example.com", name="Match")
-    _mk_user(pg_engine, id="u-bot", email="bot-match@example.com", name="Match", kind="bot")
+    _mk_user(pg_engine_at_head, id="u-human", email="kind-match@example.com", name="Match")
+    _mk_user(pg_engine_at_head, id="u-bot", email="bot-match@example.com", name="Match", kind="bot")
 
     matches = repo.search_people("match", exclude_user_id="caller", limit=10)
     assert {m["user_id"] for m in matches} == {"u-human"}
 
 
-def test_cap_10(pg_engine, repo):
+def test_cap_10(pg_engine_at_head, repo):
     for i in range(15):
-        _mk_user(pg_engine, id=f"u-cap-{i}", email=f"cap{i}@example.com", name="Capped")
+        _mk_user(pg_engine_at_head, id=f"u-cap-{i}", email=f"cap{i}@example.com", name="Capped")
 
     matches = repo.search_people("capped", exclude_user_id="caller", limit=10)
     assert len(matches) == 10
 
 
-def test_only_three_fields(pg_engine, repo):
-    _mk_user(pg_engine, id="u-fields", email="fields@example.com", name="Fields")
+def test_only_three_fields(pg_engine_at_head, repo):
+    _mk_user(pg_engine_at_head, id="u-fields", email="fields@example.com", name="Fields")
 
     matches = repo.search_people("fields", exclude_user_id="caller", limit=10)
     assert len(matches) == 1

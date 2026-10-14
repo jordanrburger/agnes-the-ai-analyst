@@ -8494,6 +8494,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/sharepoint/connections/{connection_id}/access/acl-refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Permissions Now
+         * @description Re-read the permissions of every ACL Set of every managed drive of the connection now (one
+         *     `sp-acl-refresh` job per drive, all sets, not only the ones due). A drive already queued is reported
+         *     as deduped.
+         */
+        post: operations["refresh_permissions_now_api_admin_sharepoint_connections__connection_id__access_acl_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/sharepoint/connections/{connection_id}/access/consent-check": {
         parameters: {
             query?: never;
@@ -10515,18 +10537,41 @@ export interface paths {
          *     notification signed with the old secret is dropped silently by the
          *     receiver until you do.
          *
-         *     Unlike the outbound-webhook secret, this one is NOT hidden after
-         *     creation: it lives in this connection's own ``config.webhook_secret``
-         *     (see ``SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS``), the same trust
-         *     boundary ``config.tenant_id``/``client_id`` already sit behind, so any
-         *     admin who can ``GET`` this connection can also read it back later. That
-         *     is an admin-to-admin visibility question, not a public one — the
-         *     receiver route (``app/api/sharepoint_webhooks.py``) never returns it and
-         *     verifies every notification's ``clientState`` against it in constant
-         *     time.
+         *     Until the connection reads walked libraries in the ``document`` read
+         *     model the secret lives in this connection's own ``config.webhook_secret``
+         *     and is returned here; from then on (or once a vault row exists) it is
+         *     written to the vault and never returned
+         *     (``{"webhook_url", "has_secret": true}``). The receiver verifies every
+         *     notification's ``clientState`` against it in constant time.
          */
         post: operations["rotate_webhook_secret_api_admin_sharepoint_connections__connection_id__webhook_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sharepoint/connections/{connection_id}/webhook/secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Webhook Secret Status
+         * @description Whether a Graph change-notification secret is set for the connection and whether it lives in the
+         *     vault. The value is never returned.
+         */
+        get: operations["webhook_secret_status_api_admin_sharepoint_connections__connection_id__webhook_secret_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove Webhook Secret
+         * @description Delete the connection's Graph change-notification secret (vault row and any legacy config copy).
+         *     Notifications are dropped until a new secret is rotated in and the subscriptions are ensured again.
+         */
+        delete: operations["remove_webhook_secret_api_admin_sharepoint_connections__connection_id__webhook_secret_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -17617,6 +17662,27 @@ export interface paths {
          *     ``q``, ranked by how well they match.
          */
         get: operations["list_documentation_api_documentation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documentation/api-reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Api Reference
+         * @description The REST API reference (``docs/api-reference.md``) as Markdown. Unlisted:
+         *     it is not one of the user-guide pages.
+         */
+        get: operations["get_api_reference_api_documentation_api_reference_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -30387,6 +30453,10 @@ export interface components {
         };
         /** AccessDriveStatus */
         AccessDriveStatus: {
+            /** Acl Gap Since */
+            acl_gap_since: string | null;
+            /** Acl Read At */
+            acl_read_at: string | null;
             /** Acl Sets */
             acl_sets: {
                 [key: string]: number;
@@ -30397,6 +30467,14 @@ export interface components {
             bindings: {
                 [key: string]: number;
             };
+            /** Completed Gen */
+            completed_gen: number | null;
+            /** Content Completed Gen */
+            content_completed_gen: number | null;
+            /** Content Read At */
+            content_read_at: string | null;
+            /** Content Synced At */
+            content_synced_at: string | null;
             /** Delta Status */
             delta_status: string;
             /** Delta Synced At */
@@ -30405,6 +30483,13 @@ export interface components {
             drive_id: string;
             /** Fresh */
             fresh: boolean;
+            last_full_refresh: components["schemas"]["FullPermissionRefresh"] | null;
+            /** Managed */
+            managed: boolean;
+            /** Reconciled At */
+            reconciled_at: string | null;
+            /** Requested Gen */
+            requested_gen: number | null;
             /** Site Id */
             site_id: string;
             /** Walk Error */
@@ -30413,6 +30498,11 @@ export interface components {
             walk_finished_at: string | null;
             /** Walk Started At */
             walk_started_at: string | null;
+            /**
+             * Walk State
+             * @enum {string}
+             */
+            walk_state: "never" | "running" | "failed" | "ok";
             /** Walk Stats */
             walk_stats: {
                 [key: string]: unknown;
@@ -30644,6 +30734,15 @@ export interface components {
             status: string;
             /** Web Url */
             web_url: string;
+        };
+        /** AccessSubscription */
+        AccessSubscription: {
+            /** Drive Id */
+            drive_id: string;
+            /** Expires At */
+            expires_at: string | null;
+            /** Security */
+            security: boolean;
         };
         /** AccessTestCallBody */
         AccessTestCallBody: {
@@ -34652,6 +34751,15 @@ export interface components {
              */
             text: string;
         };
+        /** BuilderSlotOut */
+        BuilderSlotOut: {
+            /** Key */
+            key: string;
+            /** Known */
+            known: boolean;
+            /** Label */
+            label: string;
+        };
         /** BuilderTurnRequest */
         BuilderTurnRequest: {
             /**
@@ -35904,6 +36012,8 @@ export interface components {
             };
             /** Sites */
             sites: components["schemas"]["AccessSitePolicy"][];
+            /** Subscriptions */
+            subscriptions: components["schemas"]["AccessSubscription"][];
             unbound_sharepoint_files: components["schemas"]["AccessUnboundFiles"];
         };
         /**
@@ -39510,6 +39620,22 @@ export interface components {
             until?: string | null;
             /** Until Epoch */
             until_epoch?: number | null;
+        };
+        /** FullPermissionRefresh */
+        FullPermissionRefresh: {
+            /** Ancestor Folders */
+            ancestor_folders: number;
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+            /** Path Seconds */
+            path_seconds: number;
+            /** Path Sets */
+            path_sets: number;
+            /** Permission Reads */
+            permission_reads: number;
         };
         /** FundingSwitched */
         FundingSwitched: {
@@ -44692,6 +44818,20 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** PermissionRefreshJob */
+        PermissionRefreshJob: {
+            /** Deduped */
+            deduped: boolean;
+            /** Drive Id */
+            drive_id: string;
+            /** Job Id */
+            job_id: string | null;
+        };
+        /** PermissionRefreshStarted */
+        PermissionRefreshStarted: {
+            /** Jobs */
+            jobs: components["schemas"]["PermissionRefreshJob"][];
+        };
         /** PermissionWalkJob */
         PermissionWalkJob: {
             /** Deduped */
@@ -47360,6 +47500,22 @@ export interface components {
             /** Expected Content Hash */
             expected_content_hash?: string | null;
         };
+        /** SemanticModelApplyResult */
+        SemanticModelApplyResult: {
+            /** Model */
+            model?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "applied" | "submitted_for_review";
+            /** Slug */
+            slug?: string | null;
+            /** Suggestion Id */
+            suggestion_id?: string | null;
+        };
         /** SemanticModelCreate */
         SemanticModelCreate: {
             /** Description */
@@ -47451,6 +47607,17 @@ export interface components {
             /** Package Id */
             package_id: string;
         };
+        /** SemanticModelPatch */
+        SemanticModelPatch: {
+            /** Datasets */
+            datasets?: components["schemas"]["DatasetDraft"][] | null;
+            /** Description */
+            description?: string | null;
+            /** Metrics */
+            metrics?: components["schemas"]["MetricDraft"][] | null;
+            /** Name */
+            name?: string | null;
+        };
         /** SemanticModelTurnRequest */
         SemanticModelTurnRequest: {
             draft?: components["schemas"]["SemanticModelDraft"] | null;
@@ -47458,6 +47625,18 @@ export interface components {
             history?: components["schemas"]["BuilderMessage"][];
             /** Message */
             message: string;
+        };
+        /** SemanticModelTurnResponse */
+        SemanticModelTurnResponse: {
+            /** Engine */
+            engine: string;
+            patch: components["schemas"]["SemanticModelPatch"];
+            /** Reply */
+            reply: string;
+            /** Slots */
+            slots: components["schemas"]["BuilderSlotOut"][];
+            /** Suggestions */
+            suggestions: string[];
         };
         /** SemanticModelUpdate */
         SemanticModelUpdate: {
@@ -52257,6 +52436,13 @@ export interface components {
             events?: string[] | null;
             /** Url */
             url: string;
+        };
+        /** WebhookSecretStatus */
+        WebhookSecretStatus: {
+            /** Has Secret */
+            has_secret: boolean;
+            /** In Vault */
+            in_vault: boolean;
         };
         /** WebhookTestUrl */
         WebhookTestUrl: {
@@ -70393,6 +70579,53 @@ export interface operations {
             };
         };
     };
+    refresh_permissions_now_api_admin_sharepoint_connections__connection_id__access_acl_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionRefreshStarted"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     check_consent_api_admin_sharepoint_connections__connection_id__access_consent_check_post: {
         parameters: {
             query?: never;
@@ -72396,6 +72629,98 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    webhook_secret_status_api_admin_sharepoint_connections__connection_id__webhook_secret_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookSecretStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_webhook_secret_api_admin_sharepoint_connections__connection_id__webhook_secret_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -86727,6 +87052,51 @@ export interface operations {
             };
         };
     };
+    get_api_reference_api_documentation_api_reference_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentationPage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_documentation_page_api_documentation__slug__get: {
         parameters: {
             query?: never;
@@ -95634,7 +96004,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticModelApplyResult"];
                 };
             };
             /** @description Not authenticated */
@@ -95683,7 +96053,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticModelTurnResponse"];
                 };
             };
             /** @description Not authenticated */

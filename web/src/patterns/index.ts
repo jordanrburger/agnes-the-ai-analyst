@@ -7,6 +7,7 @@ export const ARCHETYPES = [
   'ProseView',
   'SettingsOverview',
   'SettingsArea',
+  'BuilderShell',
 ] as const
 
 export {
@@ -15,6 +16,15 @@ export {
   type CollapsibleListProps,
 } from './CollapsibleList'
 export { AppLink } from './AppLink'
+export {
+  BuilderShell,
+  builderErrorText,
+  useBuilderConversation,
+  type BuilderConversation,
+  type BuilderShellProps,
+  type BuilderTurnReply,
+  type BuilderTurnRequest,
+} from './BuilderShell'
 export { CodeBlock, type CodeBlockProps } from './CodeBlock'
 export { TranscriptView, type TranscriptViewProps } from './TranscriptView'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
@@ -135,6 +145,7 @@ export {
   type PanelStepsProps,
 } from './PanelSteps'
 export { chatHref, PromptList, type PromptListProps } from './PromptList'
+export { Pager, type PagerProps } from './Pager'
 export { ReadMore, type ReadMoreProps } from './ReadMore'
 export { RelatedList, type RelatedItem, type RelatedListProps } from './RelatedList'
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'

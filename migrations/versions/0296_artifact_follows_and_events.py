@@ -1,7 +1,7 @@
 """artifact events, follows and personal agent settings
 
-Revision ID: 0289_artifact_follows_and_events
-Revises: 0288_drop_empty_analyst_facets
+Revision ID: 0296_artifact_follows_and_events
+Revises: 0295_sharepoint_freshness
 Create Date: 2026-10-13
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0289_artifact_follows_and_events"
-down_revision: str | Sequence[str] | None = "0288_drop_empty_analyst_facets"
+revision: str = "0296_artifact_follows_and_events"
+down_revision: str | Sequence[str] | None = "0295_sharepoint_freshness"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

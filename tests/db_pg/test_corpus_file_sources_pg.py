@@ -12,27 +12,18 @@ from pathlib import Path
 
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORPUS_ID = "col_test"
 
 
-def _make_repo(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    with pg_engine.begin() as conn:
+def _make_repo(pg_engine_at_head, monkeypatch):
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, :by)"),
             {"id": CORPUS_ID, "slug": "test", "name": "Test", "by": "u"},
         )
 
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -59,13 +50,13 @@ def _add_file(cf_repo, *, sha256="s1", path=None):
     )
 
 
-def test_resolve_returns_none_when_unmapped(pg_engine, monkeypatch):
-    repo, _cf = _make_repo(pg_engine, monkeypatch)
+def test_resolve_returns_none_when_unmapped(pg_engine_at_head, monkeypatch):
+    repo, _cf = _make_repo(pg_engine_at_head, monkeypatch)
     assert repo.resolve(CORPUS_ID, "graph:missing") is None
 
 
-def test_upsert_then_resolve_round_trips(pg_engine, monkeypatch):
-    repo, cf_repo = _make_repo(pg_engine, monkeypatch)
+def test_upsert_then_resolve_round_trips(pg_engine_at_head, monkeypatch):
+    repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
     file_id = _add_file(cf_repo)
     repo.upsert(
         corpus_file_id=file_id,
@@ -77,15 +68,15 @@ def test_upsert_then_resolve_round_trips(pg_engine, monkeypatch):
     assert repo.resolve(CORPUS_ID, "graph:abc123") == file_id
 
 
-def test_upsert_is_scoped_per_corpus(pg_engine, monkeypatch):
-    repo, cf_repo = _make_repo(pg_engine, monkeypatch)
+def test_upsert_is_scoped_per_corpus(pg_engine_at_head, monkeypatch):
+    repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
     file_id = _add_file(cf_repo)
     repo.upsert(corpus_file_id=file_id, corpus_id=CORPUS_ID, source_stable_id="graph:abc123")
     assert repo.resolve("col_other", "graph:abc123") is None
 
 
-def test_get_returns_full_row(pg_engine, monkeypatch):
-    repo, cf_repo = _make_repo(pg_engine, monkeypatch)
+def test_get_returns_full_row(pg_engine_at_head, monkeypatch):
+    repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
     file_id = _add_file(cf_repo)
     repo.upsert(
         corpus_file_id=file_id,
@@ -104,15 +95,15 @@ def test_get_returns_full_row(pg_engine, monkeypatch):
     assert row["source_url"] == "https://example.com/doc"
 
 
-def test_get_returns_none_when_missing(pg_engine, monkeypatch):
-    repo, _cf = _make_repo(pg_engine, monkeypatch)
+def test_get_returns_none_when_missing(pg_engine_at_head, monkeypatch):
+    repo, _cf = _make_repo(pg_engine_at_head, monkeypatch)
     assert repo.get("cf_nonexistent") is None
 
 
-def test_upsert_refreshes_existing_mapping_same_corpus_file_id(pg_engine, monkeypatch):
+def test_upsert_refreshes_existing_mapping_same_corpus_file_id(pg_engine_at_head, monkeypatch):
     """Second upsert on the same corpus_file_id updates in place (doc_id
     rewritten when a provisional id is replaced — spec §6)."""
-    repo, cf_repo = _make_repo(pg_engine, monkeypatch)
+    repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
     file_id = _add_file(cf_repo)
     repo.upsert(
         corpus_file_id=file_id,
@@ -134,7 +125,7 @@ def test_upsert_refreshes_existing_mapping_same_corpus_file_id(pg_engine, monkey
     assert repo.resolve(CORPUS_ID, "graph:abc123") == file_id
 
 
-def test_upsert_omitting_optional_fields_preserves_them(pg_engine, monkeypatch):
+def test_upsert_omitting_optional_fields_preserves_them(pg_engine_at_head, monkeypatch):
     """`source_doc_ids`/`source_sha256s` are independently optional on the
     upload endpoint, so a rename-only re-sync carries `source_stable_ids` and
     nothing else. Writing EXCLUDED unconditionally reset a real
@@ -142,7 +133,7 @@ def test_upsert_omitting_optional_fields_preserves_them(pg_engine, monkeypatch):
     for (`facts` ingest resolves a doc_id through this column). Omitted now
     means "leave alone"; the wire format has no way to say "clear it"
     (Devin Review on #1655)."""
-    repo, cf_repo = _make_repo(pg_engine, monkeypatch)
+    repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
     file_id = _add_file(cf_repo)
     repo.upsert(
         corpus_file_id=file_id,
@@ -174,12 +165,12 @@ def test_upsert_omitting_optional_fields_preserves_them(pg_engine, monkeypatch):
     assert repo.get(file_id)["source_doc_id"] == "newer-doc-id"
 
 
-def test_unique_constraint_rejects_second_file_same_stable_id(pg_engine, monkeypatch):
+def test_unique_constraint_rejects_second_file_same_stable_id(pg_engine_at_head, monkeypatch):
     """(corpus_id, source_stable_id) is unique — a distinct corpus_file_id
     cannot claim a stable id another row already anchors."""
     import pytest
 
-    repo, cf_repo = _make_repo(pg_engine, monkeypatch)
+    repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
     first = _add_file(cf_repo, sha256="s1")
     second = _add_file(cf_repo, sha256="s2")
     repo.upsert(corpus_file_id=first, corpus_id=CORPUS_ID, source_stable_id="graph:dup")
@@ -187,16 +178,16 @@ def test_unique_constraint_rejects_second_file_same_stable_id(pg_engine, monkeyp
         repo.upsert(corpus_file_id=second, corpus_id=CORPUS_ID, source_stable_id="graph:dup")
 
 
-def test_get_by_source_doc_id_returns_none_when_unmapped(pg_engine, monkeypatch):
-    repo, _cf = _make_repo(pg_engine, monkeypatch)
+def test_get_by_source_doc_id_returns_none_when_unmapped(pg_engine_at_head, monkeypatch):
+    repo, _cf = _make_repo(pg_engine_at_head, monkeypatch)
     assert repo.get_by_source_doc_id("6a8e0bc93c07c56a") is None
 
 
-def test_get_by_source_doc_id_round_trips(pg_engine, monkeypatch):
+def test_get_by_source_doc_id_round_trips(pg_engine_at_head, monkeypatch):
     """The lookup the file-source card's "Last run" drawer uses to resolve
     a rejection's sha16 `doc_id` to the file it belongs to — global (not
     scoped by corpus_id), unlike `resolve()`."""
-    repo, cf_repo = _make_repo(pg_engine, monkeypatch)
+    repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
     file_id = _add_file(cf_repo)
     repo.upsert(
         corpus_file_id=file_id,
@@ -210,15 +201,15 @@ def test_get_by_source_doc_id_round_trips(pg_engine, monkeypatch):
     assert row["corpus_id"] == CORPUS_ID
 
 
-def test_resolve_doc_labels_empty_ids_returns_empty_dict(pg_engine, monkeypatch):
-    repo, _cf = _make_repo(pg_engine, monkeypatch)
+def test_resolve_doc_labels_empty_ids_returns_empty_dict(pg_engine_at_head, monkeypatch):
+    repo, _cf = _make_repo(pg_engine_at_head, monkeypatch)
     assert repo.resolve_doc_labels([]) == {}
 
 
-def test_resolve_doc_labels_batches_the_same_answer_as_get_by_source_doc_id(pg_engine, monkeypatch):
+def test_resolve_doc_labels_batches_the_same_answer_as_get_by_source_doc_id(pg_engine_at_head, monkeypatch):
     """The batched sibling of ``get_by_source_doc_id`` + a corpus_files/
     file_corpora lookup per id — same shape, one round trip for every id."""
-    repo, cf_repo = _make_repo(pg_engine, monkeypatch)
+    repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
     file_id = _add_file(cf_repo, sha256="s1")
     repo.upsert(
         corpus_file_id=file_id,
@@ -231,8 +222,8 @@ def test_resolve_doc_labels_batches_the_same_answer_as_get_by_source_doc_id(pg_e
     assert "doc-unmapped" not in labels
 
 
-def test_resolve_doc_labels_covers_many_ids_in_one_call(pg_engine, monkeypatch):
-    repo, cf_repo = _make_repo(pg_engine, monkeypatch)
+def test_resolve_doc_labels_covers_many_ids_in_one_call(pg_engine_at_head, monkeypatch):
+    repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
     doc_ids = []
     for i in range(5):
         file_id = _add_file(cf_repo, sha256=f"s{i}")
@@ -250,10 +241,10 @@ def test_resolve_doc_labels_covers_many_ids_in_one_call(pg_engine, monkeypatch):
         assert labels[doc_id]["collection"] == "Test"
 
 
-def test_cascade_delete_removes_mapping(pg_engine, monkeypatch):
+def test_cascade_delete_removes_mapping(pg_engine_at_head, monkeypatch):
     """corpus_file_id FK ON DELETE CASCADE: deleting the corpus_files row
     removes its source mapping too."""
-    repo, cf_repo = _make_repo(pg_engine, monkeypatch)
+    repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
     file_id = _add_file(cf_repo)
     repo.upsert(corpus_file_id=file_id, corpus_id=CORPUS_ID, source_stable_id="graph:abc123")
     cf_repo.delete(file_id)
@@ -261,8 +252,8 @@ def test_cascade_delete_removes_mapping(pg_engine, monkeypatch):
     assert repo.resolve(CORPUS_ID, "graph:abc123") is None
 
 
-def test_graph_anchored_paths_narrows_to_whole_path_segments(pg_engine, monkeypatch):
-    repo, cf_repo = _make_repo(pg_engine, monkeypatch)
+def test_graph_anchored_paths_narrows_to_whole_path_segments(pg_engine_at_head, monkeypatch):
+    repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
     for index, (stable_id, path) in enumerate(
         [
             ("graph:in", "Projects/Aurora/a.md"),
@@ -283,8 +274,8 @@ def test_graph_anchored_paths_narrows_to_whole_path_segments(pg_engine, monkeypa
     assert repo.graph_anchored_paths("col_other", "", updated_before=later) == []
 
 
-def test_graph_anchored_paths_leaves_out_rows_written_after_the_listing_began(pg_engine, monkeypatch):
-    repo, cf_repo = _make_repo(pg_engine, monkeypatch)
+def test_graph_anchored_paths_leaves_out_rows_written_after_the_listing_began(pg_engine_at_head, monkeypatch):
+    repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
     old_id = _add_file(cf_repo, sha256="old", path="Projects/Aurora/old.md")
     repo.upsert(corpus_file_id=old_id, corpus_id=CORPUS_ID, source_stable_id="graph:old")
     listing_started_at = repo.db_now()
