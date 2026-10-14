@@ -1647,6 +1647,31 @@ CATALOG: dict[str, AuditEvent] = {
     "metric.revoke": AuditEvent(
         "metric.revoke", "mutation", "A metric owner or admin revoked the approval of a business metric."
     ),
+    "decision.record": AuditEvent(
+        "decision.record",
+        "mutation",
+        "A person with decision rights recorded a company decision, pending when it names another decider.",
+    ),
+    "decision.confirm": AuditEvent(
+        "decision.confirm", "mutation", "The named decider confirmed a decision recorded in their name."
+    ),
+    "decision.reject": AuditEvent(
+        "decision.reject",
+        "mutation",
+        "A pending company decision was rejected by its decider or withdrawn by its recorder.",
+    ),
+    "decision.update": AuditEvent(
+        "decision.update", "mutation", "A decision owner edited a decision's title, rationale or review date."
+    ),
+    "decision.supersede": AuditEvent(
+        "decision.supersede", "mutation", "A decision owner recorded a decision that replaces an earlier one."
+    ),
+    "decision.retire": AuditEvent(
+        "decision.retire", "mutation", "A decision owner ended a company decision without a replacement."
+    ),
+    "decision.reaffirm": AuditEvent(
+        "decision.reaffirm", "mutation", "A decision owner confirmed a decision still holds."
+    ),
     "certification_request.file": AuditEvent(
         "certification_request.file",
         "mutation",
