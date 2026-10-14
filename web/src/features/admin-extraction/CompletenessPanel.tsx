@@ -78,7 +78,11 @@ export function CompletenessPanel({ api, row, onClose }: Props) {
       size="wide"
       footer={
         connectionId !== null ? (
-          <Button variant="secondary" disabled={recounting || query.isFetching} onClick={() => void recount()}>
+          <Button
+            variant="secondary"
+            disabled={recounting || query.isFetching}
+            onClick={() => void recount()}
+          >
             {recounting ? 'Recounting…' : 'Recount'}
           </Button>
         ) : null
