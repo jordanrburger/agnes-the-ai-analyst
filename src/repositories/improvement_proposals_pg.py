@@ -534,6 +534,7 @@ class ImprovementProposalsPgRepository:
                 updated_at=sa.func.now(),
             )
         )
+        self._refresh_support(conn, proposal_id)
 
     def claim_for_evaluation(self, *, limit: int, proposal_ids: Sequence[str] | None = None) -> list[dict]:
         proposals = self._proposals

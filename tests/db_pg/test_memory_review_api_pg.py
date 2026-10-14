@@ -984,6 +984,7 @@ def test_a_promoted_source_gap_enters_review_with_its_evidence(api):
     assert (promoted["id"], promoted["target_kind"], promoted["status"]) == (gap["id"], "memory", "drafted")
     assert promoted["statement"] == "Count won deals without Closed Lost stages."
     assert promoted["promoted_from_source_gap"] is True
+    assert promoted["support_distinct_users"] == 0
     assert [e["signal_kind"] for e in promoted["evidence"]] == ["source_gap"]
     review = c.get("/api/memory/proposals", headers=api["curator"]).json()["proposals"]
     assert gap["id"] in [p["id"] for p in review]
