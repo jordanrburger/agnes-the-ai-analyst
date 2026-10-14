@@ -34,6 +34,7 @@ docs/
 !docs/curated-marketplace-format.md
 dev_docs/
 infra/
+scripts/backlog/
 server/
 docs/ZS_PADAK_*
 web/node_modules/

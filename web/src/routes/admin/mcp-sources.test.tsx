@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { toastShown } from '../../test-toasts'
 
 // Rendered at its real route so the recomposed page — hooks plus one
 // <IndexPage> — is exercised exactly as production mounts it (see
@@ -413,7 +414,7 @@ describe('MCPSourcesPage', () => {
   it('shows the legacy failure text and toast when the list request fails', async () => {
     mount({ 'GET /api/admin/mcp-sources': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load: boom')
-    expect(await screen.findByText('Failed to load sources: boom')).toHaveClass('toast', 'error')
+    await toastShown('Failed to load sources: boom', 'error')
   })
 
   it('links Name and Detail to the source detail page', async () => {

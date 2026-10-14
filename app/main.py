@@ -672,6 +672,7 @@ from app.api.artifacts_access_requests import router as artifacts_access_request
 from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_actions import router as artifact_actions_router
 from app.api.artifact_decisions import router as artifact_decisions_router
+from app.api.artifact_follows import router as artifact_follows_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifact_starters import router as artifact_starters_router
 from app.api.artifacts_admin import router as artifacts_admin_router
@@ -717,6 +718,7 @@ from app.api.admin_mcp_member_access import router as admin_mcp_member_access_ro
 from app.api.admin_contributed_skills import router as admin_contributed_skills_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
 from app.api.admin_sharepoint import router as admin_sharepoint_router
+from app.api.admin_sharepoint_access import router as admin_sharepoint_access_router
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.admin_extraction import router as admin_extraction_router
 from app.api.admin_processes import router as admin_processes_router
@@ -1492,6 +1494,17 @@ async def lifespan(app):
         logger.exception("env-overlay-changed subscribe failed (non-fatal)")
         app.state.env_overlay_unsubscribe = None
 
+    try:
+        from app.coordination.factory import coordination
+        from src.sharepoint_access import readability_cache
+
+        app.state.sp_readability_unsubscribe = coordination().subscribe(
+            readability_cache.INVALIDATE_CHANNEL, lambda _message: readability_cache.invalidate()
+        )
+    except Exception:
+        logger.exception("sp-readability-invalidate subscribe failed (non-fatal)")
+        app.state.sp_readability_unsubscribe = None
+
     # Baked-data images (no scheduler) need master views built at boot.
     if role_enabled(Role.WORKER):
         _maybe_rebuild_on_boot()
@@ -1653,29 +1666,6 @@ async def lifespan(app):
                 )
         except Exception as e:
             logger.warning("Could not seed canonical memory domains: %s", e)
-
-        # Seed the dedicated engagement-scoped memory domain (issue #1971
-        # Part 5) — same idempotent mechanism as the six canonical domains
-        # above, tracked as its own seed since it's an RBAC/distribution
-        # bucket, not a content-taxonomy value. Nobody is granted access to
-        # it by default: that absence of a grant IS the RBAC scoping the
-        # design relies on (agnes-side callers gate memory-domain bundle/
-        # manifest access on resource_grants; see app/api/sync.py's
-        # _build_memory_domains_section and app/api/memory.py's
-        # _build_per_domain_markdown).
-        try:
-            from src.db import ENGAGEMENT_SCOPED_DOMAIN_SEED
-
-            _esd_id, _esd_slug, _esd_name, _esd_icon, _esd_color = ENGAGEMENT_SCOPED_DOMAIN_SEED
-            memory_domains_repo().ensure_seed(
-                domain_id=_esd_id,
-                slug=_esd_slug,
-                name=_esd_name,
-                icon=_esd_icon,
-                color=_esd_color,
-            )
-        except Exception as e:
-            logger.warning("Could not seed engagement-scoped memory domain: %s", e)
 
         try:
             from app.services.memory_improvement_profile import ensure_memory_improvement_agent_profile
@@ -2523,6 +2513,12 @@ async def lifespan(app):
                 _env_overlay_unsubscribe()
             except Exception:
                 logger.exception("env-overlay-changed unsubscribe failed (non-fatal)")
+        _sp_readability_unsubscribe = getattr(app.state, "sp_readability_unsubscribe", None)
+        if _sp_readability_unsubscribe is not None:
+            try:
+                _sp_readability_unsubscribe()
+            except Exception:
+                logger.exception("sp-readability-invalidate unsubscribe failed (non-fatal)")
         # Flush any buffered llm_usage rows (broker Task 8 — batched ledger
         # writes) BEFORE the system DB closes, so a graceful shutdown doesn't
         # drop the tail of usage the accumulator hadn't hit a size/age
@@ -2561,15 +2557,14 @@ async def lifespan(app):
             shutdown_otel()
         except Exception:
             logger.exception("otel shutdown failed (non-fatal)")
+        from app.api.health_probes import drain_budget_s
+        from app.services.admin_dashboard import setup_rail_refresh_barred
         from src.db import close_analytics_db, close_operational_db, close_system_db
 
-        close_system_db()
-        close_analytics_db()
-        # operational.duckdb (CLI-auth / Slack-binding codes) is a separate
-        # long-lived DuckDB singleton — CHECKPOINT + close it too so its WAL is
-        # folded on graceful shutdown (on Postgres it is the only written DuckDB
-        # file; the checkpoint loop folds it periodically, and this closes it
-        # cleanly on the way out).
+        with setup_rail_refresh_barred(drain_budget_s()) as refresh_barred:
+            if refresh_barred:
+                close_system_db()
+                close_analytics_db()
         close_operational_db()
         # DuckLake reader/writer singletons (wave-2G Task 5) — mirrors the
         # subprocess-handoff path (src.db.close_singleton_connections(), used
@@ -3433,6 +3428,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_group_sources_entra_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
+    app.include_router(admin_sharepoint_access_router)
     app.include_router(sharepoint_webhooks_router)
     app.include_router(admin_extraction_router)
     app.include_router(admin_processes_router)
@@ -3566,6 +3562,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_decisions_router)
     app.include_router(artifact_actions_router)
     app.include_router(artifact_watches_router)
+    app.include_router(artifact_follows_router)
     app.include_router(artifact_starters_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)

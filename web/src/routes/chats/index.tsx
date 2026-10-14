@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import {
   BulkBar,
   ConfirmAction,
@@ -39,7 +39,6 @@ function ChatsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => chatsApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
 
   const [term, setTerm] = useState('')
   const [status, setStatus] = useState<ChatStatus>('active')
@@ -57,7 +56,7 @@ function ChatsRoute() {
 
   useEffect(() => {
     if (overview.error) toast('Failed to load: ' + overview.error.message, 'error')
-  }, [overview.error, toast])
+  }, [overview.error])
 
   const list = overview.data
   const all = useMemo(() => list?.rows ?? [], [list])

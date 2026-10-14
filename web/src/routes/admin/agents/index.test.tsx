@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
+import { formatTimestamp } from '../../../patterns'
 import type { Bootstrap } from '../../../bootstrap'
 import { createAppRouter } from '../../../router'
 
@@ -24,14 +25,6 @@ beforeEach(() => {
   handlers.clear()
   calls.length = 0
   window.localStorage.clear()
-  // The page reports through app.js's floating toast; render its message into
-  // the document so assertions read it the way a person would.
-  vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-    const el = document.createElement('div')
-    el.setAttribute('data-app-toast', opts.kind ?? 'info')
-    el.textContent = opts.msg
-    document.body.appendChild(el)
-  })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
@@ -43,7 +36,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.unstubAllGlobals()
-  document.querySelectorAll('[data-app-toast]').forEach((el) => el.remove())
 })
 
 const ACTIVE_AGENT = {
@@ -495,7 +487,7 @@ describe('AdminAgentsPage', () => {
         const panel = await openPanel()
         await within(panel).findByText('Admin declined sharing with Everyone')
         expect(within(panel).getByText('“Too broad”')).toBeInTheDocument()
-        expect(within(panel).getByText(/6 Oct 2026, \d\d:\d\d/)).toBeInTheDocument()
+        expect(within(panel).getByText(formatTimestamp('2026-10-06T14:05:00Z'))).toBeInTheDocument()
         expect(within(panel).getByText('Admin approved sharing with Sales')).toBeInTheDocument()
         expect(within(panel).queryByText(/Granted on the Access page/)).toBeNull()
         expect(within(panel).getAllByText(/on the Access page/).length).toBeGreaterThan(0)

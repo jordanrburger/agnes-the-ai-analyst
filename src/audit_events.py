@@ -80,6 +80,11 @@ CATALOG: dict[str, AuditEvent] = {
         "cli_auth.surface_rescoped", "auth", "A CLI credential's data-read surface was rescoped."
     ),
     "sso.identity.linked": AuditEvent("sso.identity.linked", "auth", "An external SSO identity was linked."),
+    "sso.identity.conflict": AuditEvent(
+        "sso.identity.conflict",
+        "auth",
+        "A sign-in from another tenant of the bound SSO provider was refused; an admin relinks the identity.",
+    ),
     "slack.bind": AuditEvent("slack.bind", "auth", "A Slack account was bound to an Agnes user."),
     # -- read: catalog/query/data-access/downloads/observability-self-read -
     "activity.read": AuditEvent("activity.read", "read", "The Activity Center timeline/facets/KPIs were read."),
@@ -1346,6 +1351,31 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "sso.client_secret_clear": AuditEvent("sso.client_secret_clear", "mutation", "The SSO client secret was cleared."),
     "sso.config_delete": AuditEvent("sso.config_delete", "mutation", "The SSO configuration was deleted."),
+    "sharepoint.access_walk_requested": AuditEvent(
+        "sharepoint.access_walk_requested",
+        "mutation",
+        "An admin started a permission walk of a SharePoint connection's drives.",
+    ),
+    "sharepoint.membership_refresh_requested": AuditEvent(
+        "sharepoint.membership_refresh_requested",
+        "mutation",
+        "An admin asked for a one-off refresh of a SharePoint connection's membership snapshots.",
+    ),
+    "sharepoint.acl_refresh_requested": AuditEvent(
+        "sharepoint.acl_refresh_requested",
+        "mutation",
+        "An admin asked for a re-read of every permission set of a SharePoint connection's managed drives.",
+    ),
+    "sharepoint.consent_checked": AuditEvent(
+        "sharepoint.consent_checked",
+        "read",
+        "An admin ran the read-only consent check of a SharePoint connection's Graph and SharePoint REST access.",
+    ),
+    "user.identity_relink": AuditEvent(
+        "user.identity_relink",
+        "mutation",
+        "An admin removed a user's linked SSO identity and SharePoint membership snapshot so the next sign-in relinks.",
+    ),
     "sso.identity_unlink": AuditEvent(
         "sso.identity_unlink", "mutation", "An admin unlinked a user's external SSO identity."
     ),
@@ -1989,6 +2019,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin moved a semantic-layer proposal to memory: the semantic proposal closed and a memory proposal opened.",
     ),
+    "memory.source_gap_promoted": AuditEvent(
+        "memory.source_gap_promoted",
+        "mutation",
+        "An admin promoted a source gap found in conversation into a memory or semantic-layer proposal for review.",
+    ),
     "memory.open_question_answered": AuditEvent(
         "memory.open_question_answered",
         "mutation",
@@ -2033,6 +2068,12 @@ CATALOG: dict[str, AuditEvent] = {
         "memory_check.evaluation_requested",
         "mutation",
         "A reviewer put a checked memory proposal back in the queue to be evaluated again.",
+    ),
+    "sharepoint.access_status_read": AuditEvent(
+        "sharepoint.access_status_read",
+        "read",
+        "An admin read a SharePoint connection's document-permission status (permission walks, ACL Sets, "
+        "ignored entries, membership snapshots, readiness).",
     ),
     "sharepoint_connection.acl_snapshot_read": AuditEvent(
         "sharepoint_connection.acl_snapshot_read",
@@ -2302,6 +2343,16 @@ CATALOG: dict[str, AuditEvent] = {
         "sharepoint_connection.webhook_secret_rotate",
         "mutation",
         "An admin (re)generated a SharePoint connection's Graph change-notification webhook secret.",
+    ),
+    "sharepoint_connection.webhook_secret_status_read": AuditEvent(
+        "sharepoint_connection.webhook_secret_status_read",
+        "read",
+        "An admin checked whether a SharePoint connection has a Graph change-notification webhook secret.",
+    ),
+    "sharepoint_connection.webhook_secret_delete": AuditEvent(
+        "sharepoint_connection.webhook_secret_delete",
+        "mutation",
+        "An admin deleted a SharePoint connection's Graph change-notification webhook secret.",
     ),
     "webhook.sharepoint_received": AuditEvent(
         "webhook.sharepoint_received",
@@ -2783,6 +2834,17 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "artifact.watch.delete": AuditEvent(
         "artifact.watch.delete", "mutation", "A user stopped watching an artifact through one of their channels."
+    ),
+    "artifact.follow.add": AuditEvent(
+        "artifact.follow.add", "mutation", "A user followed an artifact by hand, clearing any earlier unfollow."
+    ),
+    "artifact.follow.remove": AuditEvent(
+        "artifact.follow.remove", "mutation", "A user unfollowed an artifact, cancelling its undelivered events."
+    ),
+    "personal_agent.settings.update": AuditEvent(
+        "personal_agent.settings.update",
+        "mutation",
+        "A user changed their personal artifact agent settings (automatic following, digest time, time zone).",
     ),
     "artifact.watch.list_all": AuditEvent(
         "artifact.watch.list_all", "read", "An admin listed every user's watches on an artifact (support)."

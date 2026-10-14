@@ -19,10 +19,20 @@ import logging
 from collections.abc import Collection, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, BeforeValidator, Field
 
+from app.api.admin_sessions_models import (
+    SessionAnnotation,
+    SessionFacetsResponse,
+    SessionKpisResponse,
+    SessionListResponse,
+    SessionSavedView,
+    SessionSavedViewsResponse,
+    SessionSearchResponse,
+)
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
 from services.session_pipeline.lib import parse_jsonl_text
@@ -509,7 +519,7 @@ def _provenance(d: dict, turns: dict[str, dict], owners: dict[str, dict]) -> dic
     session_id = d.get("session_id")
     facts = turns.get(session_file)
     if session_id is not None and session_file.rsplit("/", 1)[-1] == f"chat-{session_id}.jsonl":
-        return {"source": "chat", "client": "chat", "identity": "verified", "subagent_tokens": None}
+        return {"source": "chat", "client": "chat", "identity": "verified", "subagent_tokens": None, "os_type": None}
     if d.get("origin"):
         owner = owners.get(session_file) or {}
         return {
@@ -517,9 +527,10 @@ def _provenance(d: dict, turns: dict[str, dict], owners: dict[str, dict]) -> dic
             "client": owner.get("client"),
             "identity": identity_of(owner.get("owner_source"), owner.get("owner_user_id")),
             "subagent_tokens": (facts or {}).get("subagent_tokens", 0),
+            "os_type": owner.get("os_type"),
         }
     client = None if facts is None else ("codex" if facts["codex"] else "claude_code")
-    return {"source": "upload", "client": client, "identity": "verified", "subagent_tokens": None}
+    return {"source": "upload", "client": client, "identity": "verified", "subagent_tokens": None, "os_type": None}
 
 
 def _decorate_rows(rows: list[dict], repo: Any) -> list[dict]:
@@ -596,7 +607,7 @@ def _attach_verdicts(store: Any | None, out: list[dict]) -> bool:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/list")
+@router.get("/list", response_model=SessionListResponse)
 def list_sessions(
     since_minutes: int = Query(default=10080, ge=1, le=525600),  # default 7d
     username: str | None = None,
@@ -769,7 +780,7 @@ def _match_in_verdict(verdict: dict | None, folded: str) -> str | None:
     return None
 
 
-@router.get("/search")
+@router.get("/search", response_model=SessionSearchResponse)
 def search_sessions(
     q: str = Query(
         min_length=MIN_SEARCH_TERM_LENGTH,
@@ -982,7 +993,7 @@ def search_sessions(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/kpis")
+@router.get("/kpis", response_model=SessionKpisResponse)
 def kpis(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
     username: str | None = None,
@@ -1120,7 +1131,7 @@ def kpis(
     }
 
 
-@router.get("/facets")
+@router.get("/facets", response_model=SessionFacetsResponse)
 def facets(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
@@ -1234,7 +1245,7 @@ def _annotation_key(username: str, session_file: str, *, store: Any | None = Non
     return f"{candidates[0]}/{session_file}"
 
 
-@router.put("/{username}/{session_file}/annotation")
+@router.put("/{username}/{session_file}/annotation", response_model=SessionAnnotation)
 def put_annotation(
     username: str,
     session_file: str,
@@ -1553,7 +1564,7 @@ def _view_for_response(row: dict) -> dict:
     }
 
 
-@router.get("/views")
+@router.get("/views", response_model=SessionSavedViewsResponse)
 def list_views(user: dict = Depends(require_admin)):
     """This caller's saved filter sets, by name.
 
@@ -1565,7 +1576,7 @@ def list_views(user: dict = Depends(require_admin)):
     return {"views": [_view_for_response(v) for v in store.list_for_user(user.get("id") or "")]}
 
 
-@router.post("/views")
+@router.post("/views", response_model=SessionSavedView)
 def save_view(
     body: dict = Body(default_factory=dict),
     user: dict = Depends(require_admin),
@@ -2392,7 +2403,131 @@ def _chat_transcript_freshness_note(freshness: ChatTranscriptFreshness | None, *
     }
 
 
-@router.get("/{username}/{session_file}/transcript")
+def _str_only(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _number_only(value: Any) -> int | float | None:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+_LooseStr = Annotated[str | None, BeforeValidator(_str_only)]
+_LooseNumber = Annotated[int | float | None, BeforeValidator(_number_only)]
+
+
+class TranscriptUsage(BaseModel):
+    input: int
+    output: int
+    cache_read: int
+    cache_creation: int
+
+
+class TranscriptTokens(TranscriptUsage):
+    total: int
+
+
+class _TranscriptEventBase(BaseModel):
+    ts: _LooseStr = None
+    uuid: _LooseStr = None
+    parent_uuid: str | None = None
+    is_sidechain: bool | None = None
+    is_meta: bool | None = None
+    model: str | None = None
+    message_id: str | None = None
+    stop_reason: str | None = None
+    usage: TranscriptUsage | None = None
+
+
+class TranscriptTextEvent(_TranscriptEventBase):
+    kind: Literal["text"]
+    role: _LooseStr = None
+    text: str
+
+
+class TranscriptToolUseEvent(_TranscriptEventBase):
+    kind: Literal["tool_use"]
+    tool_name: _LooseStr = None
+    input: Any = None
+    tool_use_id: _LooseStr = None
+
+
+class TranscriptToolResultEvent(_TranscriptEventBase):
+    kind: Literal["tool_result"]
+    tool_use_id: _LooseStr = None
+    tool_name: _LooseStr = None
+    is_error: bool
+    text: str
+    duration_ms: _LooseNumber = None
+
+
+TranscriptEvent = Annotated[
+    TranscriptTextEvent | TranscriptToolUseEvent | TranscriptToolResultEvent,
+    Field(discriminator="kind"),
+]
+
+
+class TranscriptSummary(BaseModel):
+    session_id: _LooseStr = None
+    started_at: _LooseStr = None
+    ended_at: _LooseStr = None
+    active_seconds: _LooseNumber = None
+    wall_seconds: _LooseNumber = None
+    user_messages: _LooseNumber = None
+    assistant_messages: _LooseNumber = None
+    tool_calls: _LooseNumber = None
+    tool_errors: _LooseNumber = None
+    mcp_calls: _LooseNumber = None
+    subagent_dispatches: _LooseNumber = None
+    primary_model: _LooseStr = None
+    input_tokens: _LooseNumber = None
+    output_tokens: _LooseNumber = None
+    cache_read_tokens: _LooseNumber = None
+    cache_creation_tokens: _LooseNumber = None
+    user_id: _LooseStr = None
+
+
+class TranscriptCounts(BaseModel):
+    tool_calls: int
+    tool_errors: int
+    mcp_calls: int
+
+
+class TranscriptSessionMeta(BaseModel):
+    session_id: str | None = None
+    cwd: str | None = None
+    git_branch: str | None = None
+    cli_version: str | None = None
+    models: list[str] | None = None
+
+
+class TranscriptTurnCost(BaseModel):
+    turn_key: str
+    cost_usd: float | None
+
+
+class TranscriptFreshness(BaseModel):
+    verified: bool
+    reason: str | None = None
+    hint: str | None = None
+
+
+class TranscriptResponse(BaseModel):
+    username: str
+    session_file: str
+    summary: TranscriptSummary
+    tokens: TranscriptTokens | None
+    counts: TranscriptCounts
+    events: list[TranscriptEvent]
+    session_meta: TranscriptSessionMeta
+    turn_costs: list[TranscriptTurnCost]
+    freshness: TranscriptFreshness | None = None
+
+
+@router.get(
+    "/{username}/{session_file}/transcript",
+    response_model=TranscriptResponse,
+    response_model_exclude_unset=True,
+)
 def transcript(
     username: str,
     session_file: str,

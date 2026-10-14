@@ -101,7 +101,11 @@ function SemanticLayerRoute() {
   )
 
   const setSearch = (patch: Partial<LayerSearch>, replace = false) =>
-    void navigate({ search: (prev) => validateSearch({ ...prev, ...patch }), replace })
+    void navigate({
+      resetScroll: false,
+      search: (prev) => validateSearch({ ...prev, ...patch }),
+      replace,
+    })
 
   const openTab = (next: LayerTab) => {
     if (next === 'all_metrics' && governance)

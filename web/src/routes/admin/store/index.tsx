@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
-import { useAppToast } from '../../../components/Toaster'
+import { toast } from '../../../patterns/toast'
 import { ApiError } from '../../../api/errors'
 import {
   IndexBody,
@@ -58,7 +58,6 @@ function StoreModerationRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => storeModerationApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = (target: string) => setWriting((current) => [...current, target])
   const endWrite = (target: string) => setWriting((current) => without(current, target))

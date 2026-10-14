@@ -103,6 +103,11 @@ and subagents it used, so usage reports still add up. If the server cannot be re
 does both. Marking it at the start is still the safest: what was sent in the
 seconds before you marked it stayed on the server until then.
 
+Marking a session private does not stop live telemetry from sending it: the
+session keeps arriving and is stored without its content, so it is still
+listed with its usage. To keep a session off the server completely, turn live
+telemetry off before you start it.
+
 `/agnes-private` only works in Claude Code. Web chat conversations are
 always stored on the server.
 
@@ -159,9 +164,18 @@ When your admin has turned on corporate memory, session analysis notes the
 moments in your conversations where you teach or correct the agent, such as
 how a metric is really calculated. Those notes can become shared knowledge
 that other analysts draw on, but only after an admin or a domain curator
-reviews and approves them. A session marked private
-with `/agnes-private` is never uploaded, so it is never used. For more, see
+reviews and approves them. Sessions your tools send as live telemetry are
+analysed the same way as uploaded ones. A session marked private with
+`/agnes-private` is never uploaded and its live telemetry is kept without its
+content, so it is never used. For more, see
 [Knowledge and memory](/documentation/corporate-memory).
+
+{{ brand }} also records which memory items each uploaded session was given
+or found in a knowledge search: the item ids, never your messages. A
+knowledge search records them when it runs. Marking a session private with
+`/agnes-private` erases what its earlier searches recorded, whether or not
+the session was uploaded, and its later searches record nothing. If the
+server cannot be reached at that moment, those earlier records stay.
 
 ## Data on your laptop
 

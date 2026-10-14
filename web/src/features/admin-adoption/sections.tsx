@@ -1,4 +1,4 @@
-import { Avatar, Select } from '@keboola/design'
+import { Avatar } from '@keboola/design'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -11,8 +11,11 @@ import {
   type Column,
   type DetailSection,
   type KpiTile,
+  TimeRange,
+  type TimeRangeOption,
+  Timestamp,
+  formatAbsolute,
 } from '../../patterns'
-import { formatRelative } from '../admin-users/format'
 import {
   ADOPTION_WINDOWS,
   adoptionApi,
@@ -27,12 +30,6 @@ const SEARCH_DELAY_MS = 250
 const PEOPLE = { one: 'person', other: 'people' }
 const SKILLS = { one: 'skill', other: 'skills' }
 const TOP_SKILLS = 10
-const dayLabel = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  timeZone: 'UTC',
-})
-
 export function formatCount(value: number): string {
   if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`
   if (value >= 1e4) return `${Math.round(value / 1e3)}k`
@@ -88,7 +85,7 @@ const TRENDS: { metric: TrendMetric; label: string; format: (value: number) => s
 ]
 
 function trendTiles(days: AdoptionDay[]): KpiTile[] {
-  const data = days.map((day) => ({ ...day, label: dayLabel.format(new Date(day.day)) }))
+  const data = days.map((day) => ({ ...day, label: formatAbsolute(day.day, { dateOnly: true }) }))
   const today = days.at(-1)
   return TRENDS.map(({ metric, label, format }) => ({
     label,
@@ -173,7 +170,7 @@ function Person({ row }: { row: AdoptionUserRow }) {
   return row.user_id ? <a href={`/admin/adoption/users/${row.user_id}`}>{label}</a> : label
 }
 
-function userColumns(now: number, rows: AdoptionUserRow[]): Column<AdoptionUserRow>[] {
+function userColumns(rows: AdoptionUserRow[]): Column<AdoptionUserRow>[] {
   return [
     { id: 'rank', header: '#', cell: (row) => rows.indexOf(row) + 1 },
     { id: 'person', header: 'User', cell: (row) => <Person row={row} /> },
@@ -182,7 +179,7 @@ function userColumns(now: number, rows: AdoptionUserRow[]): Column<AdoptionUserR
     { id: 'prompts', header: 'Prompts', cell: (row) => formatCount(row.prompts) },
     { id: 'tokens', header: 'Tokens', cell: (row) => formatCount(row.tokens) },
     { id: 'cost', header: 'Cost', cell: (row) => formatUsd(row.cost_usd) },
-    { id: 'last', header: 'Last active', cell: (row) => formatRelative(row.last_active, now) },
+    { id: 'last', header: 'Last active', cell: (row) => <Timestamp value={row.last_active} /> },
   ]
 }
 
@@ -212,7 +209,7 @@ function UsersTable({
           : 'empty'
   return (
     <IndexBody<AdoptionUserRow>
-      columns={userColumns(Date.now(), query.data ?? [])}
+      columns={userColumns(query.data ?? [])}
       rows={query.data}
       rowKey={(row) => row.user_id ?? row.username ?? row.email ?? ''}
       state={state}
@@ -227,31 +224,11 @@ function UsersTable({
   )
 }
 
-const WINDOW_LABELS: Record<AdoptionWindow, string> = {
-  '24h': 'Last 24h',
-  '7d': 'Last 7d',
-  '30d': 'Last 30d',
-}
-
-function WindowSelect({
-  window,
-  onChange,
-}: {
-  window: AdoptionWindow
-  onChange: (window: AdoptionWindow) => void
-}) {
-  return (
-    <div className="tw:w-40">
-      <Select
-        aria-label="Time range"
-        sizing="medium"
-        items={ADOPTION_WINDOWS.map((choice) => ({ value: choice, label: WINDOW_LABELS[choice] }))}
-        value={window}
-        onValueChange={(value) => onChange(value as AdoptionWindow)}
-      />
-    </div>
-  )
-}
+export const WINDOW_OPTIONS: TimeRangeOption<AdoptionWindow>[] = ADOPTION_WINDOWS.map((choice) => ({
+  value: choice,
+  label: choice,
+  title: { '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days' }[choice],
+}))
 
 export interface AdoptionContext {
   api: ApiClient
@@ -270,7 +247,7 @@ export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): 
       id: 'overview',
       title: 'This window',
       frame: false,
-      actions: <WindowSelect window={window} onChange={onWindowChange} />,
+      actions: <TimeRange value={window} options={WINDOW_OPTIONS} onChange={onWindowChange} />,
       body: <KpiTiles label="Adoption in the selected window" tiles={kpiTiles(kpis)} columns={4} />,
     },
     {

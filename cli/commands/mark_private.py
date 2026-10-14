@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 from pathlib import Path
@@ -98,6 +99,7 @@ def _retract_uploaded_copies(workspace: Path, session_id: str) -> None:
     try:
         pending = pending_keys_for(workspace, session_id)
         if not pending:
+            _forget_unuploaded_session(session_id)
             return
         if not server_supports_retract():
             typer.echo(
@@ -111,3 +113,10 @@ def _retract_uploaded_copies(workspace: Path, session_id: str) -> None:
         typer.echo("Removed the copy already uploaded to the server.")
     else:
         typer.echo("Could not remove the uploaded copy; `agnes push` will retry.")
+
+
+def _forget_unuploaded_session(session_id: str) -> None:
+    from cli.client import api_delete
+
+    with contextlib.suppress(Exception):
+        api_delete(f"/api/upload/sessions/{session_id}.jsonl")

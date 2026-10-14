@@ -2,7 +2,7 @@ import { Button } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
-import { useAppToast } from '../../../components/Toaster'
+import { toast } from '../../../patterns/toast'
 import { StateView } from '../../../patterns'
 import { InlineSidePanelContext } from '../../../patterns/PaneHost'
 import { adminAgentsApi } from '../../admin-agents/api'
@@ -39,7 +39,6 @@ interface Decided {
 export function ShareRequestPanel({ api, item, requestId, onLeave }: ShareRequestPanelProps) {
   const client = useMemo(() => adminAgentsApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const inventory = useAgentInventory(client)
   const { requests } = useShareRequests(inventory.data?.rows, {})
   const open = requests.find((r) => r.request.request_id === requestId) ?? null

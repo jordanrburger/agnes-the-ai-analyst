@@ -58,8 +58,15 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_memory_config, get_session_analysis_config
-from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
+from connectors.llm.exceptions import (
+    LLMAuthError,
+    LLMModelNotFoundError,
+    LLMQuotaExhaustedError,
+    LLMRateLimitError,
+    LLMTimeoutError,
+)
 from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
+from src.corporate_memory.llm_client import build_memory_extractor
 from src.observability.llm_context import current_llm_context, llm_context
 from src.repositories import chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
 from src.repository_errors import RequiresPostgresBackend
@@ -166,6 +173,14 @@ PENDING_EXTRACTION_GRACE = timedelta(minutes=30)
 #: fetched. Advancing past a permanent failure loses that ONE conversation
 #: until it next changes; holding loses every conversation after it.
 _TRANSIENT_LLM_ERRORS = (LLMRateLimitError, LLMTimeoutError)
+
+
+_PROVIDER_REFUSAL_ERRORS = (LLMModelNotFoundError, LLMAuthError, LLMQuotaExhaustedError)
+
+
+def _provider_refusal(exc: BaseException) -> BaseException | None:
+    cause = getattr(exc, "__cause__", None)
+    return cause if isinstance(cause, _PROVIDER_REFUSAL_ERRORS) else None
 
 
 def _is_transient(exc: BaseException) -> bool:
@@ -497,8 +512,10 @@ def run_session_facets(payload: dict) -> dict:
     extractor_error: BaseException | None = None
     try:
         extractor = create_extractor_from_env_or_config(ai_config)
+        memory_extractor = build_memory_extractor() if knowledge_signals else extractor
     except Exception as exc:
         extractor = None
+        memory_extractor = None
         extractor_error = exc
         logger.warning(
             "session-facets: no usable LLM (%s); running the late-feedback sweep before failing",
@@ -582,7 +599,7 @@ def run_session_facets(payload: dict) -> dict:
     last_key = raw_page[-1][1]
 
     page = [record_from_conversation(conv) for conv, _key in raw_page]
-    page = [r for r in page if r.thread_id]
+    page = [r for r in page if r.thread_id and r.has_conversation]
 
     # Taken from the SAME export record the verdict is computed from, never
     # re-queried afterwards — a later read could return feedback this record
@@ -605,6 +622,7 @@ def run_session_facets(payload: dict) -> dict:
     failed = 0
     transient_failures = 0
     exhausted = False
+    provider_refusals: list[BaseException] = []
 
     def _one(record):
         """Extract and store one conversation. Returns True on a stored row.
@@ -624,13 +642,17 @@ def run_session_facets(payload: dict) -> dict:
         cache hits next time.
         """
         remaining = deadline - time.monotonic()
-        if remaining < MIN_CALL_TIMEOUT_SECONDS:
+        if remaining < MIN_CALL_TIMEOUT_SECONDS or provider_refusals:
             return None
         try:
             result = extract_facets(
                 record, extractor, model=model, timeout_s=remaining, knowledge_signals=knowledge_signals
             )
         except FacetExtractionError as exc:
+            refusal = _provider_refusal(exc)
+            if refusal is not None:
+                provider_refusals.append(refusal)
+                return None
             # One bad conversation must not abort the tick. Whether it should
             # also hold the watermark depends on whether it can ever succeed.
             transient = _is_transient(exc)
@@ -658,7 +680,9 @@ def run_session_facets(payload: dict) -> dict:
             )
         else:
             try:
-                status = capture_memory_signals(result, extractor, model=model, deadline=deadline)
+                status = capture_memory_signals(
+                    result, memory_extractor, model=extractor_model(memory_extractor) or model, deadline=deadline
+                )
             except Exception:
                 logger.exception("memory-signals: capture failed for chat/%s", record.thread_id)
                 status = None
@@ -670,7 +694,13 @@ def run_session_facets(payload: dict) -> dict:
         if deadline - time.monotonic() < MIN_CALL_TIMEOUT_SECONDS:
             return None
         try:
-            status = retry_capture(record, retry_refs[record.thread_id], extractor, model=model, deadline=deadline)
+            status = retry_capture(
+                record,
+                retry_refs[record.thread_id],
+                memory_extractor,
+                model=extractor_model(memory_extractor) or model,
+                deadline=deadline,
+            )
         except Exception:
             logger.exception("memory-signals: capture retry failed for chat/%s", record.thread_id)
             return _RECAPTURED
@@ -755,6 +785,15 @@ def run_session_facets(payload: dict) -> dict:
         feedback_repo=chat_message_feedback_repo(),
         watermarks=watermarks,
     )
+
+    if provider_refusals:
+        logger.error(
+            "session-facets: the provider refused model %r for every conversation (%s); "
+            "holding the walk and failing the job",
+            model,
+            type(provider_refusals[0]).__name__,
+        )
+        raise provider_refusals[0]
 
     return {
         "status": "ok",

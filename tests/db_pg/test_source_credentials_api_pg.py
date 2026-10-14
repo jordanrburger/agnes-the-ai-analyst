@@ -183,9 +183,13 @@ def test_connect_while_the_modes_are_unresolvable_parks_nothing(pg, monkeypatch)
     assert _flows_count() == 0
 
 
-def test_the_connect_rate_limit_is_shared_across_replicas(pg):
+def test_the_connect_rate_limit_is_shared_across_replicas(pg, monkeypatch):
+    from types import SimpleNamespace
+
+    import app.api.source_credentials as api
     from app.api.mcp_policy import reset_rate_buckets_for_tests
 
+    monkeypatch.setattr(api, "time", SimpleNamespace(time=lambda: 1_800_000_030.0))
     set_bigquery_connection_mode("passthrough")
     for _ in range(6):
         assert _connect(pg).status_code == 302

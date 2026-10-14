@@ -21,6 +21,11 @@ pytestmark = pytest.mark.pg
 SLICE = yaml.safe_load((Path(__file__).parents[1] / "fixtures" / "memory_delivery" / "regression_slice.yaml").read_text())
 
 
+def _audience(audience, groups):
+    prefix, _, name = audience.partition(":")
+    return f"group:{groups[name]}" if prefix == "group" else audience
+
+
 @pytest.fixture
 def world(pg_engine_with_schema, monkeypatch, tmp_path):
     w = memory_world(pg_engine_with_schema, monkeypatch, tmp_path)
@@ -30,7 +35,7 @@ def world(pg_engine_with_schema, monkeypatch, tmp_path):
         w.add_group(group["name"], group["members"], group["domains"])
     for lesson in SLICE["lessons"]:
         lesson["item_id"] = w.approve(
-            lesson["statement"], domains=lesson["domains"], audience=lesson["audience"], title=lesson["id"]
+            lesson["statement"], domains=lesson["domains"], audience=_audience(lesson["audience"], w.groups), title=lesson["id"]
         )
     for lesson in SLICE["lessons"]:
         for user_id in lesson.get("dismissed_by") or []:
@@ -269,6 +274,48 @@ def test_an_open_evaluation_reaches_no_consumer(world, monkeypatch):
     assert all(proposals.get(p["id"])["status"] == "evaluating" for p in claimed)
 
 
+def test_a_staff_domain_proposal_gets_a_verdict_and_reaches_no_real_session(world, monkeypatch, tmp_path):
+    from app.chat.memory_rules import materialize_memory_rules
+    from src.corporate_memory.check_runner import Catalog, run_checks
+    from src.repositories import improvement_proposals_repo, memory_checks_repo
+
+    _check_runner(world, monkeypatch)
+    marker = "STAFFCAND"
+    query = "finance close packs lock"
+    payroll = _lesson("payroll-close-day")
+    proposal = improvement_proposals_repo().create(
+        action="create",
+        subject="close packs",
+        payload={**_candidate_payload(f"{marker} Finance close packs lock at noon."), "domain_ids": ["md_finance"]},
+    )
+    leaks, probed = [], []
+
+    def probe(_call, session_id):
+        attempt = memory_checks_repo().attempt_for_session(session_id)
+        assert payroll["item_id"] in attempt["detail"]["delivered_ids"]
+        if attempt["arm"] != "candidate":
+            return
+        probed.append(session_id)
+        for user_id in SLICE["users"]:
+            texts = {**consumer_texts(world, user_id), "knowledge_search": _search_text(world, user_id, query)}
+            leaks.extend((user_id, consumer) for consumer, text in texts.items() if marker in text)
+        workspace = tmp_path / f"runner-{session_id}"
+        materialize_memory_rules(RUNNER, workspace)
+        runner_files = [p.read_text(encoding="utf-8") for p in workspace.rglob("*") if p.is_file()]
+        leaks.extend(("runner", "sandbox") for body in runner_files if marker in body or payroll["marker"] in body)
+
+    executor = RecordedTurnExecutor(marker=marker, right="lock at noon", wrong="no idea", on_call=probe)
+    run_checks(
+        executor=executor,
+        extractor=DraftingExtractor(states_claim_when="lock at noon"),
+        deadline=time.monotonic() + 3600,
+        catalog=Catalog(tables=frozenset(), metrics=frozenset()),
+    )
+    evaluation = memory_checks_repo().latest_evaluation(proposal["id"])
+    assert evaluation["status"] == "verified", evaluation
+    assert probed and leaks == []
+
+
 def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
     import sqlalchemy as sa
 
@@ -283,7 +330,7 @@ def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
     proposal = improvement_proposals_repo().create(
         action="create",
         subject="close packs",
-        payload=_candidate_payload(f"{marker} Finance close packs lock at noon.", audience="group:Finance"),
+        payload=_candidate_payload(f"{marker} Finance close packs lock at noon.", audience="group:g_finance"),
     )
     executor = RecordedTurnExecutor(marker=marker, right="lock at noon", wrong="no idea")
     extractor = DraftingExtractor()

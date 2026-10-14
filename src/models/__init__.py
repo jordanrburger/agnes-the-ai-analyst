@@ -38,7 +38,9 @@ from src.models.artifacts import (
     ArtifactCounter,
     ArtifactDataSnapshot,
     ArtifactDecision,
+    ArtifactEvent,
     ArtifactExpiryNotice,
+    ArtifactFollow,
     ArtifactGrant,
     ArtifactLink,
     ArtifactMetricUsage,
@@ -52,6 +54,7 @@ from src.models.artifacts import (
     ArtifactWatch,
     ArtifactWatchChannel,
     ArtifactWebhook,
+    PersonalAgentSetting,
 )
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
@@ -168,6 +171,7 @@ from src.models.session_topics import (
     SessionTopicRun,
 )
 from src.models.share_requests import ShareRequest
+from src.models.sharepoint_access import SpContentDependency
 from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem
 from src.models.sso import SsoConfig, UserExternalIdentity
 from src.models.store import (
@@ -275,6 +279,9 @@ __all__ = [
     "ArtifactWatch",
     "ArtifactWatchChannel",
     "ArtifactWebhook",
+    "ArtifactEvent",
+    "ArtifactFollow",
+    "PersonalAgentSetting",
     "AuditLog",
     "BqMetadataCache",
     "ChatBrokerTicket",
@@ -407,6 +414,7 @@ __all__ = [
     "ShareRequest",
     "SharepointConnectionState",
     "SharepointCrawlItem",
+    "SpContentDependency",
     "SourceConnection",
     "SsoConfig",
     "StoreEntity",

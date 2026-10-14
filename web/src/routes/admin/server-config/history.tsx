@@ -40,7 +40,11 @@ function ServerConfigHistoryRoute() {
       history={(data) => historyEntries(data, history.data)}
       initialArea={area}
       onAreaChange={(next) =>
-        router.history.replace(next === 'all' ? HISTORY_HREF : `${HISTORY_HREF}?area=${next}`)
+        void router.navigate({
+          href: next === 'all' ? HISTORY_HREF : `${HISTORY_HREF}?area=${next}`,
+          replace: true,
+          resetScroll: false,
+        })
       }
       loadState={{
         checks: overview.isPending ? 'loading' : overview.isError ? 'failed' : 'ready',

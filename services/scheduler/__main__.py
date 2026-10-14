@@ -50,7 +50,7 @@ from src.process_restart import (
     TARGET_SCHEDULER,
     supervisor_detected,
 )
-from src.scheduler import is_table_due
+from src.scheduler import INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT, is_table_due
 
 setup_logging(__name__)
 logger = logging.getLogger(__name__)
@@ -307,7 +307,7 @@ def _seconds_to_schedule(seconds: int) -> str:
     return f"every {minutes}m"
 
 
-_IW_SYNC_SCHEDULE_DEFAULT = "daily 03:30"
+_IW_SYNC_SCHEDULE_DEFAULT = INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT
 
 # Sentinel distinguishing "key absent / YAML null" (use the default) from an
 # explicit empty string (admin cleared → disable). get_value collapses both a
@@ -611,6 +611,30 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
     return "every 15m"
 
 
+def _artifact_event_sequence_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifact-event-sequence row")
+        return None
+    return "every 1m"
+
+
+def _artifact_follow_maintenance_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifact-follow-maintenance row")
+        return None
+    return "every 1h"
+
+
 def _certified_queries_check_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -659,6 +683,31 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no sharepoint-crawl-watch row")
         return None
     return "every 1h"
+
+
+def _sharepoint_origin_classify_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+        from src.sharepoint_access import read_model
+
+        if not use_pg() or read_model.current() != "document":
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the read model; no sharepoint-origin-classify row")
+        return None
+    return "every 10m"
+
+
+def _sharepoint_freshness_dispatch_schedule() -> "str | None":
+    try:
+        from src.repositories import sharepoint_drive_sync_repo, use_pg
+
+        if not use_pg() or not sharepoint_drive_sync_repo().any_managed_drive():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell whether a drive is managed; no sp-freshness-dispatch row")
+        return None
+    return "every 5m"
 
 
 def _agent_job_deliveries_schedule() -> "str | None":
@@ -966,6 +1015,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
     },
+    "artifact-event-sequence": {
+        "kind": "artifact-event-sequence",
+        "idempotency_key": "artifact-event-sequence",
+    },
+    "artifact-follow-maintenance": {
+        "kind": "artifact-follow-maintenance",
+        "idempotency_key": "artifact-follow-maintenance",
+    },
     "certified-queries-check": {
         "kind": "certified-queries-check",
         "idempotency_key": "certified-queries-check",
@@ -977,6 +1034,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "admin-queue-notifications": {
         "kind": "admin-queue-notifications",
         "idempotency_key": "admin-queue-notifications",
+    },
+    "sharepoint-origin-classify": {
+        "kind": "sharepoint-origin-classify",
+        "idempotency_key": "sharepoint-origin-classify",
+    },
+    "sp-freshness-dispatch": {
+        "kind": "sp-freshness-dispatch",
+        "idempotency_key": "sp-freshness-dispatch",
     },
     "sharepoint-crawl-watch": {
         "kind": "sharepoint-crawl-watch",
@@ -1506,6 +1571,32 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    event_sequence_sched = _artifact_event_sequence_schedule()
+    if event_sequence_sched is not None:
+        jobs.append(
+            (
+                "artifact-event-sequence",
+                event_sequence_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifact-event-sequence"],
+            )
+        )
+
+    follow_maintenance_sched = _artifact_follow_maintenance_schedule()
+    if follow_maintenance_sched is not None:
+        jobs.append(
+            (
+                "artifact-follow-maintenance",
+                follow_maintenance_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifact-follow-maintenance"],
+            )
+        )
+
     certified_checks_sched = _certified_queries_check_schedule()
     if certified_checks_sched is not None:
         jobs.append(
@@ -1555,6 +1646,32 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["sharepoint-crawl-watch"],
+            )
+        )
+
+    origin_classify_sched = _sharepoint_origin_classify_schedule()
+    if origin_classify_sched is not None:
+        jobs.append(
+            (
+                "sharepoint-origin-classify",
+                origin_classify_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["sharepoint-origin-classify"],
+            )
+        )
+
+    freshness_sched = _sharepoint_freshness_dispatch_schedule()
+    if freshness_sched is not None:
+        jobs.append(
+            (
+                "sp-freshness-dispatch",
+                freshness_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["sp-freshness-dispatch"],
             )
         )
 

@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "1.5.1"
+version = "1.6.0"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -431,6 +431,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["app", "src", "connectors", "cli", "services", "config"]
+exclude = ["src/_builtin_marketplace"]
 
 # `agnes docs api` runs from the installed wheel, which carries no `docs/`
 # directory. Mapped under `cli/` rather than a top-level `docs/` so it cannot
@@ -521,4 +522,4 @@ dev-dependencies = [
 override-dependencies = ["urllib3>=2.7.0"]
 
 [tool.agnes]
-released_changelog_sha256 = "8835ba5aaf73c3e2633e82d20120ba91145c7c35bb12f698d172f5e4481133e3"
+released_changelog_sha256 = "2c03a637fb6ad8c08aa70cabe730234db3519be931e14603874d1cf9053fdb61"

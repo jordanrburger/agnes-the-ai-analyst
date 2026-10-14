@@ -22,7 +22,7 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 |---|---|
 | this file | always first: surfaces, publishing, access, versions, safety |
 | `references/visualizations.md` | the document has a chart, map, table widget, 3D scene, formula or diagram |
-| `references/design-systems.md` | the user names a brand or design system, or the artifact already carries one |
+| `references/design-systems.md` | before you write a NEW artifact (to offer the instance's design systems), when the user names a brand or design system, or when the artifact already carries one |
 | `references/components.md` | the document shows live KPIs, tables, charts or data provenance (`<agnes-kpi>` and friends); `references/report-example.md` is a complete worked report |
 | `references/tools.md` | you need the exact MCP tool, CLI command or REST route for an operation, or the full settings list |
 | `references/reader-host.md` | you read an artifact over HTTP (export, raw, source, meta), handle a password, or call the reader host directly |
@@ -92,8 +92,9 @@ cannot read never appear.
   as Markdown. Readers still see exactly your HTML; other agents and the
   Markdown export get your words instead of a lossy conversion.
   `markdown_source` is accepted only together with `html`.
-- **A design system named?** Publish HTML from its starter —
-  `references/design-systems.md`.
+- **A design system?** For a new artifact, check which ones the instance
+  has (`design_system_list()`) and offer them before writing; with one
+  chosen, publish HTML from its starter — `references/design-systems.md`.
 
 ### Write self-contained HTML
 

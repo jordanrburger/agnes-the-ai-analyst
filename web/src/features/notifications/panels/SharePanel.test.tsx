@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { formatTimestamp } from '../../../patterns'
 import { SharePanel } from './SharePanel'
 import { UNAVAILABLE_MESSAGE } from './Unavailable'
 import { NOW, Providers, currentApi, json, notification, stubApi } from './testSupport'
@@ -48,7 +49,9 @@ describe('SharePanel', () => {
       screen.getByText('Revenue by region with the forecast for next quarter.'),
     ).toBeInTheDocument()
     expect(screen.getByText('Editor')).toBeInTheDocument()
-    expect(screen.getByText('yesterday')).toBeInTheDocument()
+    expect(
+      screen.getByText(formatTimestamp('2026-10-07T12:00:00Z', { now: NOW })),
+    ).toBeInTheDocument()
   })
 
   it('opens the reader in a new tab and the in-app details in the pane', async () => {

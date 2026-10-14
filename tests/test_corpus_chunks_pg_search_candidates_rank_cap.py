@@ -24,6 +24,7 @@ from src.repositories.corpus_chunks_pg import (
     _SELECT_CC_NO_EMBED,
     CorpusChunksPgRepository,
 )
+from tests.helpers.read_scope import collection_scope
 
 
 class _FakeResult:
@@ -60,7 +61,7 @@ class _FakeEngine:
 def _run(limit: int):
     engine = _FakeEngine()
     repo = CorpusChunksPgRepository(engine)
-    repo.search_candidates(["col_1"], "contract", limit=limit)
+    repo.search_candidates(collection_scope(["col_1"]), "contract", limit=limit)
     assert len(engine.calls) == 1
     return engine.calls[0]
 
@@ -81,7 +82,7 @@ def test_search_candidates_wraps_fts_predicate_in_a_capped_inner_subquery():
     assert "rank_cap" in params
     assert params["limit"] == 20
     assert params["query"] == "contract"
-    assert params["corpus_ids"] == ["col_1"]
+    assert params["rs_readable"] == ["col_1"]
 
 
 def test_rank_cap_is_always_at_least_the_result_limit():
@@ -134,7 +135,7 @@ def test_search_candidates_sorts_narrow_rows_and_fetches_columns_for_the_top_lim
     ranked = sql[sql.find("ranked AS (") : sql.find(f"SELECT {_SELECT_CC_NO_EMBED}")]
     final = sql[sql.find(f"SELECT {_SELECT_CC_NO_EMBED}") :]
 
-    assert "SELECT id, tsv, text FROM corpus_chunks" in matched and "LIMIT :rank_cap" in matched
+    assert "SELECT id, tsv, text FROM (SELECT * FROM corpus_chunks" in matched and "LIMIT :rank_cap" in matched
     assert (
         ranked.startswith("ranked AS (  SELECT id, ts_rank_cd(")
         and "FROM matched ORDER BY rank DESC LIMIT :limit" in ranked
@@ -147,7 +148,7 @@ def test_search_candidates_sorts_narrow_rows_and_fetches_columns_for_the_top_lim
 def _run_filename(limit: int):
     engine = _FakeEngine()
     repo = CorpusChunksPgRepository(engine)
-    repo.search_by_filename(["col_1"], ["quarterly", "report"], limit=limit)
+    repo.search_by_filename(collection_scope(["col_1"]), ["quarterly", "report"], limit=limit)
     assert len(engine.calls) == 1
     return engine.calls[0]
 
@@ -158,8 +159,8 @@ def test_search_by_filename_scopes_both_sides_of_the_join_by_corpus():
     pattern scan), and the chunk side keeps its own scope — fail-closed for
     a file whose row moved while its chunk rows did not."""
     sql, params = _run_filename(limit=20)
-    assert "cf.corpus_id = ANY(:corpus_ids)" in sql
-    assert "cc.corpus_id = ANY(:corpus_ids)" in sql
+    assert sql.count("rs_i.corpus_id = ANY(:rs_readable)") == 2
+    assert "FROM (SELECT * FROM corpus_files rs_i" in sql and "JOIN (SELECT * FROM corpus_chunks rs_i" in sql
     assert "cf.filename ILIKE :t0" in sql and "cf.filename ILIKE :t1" in sql
     assert sql.rstrip().endswith("LIMIT :limit")
-    assert params == {"corpus_ids": ["col_1"], "limit": 20, "t0": "%quarterly%", "t1": "%report%"}
+    assert params == {"rs_readable": ["col_1"], "limit": 20, "t0": "%quarterly%", "t1": "%report%"}

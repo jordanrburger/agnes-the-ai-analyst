@@ -184,8 +184,10 @@ describe('QuestionPanelIsland', () => {
   it('drops everything when the conversation is replaced', () => {
     setup()
     open()
+    const panels = () => screen.queryAllByRole('region', { name: 'Agnes has 2 questions' })
+    expect(panels()).toHaveLength(1)
     fire(CLEAR)
-    expect(screen.queryByRole('region')).toBeNull()
+    expect(panels()).toHaveLength(0)
     expect(mount.dataset.open).toBeUndefined()
   })
 })

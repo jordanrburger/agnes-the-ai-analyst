@@ -27,12 +27,14 @@ from app.auth.access import (
     require_resource_access,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.read_scope import get_read_scope
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.file_response import DisconnectAwareFileResponse
 from app.library_model import LIBRARY_DISPATCH, library_file_href
 from app.resource_types import ResourceType
 from src.audit_helpers import client_kind_from_user
+from src.corporate_memory.usage import ANALYST_SOURCE, CHAT_SOURCE
 from src.ingest.retrieval import SearchQueryTooBroad, SearchResults, retrieval_mode, search_with_meta
 from src.rbac import get_accessible_tables
 from src.repositories import (
@@ -42,6 +44,7 @@ from src.repositories import (
     table_registry_repo,
 )
 from src.search.unified import unified_search
+from src.sharepoint_access.scope import ReadScope
 
 #: The chunk leg's note for a genuine OUTAGE (#2151). Per-leg-only, unlike
 #: collections_search's own dedicated 503/422 — a normal multi-source query
@@ -275,8 +278,17 @@ async def knowledge_search(
     request: Request,
     q: str = Query(..., min_length=1, max_length=2000, description="Search query, at most 2,000 characters"),
     k: int = Query(10, ge=1, le=50),
+    client_session_id: str | None = Query(
+        None,
+        pattern=r"^[A-Za-z0-9_\-]{1,150}$",
+        description=(
+            "The Claude Code session the search runs in, sent by the analyst CLI. Memory items in the results are "
+            "recorded as retrieved by that session, so they count toward its uploaded conversation's attribution."
+        ),
+    ),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """One query across documents, the knowledge base, and the table catalog.
 
@@ -311,6 +323,7 @@ async def knowledge_search(
     from app.api.collections import _accessible_corpus_ids
 
     corpus_ids = _accessible_corpus_ids(user)
+    scope = scope.narrowed(corpus_ids)
 
     # #2151: resolve the chunk leg OURSELVES (rather than letting
     # unified_search fetch it internally) so a chunk-engine failure can
@@ -325,7 +338,7 @@ async def knowledge_search(
     chunk_degraded_note = _CHUNK_LEG_DEGRADED_NOTE
     if corpus_ids:
         try:
-            chunk_meta = await asyncio.to_thread(search_with_meta, corpus_ids, q, k=k)
+            chunk_meta = await asyncio.to_thread(search_with_meta, scope, q, k=k)
             # Carry the "bounded scan filled its cap" signal along as
             # `SearchResults.capped` (a list subclass — unified_search reads
             # it off whatever chunk list it is handed and re-emits it on its
@@ -424,7 +437,7 @@ async def knowledge_search(
 
     results = unified_search(
         q,
-        corpus_ids=corpus_ids,
+        scope=scope,
         tables=tables,
         metrics=metrics,
         plugins=plugins,
@@ -433,12 +446,16 @@ async def knowledge_search(
         knowledge_hits=memory_hits,
         k=k,
     )
-    if memory_hits and chat_session_id and not check_runner:
+    bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
+    analyst_thread = client_session_id if bearer else None
+    usage_thread = (CHAT_SOURCE, chat_session_id) if chat_session_id else (ANALYST_SOURCE, analyst_thread)
+    if memory_hits and usage_thread[1] and not check_runner:
         from src.audit_helpers import identity_for_audit
         from src.corporate_memory.usage import record_retrieved
 
         caller_id, _email = identity_for_audit(user)
-        await asyncio.to_thread(record_retrieved, chat_session_id, list(results), user_id=caller_id)
+        source, thread_id = usage_thread
+        await asyncio.to_thread(record_retrieved, thread_id, list(results), user_id=caller_id, source=source)
     # §5.9: every hit carries `open`, whether it opens natively (desktop) or
     # in the browser. A chunk hit's browser path needs its corpus's slug —
     # resolved ONCE per response (never per hit) over `corpus_ids`, which is
@@ -491,7 +508,7 @@ async def download_knowledge_artifact(
     collection grants or ownership via ``require_collection_access``. ETag mirrors
     ``/api/data/{table_id}/download``.
     """
-    from src.knowledge_packaging import artifacts_dir
+    from src.knowledge_packaging import artifact_path, load_state, servable, sharepoint_excluded_now
     from src.repositories import file_corpora_repo
 
     # Grants are not revoked when a collection is soft-deleted (a Library
@@ -502,9 +519,18 @@ async def download_knowledge_artifact(
     if file_corpora_repo().get(corpus_id) is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
 
-    path = artifacts_dir() / f"{corpus_id}.duckdb"
-    if not path.exists():
+    excluded = sharepoint_excluded_now()
+    path = artifact_path(corpus_id, excluded)
+    if not excluded and not path.exists():
         raise HTTPException(status_code=404, detail="Artifact not built yet")
+    if excluded and not (path.exists() and servable(load_state().get(corpus_id) or {})):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "sharepoint_package_withdrawn",
+                "message": "This package was built with SharePoint content and is withdrawn; run agnes pull again later.",
+            },
+        )
 
     stat = path.stat()
     etag = f'"{stat.st_mtime_ns}"'
@@ -581,12 +607,15 @@ async def list_knowledge_digests_for_caller(user=Depends(get_current_user)) -> d
     """
     from src.repositories import knowledge_digests_repo
 
+    from src.sharepoint_access.manifest import readable_digests
+
+    granted = [
+        d
+        for d in knowledge_digests_repo().list()
+        if (d.get("output_md") or "").strip() and _caller_can_read_digest(user, d["id"])
+    ]
     out = []
-    for d in knowledge_digests_repo().list():
-        if not (d.get("output_md") or "").strip():
-            continue
-        if not _caller_can_read_digest(user, d["id"]):
-            continue
+    for d in readable_digests(user, granted):
         generated_at = d.get("generated_at")
         out.append(
             {
@@ -623,9 +652,10 @@ async def get_knowledge_digest_content(
     visible banner — never a silent stale digest.
     """
     from src.repositories import knowledge_digests_repo
+    from src.sharepoint_access.manifest import readable_digests
 
     d = knowledge_digests_repo().get(digest_id)
-    if d is None or not (d.get("output_md") or "").strip():
+    if d is None or not (d.get("output_md") or "").strip() or not readable_digests(user, [d]):
         raise HTTPException(status_code=404, detail="Digest not found")
 
     try:

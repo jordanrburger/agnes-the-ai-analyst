@@ -44,6 +44,7 @@ class ClientSession(Base):
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     events: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     projected_revision: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    os_type: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("client", "client_session_id", name="uq_client_sessions_client_session"),

@@ -57,12 +57,12 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts_models import ArtifactOut
 from app.auth.access import (
-    accessible_collection_ids,
     can_access_collection,
     is_user_admin,
     require_collection_access,
 )
 from app.auth.dependencies import get_current_user
+from app.auth.read_scope import get_read_scope, require_collection_read
 from app.services.journey import mark_journey
 from src.audit_helpers import log_safe
 from src.collection_sources import collection_source, collection_sources, connections_for_collection
@@ -77,6 +77,7 @@ from src.repositories import (
     file_corpora_repo,
     table_registry_repo,
 )
+from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 from src.sql_ident import quote_ident
 
 #: What this module is, to `resource_grants.source` (src/grant_sources.py).
@@ -360,7 +361,7 @@ def _accessible_corpus_ids(user) -> list[str]:
     they own) instead of a per-row check. Goes through the repository factory
     (no raw DuckDB conn) → correct on the Postgres backend.
     """
-    allowed = accessible_collection_ids(user)
+    allowed = read_scope_for_request(user).accessible_collection_ids
     rows = file_corpora_repo().list_all()
     if allowed is None:
         return [r["id"] for r in rows]
@@ -372,7 +373,7 @@ async def list_collections(
     user=Depends(get_current_user),
 ):
     """List collections accessible to the caller (fail-closed)."""
-    allowed = accessible_collection_ids(user)  # None => admin
+    allowed = read_scope_for_request(user).accessible_collection_ids
     rows = [r for r in file_corpora_repo().list_all() if allowed is None or r["id"] in allowed]
     sources = collection_sources()
     return {"items": [_collection_out(r, sources=sources) for r in rows]}
@@ -458,6 +459,7 @@ async def search_collections(
     corpus_id: str | None = None,
     path_prefix: str | None = None,
     user=Depends(get_current_user),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """Hybrid search across the caller's accessible collections.
 
@@ -518,6 +520,7 @@ async def search_collections(
     corpus_id = corpus_id or None
     if corpus_id is not None:
         allowed = [c for c in allowed if c == corpus_id]
+    scope = scope.narrowed(allowed)
     # Same "blank means no filter" rule as `corpus_id` above: `?path_prefix=`
     # is what an unset optional looks like on the wire, and treating it as a
     # real prefix would scope the search to files whose path starts with the
@@ -533,7 +536,7 @@ async def search_collections(
         # is this codebase's established offload idiom for exactly this
         # (e.g. `app/api/mcp/foundation_tools.py`'s
         # `graph_repo().count_visible_nodes_by_type` call).
-        meta = await asyncio.to_thread(search_with_meta, allowed, q, k=k, path_prefix=path_prefix)
+        meta = await asyncio.to_thread(search_with_meta, scope, q, k=k, path_prefix=path_prefix)
     except SearchQueryTooBroad as exc:
         raise HTTPException(
             status_code=422,
@@ -634,15 +637,17 @@ def collection_detail_payload(collection_id: str, user: dict, conn) -> dict | No
     re-checked here (unlike the route, which still gates itself with
     `require_collection_access`): a Library `files` row only exists for a
     collection `build_library_model` already decided this caller may see.
-    `user`/`conn` are accepted for signature symmetry with the other
-    `_DETAIL_BUILDERS` entries and are unused.
+    `conn` is accepted for signature symmetry with the other
+    `_DETAIL_BUILDERS` entries and is unused; `user` is the authenticated
+    request principal the file listing is scoped to.
     """
     row = file_corpora_repo().get(collection_id)
     if not row:
         return None
+    scope = read_scope_for_request(user)
     cf_repo = corpus_files_repo()
-    files = cf_repo.list_for_corpus(collection_id, limit=DEFAULT_FILE_LIST_LIMIT)
-    files_total = cf_repo.count_for_corpus(collection_id)
+    files = cf_repo.list_for_corpus(collection_id, limit=DEFAULT_FILE_LIST_LIMIT, scope=scope)
+    files_total = cf_repo.count_for_corpus(collection_id, scope=scope)
     return {
         **_collection_out(row),
         "files": [_file_out(f) for f in files],
@@ -654,7 +659,7 @@ def collection_detail_payload(collection_id: str, user: dict, conn) -> dict | No
 @router.get("/{collection_id}")
 async def get_collection(
     collection_id: str,
-    user=Depends(require_collection_access("{collection_id}")),
+    user=Depends(require_collection_read("{collection_id}")),
 ):
     """Return a collection's metadata + a bounded preview of its files.
 
@@ -1356,6 +1361,7 @@ def _upsert_corpus_file(
     storage_path: str | None,
     sources_repo: Any,
     defer_row_purge: bool = False,
+    sp_origin: str | None = None,
 ) -> tuple[str, bool, int]:
     """Match-then-insert-or-update-in-place for one uploaded file.
 
@@ -1425,6 +1431,7 @@ def _upsert_corpus_file(
             size_bytes=size_bytes,
             storage_path=storage_path,
             path=path,
+            sp_origin=sp_origin,
         )
         # Unchanged content skips re-chunking only when the row actually
         # REACHED a usable state; a failed/parked row is retried instead of
@@ -1452,6 +1459,7 @@ def _upsert_corpus_file(
             size_bytes=size_bytes,
             storage_path=storage_path,
             path=path,
+            sp_origin=sp_origin,
         )
 
     if stable_id and sources_repo is not None:
@@ -2046,7 +2054,8 @@ async def list_files(
     q: str | None = None,
     status: str | None = None,
     order: str = "newest",
-    user=Depends(require_collection_access("{collection_id}")),
+    user=Depends(require_collection_read("{collection_id}")),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """List files in a collection (all processing statuses) — paginated,
     optionally filtered by filename/path substring (``q``) and/or exact
@@ -2075,7 +2084,7 @@ async def list_files(
     status = (status or "").strip() or None
 
     cf_repo = corpus_files_repo()
-    total = cf_repo.count_for_corpus(collection_id, q=q, status=status)
+    total = cf_repo.count_for_corpus(collection_id, q=q, status=status, scope=scope)
     files = cf_repo.list_for_corpus(
         collection_id,
         limit=limit,
@@ -2083,6 +2092,7 @@ async def list_files(
         q=q,
         status=status,
         order=order,
+        scope=scope,
     )
     return {
         "files": [_file_out(f) for f in files],
@@ -2529,18 +2539,19 @@ def _document_text_visible(caller: Any, collection_id: str) -> bool:
     (``top_class_for`` returns ``None``) is always visible: plain collections
     are unaffected by this predicate, byte for byte.
     """
-    from src.audience_classes import audience_classes_for_caller, top_class_for
+    from src.audience_classes import text_withheld_collection_ids
 
-    top = top_class_for(collection_id)
-    if top is None:
-        return True
-    if isinstance(caller, dict) and is_user_admin(caller.get("id")):
-        return True
-    held = audience_classes_for_caller(caller, [collection_id]).get(collection_id, frozenset())
-    return top in held
+    return collection_id not in text_withheld_collection_ids(caller, [collection_id])
 
 
 def _readable_file_or_404(collection_id: str, file_id: str, user: dict) -> dict:
+    row = _collection_or_grant_file_or_404(collection_id, file_id, user)
+    if not read_scope_for_request(user).sp_allows_file(file_id):
+        raise HTTPException(status_code=404, detail="file_not_found")
+    return row
+
+
+def _collection_or_grant_file_or_404(collection_id: str, file_id: str, user: dict) -> dict:
     """The file's row, if this caller may read it — else 404.
 
     Mirrors the per-file access rule the web detail page uses: the parent

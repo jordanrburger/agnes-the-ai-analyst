@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import pytest
 
+pytestmark = pytest.mark.pg_only
+
 
 def _skip_unless_pg(state_backend) -> None:
     if state_backend != "pg":

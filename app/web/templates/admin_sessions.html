@@ -250,13 +250,13 @@ remain in the table above either way.">Failing tools in this window</h3>
          re-init hook (#1473). Same for #sx-model below. #}
       <select id="sx-user" class="obs-select ds-dropdown-native"><option value="">Any</option></select>
       {{ ds.dropdown(id='sx-user-dd', target='sx-user', aria_label='Filter by user',
-                     options=[{'value': '', 'label': 'Any'}]) }}
+                     options=[{'value': '', 'label': 'Any'}], search='Search users…') }}
     </div>
     <div class="obs-filter">
       <label for="sx-model">Model</label>
       <select id="sx-model" class="obs-select ds-dropdown-native"><option value="">Any</option></select>
       {{ ds.dropdown(id='sx-model-dd', target='sx-model', aria_label='Filter by model',
-                     options=[{'value': '', 'label': 'Any'}]) }}
+                     options=[{'value': '', 'label': 'Any'}], search='Search models…') }}
     </div>
     <div class="obs-filter">
       <label for="sx-source">Surface</label>
@@ -307,7 +307,7 @@ remain in the table above either way.">Failing tools in this window</h3>
       <label for="sx-tag">Tag</label>
       <select id="sx-tag" class="obs-select ds-dropdown-native"><option value="">Any</option></select>
       {{ ds.dropdown(id='sx-tag-dd', target='sx-tag', aria_label='Filter by tag',
-                     options=[{'value': '', 'label': 'Any'}]) }}
+                     options=[{'value': '', 'label': 'Any'}], search='Search tags…') }}
     </div>
     <div class="obs-filter" id="sx-rating-cell" hidden>
       <label for="sx-rating">Rating</label>
@@ -748,10 +748,8 @@ remain in the table above either way.">Failing tools in this window</h3>
     items.forEach(it => {
       const o = document.createElement('option');
       o.value = it.value;
-      // A null count means "in use, but the vocabulary did not say how
-      // often" — an applied tag outside the top 50. `(null)` would be worse
-      // than no number at all.
       const label = (labels && labels[it.value]) || it.value;
+      o.dataset.search = label;
       o.textContent = it.count == null ? label : label + ' (' + it.count + ')';
       sel.appendChild(o);
     });
@@ -767,6 +765,7 @@ remain in the table above either way.">Failing tools in this window</h3>
         const o = document.createElement('option');
         o.value = current;
         o.textContent = (labels && labels[current]) || current;
+        o.dataset.search = o.textContent;
         sel.appendChild(o);
       }
       sel.value = current;
@@ -797,7 +796,7 @@ remain in the table above either way.">Failing tools in this window</h3>
     const nameHtml = ariaLabel ? `<span class="ds-dropdown-name" id="${ddId}-name">${escapeHtml(ariaLabel)}</span>` : '';
     const labelledBy = ariaLabel ? ` aria-labelledby="${ddId}-name ${ddId}-btn-label"` : '';
     const items = opts
-      .map(o => `<li class="ds-dropdown-menu-item${o === currentOpt ? ' is-selected' : ''}" role="menuitemradio" aria-checked="${o === currentOpt}" tabindex="0" data-value="${escapeHtml(o.value)}">${escapeHtml(o.textContent)}</li>`)
+      .map(o => `<li class="ds-dropdown-menu-item${o === currentOpt ? ' is-selected' : ''}" role="menuitemradio" aria-checked="${o === currentOpt}" tabindex="0" data-value="${escapeHtml(o.value)}"${o.dataset.search ? ` data-search="${escapeHtml(o.dataset.search)}"` : ''}>${escapeHtml(o.textContent)}</li>`)
       .join('');
     dd.innerHTML = `<button type="button" class="ds-dropdown-btn" id="${ddId}-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="${ddId}-menu"${labelledBy}>${nameHtml}<span class="ds-dropdown-btn-label" id="${ddId}-btn-label">${currentOpt ? escapeHtml(currentOpt.textContent.trim()) : ''}</span><svg class="ds-dropdown-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><ul class="ds-dropdown-menu" id="${ddId}-menu" role="menu" aria-label="${escapeHtml(ariaLabel || 'Options')}" hidden>${items}</ul>`;
     if (window.dsDropdownInit) window.dsDropdownInit(dd);

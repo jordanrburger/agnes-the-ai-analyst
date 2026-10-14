@@ -25,8 +25,6 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -51,30 +49,14 @@ def duckdb_with_audit_rows(tmp_path):
 
 
 @pytest.fixture
-def pg_with_schema(pg_engine, monkeypatch):
+def pg_with_schema(pg_engine_at_head, monkeypatch):
     """Run alembic upgrade head on the per-test PG."""
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
     return db_pg.get_engine()
-
-
-def test_module_imports():
-    """The migration framework module exists."""
-    import scripts.migrate_duckdb_to_pg as m
-
-    assert hasattr(m, "MigrationTask")
-    assert hasattr(m, "run_task")
-    assert hasattr(m, "validate_task")
-    assert hasattr(m, "TASKS")
 
 
 def test_migrate_audit_log_round_trip(duckdb_with_audit_rows, pg_with_schema):

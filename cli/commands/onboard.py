@@ -681,16 +681,24 @@ def _step_init(
 # --------------------------------------------------------------------------- #
 # Step 2 — catalog smoke
 # --------------------------------------------------------------------------- #
-def _step_telemetry(*, quiet: bool) -> list[dict]:
+def _telemetry_required(*, quiet: bool) -> bool:
+    from cli.lib.telemetry_policy import required_by_server
+
+    with _quiet_stdout(quiet):
+        return required_by_server() is True
+
+
+def _step_telemetry(*, quiet: bool, required: bool = False) -> list[dict]:
     from cli.commands.telemetry import CLIENT_IDS, OK_STATUSES, enable_telemetry
 
+    lead = [_row("telemetry", "notice", "required by the server for your group")] if required else []
     try:
         with _quiet_stdout(quiet):
             report, _trailer, ok = enable_telemetry(list(CLIENT_IDS), force=False, replace=False, as_json=None)
     except typer.Exit as exc:
-        return [_row("telemetry", "failed", getattr(exc, "message", None) or f"exit_code={exc.exit_code}")]
+        return [*lead, _row("telemetry", "failed", getattr(exc, "message", None) or f"exit_code={exc.exit_code}")]
     except Exception as exc:  # noqa: BLE001
-        return [_row("telemetry", "failed", f"{type(exc).__name__}: {exc}")]
+        return [*lead, _row("telemetry", "failed", f"{type(exc).__name__}: {exc}")]
     rows = [
         _row(
             "telemetry",
@@ -701,8 +709,8 @@ def _step_telemetry(*, quiet: bool) -> list[dict]:
     ]
     if not ok and not any(r["status"] == "failed" for r in rows):
         reasons = "; ".join(f"{r['detail'] or r['step']} ({r['status']})" for r in rows)
-        return [_row("telemetry", "failed", f"no client was configured for session telemetry: {reasons}")]
-    return rows
+        return [*lead, _row("telemetry", "failed", f"no client was configured for session telemetry: {reasons}")]
+    return [*lead, *rows]
 
 
 def _step_catalog(*, quiet: bool) -> dict:
@@ -1267,8 +1275,9 @@ def onboard(
         raise typer.Exit(EXIT_INIT_FAILED) from exc
 
     # --- Steps 2-5: reported, never fatal ---------------------------------
-    if telemetry:
-        rows.extend(_step_telemetry(quiet=quiet))
+    required = False if telemetry else _telemetry_required(quiet=quiet)
+    if telemetry or required:
+        rows.extend(_step_telemetry(quiet=quiet, required=required))
     rows.append(_guarded("catalog", lambda: _step_catalog(quiet=quiet)))
     rows.append(_guarded("preflight", lambda: _step_preflight(clients)))
     if not _is_default_clients(clients):

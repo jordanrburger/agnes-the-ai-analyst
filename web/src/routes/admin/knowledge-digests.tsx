@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage } from '../../patterns'
 import { digestsApi } from '../../features/knowledge-digests/api'
 import {
@@ -43,7 +43,6 @@ function KnowledgeDigestsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => digestsApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const [filter, setFilter] = useState('')
   const [editOpen, setEditOpen] = useState(false)
   const [editing, setEditing] = useState<DigestDetail | null>(null)
@@ -73,10 +72,10 @@ function KnowledgeDigestsRoute() {
   useEffect(() => {
     if (collections.error)
       toast('Failed to load collections: ' + collections.error.message, 'error')
-  }, [collections.error, toast])
+  }, [collections.error])
   useEffect(() => {
     if (digests.error) toast('Failed to load digests: ' + digests.error.message, 'error')
-  }, [digests.error, toast])
+  }, [digests.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
@@ -242,7 +241,6 @@ function KnowledgeDigestsRoute() {
         onCancel={closeConfirm}
         onConfirm={() => deleting && remove.mutate(deleting.id)}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

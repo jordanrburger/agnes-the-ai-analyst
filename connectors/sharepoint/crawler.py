@@ -3554,8 +3554,7 @@ class _Ingestor:
         from app.api.collections import _upsert_corpus_file
         from src.file_storage import store_corpus_bytes
 
-        data = markdown.encode("utf-8")
-        stored = store_corpus_bytes(collection_id, filename, data)
+        stored = store_corpus_bytes(collection_id, filename, markdown.encode("utf-8"))
         existed = self._sources_repo.resolve(collection_id, stable_id) is not None
         file_id, needs_processing, _claims_purged = _upsert_corpus_file(
             collection_id,
@@ -3571,6 +3570,7 @@ class _Ingestor:
             size_bytes=stored.size_bytes,
             storage_path=stored.storage_path,
             sources_repo=self._sources_repo,
+            sp_origin="sharepoint",
         )
         if needs_processing:
             from src.ingest.runner import ingest_file
@@ -9084,10 +9084,10 @@ async def crawl_scopes(
     state_for: Callable[[DriveTarget], Dict[str, Any]],
     save_for: Callable[[DriveTarget, Dict[str, Any]], None],
     stored_ctag_matches: Optional[Callable[[str, str, str], bool]] = None,
+    ingestor: Optional[_Ingestor] = None,
 ) -> None:
     connection_id = str(connection["id"])
     anonymization_key, detector = resolve_anonymizer([scope for scope, _targets in scope_targets])
-    governor = _ConcurrencyGovernor(cap, stats=stats)
     convert_pool = _ConvertProcessPool(
         cap,
         recycle_after_docs=_convert_recycle_after_docs(),
@@ -9121,14 +9121,14 @@ async def crawl_scopes(
             connection_id,
             targets_by_scope=targets_by_scope,
             transport=transport,
-            ingestor=_Ingestor(),
+            ingestor=ingestor or _Ingestor(),
             stats=stats,
             max_file_mb=max_file_mb,
             anonymization_key=anonymization_key,
             recorder=recorder,
             detector=detector,
             deadline=deadline,
-            governor=governor,
+            governor=_ConcurrencyGovernor(cap, stats=stats),
             stop_watcher=stop_watcher,
             convert_pool=convert_pool,
             force_reprocess=force_reprocess,

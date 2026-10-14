@@ -10,7 +10,7 @@ import uuid
 import zlib
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
@@ -26,12 +26,13 @@ from src.repositories import (
     audit_repo,
     client_sessions_repo,
 )
-from src.session_purge import purge_session_analysis, purge_session_files
+from src.session_purge import PurgeReport, purge_session_analysis, purge_session_files
 
 logger = logging.getLogger(__name__)
 
 _FILENAME_RE = re.compile(r"^[A-Za-z0-9._\-]{1,200}$")
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,150}$")
+_MEMORY_MANIFEST_MAX_CHARS = 262_144
 _BOOKKEEPING_TYPES = frozenset(
     {
         "agent-name",
@@ -169,6 +170,7 @@ async def _stream_to_temp_gunzip(file: UploadFile) -> tuple[tempfile.NamedTempor
 async def upload_session(
     background: BackgroundTasks,
     file: UploadFile = File(...),
+    memory_manifest: str | None = Form(None, max_length=_MEMORY_MANIFEST_MAX_CHARS),
     user: dict = Depends(get_current_user),
 ):
     """Upload a Claude session transcript (JSONL).
@@ -177,6 +179,13 @@ async def upload_session(
     task), so its tokens show up in usage data seconds after the push instead
     of on the next ten-minute sweep. The sweep stays as the catch-up path for
     collector-ingested files and for one-shots that fail here.
+
+    ``memory_manifest`` is optional: a JSON list of ``{"id", "revision"}``, the
+    corporate-memory items the workspace's bundle carried when the session
+    started. Items the caller can still receive are recorded as delivered to
+    the session's conversation, and the response reports how many as
+    ``memory_delivered``. A malformed manifest records nothing and never fails
+    the upload.
     """
     user_id = user["id"]
 
@@ -238,7 +247,38 @@ async def upload_session(
     # share the `session_processor_state` hash ledger.
     background.add_task(process_single_session, user_id, filename)
 
-    return {"status": "ok", "filename": filename, "size": size}
+    response: dict = {"status": "ok", "filename": filename, "size": size}
+    if memory_manifest is not None:
+        response["memory_delivered"] = await run_in_threadpool(_record_memory_manifest, user, target, memory_manifest)
+    return response
+
+
+def _record_memory_manifest(user: dict, transcript: Path, memory_manifest: str) -> int:
+    from services.session_pipeline.lib import parse_jsonl, thread_id_of
+    from src.corporate_memory.usage import record_analyst_delivered
+
+    try:
+        manifest = json.loads(memory_manifest)
+        thread_id = thread_id_of(parse_jsonl(transcript))
+        return record_analyst_delivered(user, thread_id, manifest) if thread_id else 0
+    except Exception:
+        logger.exception("memory manifest: could not record delivery for %s", transcript.name)
+        return 0
+
+
+def _purge_own_analyst_usage(report: PurgeReport, user_id: str, filename: str) -> None:
+    from src.corporate_memory.usage import ANALYST_SOURCE
+    from src.repositories import RequiresPostgresBackend, memory_item_usage_repo
+
+    session_id = filename.removesuffix(".jsonl")
+    try:
+        report.memory_usage += memory_item_usage_repo().delete_threads([(ANALYST_SOURCE, session_id)], user_id=user_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("session retract: could not purge memory usage for %s", filename)
+        if "memory_item_usage" not in report.failed:
+            report.failed.append("memory_item_usage")
 
 
 class SessionRetractResponse(BaseModel):
@@ -267,6 +307,7 @@ def retract_session(
         )
     user_id = user["id"]
     report = purge_session_files([f"{user_id}/{filename}"])
+    _purge_own_analyst_usage(report, user_id, filename)
     removed = {key: value for key, value in report.as_params().items() if isinstance(value, int)}
     log_safe(
         user_id=user_id,

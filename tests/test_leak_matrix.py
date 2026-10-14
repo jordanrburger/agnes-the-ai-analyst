@@ -219,3 +219,216 @@ def test_render_states_plainly_that_gaps_are_not_a_clean_result(matrix_env):
     assert "NOT SWEPT" in text
     assert "not a clean result" in text
     assert any(f.severity == GAP for f in findings)
+
+
+@pytest.fixture
+def file_env(matrix_env, tmp_path):
+    from src.repositories import corpus_files_repo, file_corpora_repo
+
+    corpus_id = file_corpora_repo().create(name="Leak Docs", slug="leak-docs", description=None, created_by="analyst1")
+    blob = tmp_path / "file_corpora" / corpus_id / "leak-note.txt"
+    blob.parent.mkdir(parents=True)
+    blob.write_text("a note about the leak matrix", encoding="utf-8")
+    corpus_files_repo().add(
+        corpus_id=corpus_id,
+        filename="leak-note.txt",
+        sha256="0" * 64,
+        file_type=".txt",
+        size_bytes=blob.stat().st_size,
+        storage_path=str(blob),
+        path="docs/leak-note.txt",
+    )
+    return {**matrix_env, "admin_token": create_access_token("admin1", "admin@test.com")}
+
+
+def _file_personas(env, *, analyst_expects):
+    from leak_matrix import Persona
+
+    return (
+        Persona("analyst", env["analyst_token"], expect_files=list(analyst_expects)),
+        Persona("outsider", env["outsider_token"]),
+    )
+
+
+def _run_file_sweep(env, personas):
+    from leak_matrix import discover_files, sweep_files
+
+    client = AsgiClient(env["app"])
+    findings = []
+    inventory = discover_files(
+        client, env["admin_token"], [{"key": "docs/leak-note.txt", "filename": "leak-note.txt"}], findings
+    )
+    for p in personas:
+        sweep_files(client, p, inventory, findings)
+    return findings
+
+
+def test_file_probes_are_clean_when_the_declared_files_match(file_env):
+    from leak_matrix import GAP
+
+    analyst, outsider = _file_personas(file_env, analyst_expects=["docs/leak-note.txt"])
+    findings = _run_file_sweep(file_env, [analyst, outsider])
+
+    real = [f for f in findings if f.severity != GAP]
+    assert real == [], [f.line() for f in real]
+    assert analyst.saw_files == ["docs/leak-note.txt"]
+    assert analyst.listed_files == ["docs/leak-note.txt"]
+    assert outsider.saw_files == [] and outsider.listed_files == []
+
+
+def test_a_file_reached_but_not_declared_is_reported_on_every_file_surface(file_env):
+    from leak_matrix import LEAK
+
+    analyst, outsider = _file_personas(file_env, analyst_expects=[])
+    findings = _run_file_sweep(file_env, [analyst, outsider])
+
+    surfaces = {f.surface for f in findings if f.severity == LEAK and f.persona == "analyst"}
+    assert "GET /api/collections/{id}/files/{file_id}/preview" in surfaces
+    assert "GET /api/collections/{id}/files" in surfaces
+
+
+def test_a_declared_file_that_is_unreachable_is_reported(file_env):
+    from leak_matrix import WRONGLY_DENIED
+
+    analyst, outsider = _file_personas(file_env, analyst_expects=[])
+    outsider.expect_files = ["docs/leak-note.txt"]
+    findings = _run_file_sweep(file_env, [analyst, outsider])
+
+    assert any(f.severity == WRONGLY_DENIED and f.persona == "outsider" for f in findings)
+
+
+def test_expectations_are_selected_by_mode():
+    from leak_matrix import by_mode
+
+    expectation = {"collection": ["a"], "document": []}
+    assert by_mode(expectation, "collection") == ["a"]
+    assert by_mode(expectation, "document") == []
+    assert by_mode(expectation, None) is None
+    assert by_mode(["a"], "document") == ["a"]
+
+
+class _Stub:
+    def __init__(self, search_body=None, *, type_map=None):
+        self.search_body = search_body or {}
+        self.type_map = type_map if type_map is not None else {"types": [], "total": 0}
+        self.searched = []
+
+    def call(self, method, path, token, body=None):
+        if path == "/api/graph/type-map":
+            return 200, self.type_map
+        if path == "/api/graph/search":
+            self.searched.append(body)
+            return 200, self.search_body
+        return 404, {}
+
+
+def _target(**extra):
+    return [{"id": "f_target", "name": "acme", "visible_to": ["reader"], **extra}]
+
+
+def _sweep_stub(stub, fact_subjects):
+    from leak_matrix import Persona, sweep_persona
+
+    p = Persona(name="reader", token="t")
+    findings = []
+    sweep_persona(stub, p, [], findings, fact_subjects=fact_subjects)
+    return p, findings
+
+
+@pytest.mark.parametrize(
+    ("limit_applied", "expected"),
+    [(True, "GAP"), (False, "WRONGLY-DENIED")],
+)
+def test_a_missing_name_hit_is_a_gap_only_when_the_page_was_capped(limit_applied, expected):
+    stub = _Stub({"subjects": [{"id": "f_other"}], "limit_applied": limit_applied})
+    _, findings = _sweep_stub(stub, _target())
+
+    search = [f for f in findings if f.surface == "POST /api/graph/search"]
+    assert [f.severity for f in search] == [expected], [f.line() for f in findings]
+
+
+def test_a_declared_subject_type_narrows_the_search():
+    stub = _Stub({"subjects": [{"id": "f_target"}]})
+    _sweep_stub(stub, _target(type="client"))
+
+    assert stub.searched[0].get("type") == "client"
+
+
+@pytest.mark.parametrize("type_map", [{"types": []}, {"types": [], "total": True}, {"types": [], "total": -1}])
+def test_a_type_map_without_a_usable_total_is_a_gap(type_map):
+    from leak_matrix import GAP
+
+    p, findings = _sweep_stub(_Stub(type_map=type_map), [])
+
+    assert [f for f in findings if f.severity == GAP and f.surface == "GET /api/graph/type-map"]
+    assert p.visible_fact_total is None
+    assert "GET /api/graph/type-map" not in p.probed
+
+
+def test_a_zero_total_is_a_real_answer():
+    from leak_matrix import GAP
+
+    p, findings = _sweep_stub(_Stub(type_map={"types": [], "total": 0}), [])
+
+    assert not [f for f in findings if f.severity == GAP and "/api/graph" in f.surface]
+    assert p.visible_fact_total == 0
+
+
+def test_fail_on_gap_turns_a_gap_only_run_into_a_nonzero_exit(tmp_path, monkeypatch):
+    import json
+
+    import leak_matrix as lm
+
+    cfg = {
+        "base_url": "https://x",
+        "fact_subjects": [{"id": "f_target", "name": "acme", "visible_to": []}],
+        "personas": [{"name": "reader", "token": "t"}],
+    }
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps(cfg))
+
+    class Off:
+        def call(self, method, path_, token, body=None):
+            if path_.startswith("/api/graph"):
+                return 404, {}
+            if path_ == "/api/v2/catalog":
+                return 200, {"tables": []}
+            if path_ == "/api/collections":
+                return 200, {"items": []}
+            return 200, {}
+
+    monkeypatch.setattr(lm, "Client", lambda *a, **k: Off())
+
+    monkeypatch.setattr(sys, "argv", ["leak_matrix.py", "--config", str(path), "--fail-on-leak"])
+    assert lm.main() == 0
+    monkeypatch.setattr(sys, "argv", ["leak_matrix.py", "--config", str(path), "--fail-on-gap"])
+    assert lm.main() == 1
+
+
+@pytest.mark.parametrize("name", ["leak-matrix.example.yaml", "leak-matrix.sharepoint.example.yaml"])
+def test_the_example_configs_satisfy_the_validation_main_applies(name):
+    from leak_matrix import load_config
+
+    cfg = load_config(str(Path(__file__).resolve().parents[1] / "config" / name))
+    assert cfg.get("base_url")
+    assert cfg.get("personas")
+    for raw in cfg["personas"]:
+        assert raw.get("name")
+    for entry in cfg.get("fact_subjects") or []:
+        assert isinstance(entry, dict) and entry.get("id")
+
+
+def test_a_search_hit_counts_only_rows_that_hold_the_whole_phrase_or_the_named_file():
+    from leak_matrix import _hit_count
+
+    body = {
+        "results": [
+            {"type": "plugin", "text": "bonus pool"},
+            {"type": "chunk", "text": "a bonus only"},
+            {"type": "chunk", "text": "The Bonus   Pool is 2.3 million"},
+            {"type": "chunk", "text": "unrelated", "filename": "unique.md"},
+        ]
+    }
+    assert _hit_count(body, "bonus pool") == 1
+    assert _hit_count(body, "bonus pool", "unique.md") == 2
+    assert _hit_count(body, "") == 0

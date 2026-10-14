@@ -1247,6 +1247,7 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
     if getattr(session, "is_co_session", False):
         return None
     agent_id = getattr(session, "agent_id", None)
+    agent = None
     if agent_id:
         from src.repositories import agents_repo
 
@@ -1254,6 +1255,7 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
         if agent is None or agent.get("deleted_at") is not None:
             return None
 
+    from app.chat.agent_profile import graph_enabled_for
     from app.chat.workspace_prompt import render_sandbox_workspace_prompt
 
     # The clock is PINNED to the session's start, and that is what keeps this
@@ -1278,6 +1280,7 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
         has_cli=False,
         now=getattr(session, "started_at", None),
         data_overview=data_overview,
+        graph_enabled=agent is None or graph_enabled_for(agent),
     )
     # Same emptiness guard as `WorkdirManager`: a prompt that renders blank
     # must not blank out the template's own instructions.
@@ -1622,6 +1625,7 @@ def _as_utc(moment: datetime) -> datetime:
 def _active_notes_in_budget(agent: dict[str, Any], session: Any) -> list[dict[str, Any]]:
     from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, memory_reader_ids, memory_visible_to, select_in_budget
     from src.repositories import agent_memories_repo
+    from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 
     readers = memory_reader_ids(session)
     notes = [
@@ -1629,6 +1633,7 @@ def _active_notes_in_budget(agent: dict[str, Any], session: Any) -> list[dict[st
         for note in agent_memories_repo().list_active(agent["id"])
         if memory_visible_to(note, agent.get("owner_user_id"), readers)
     ]
+    notes = readable_agent_memories(reader_scopes(readers), notes)
     as_of = getattr(session, "started_at", None)
     if as_of is not None:
         cutoff = _as_utc(as_of)

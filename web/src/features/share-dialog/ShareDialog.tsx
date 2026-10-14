@@ -3,7 +3,7 @@ import { Lock, Search, Users } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import type { ApiClient } from '../../api/client'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import {
   addGroup,
   applyAct,
@@ -27,6 +27,7 @@ import {
   type Tone,
 } from './model'
 import { StateView } from '../../patterns/StateView'
+import { formatTimestamp } from '../../patterns/timeFormat'
 
 const C = {
   text: 'var(--ds-text-primary)',
@@ -63,17 +64,7 @@ export interface ShareDialogProps {
   onDeclinesSeen: () => void
 }
 
-function fmtDate(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  return d.toLocaleDateString(document.documentElement.lang || 'en', {
-    day: 'numeric',
-    month: 'short',
-  })
-}
-
 export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: ShareDialogProps) {
-  const toast = useAppToast()
   const queryClient = useQueryClient()
   const type = request.resourceType
   const id = request.resourceId
@@ -116,7 +107,10 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
     if (pickerKey > 0) document.getElementById('share-dialog-search')?.focus()
   }, [pickerKey])
 
-  const rows = useMemo(() => (model ? buildRows(model, fmtDate) : []), [model])
+  const rows = useMemo(
+    () => (model ? buildRows(model, (iso) => formatTimestamp(iso)) : []),
+    [model],
+  )
   const summary = model ? changeSummary(model) : null
   const options = model ? availableGroups(model, query) : []
 

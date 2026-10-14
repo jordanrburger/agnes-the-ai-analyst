@@ -27,7 +27,7 @@ def _auth(token: str) -> dict:
 
 class TestProfileTokenTtlDropdown:
     def test_custom_dropdown_markup_present(self, seeded_app):
-        resp = seeded_app["client"].get("/me/profile", headers=_auth(seeded_app["admin_token"]))
+        resp = seeded_app["client"].get("/_legacy/me/profile", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         text = resp.text
         assert 'class="ds-dropdown"' in text
@@ -45,6 +45,6 @@ class TestProfileTokenTtlDropdown:
         assert 'aria-checked="true"' in text
 
     def test_dropdown_js_module_is_loaded(self, seeded_app):
-        resp = seeded_app["client"].get("/me/profile", headers=_auth(seeded_app["admin_token"]))
+        resp = seeded_app["client"].get("/_legacy/me/profile", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         assert "js/components/ds_dropdown.js" in resp.text

@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import { formatTimestamp } from '../../patterns'
 import type { AttentionItem, SetupStep } from '../../patterns/SettingsOverview'
 import {
   settingAnchor,
@@ -175,19 +176,6 @@ export function legacyTarget(data: SettingsResponse, hash: string): string | und
   return setting ? areaHref(setting.area) : undefined
 }
 
-const TIME = new Intl.DateTimeFormat(undefined, {
-  day: 'numeric',
-  month: 'short',
-  hour: '2-digit',
-  minute: '2-digit',
-})
-
-export function when(iso: string | null | undefined): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : TIME.format(d)
-}
-
 function areaName(data: SettingsResponse, id: string | null | undefined): string | undefined {
   return id ? data.areas.find((a) => a.id === id)?.name : undefined
 }
@@ -273,7 +261,7 @@ export function pendingChanges(
     key: p.key,
     label: p.label,
     areaName: areaName(data, p.area) ?? p.area,
-    savedAt: when(p.saved_at),
+    savedAt: formatTimestamp(p.saved_at),
     savedBy: p.saved_by,
     href: shown.has(p.key) ? areaHref(p.area, p.key) : undefined,
   }))
@@ -285,7 +273,7 @@ export function historyEntries(
 ): HistoryEntry[] | undefined {
   return history?.entries.map((h) => ({
     id: h.id,
-    at: when(h.at),
+    at: formatTimestamp(h.at),
     when: h.at,
     who: h.who,
     areaName: areaName(data, h.area),

@@ -48,6 +48,16 @@ A few things on the new-chat page are worth knowing:
   skills list. That text is not captured either: click the message box, or
   press **Esc** and then **/**, before you type.
 
+### Following what {{ brand }} is doing
+
+While {{ brand }} works, a single line under its message says what it is
+doing right now, such as "Querying orders", with a timer once a step takes a
+while. When the answer is done, the line folds into a short summary such as
+"4 steps · 1 retried". Open it to see each step by name, the result of a
+query as a table, or what went wrong in plain words. If a step needed a
+connection you don't have yet, a line under the steps says which one and
+links to where you can connect it.
+
 ### Commands {{ brand }} will not run
 
 {{ brand }} runs shell commands in a sandbox with a built-in guard. Some
@@ -161,6 +171,16 @@ with {{ brand }} every twenty seconds. If the connection stops answering, or it
 answers but the answer you are waiting for has already finished, the page
 reconnects by itself and shows the answer as it stands; you do not need to
 reload. A long step that is still running is left alone.
+
+### If a conversation's earlier messages don't load
+
+When {{ brand }} is busy or your connection drops, opening a conversation can
+fail to load its earlier messages. The conversation then says "Couldn't load
+the earlier messages in this conversation. Nothing is lost." at the top, with
+a **Retry** button. Nothing was deleted, and an answer that is being written
+keeps arriving below. Press **Retry** to load the earlier messages again; if
+an answer is still being written, they load once it finishes. {{ brand }} also
+tries again by itself after each answer finishes.
 
 ### If the server restarts while an answer is being written
 

@@ -558,7 +558,7 @@ def test_user_detail_dropdown_hides_google_managed_groups(fresh_db):
     _, token = _seed_admin()
     target_uid = _create_user("victim2@test")
     resp = client.get(
-        f"/admin/users/{target_uid}",
+        f"/_legacy/admin/users/{target_uid}",
         headers={"Accept": "text/html"},
         cookies={"access_token": token},
     )
@@ -578,7 +578,7 @@ def test_admin_user_detail_template_uses_color_coded_chips(fresh_db):
     _, token = _seed_admin()
     target_uid = _create_user("victim@test")
     resp = client.get(
-        f"/admin/users/{target_uid}",
+        f"/_legacy/admin/users/{target_uid}",
         headers={"Accept": "text/html"},
         cookies={"access_token": token},
     )

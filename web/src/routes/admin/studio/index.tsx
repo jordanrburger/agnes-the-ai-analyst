@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { useAppToast } from '../../../components/Toaster'
+import { toast } from '../../../patterns/toast'
 import { IndexPage } from '../../../patterns'
 import { handoff } from '../../__root'
 import { studioApi } from '../../../features/studio/api'
@@ -15,13 +15,12 @@ export const Route = createFileRoute('/admin/studio/')({
 function StudioIndexRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => studioApi(api), [api])
-  const toast = useAppToast()
 
   const domains = useQuery({ queryKey: ['studio-domains'], queryFn: client.listDomains })
 
   useEffect(() => {
     if (domains.error) toast('Failed to load: ' + domains.error.message, 'error')
-  }, [domains.error, toast])
+  }, [domains.error])
 
   return (
     <IndexPage

@@ -2737,7 +2737,7 @@ def _chunk_artifact_entries(user) -> list:
     ``/api/collections``.
     """
     from app.api.collections import _accessible_corpus_ids
-    from src.knowledge_packaging import artifacts_dir, load_state
+    from src.knowledge_packaging import SHAREPOINT_EXCLUDED_KEY, artifact_path, load_state, servable
 
     state = load_state()
     if not state:
@@ -2746,7 +2746,8 @@ def _chunk_artifact_entries(user) -> list:
     names = {c["id"]: c.get("name") for c in file_corpora_repo().list_all()}
     out = []
     for cid in sorted(state):
-        if cid not in allowed or not (artifacts_dir() / f"{cid}.duckdb").exists():
+        excluded = bool(state[cid].get(SHAREPOINT_EXCLUDED_KEY))
+        if cid not in allowed or not artifact_path(cid, excluded).exists() or not servable(state[cid]):
             continue
         entry = state[cid]
         out.append(
@@ -2781,14 +2782,16 @@ def _digest_entries(user) -> list:
     """
     from app.api.knowledge_search import _caller_can_read_digest
     from src.repositories import knowledge_digests_repo
+    from src.sharepoint_access.manifest import readable_digests
 
+    granted = [
+        d
+        for d in knowledge_digests_repo().list()
+        if (d.get("output_md") or "").strip() and _caller_can_read_digest(user, d["id"])
+    ]
     out = []
-    for d in knowledge_digests_repo().list():
+    for d in readable_digests(user, granted):
         output_md = d.get("output_md") or ""
-        if not output_md.strip():
-            continue
-        if not _caller_can_read_digest(user, d["id"]):
-            continue
         status = d.get("status") or "pending"
         status_reason = d.get("status_reason")
         generated_at = d.get("generated_at")

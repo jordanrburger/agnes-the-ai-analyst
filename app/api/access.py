@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -25,7 +26,9 @@ from sqlalchemy import exc as sa_exc
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.read_scope import get_read_scope
 from app.resource_types import ResourceType, list_resource_types
+from app.services.user_shares import shares_owned_by
 from app.services.library_sharing import (
     approve_pending_for_grant,
     record_agent_share_added,
@@ -54,6 +57,7 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.user_groups import SystemGroupProtected
+from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
 
@@ -216,14 +220,14 @@ async def get_resource_types(
 # ---------------------------------------------------------------------------
 
 
-def _search_corpus_files(q: str, limit: int) -> list[dict]:
+def _search_corpus_files(q: str, limit: int, scope: ReadScope) -> list[dict]:
     """``corpus_file`` search: a real query, not a filter over
     ``_corpus_file_blocks()`` — that projection is now capped per
     collection (see its docstring) and would miss most files."""
     from app.resource_types import _file_meta_line, _owner_emails
     from src.repositories import corpus_files_repo, file_corpora_repo
 
-    files = corpus_files_repo().search_across_corpora(q, limit=limit)
+    files = corpus_files_repo().search_across_corpora(q, limit=limit, scope=scope if scope.sp_active else None)
     if not files:
         return []
     corpora_repo = file_corpora_repo()
@@ -258,6 +262,7 @@ async def search_grantable_resources(
     q: str = Query(..., min_length=2, max_length=200),
     limit: int = Query(50, ge=1, le=200),
     user: dict = Depends(require_admin),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """Bounded, on-demand search over one resource type's grantable items.
 
@@ -279,14 +284,14 @@ async def search_grantable_resources(
         return []
 
     if rtype == ResourceType.CORPUS_FILE:
-        return _search_corpus_files(q_norm, limit)
+        return _search_corpus_files(q_norm, limit, scope)
 
-    from app.resource_types import RESOURCE_TYPES
+    from app.resource_types import RESOURCE_TYPES, list_blocks_for
 
     spec = RESOURCE_TYPES[rtype]
     q_low = q_norm.lower()
     out: list[dict] = []
-    for block in spec.list_blocks():
+    for block in list_blocks_for(spec, scope):
         for item in block.get("items", []):
             hay = " ".join(
                 str(item.get(k) or "") for k in ("name", "slug", "resource_id", "description", "owner_email")
@@ -326,9 +331,76 @@ def _mcp_tool_grants() -> dict:
     return out
 
 
-@router.get("/access-overview", response_model=dict)
-async def access_overview(
+class AccessOverviewGroup(BaseModel):
+    id: str
+    name: str
+    description: str | None = None
+    is_system: bool
+    created_by: str | None = None
+    origin: Any = None
+    is_google_managed: bool
+    mapped_email: str | None = None
+    created_at: str | None = None
+    member_count: int
+    grant_count: int
+    is_everyone: bool
+
+
+class AccessOverviewAudience(BaseModel):
+    id: str
+    kind: str
+    name: str
+    reaches_all: bool
+    grant_count: int
+    member_count: int | None = None
+    origin: Any = None
+
+
+class AccessOverviewGrant(BaseModel):
+    id: str
+    group_id: str
+    resource_type: str
+    resource_id: str
+    dangling_status: str | None = None
+    requirement: str
+    assigned_by: str | None = None
+    assigned_by_name: str | None = None
+    source: str | None = None
+    managed_by: Any = None
+    section: Any = None
+    audience: str | None = None
+    scope: str | None = None
+
+
+class AccessOverviewResource(BaseModel):
+    type_key: str
+    type_display: str
+    type_description: str | None = None
+    family: str
+    family_display: str
+    blocks: list[dict[str, Any]]
+
+
+class AccessOverviewFamily(BaseModel):
+    key: str
+    display_name: str
+    blurb: str | None = None
+
+
+class AccessOverviewResponse(BaseModel):
+    groups: list[AccessOverviewGroup]
+    audiences: list[AccessOverviewAudience]
+    grants: list[AccessOverviewGrant]
+    resources: list[AccessOverviewResource]
+    mcp_tool_grants: dict[str, dict[str, Any]]
+    families: list[AccessOverviewFamily]
+    account_total: int
+
+
+@router.get("/access-overview", response_model=AccessOverviewResponse)
+def access_overview(
     user: dict = Depends(require_admin),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """One-shot snapshot for the group detail page's Access tab.
 
@@ -601,7 +673,7 @@ async def access_overview(
     # surfaces here, no extra wiring. Disabled types (none as of v19 — see
     # `is_resource_type_enabled`) are skipped so the admin UI does not render
     # a chip for grants the runtime cannot enforce yet.
-    from app.resource_types import RESOURCE_FAMILIES, enabled_resource_types
+    from app.resource_types import RESOURCE_FAMILIES, enabled_resource_types, list_blocks_for
 
     # `family` rides along per type so the page can group by it without a
     # second copy of the mapping in Jinja or JS — the registry stays the one
@@ -632,7 +704,7 @@ async def access_overview(
             "type_description": spec.description,
             "family": spec.family.value,
             "family_display": RESOURCE_FAMILIES[spec.family].display_name,
-            "blocks": spec.list_blocks(),
+            "blocks": list_blocks_for(spec, scope),
         }
         for spec in sorted(
             (s for s in enabled_resource_types() if s.offered_on_access),
@@ -809,7 +881,7 @@ def _group_to_response(
 
 
 @router.get("/groups", response_model=list[GroupResponse])
-async def list_groups(
+def list_groups(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -1941,6 +2013,38 @@ async def remove_user_from_group(
     )
 
 
+class UserShareGrant(BaseModel):
+    group_id: str | None = None
+    group: str | None = None
+    by_owner: bool
+    by: str
+    requirement: str
+
+
+class UserShareItem(BaseModel):
+    kind: str
+    id: str
+    name: str
+    href: str | None = None
+    grants: list[UserShareGrant]
+
+
+class UserSharesResponse(BaseModel):
+    owned: list[UserShareItem]
+    shared: int
+    kinds_covered: list[str]
+    kinds_missing: list[str]
+
+
+@router.get("/users/{user_id}/shares", response_model=UserSharesResponse)
+def user_shares(user_id: str, user: dict = Depends(require_admin)):
+    """What this person owns that is shared, and with which groups."""
+    target = users_repo().get_by_id(user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    return shares_owned_by(str(target["id"]))
+
+
 class EffectiveAccessItem(BaseModel):
     resource_type: str
     resource_id: str
@@ -1980,7 +2084,7 @@ def _via(grant: dict) -> dict:
     }
 
 
-def _resource_display_index(types_needed: set) -> dict:
+def _resource_display_index(types_needed: set, scope: ReadScope | None = None) -> dict:
     """`(resource_type, resource_id)` -> `{"name", "href"}` for the types asked for.
 
     Both effective-access surfaces — `/me/profile` and `/admin/users/{id}` —
@@ -1998,7 +2102,7 @@ def _resource_display_index(types_needed: set) -> dict:
     whole table for its type, and an instance grants a handful of the sixteen
     registered types.
     """
-    from app.resource_types import RESOURCE_TYPES, ResourceType
+    from app.resource_types import RESOURCE_TYPES, ResourceType, list_blocks_for
 
     index: dict = {}
     for raw in types_needed:
@@ -2009,7 +2113,7 @@ def _resource_display_index(types_needed: set) -> dict:
         if spec is None:
             continue
         try:
-            blocks = spec.list_blocks()
+            blocks = list_blocks_for(spec, scope)
         except Exception:
             # One unreadable projection must not blank the whole page; those
             # rows fall back to their ids.
@@ -2129,13 +2233,10 @@ def _table_access_diagnoses(
         rows = repo.list_all()
         unreachable: list[dict] = []
     else:
-        rows = []
-        for table_id in accessible:
-            row = repo.get(table_id)
-            if row:
-                rows.append(row)
+        by_id = {row["id"]: row for row in repo.list_all()} if accessible or include_unreachable else {}
+        rows = [by_id[table_id] for table_id in accessible if table_id in by_id]
         reachable_ids = {row["id"] for row in rows}
-        unreachable = [row for row in repo.list_all() if row["id"] not in reachable_ids] if include_unreachable else []
+        unreachable = [row for row in by_id.values() if row["id"] not in reachable_ids] if include_unreachable else []
 
     out = [
         TableAccessDiagnosis(table_id=row["id"], policy=TablePolicyDiagnosis(**_table_policy_diagnosis(row, principal)))
@@ -2306,6 +2407,7 @@ async def user_effective_access(
     user_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """List resources the user effectively has access to, with which group
     grants each one. ``is_admin`` reflects the real Admin-group check but
@@ -2345,7 +2447,7 @@ async def user_effective_access(
     # Resolve display names once for the types actually granted, then sort by
     # NAME rather than id — an id sort is alphabetical over opaque keys, which
     # is no order at all to a reader.
-    display = _resource_display_index({gr["resource_type"] for gr in grants_rows})
+    display = _resource_display_index({gr["resource_type"] for gr in grants_rows}, scope)
 
     grouped: dict[tuple[str, str], EffectiveAccessItem] = {}
     for gr in sorted(
@@ -2525,9 +2627,10 @@ me_router = APIRouter(prefix="/api/me", tags=["me"])
     "/effective-access",
     response_model=EffectiveAccessResponse,
 )
-async def my_effective_access(
+def my_effective_access(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """Same payload as /api/admin/users/{id}/effective-access but scoped to
     the calling user. Drives the /me/profile page's read-only access summary —
@@ -2595,7 +2698,7 @@ async def my_effective_access(
     # Names come only for grants that reach THIS caller (`grants_rows` is
     # already scoped to them), so a name never names something the caller
     # cannot see. An item that no longer resolves keeps the id-only shape.
-    display = _resource_display_index({gr["resource_type"] for gr in grants_rows})
+    display = _resource_display_index({gr["resource_type"] for gr in grants_rows}, scope)
 
     grouped: dict[tuple[str, str], EffectiveAccessItem] = {}
     for gr in sorted(

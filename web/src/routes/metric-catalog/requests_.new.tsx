@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { ToastStack, useToasts } from '../../components/Toaster'
 import {
   certificationApi,
   type CertificationPrefill,
@@ -10,6 +9,7 @@ import {
 import { METRICS_PATH } from '../../features/metrics/url'
 import { Note } from '../../patterns'
 import { FormPage, type FormSection, type FormValues } from '../../patterns/FormPage'
+import { toast } from '../../patterns/toast'
 
 interface RequestSearch {
   artifact?: string
@@ -50,7 +50,6 @@ function ReportRequestRoute() {
   const { api } = Route.useRouteContext()
   const search = Route.useSearch()
   const client = useMemo(() => certificationApi(api), [api])
-  const { toasts, toast } = useToasts()
   const [baseline, setBaseline] = useState<FormValues | null>(null)
   const page = useQuery({
     queryKey: ['certification-requests', 'prefill', search],
@@ -214,8 +213,6 @@ function ReportRequestRoute() {
       sections={(data) => [section(data)]}
       loading="Loading"
       failed="This report is not available to you, so a certification cannot be requested from it."
-    >
-      <ToastStack toasts={toasts} />
-    </FormPage>
+    />
   )
 }

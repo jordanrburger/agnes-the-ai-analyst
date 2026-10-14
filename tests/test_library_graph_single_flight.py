@@ -15,6 +15,9 @@ import time
 import pytest
 
 from app.web import router
+from types import SimpleNamespace
+
+_SCOPE = SimpleNamespace(cache_key=(), sp_enforced=False)
 
 
 class _SlowFactsRepo:
@@ -61,9 +64,7 @@ def _hammer(repo, *, threads: int = 6, user=None):
 
     def go():
         try:
-            results.append(
-                router._cached_collection_facts_summary(repo, user, "c1", limit=20, offset=0)
-            )
+            results.append(router._cached_collection_facts_summary(repo, user, _SCOPE, "c1", limit=20, offset=0))
         except Exception as e:  # noqa: BLE001 - recorded for the assertions
             errors.append(e)
 
@@ -100,7 +101,7 @@ def test_a_failing_leader_does_not_cache_the_error_or_strand_peers():
         assert router._facts_summary_inflight == {}
 
     ok = _SlowFactsRepo(delay=0.01)
-    router._cached_collection_facts_summary(ok, {"id": "u1"}, "c1", limit=20, offset=0)
+    router._cached_collection_facts_summary(ok, {"id": "u1"}, _SCOPE, "c1", limit=20, offset=0)
     assert ok.calls == 1, "the key must still be computable after a failure"
 
 

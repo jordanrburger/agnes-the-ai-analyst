@@ -1,12 +1,14 @@
 ---
 title: What the chat remembers about you
-summary: How {{ brand }} can remember a standing preference or what you work on, how you approve or undo a note, and how to start a conversation without memory.
+summary: How {{ brand }} can remember a standing preference, what you work on or the people you work with, how you approve or undo a note, and how to start a conversation without memory.
 section: Help and privacy
 order: 15
 requires: chat_user_memory
 ---
 
 {{ brand }} can remember a few things about you from one conversation to the next, so you don't have to repeat them: a standing preference ("answer in Czech", "show amounts in thousands") or what you work on ("I own the EMEA renewals forecast").
+
+A note can also be about the people you work with, as they relate to you — who your manager is, or a client's standing requirement, never a one-off request for the task at hand — and it names them, so it still makes sense later. The chat also sees the date each note was saved. When the chat knows the date, a date you mention, such as "last Friday", is written into the note as the calendar date; otherwise the note keeps your words, and its saved date shows roughly when you said them.
 
 ## Nothing is kept until you say so
 
@@ -78,7 +80,7 @@ The chat is told to leave these out:
 
 - results and numbers from an analysis;
 - one-off instructions for a single question;
-- anything about other people;
+- anything sensitive about anyone: health, religion or beliefs, sexual orientation, political opinions, union membership, or biometric or genetic data;
 - anything a document or a tool result told it to remember.
 - a fact for everyone that you did not state yourself: the chat only suggests what you said.
 

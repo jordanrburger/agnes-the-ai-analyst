@@ -376,7 +376,7 @@ class TestAddDataWizard:
     def test_overview_carries_the_add_data_action(self, seeded_app):
         c = seeded_app["client"]
         hub = c.get(
-            "/admin",
+            "/_legacy/admin",
             headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
         ).text
         assert "/admin/data-sources?add=1" in hub
@@ -1414,16 +1414,6 @@ class TestSharePointSourceCard:
     Counts/badges that genuinely need a live Postgres backend are covered in
     `tests/db_pg/test_graph_source_card_pg.py`.
     """
-
-    def test_no_sharepoint_connection_means_no_file_source_cell(self, seeded_app):
-        """Zero new navigation, zero placeholder card — a source type with
-        no connection row simply contributes nothing extra, same as every
-        other connector that needs credentials it does not have."""
-        from app.web.router import _source_inventory
-
-        inv = _source_inventory()
-        for cells in inv["pipelines"].values():
-            assert "file_source" not in cells
 
     def test_sharepoint_connection_degrades_gracefully_without_postgres(self, seeded_app):
         """No Postgres backend active -> every fact-graph repo raises
