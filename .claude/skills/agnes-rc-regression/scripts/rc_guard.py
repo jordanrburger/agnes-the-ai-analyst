@@ -14,14 +14,17 @@ Reads AGNES_RC_URL and AGNES_RC_TOKEN from the environment and never prints eith
       inside the run window. Prints ids and start times only, never titles.
   rc_guard.py leakcheck [--env-file <file>]... <file or directory>...
       Count occurrences of the operator tokens (AGNES_RC_TOKEN from each --env-file, or from
-      the environment) in agent outputs and evidence, directories recursively, skipping the
-      credential stores themselves; prints counts only and exits 1 on any hit or missing path.
+      the environment) in agent outputs and evidence, directories recursively. A *.auth or
+      *.env file is skipped (and named) only when every line is a bearer header or an
+      AGNES_RC_URL/AGNES_RC_TOKEN assignment; prints counts only and exits 1 on any hit, a
+      missing path or nothing to scan.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -32,7 +35,7 @@ from typing import Any
 
 ADMIN_GROUP = "Admin"
 CREDENTIAL_STORE_SUFFIXES = (".auth", ".env")
-CREDENTIAL_STORE_NAMES = {"token.json", "state.json", "state.baseline-instance.json"}
+CREDENTIAL_STORE_LINE = re.compile(r"^(Authorization: Bearer \S+|AGNES_RC_URL=\S*|AGNES_RC_TOKEN=\S*)$")
 LIST_KEYS = ("items", "sessions", "groups", "members", "users")
 
 
@@ -97,7 +100,10 @@ def chats_in_window(sessions: list[dict], since: str, until: str) -> list[dict]:
 
 
 def is_credential_store(path: Path) -> bool:
-    return path.name in CREDENTIAL_STORE_NAMES or path.suffix in CREDENTIAL_STORE_SUFFIXES
+    if path.suffix not in CREDENTIAL_STORE_SUFFIXES:
+        return False
+    lines = [line for line in path.read_text(errors="replace").splitlines() if line.strip()]
+    return bool(lines) and all(CREDENTIAL_STORE_LINE.match(line) for line in lines)
 
 
 def scan_files(paths: list[Path]) -> list[Path]:
@@ -107,7 +113,13 @@ def scan_files(paths: list[Path]) -> list[Path]:
     files: list[Path] = []
     for path in paths:
         candidates = sorted(path.rglob("*")) if path.is_dir() else [path]
-        files += [f for f in candidates if f.is_file() and not is_credential_store(f)]
+        for candidate in candidates:
+            if not candidate.is_file():
+                continue
+            if is_credential_store(candidate):
+                print(f"skipped credential store: {candidate}")
+                continue
+            files.append(candidate)
     if not files:
         raise FileNotFoundError("nothing to scan: no file outside the credential stores")
     return files

@@ -61,11 +61,13 @@ def test_leakcheck_finds_either_token_in_nested_evidence_and_skips_credential_st
     nested.parent.mkdir(parents=True)
     nested.write_text(f"token={baseline_token}\n")
     (tmp_path / "C1" / "analyst.auth").write_text(f"Authorization: Bearer {rc_token}\n")
+    disguised = tmp_path / "C1" / "evidence" / "notes.env"
+    disguised.write_text(f"copied from the transcript: {rc_token}\n")
     (tmp_path / "C1" / "findings.jsonl").write_text('{"id": "X1-1", "steps": "GET /api/me with the admin PAT"}\n')
 
     counts = guard.leak_counts([output, tmp_path / "C1"], [rc_token, baseline_token])
 
-    assert counts == {str(output): 1, str(nested): 1}
+    assert counts == {str(output): 1, str(nested): 1, str(disguised): 1}
 
 
 def test_leakcheck_refuses_a_missing_path_or_a_token_too_short_to_search_for(tmp_path):

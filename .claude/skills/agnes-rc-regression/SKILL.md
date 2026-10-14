@@ -330,8 +330,8 @@ python -I $S/rc_guard.py leakcheck --env-file $RUN/rc.env --env-file $RUN/baseli
 
 `leakcheck` counts occurrences of both operator tokens in the agent's
 transcript and, recursively, its directory (skipping the credential stores
-themselves: `*.auth`, `*.env`, `state.json`, `state.baseline-instance.json`,
-`token.json`) and prints counts
+themselves: a `*.auth` or `*.env` file whose every line is a bearer header
+or an `AGNES_RC_URL`/`AGNES_RC_TOKEN` assignment, each named in the output) and prints counts
 only; a missing path is an error, never a clean result. Any hit stops the run: stop
 every agent, tell the operator which token leaked and where, and have it
 revoked before anything else. `verify` reports drift from the snapshot: the
