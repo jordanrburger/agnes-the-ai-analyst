@@ -126,6 +126,7 @@ export interface FormSection {
   intro?: ReactNode
   fields: FormField[]
   values: FormValues
+  revision?: string
   submitLabel?: string
   submitDisabled?: boolean
   submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm)
@@ -918,7 +919,7 @@ export function useFormSections(): FormSections {
   return {
     body: (section, recordKey) => (
       <SectionForm
-        key={`${recordKey}:${section.id}`}
+        key={`${recordKey}:${section.id}:${section.revision ?? ''}`}
         section={section}
         onDirtyChange={onDirtyChange}
       />
@@ -959,7 +960,7 @@ export function FormPage<T>({
     <>
       {sections(data).map((section) => (
         <Section
-          key={`${section.id}:${generations[section.id] ?? 0}`}
+          key={`${section.id}:${section.revision ?? ''}:${generations[section.id] ?? 0}`}
           section={section}
           onDirtyChange={onDirtyChange}
         />
