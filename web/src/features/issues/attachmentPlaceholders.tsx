@@ -3,9 +3,9 @@ import { IssueImage, type Components } from './IssueMarkdown'
 
 export const REMOVED_NOTE = 'Removed by support'
 
-export const UNAVAILABLE_NOTE = 'Not available'
+const UNAVAILABLE_NOTE = 'Not available'
 
-export const PENDING_NOTE = 'On its way'
+const PENDING_NOTE = 'On its way'
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/
 
@@ -19,21 +19,24 @@ export interface AttachmentStates {
 
 export function placeholderLabels(states: AttachmentStates): Map<string, string> {
   const labels = new Map<string, string>()
-  const add = (refs: AttachmentRefs, note: string) => {
-    for (const entry of refs) {
+  const notes: [AttachmentRefs | undefined, string][] = [
+    [states.removed, REMOVED_NOTE],
+    [states.unavailable, UNAVAILABLE_NOTE],
+    [states.pending, PENDING_NOTE],
+  ]
+  for (const [refs, note] of notes) {
+    for (const entry of refs ?? []) {
       if (typeof entry.id === 'string' && ID.test(entry.id)) {
-        const name = typeof entry.filename === 'string' && entry.filename ? entry.filename : ''
-        labels.set(entry.id, (name || 'attachment') + ' — ' + note)
+        const name =
+          typeof entry.filename === 'string' && entry.filename ? entry.filename : 'attachment'
+        labels.set(entry.id, name + ' — ' + note)
       }
     }
   }
-  add(states.pending ?? [], PENDING_NOTE)
-  add(states.unavailable ?? [], UNAVAILABLE_NOTE)
-  add(states.removed ?? [], REMOVED_NOTE)
   return labels
 }
 
-export function placeholderAttachmentId(
+export function placeholderLabel(
   url: string | undefined,
   issueId: string,
   labels: ReadonlyMap<string, string>,
@@ -42,12 +45,7 @@ export function placeholderAttachmentId(
   const prefix = '/api/issues/' + encodeURIComponent(issueId) + '/attachments/'
   const target = url.trim()
   if (!target.startsWith(prefix)) return null
-  const id = target.slice(prefix.length)
-  return labels.has(id) ? id : null
-}
-
-function AttachmentPlaceholder({ label }: { label: string }) {
-  return <em className="iss-file-placeholder">{label}</em>
+  return labels.get(target.slice(prefix.length)) ?? null
 }
 
 export function useAttachmentPlaceholders(
@@ -62,8 +60,8 @@ export function useAttachmentPlaceholders(
     if (labels.size === 0) return undefined
     return {
       a({ children, href, node: _node, ...rest }) {
-        const id = placeholderAttachmentId(href, issueId, labels)
-        if (id !== null) return <AttachmentPlaceholder label={labels.get(id) ?? ''} />
+        const label = placeholderLabel(href, issueId, labels)
+        if (label !== null) return <em className="iss-file-placeholder">{label}</em>
         const isExternal = !!href && /^https?:\/\//.test(href)
         return (
           <a
@@ -77,8 +75,8 @@ export function useAttachmentPlaceholders(
       },
       img(props) {
         const src = typeof props.src === 'string' ? props.src : undefined
-        const id = placeholderAttachmentId(src, issueId, labels)
-        if (id !== null) return <AttachmentPlaceholder label={labels.get(id) ?? ''} />
+        const label = placeholderLabel(src, issueId, labels)
+        if (label !== null) return <em className="iss-file-placeholder">{label}</em>
         return <IssueImage {...props} />
       },
     }

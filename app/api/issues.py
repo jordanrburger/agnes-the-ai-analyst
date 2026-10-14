@@ -271,7 +271,7 @@ class IssueComment(BaseModel):
     body: str
     created_at: datetime
     uploads: list[IssueCommentUpload] = []
-    removed_attachments: list[dict[str, Any]] = []
+    removed_attachments: list[IssueAttachmentRef] = []
     unavailable_attachments: list[IssueAttachmentRef] = []
     pending_attachments: list[IssueAttachmentRef] = []
 

@@ -40966,9 +40966,7 @@ export interface components {
              * Removed Attachments
              * @default []
              */
-            removed_attachments: {
-                [key: string]: unknown;
-            }[];
+            removed_attachments: components["schemas"]["IssueAttachmentRef"][];
             /**
              * Unavailable Attachments
              * @default []

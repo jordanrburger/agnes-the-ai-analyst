@@ -32675,8 +32675,7 @@
           "removed_attachments": {
             "default": [],
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/IssueAttachmentRef"
             },
             "title": "Removed Attachments",
             "type": "array"

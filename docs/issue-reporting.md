@@ -306,8 +306,12 @@ means nothing to a reporter, so the note is the same for a file over the
 50 MB ceiling, one the tracker refused and one given up after 17 failures.
 An open report refreshes every 10 seconds, so "On its way" turns into the
 picture or the link on its own once the file lands, and into "Not available"
-once it is stamped. A file whose fetch never runs (the outbound tracker
-settings were removed) stays "On its way". The admin page shows the same
+once it is stamped. A file held back only by failures that do not count
+toward the give-up (a tracker outage, a wrong secret, a full disk) stays "On
+its way" for as long as they last, and so does one whose fetch never runs (the
+outbound tracker settings were removed). A later comment that links a stamped
+file adds a fresh copy that is fetched again, so the file reads "On its way"
+until that copy lands or is stamped too. The admin page shows the same
 thread. `agnes issue show` prints each body as written; its `--json` and the
 `get_issue` MCP tool return the three lists.
 
