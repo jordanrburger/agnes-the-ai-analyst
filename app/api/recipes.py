@@ -370,10 +370,13 @@ def update_recipe(
     existing = repo.get(recipe_id)
     if not existing:
         raise HTTPException(status_code=404, detail="recipe_not_found")
+    title = payload.title.strip() if payload.title is not None else None
+    if title == "":
+        raise HTTPException(status_code=400, detail="title is required")
     clear_related = payload.related_table_ids == []
     repo.update(
         recipe_id,
-        title=payload.title,
+        title=title,
         description=payload.description,
         icon=payload.icon,
         color=payload.color,

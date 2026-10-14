@@ -22,13 +22,15 @@ export function recipeValues(recipe: AdminRecipe): FormValues {
   }
 }
 
-export function updateRequest(values: FormValues): UpdateRecipe {
-  return {
-    title: text(values, 'title'),
-    description: text(values, 'description'),
-    status: text(values, 'status'),
-    sql_template: text(values, 'sql_template'),
+const EDITABLE = ['title', 'description', 'status', 'sql_template'] as const
+
+export function updateRequest(values: FormValues, baseline: FormValues): UpdateRecipe {
+  const changed: UpdateRecipe = {}
+  for (const name of EDITABLE) {
+    const value = text(values, name)
+    if (value !== text(baseline, name)) changed[name] = value
   }
+  return changed
 }
 
 export interface RecipeSectionDeps {
@@ -45,7 +47,14 @@ export function recipeSection(recipe: AdminRecipe, deps: RecipeSectionDeps): For
     values: recipeValues(recipe),
     submitLabel: 'Save recipe',
     fields: [
-      { kind: 'text', name: 'title', label: 'Title', required: true, maxLength: 200 },
+      {
+        kind: 'text',
+        name: 'title',
+        label: 'Title',
+        required: true,
+        maxLength: 200,
+        pattern: { regex: '\\S', message: 'Enter a title.' },
+      },
       {
         kind: 'multiline',
         name: 'description',
@@ -71,7 +80,7 @@ export function recipeSection(recipe: AdminRecipe, deps: RecipeSectionDeps): For
       { kind: 'readonly', name: 'slug', label: 'Address', value: `/catalog/r/${recipe.slug}` },
     ],
     onSubmit: async (values) => {
-      const fresh = await deps.client.update(recipe.id, updateRequest(values))
+      const fresh = await deps.client.update(recipe.id, updateRequest(values, recipeValues(recipe)))
       await deps.saved(fresh)
     },
   }

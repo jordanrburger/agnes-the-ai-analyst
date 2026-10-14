@@ -73,11 +73,7 @@ describe('AdminRecipeEdit', () => {
     fireEvent.change(title, { target: { value: 'Weekly Net Revenue' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save recipe' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
-    expect(calls.find((c) => c.method === 'PUT')?.body).toMatchObject({
-      title: 'Weekly Net Revenue',
-      status: 'prod',
-      sql_template: 'SELECT 1',
-    })
+    expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ title: 'Weekly Net Revenue' })
   })
 
   it('deletes the recipe only after the confirmation', async () => {
