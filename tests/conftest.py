@@ -841,6 +841,10 @@ def close_tmp_handles(basetemp: str) -> None:
             with _contextlib.suppress(Exception):
                 handler.close()
 
+    _dashboard = sys.modules.get("app.services.admin_dashboard")
+    if _dashboard is not None and _dashboard._setup_rail_refreshing.acquire(timeout=30):
+        _dashboard._setup_rail_refreshing.release()
+
     _db = sys.modules.get("src.db")
     if _db is not None and any(
         handle_outlives_tmp(p, basetemp)
