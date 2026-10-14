@@ -9,11 +9,12 @@ import { STATUS_VIEWS } from '../../features/decisions/status'
 import {
   DECISIONS_PATH,
   decisionPath,
+  holdsDecisionRights,
   type Decision,
   type DecisionSearch,
 } from '../../features/decisions/types'
 
-const STATUSES = ['pending', 'superseded', 'retired', 'rejected', 'all'] as const
+const STATUSES = ['pending', 'all'] as const
 
 function validateSearch(raw: Record<string, unknown>): DecisionSearch {
   const status = STATUSES.find((value) => value === raw.status)
@@ -74,6 +75,7 @@ function DecisionsRoute() {
   })
 
   const rows = useMemo(() => list.data?.pages.flatMap((page) => page.items), [list.data])
+  const canRecord = holdsDecisionRights(list.data?.pages[0]?.decision_domain_ids)
 
   const open = (row: Decision) => {
     void navigate({ to: decisionPath(row.id) })
@@ -86,7 +88,9 @@ function DecisionsRoute() {
         title: 'Decisions',
         subtitle: 'What the organization has decided. Every agent follows the binding ones.',
       }}
-      primaryAction={{ label: 'Record a decision', href: `${DECISIONS_PATH}/new` }}
+      primaryAction={
+        canRecord ? { label: 'Record a decision', href: `${DECISIONS_PATH}/new` } : undefined
+      }
       search={{
         label: 'Filter decisions',
         placeholder: 'Filter decisions…',
