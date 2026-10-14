@@ -250,7 +250,7 @@ class ChatSessionPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT id, agent_id, is_co_session FROM chat_sessions WHERE user_email = :user_email "
-                    "AND (last_message_at >= :since OR (last_message_at IS NULL AND started_at >= :since))"
+                    "AND (last_message_at >= :since OR started_at >= :since)"
                 ),
                 {"user_email": user_email, "since": since},
             ).all()

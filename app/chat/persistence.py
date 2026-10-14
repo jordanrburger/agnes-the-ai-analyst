@@ -1375,9 +1375,10 @@ class ChatRepository:
         if self._sessions_pg is not None:
             return self._sessions_pg.recently_active_session_ids(user_email, since)
         rows = self._conn.execute(
-            "SELECT id, agent_id, is_co_session FROM chat_sessions WHERE user_email = ? "
-            "AND (last_message_at >= ? OR (last_message_at IS NULL AND started_at >= ?))",
-            [user_email, since, since],
+            "SELECT s.id, s.agent_id, s.is_co_session FROM chat_sessions s WHERE s.user_email = ? "
+            "AND (s.started_at >= ? OR EXISTS (SELECT 1 FROM chat_messages m "
+            "WHERE m.session_id = s.id AND m.created_at >= ?))",
+            [user_email, since.replace(tzinfo=None), since.replace(tzinfo=None)],
         ).fetchall()
         return [(r[0], r[1], bool(r[2])) for r in rows]
 

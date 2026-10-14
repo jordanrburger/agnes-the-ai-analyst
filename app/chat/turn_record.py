@@ -123,8 +123,14 @@ def _linked_session_ids(user_email: str) -> list[str]:
     for session_id, agent_id, is_co_session in repo.recently_active_session_ids(user_email, since):
         if is_co_session:
             continue
-        if agent_id and not links_user_rules(repo.get_session(session_id)):
-            continue
+        if agent_id:
+            try:
+                if not links_user_rules(repo.get_session(session_id)):
+                    continue
+            except Exception:
+                logger.warning(
+                    "sharepoint turn record: workspace link unknown for session %s", session_id, exc_info=True
+                )
         linked.append(str(session_id))
     return linked
 
