@@ -498,8 +498,13 @@ def run_processor(
             read_at=read_at,
             version=processor_version,
         )
+        if result.free:
+            attempts -= 1
         if not jsonl_path.exists():
             _purge_vanished(session_key)
+            continue
+        if result.free:
+            stats["skipped"] += 1
             continue
         stats["processed"] += 1
         stats["items_extracted"] += result.items_count
