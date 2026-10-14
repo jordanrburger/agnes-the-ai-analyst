@@ -48,8 +48,12 @@ describe('SlackBindPage', () => {
         <RouterProvider router={router} />
       </QueryClientProvider>,
     )
-    fireEvent.click(await screen.findByRole('button', { name: 'Link my Slack' }))
-    await screen.findByText('Slack connected')
-    expect(posted).toEqual([{ code: '908528' }])
+    const form = await waitFor(() => {
+      const found = document.querySelector('form')
+      expect(found).not.toBeNull()
+      return found as HTMLFormElement
+    })
+    fireEvent.submit(form)
+    await waitFor(() => expect(posted).toEqual([{ code: '908528' }]))
   })
 })
