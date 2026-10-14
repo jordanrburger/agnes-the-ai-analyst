@@ -23,7 +23,7 @@ import base64
 
 import pytest
 
-from tests.db_pg._issue_helpers import store_attachment_bytes
+from tests.db_pg._issue_helpers import make_attachments_due, store_attachment_bytes
 
 SECRET = "push-secret-for-tests-" + "x" * 16
 T0 = "2026-09-10T12:00:00+00:00"
@@ -716,8 +716,12 @@ class TestChunkedFetch:
         assert repo.get_attachment(row["id"], "26799")["stored_path"] is None
 
     def _failed(self, repo, ref, times):
+        import app.services.support_sender as sender
+
         for _ in range(times):
-            repo.record_failed_attachment_fetch(ref["id"], base_seconds=60, max_seconds=6 * 3600)
+            repo.record_failed_attachment_fetch(
+                ref["id"], base_seconds=sender._BACKOFF_BASE_SECONDS, max_seconds=sender._BACKOFF_MAX_SECONDS
+            )
 
     def test_the_last_allowed_failure_gives_up_and_takes_the_file_out_of_the_queue(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch, caplog
@@ -735,7 +739,7 @@ class TestChunkedFetch:
 
         stored = repo.get_attachment(row["id"], "26793")
         assert stored["fetch_error"] == sender._FETCH_GAVE_UP_ERROR and stored["stored_path"] is None
-        _due_now(ref["id"])
+        make_attachments_due(row["id"])
         assert ref["id"] not in {p["id"] for p in repo.list_pending_attachments()}
         [gave_up] = [r for r in caplog.records if r.name == sender.__name__ and r.levelname == "ERROR"]
         assert ref["id"] in gave_up.getMessage()
@@ -771,34 +775,16 @@ class TestChunkedFetch:
         post, _ = _sender_in_pieces(PNG, self.STEP, lambda a: {**a, "data_base64": _b64(PNG)})
         monkeypatch.setattr(sender, "_post", post)
 
-        def backoff_levels():
-            return [r.levelname for r in caplog.records if r.name == sender.__name__ and "backing off" in r.getMessage()]
-
         with caplog.at_level("INFO", logger=sender.__name__):
             assert sender.fetch_attachment(ref) is False
-            assert backoff_levels() == ["INFO"]
             assert sender.fetch_attachment(ref) is False
-            assert backoff_levels() == ["INFO", "WARNING"]
 
-        warned = next(r for r in caplog.records if r.levelname == "WARNING" and "backing off" in r.getMessage())
-        assert ref["id"] in warned.getMessage() and str(sender._FETCH_WARN_ATTEMPTS) in warned.getMessage()
+        backing_off = [r for r in caplog.records if r.name == sender.__name__ and "backing off" in r.getMessage()]
+        assert [r.levelname for r in backing_off] == ["INFO", "WARNING"]
+        warned = backing_off[1].getMessage()
+        assert ref["id"] in warned and str(sender._FETCH_WARN_ATTEMPTS) in warned
         assert _b64(PNG) not in caplog.text and _b64(PNG[: self.STEP]) not in caplog.text
         assert repo.get_attachment(row["id"], "26793")["fetch_error"] is None
-
-
-def _due_now(attachment_id: str) -> None:
-    import sqlalchemy as sa
-
-    from src.db_pg import get_engine
-
-    with get_engine().begin() as conn:
-        conn.execute(
-            sa.text(
-                "UPDATE issue_comment_attachments SET next_attempt_at = current_timestamp - interval '1 minute' "
-                "WHERE id = :id"
-            ),
-            {"id": attachment_id},
-        )
 
 
 class TestDrainPacing:
