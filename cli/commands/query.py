@@ -301,7 +301,8 @@ def _require_local_db(sql: str) -> None:
 
 
 def _dry_run(sql: str, fmt: str, scope: str):
-    from cli.lib.query_dry_run import local_report, runs_locally
+    from cli.lib.query_dry_run import local_report, local_scope
+    from cli.lib.query_scope import table_miss_note
     from cli.lib.workspace_resolve import resolve_data_workspace
 
     if scope == "server":
@@ -318,9 +319,13 @@ def _dry_run(sql: str, fmt: str, scope: str):
         typer.echo(no_local_data_note(), err=True)
         _dry_run_remote(sql, fmt)
     else:
-        if scope == "auto" and not runs_locally(sql, resolve_data_workspace()):
-            _dry_run_remote(sql, fmt)
-            return
+        if scope == "auto":
+            runs_here, missing = local_scope(sql, resolve_data_workspace())
+            if not runs_here:
+                if missing:
+                    typer.echo(table_miss_note(missing), err=True)
+                _dry_run_remote(sql, fmt)
+                return
         _print_dry_run(local_report(sql), fmt)
 
 

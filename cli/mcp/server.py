@@ -52,7 +52,7 @@ from cli.lib.client_session import search_session_params
 from cli.lib.query_dry_run import (
     UNSUPPORTED_SERVER_MESSAGE,
     local_report,
-    runs_locally,
+    local_scope,
     server_supports_query_dry_run,
 )
 from cli.lib.query_scope import (
@@ -141,9 +141,11 @@ def _dry_run_query(sql: str, scope: str) -> dict:
     if scope == "auto":
         workspace = resolve_data_workspace()
         chosen, note = decide_scope(sql, workspace)
-        if chosen == "local" and runs_locally(sql, workspace):
-            return local_report(sql)
-        chosen = "server"
+        if chosen == "local":
+            runs_here, missing = local_scope(sql, workspace)
+            if runs_here:
+                return local_report(sql)
+            chosen, note = "server", (table_miss_note(missing) if missing else None)
     result = _post_query(sql, limit=1, dry_run=True)
     result["scope"] = chosen
     if note:

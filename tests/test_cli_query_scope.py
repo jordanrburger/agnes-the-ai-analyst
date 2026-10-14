@@ -333,15 +333,16 @@ class TestDryRun:
         conn.execute("CREATE TABLE nums (n INTEGER)")
         conn.close()
 
+        local_sql = ["WITH c AS (SELECT n FROM nums) SELECT * FROM c", "SELECT n FROM main.nums"]
+        remote_sql = ["SELECT order_id FROM ue JOIN nums ON true", "WITH ue AS (SELECT * FROM ue) SELECT * FROM ue"]
         with patch("cli.client.api_post", return_value=_resp(200, self._REPORT)) as mock_post:
-            local = runner.invoke(
-                app, ["query", "--dry-run", "--json", "WITH c AS (SELECT n FROM nums) SELECT * FROM c"]
-            )
-            remote = runner.invoke(app, ["query", "--dry-run", "--json", "SELECT order_id FROM ue JOIN nums ON true"])
+            local = [runner.invoke(app, ["query", "--dry-run", "--json", sql]) for sql in local_sql]
+            remote = [runner.invoke(app, ["query", "--dry-run", "--json", sql]) for sql in remote_sql]
 
-        assert json.loads(local.output)["scope"] == "local"
-        assert json.loads(remote.output)["engine"] == "bigquery"
-        assert mock_post.call_count == 1
+        assert [json.loads(r.output)["scope"] for r in local] == ["local", "local"]
+        assert [json.loads(r.stdout)["engine"] for r in remote] == ["bigquery", "bigquery"]
+        assert all("'ue' not found locally" in r.stderr for r in remote)
+        assert mock_post.call_count == 2
 
     def test_a_cached_capability_never_lets_a_dry_run_reach_a_server_that_lacks_it(self):
         older_server = MagicMock()
