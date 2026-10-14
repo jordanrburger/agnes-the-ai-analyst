@@ -35,7 +35,7 @@ class TestActivityCenterDropdowns:
         (TCRD-268; the runtime fill is covered by
         tests/test_access_refusal_exits.py).
         """
-        resp = seeded_app["client"].get("/admin/activity", headers=_auth(seeded_app["admin_token"]))
+        resp = seeded_app["client"].get("/_legacy/admin/activity", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         text = resp.text
         assert 'data-ds-dropdown-target="f-resource"' in text
@@ -49,7 +49,7 @@ class TestActivityCenterDropdowns:
             )
 
     def test_dropdown_js_module_is_loaded(self, seeded_app):
-        resp = seeded_app["client"].get("/admin/activity", headers=_auth(seeded_app["admin_token"]))
+        resp = seeded_app["client"].get("/_legacy/admin/activity", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         assert "js/components/ds_dropdown.js" in resp.text
 
