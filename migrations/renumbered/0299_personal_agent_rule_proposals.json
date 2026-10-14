@@ -2,7 +2,8 @@
   "apply": [
     "0296_memory_signal_consumption",
     "0297_client_sessions_os_type",
-    "0298_attachment_fetch_faults"
+    "0298_attachment_fetch_faults",
+    "0299_source_gaps_off_review"
   ],
-  "stamp": "0302_personal_agent_rule_proposals"
+  "stamp": "0303_personal_agent_rule_proposals"
 }

@@ -1,7 +1,8 @@
 {
   "apply": [
     "0297_client_sessions_os_type",
-    "0298_attachment_fetch_faults"
+    "0298_attachment_fetch_faults",
+    "0299_source_gaps_off_review"
   ],
-  "stamp": "0303_personal_agent_digests"
+  "stamp": "0304_personal_agent_digests"
 }
