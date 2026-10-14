@@ -14,6 +14,8 @@ import { SaveButton } from '../semantic-model-builder/SaveButton'
 import { dataPackageBuilderApi, type Grant, type StoredPackage } from './api'
 import {
   EMPTY_DRAFT,
+  MAX_QUESTIONS,
+  questionList,
   applyPatch,
   sameDraft,
   toTurnDraft,
@@ -34,7 +36,7 @@ const INTRO_NEW =
   'Tell me what this package should carry and who it is for. I will propose the tables and the groups — you review the access before anything is written.'
 
 const INTRO_EDIT =
-  'This package already exists. Tell me what should change — tables to add or drop, who should get it — and I will update the draft. Nothing is written until you save.'
+  'This package already exists. Tell me what should change — tables to add, who should get it — and I will update the draft. Remove a table or a group in the configuration. Nothing is written until you save.'
 
 interface Message {
   tone: 'warn' | 'neutral'
@@ -89,6 +91,9 @@ export function usePackageBuilder(
       return { pkg, grants }
     },
     enabled: editing,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
 
   const [draft, setDraft] = useState<PackageDraft>(EMPTY_DRAFT)
@@ -157,6 +162,21 @@ export function usePackageBuilder(
   const save = () => {
     if (!draft.name.trim()) {
       setMessage({ tone: 'warn', text: 'A name is required — the slug derives from it.' })
+      return
+    }
+    if (!draft.slug.trim()) {
+      setMessage({
+        tone: 'warn',
+        text: 'The URL slug is empty — the name has no letters or digits it can use. Type a slug.',
+      })
+      return
+    }
+    const questionCount = questionList(draft.questions).length
+    if (questionCount > MAX_QUESTIONS) {
+      setMessage({
+        tone: 'warn',
+        text: `${questionCount} example questions — a package takes up to ${MAX_QUESTIONS}. Remove ${questionCount - MAX_QUESTIONS} and save again.`,
+      })
       return
     }
     if (!editing && Object.keys(draft.groups).length === 0) {

@@ -64,7 +64,6 @@ export function questionList(questions: string): string[] {
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
-    .slice(0, MAX_QUESTIONS)
 }
 
 export function withName(draft: PackageDraft, name: string): PackageDraft {
@@ -77,7 +76,7 @@ export function toTurnDraft(draft: PackageDraft): TurnDraft {
     description: draft.description,
     tables: draft.tables,
     groups: Object.keys(draft.groups),
-    example_questions: questionList(draft.questions),
+    example_questions: questionList(draft.questions).slice(0, MAX_QUESTIONS),
   }
 }
 

@@ -41,7 +41,7 @@ export async function createPackage(
   ])
   return {
     id: created.id,
-    name: created.name,
+    name: draft.name.trim(),
     failedGroups: failures(groups),
     failedTables: failures(tables),
   }
