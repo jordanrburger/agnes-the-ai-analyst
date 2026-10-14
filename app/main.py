@@ -1050,66 +1050,65 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
     refused_reason = ""
     wake: asyncio.Event = app.state.slack_socket_wake
     loop = asyncio.get_running_loop()
-    tokens_read_at: float | None = None
+    probe_s = deadline_s / 3
+    next_read_at = loop.time()
     woken = True
+
+    def _hand_off() -> None:
+        if not getattr(app.state, "slack_socket_closed", False):
+            app.state.slack_socket_handoff = asyncio.create_task(
+                _hand_off_slack_lease(app, backoff_s=deadline_s), name="slack-socket-handoff"
+            )
+
     try:
         while True:
             recheck_s = _slack_recheck_s()
-            tokens: tuple[str, str] | None = None
-            if woken or tokens_read_at is None or loop.time() - tokens_read_at >= recheck_s:
+            fresh: tuple[str, str] | None = None
+            if woken or loop.time() >= next_read_at:
                 try:
-                    tokens = await asyncio.to_thread(_read_slack_socket_tokens)
-                    tokens_read_at = loop.time()
+                    fresh = await asyncio.wait_for(asyncio.to_thread(_read_slack_socket_tokens), probe_s)
+                    next_read_at = loop.time() + recheck_s
                 except Exception:
                     logger.warning("Slack Socket Mode: the vault could not be read; keeping the current connection")
-            elif connected_tokens is not None:
-                tokens = connected_tokens
-            if tokens is not None:
+                    next_read_at = loop.time() + probe_s
+            if fresh is not None and fresh != connected_tokens:
                 ok, reason = socket_mode_preflight(
                     workers=_uvicorn_workers(),
-                    app_token=tokens[0],
-                    bot_token=tokens[1],
+                    app_token=fresh[0],
+                    bot_token=fresh[1],
                     backend=_chat_coordination_backend(),
                 )
+                await _disconnect_slack_dispatcher(app, timeout_s=deadline_s)
+                connected_tokens = None
+                unhealthy_since = None
                 if not ok:
-                    await _disconnect_slack_dispatcher(app, timeout_s=deadline_s)
-                    connected_tokens = None
                     if reason != refused_reason:
                         logger.error("Slack Socket Mode off: %s", reason)
                     refused_reason = reason
-                elif tokens == connected_tokens and app.state.slack_socket_dispatcher is not None:
-                    now = loop.time()
-                    if await _slack_dispatcher_connected(app.state.slack_socket_dispatcher):
-                        unhealthy_since = None
-                    elif unhealthy_since is None:
-                        unhealthy_since = now
-                    elif now - unhealthy_since >= deadline_s:
-                        logger.error("Slack Socket Mode has not reconnected; releasing the lease")
-                        if not getattr(app.state, "slack_socket_closed", False):
-                            app.state.slack_socket_handoff = asyncio.create_task(
-                                _hand_off_slack_lease(app, backoff_s=deadline_s), name="slack-socket-handoff"
-                            )
-                        return
                 else:
-                    unhealthy_since = None
                     refused_reason = ""
-                    await _disconnect_slack_dispatcher(app, timeout_s=deadline_s)
-                    connected_tokens = None
                     try:
-                        await _connect_slack_dispatcher(app, *tokens, timeout_s=deadline_s)
-                        connected_tokens = tokens
+                        await _connect_slack_dispatcher(app, *fresh, timeout_s=deadline_s)
+                        connected_tokens = fresh
                     except Exception:
                         logger.exception("Slack Socket Mode connect failed; releasing the lease for %ss", deadline_s)
-                        if getattr(app.state, "slack_socket_closed", False):
-                            return
-                        app.state.slack_socket_handoff = asyncio.create_task(
-                            _hand_off_slack_lease(app, backoff_s=deadline_s), name="slack-socket-handoff"
-                        )
+                        _hand_off()
                         return
-            woken = False
+            dispatcher = app.state.slack_socket_dispatcher
+            if dispatcher is not None:
+                now = loop.time()
+                if await _slack_dispatcher_connected(dispatcher):
+                    unhealthy_since = None
+                elif unhealthy_since is None:
+                    unhealthy_since = now
+                elif now - unhealthy_since >= deadline_s:
+                    logger.error("Slack Socket Mode has not reconnected; releasing the lease")
+                    _hand_off()
+                    return
+            timeout_s = max(0.0, min(probe_s, next_read_at - loop.time()))
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(wake.wait(), min(recheck_s, deadline_s / 3))
-                woken = True
+                await asyncio.wait_for(wake.wait(), timeout_s)
+            woken = wake.is_set()
             wake.clear()
     finally:
         await _disconnect_slack_dispatcher(app, timeout_s=deadline_s)
@@ -2537,8 +2536,10 @@ async def lifespan(app):
     app.state.slack_bot_user_id = None
     try:
         from services.slack_bot.identity import resolve_bot_user_id
+        from services.slack_bot.secrets import slack_secret
 
-        app.state.slack_bot_user_id = await resolve_bot_user_id()
+        startup_bot_token = await asyncio.to_thread(slack_secret, "SLACK_BOT_TOKEN")
+        app.state.slack_bot_user_id = await resolve_bot_user_id(startup_bot_token) if startup_bot_token else None
         if app.state.slack_bot_user_id:
             logger.info("slack bot user id resolved: %s", app.state.slack_bot_user_id)
     except Exception:
