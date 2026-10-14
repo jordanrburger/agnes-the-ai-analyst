@@ -3,31 +3,41 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import {
+  FacetChips,
+  FacetFilter,
   FactStrip,
   IndexBody,
   KpiTiles,
   ListSearch,
+  Pager,
   StateView,
   TimeRange,
+  Timestamp,
   UrlTabs,
+  useFacetMenu,
   type Column,
   type DetailSection,
+  type Facet,
+  type FacetSelection,
   type KpiTile,
   type TimeRangeOption,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
 import {
+  FILTER_KEYS,
   GROUP_BYS,
   LLM_WINDOWS,
   PAGE_SIZE,
   TELEMETRY_WINDOWS,
   summaryWindow,
   telemetryApi,
+  type FilterKey,
   type GroupBy,
   type LlmGroup,
   type LlmWindow,
   type QueryTableRow,
   type SummaryWindow,
+  type TelemetryFacets,
   type TelemetryFilters,
   type TelemetryKpis,
   type TelemetryWindow,
@@ -35,6 +45,39 @@ import {
 } from './api'
 
 const EVENTS = { one: 'event', other: 'events' }
+
+export type TelemetrySearch = {
+  window?: TelemetryWindow
+  group?: GroupBy
+  q?: string
+  username?: string
+  tool_name?: string
+  source?: string
+  event_type?: string
+  only_errors?: '1'
+  page?: number
+}
+
+const FILTER_LABELS: Record<FilterKey, string> = {
+  username: 'User',
+  tool_name: 'Tool',
+  source: 'Source',
+  event_type: 'Event',
+}
+
+const ERRORS_ONLY = 'Errors only'
+
+const ROW_FILTERS: Partial<Record<GroupBy, FilterKey>> = {
+  username: 'username',
+  tool_name: 'tool_name',
+  source: 'source',
+}
+
+function filtered(filters: TelemetryFilters): boolean {
+  return (
+    Boolean(filters.q) || filters.only_errors === true || FILTER_KEYS.some((key) => filters[key])
+  )
+}
 
 const WINDOW_LABELS: Record<TelemetryWindow, { label: string; title: string }> = {
   '1440': { label: '24h', title: 'Last 24 hours' },
@@ -91,15 +134,43 @@ function count(value: number | null | undefined): string {
   return value == null ? '—' : formatCount(value)
 }
 
-function kpiTiles(kpis: TelemetryKpis): KpiTile[] {
+type HrefFor = (patch: Partial<TelemetrySearch>) => string
+
+function kpiTiles(
+  kpis: TelemetryKpis,
+  filters: TelemetryFilters,
+  group: GroupBy | undefined,
+  hrefFor: HrefFor,
+): KpiTile[] {
+  const clear = Object.fromEntries(FILTER_KEYS.map((key) => [key, undefined]))
   return [
-    { label: 'Events', value: count(kpis.events_total), footnote: 'tool and skill events' },
-    { label: 'Distinct users', value: count(kpis.distinct_users), footnote: 'people' },
-    { label: 'Distinct tools', value: count(kpis.distinct_tools), footnote: 'tools and skills' },
+    {
+      label: 'Events',
+      value: count(kpis.events_total),
+      footnote: 'tool and skill events',
+      href: hrefFor({ ...clear, q: undefined, only_errors: undefined }),
+      current: !filtered(filters),
+    },
+    {
+      label: 'Distinct users',
+      value: count(kpis.distinct_users),
+      footnote: 'people',
+      href: hrefFor({ group: 'username' }),
+      current: group === 'username',
+    },
+    {
+      label: 'Distinct tools',
+      value: count(kpis.distinct_tools),
+      footnote: 'tools and skills',
+      href: hrefFor({ group: 'tool_name' }),
+      current: group === 'tool_name',
+    },
     {
       label: 'Error rate',
       value: `${(kpis.error_rate * 100).toFixed(2)}%`,
       footnote: `${count(kpis.errors)} of ${count(kpis.events_total)} tool events`,
+      href: hrefFor({ only_errors: filters.only_errors ? undefined : '1' }),
+      current: filters.only_errors === true,
     },
     {
       label: 'Cost',
@@ -109,15 +180,29 @@ function kpiTiles(kpis: TelemetryKpis): KpiTile[] {
   ]
 }
 
-function KpiOverview({ api, filters }: { api: ApiClient; filters: TelemetryFilters }) {
+function KpiOverview({
+  api,
+  filters,
+  group,
+  hrefFor,
+}: {
+  api: ApiClient
+  filters: TelemetryFilters
+  group: GroupBy | undefined
+  hrefFor: HrefFor
+}) {
   const query = useQuery({
-    queryKey: ['admin-telemetry', 'kpis', filters.window, filters.q],
+    queryKey: ['admin-telemetry', 'kpis', filters],
     queryFn: () => telemetryApi(api).kpis(filters),
     placeholderData: keepPreviousData,
   })
   if (query.data) {
     return (
-      <KpiTiles label="Usage in the selected window" tiles={kpiTiles(query.data)} columns={3} />
+      <KpiTiles
+        label="Usage in the selected window"
+        tiles={kpiTiles(query.data, filters, group, hrefFor)}
+        columns={3}
+      />
     )
   }
   return query.isError ? (
@@ -134,7 +219,7 @@ function whatOf(row: EventRow): string {
 }
 
 const RAW_COLUMNS: Column<EventRow>[] = [
-  { id: 'when', header: 'When', cell: (row) => row.occurred_at ?? '' },
+  { id: 'when', header: 'When', cell: (row) => <Timestamp value={row.occurred_at} /> },
   { id: 'user', header: 'User', cell: (row) => row.username || '—' },
   { id: 'source', header: 'Source', cell: (row) => row.source || 'other' },
   { id: 'event', header: 'Event', cell: (row) => row.event_type ?? '' },
@@ -169,23 +254,28 @@ function EventsTable({
   api,
   filters,
   groupBy,
+  page,
+  setFilters,
 }: {
   api: ApiClient
   filters: TelemetryFilters
   groupBy: GroupBy
+  page: number
+  setFilters: (patch: Partial<TelemetrySearch>) => void
 }) {
   const query = useQuery({
-    queryKey: ['admin-telemetry', 'events', filters.window, filters.q, groupBy],
-    queryFn: () => telemetryApi(api).events(filters, groupBy, 0),
+    queryKey: ['admin-telemetry', 'events', filters, groupBy, page],
+    queryFn: () => telemetryApi(api).events(filters, groupBy, (page - 1) * PAGE_SIZE),
     placeholderData: keepPreviousData,
   })
+  const rowFilter = ROW_FILTERS[groupBy]
   const state = query.isPending
     ? 'loading'
     : query.isError
       ? 'failed'
       : query.data.rows.length > 0
         ? 'ready'
-        : filters.q
+        : filtered(filters) || page > 1
           ? 'nothing_found'
           : 'empty'
   return (
@@ -195,18 +285,30 @@ function EventsTable({
         rows={query.data?.rows}
         rowKey={(row) => String(groupBy === 'raw' ? row.id : row.bucket)}
         state={state}
+        onRowActivate={
+          rowFilter
+            ? (row) => {
+                if (row.bucket != null)
+                  setFilters({ [rowFilter]: String(row.bucket), group: undefined })
+              }
+            : undefined
+        }
         tableClassName="ds-table"
         messages={{
           loading: 'Loading usage…',
           empty: 'No usage data in this window.',
-          nothingFound: 'No usage matches this search.',
+          nothingFound: 'No usage matches these filters.',
           failed: 'Failed to load usage.',
         }}
       />
-      {query.data && query.data.total > PAGE_SIZE && (
-        <p className="tw:text-muted-foreground">
-          Showing the first {PAGE_SIZE} of {query.data.total.toLocaleString('en-US')}.
-        </p>
+      {query.data && (
+        <Pager
+          label="Usage pages"
+          page={page}
+          range={{ total: query.data.total, pageSize: PAGE_SIZE, noun: 'events' }}
+          previousLabel="Newer"
+          nextLabel="Older"
+        />
       )}
     </>
   )
@@ -342,9 +444,80 @@ function LlmCostTable({ api, window }: { api: ApiClient; window: LlmWindow }) {
   )
 }
 
+function facetsFor(facets: TelemetryFacets | undefined): Facet<never>[] {
+  return [
+    ...FILTER_KEYS.map((key) => ({
+      key,
+      label: FILTER_LABELS[key],
+      values: () => [],
+      single: true,
+      counts: facets?.[key] ?? {},
+    })),
+    { key: 'only_errors', label: 'Errors', values: () => [], single: true, options: [ERRORS_ONLY] },
+  ]
+}
+
+function selectionOf(filters: TelemetryFilters): FacetSelection {
+  return {
+    ...Object.fromEntries(FILTER_KEYS.map((key) => [key, filters[key] ? [filters[key]] : []])),
+    only_errors: filters.only_errors ? [ERRORS_ONLY] : [],
+  }
+}
+
+function patchOf(selection: FacetSelection): Partial<TelemetrySearch> {
+  return {
+    ...Object.fromEntries(FILTER_KEYS.map((key) => [key, selection[key]?.[0]])),
+    only_errors: selection.only_errors?.length ? '1' : undefined,
+  }
+}
+
+function EventsToolbar({
+  api,
+  filters,
+  total,
+  term,
+  setTerm,
+  setFilters,
+}: {
+  api: ApiClient
+  filters: TelemetryFilters
+  total: number
+  term: string
+  setTerm: (term: string) => void
+  setFilters: (patch: Partial<TelemetrySearch>) => void
+}) {
+  const menu = useFacetMenu()
+  const query = useQuery({
+    queryKey: ['admin-telemetry', 'facets', filters.window],
+    queryFn: () => telemetryApi(api).facets(filters.window),
+  })
+  const facets = facetsFor(query.data)
+  const selection = selectionOf(filters)
+  const onChange = (next: FacetSelection) => setFilters(patchOf(next))
+  return (
+    <>
+      <ListSearch count={total} noun={EVENTS} value={term} onChange={setTerm} />
+      <FacetFilter<never>
+        label="Filter usage"
+        facets={facets}
+        rows={[]}
+        selection={selection}
+        onChange={onChange}
+        menu={menu}
+        counts
+      />
+      <FacetChips facets={facets} selection={selection} onChange={onChange} onEdit={menu.openAt} />
+    </>
+  )
+}
+
 export interface TelemetryContext {
   api: ApiClient
   filters: TelemetryFilters
+  group: GroupBy | undefined
+  page: number
+  setFilters: (patch: Partial<TelemetrySearch>) => void
+  hrefFor: HrefFor
   onWindowChange: (window: TelemetryWindow) => void
   term: string
   setTerm: (term: string) => void
@@ -353,7 +526,8 @@ export interface TelemetryContext {
 }
 
 export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext): DetailSection[] {
-  const { api, filters, onWindowChange, term, setTerm, llmWindow, onLlmWindowChange } = context
+  const { api, filters, group, page, setFilters, hrefFor, onWindowChange, term, setTerm } = context
+  const { llmWindow, onLlmWindowChange } = context
   return [
     {
       id: 'overview',
@@ -362,15 +536,22 @@ export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext
       actions: (
         <TimeRange value={filters.window} options={WINDOW_OPTIONS} onChange={onWindowChange} />
       ),
-      body: <KpiOverview api={api} filters={filters} />,
+      body: <KpiOverview api={api} filters={filters} group={group} hrefFor={hrefFor} />,
     },
     {
       id: 'events',
       title: 'Usage events',
       meta: 'Tool and skill invocations from Claude Code and chat',
       actions:
-        kpis.events_total > 0 || term ? (
-          <ListSearch count={kpis.events_total} noun={EVENTS} value={term} onChange={setTerm} />
+        kpis.events_total > 0 || filtered(filters) ? (
+          <EventsToolbar
+            api={api}
+            filters={filters}
+            total={kpis.events_total}
+            term={term}
+            setTerm={setTerm}
+            setFilters={setFilters}
+          />
         ) : undefined,
       body: (
         <UrlTabs
@@ -380,7 +561,15 @@ export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext
           tabs={GROUP_BYS.map((groupBy) => ({
             id: groupBy,
             title: GROUP_TITLES[groupBy],
-            content: <EventsTable api={api} filters={filters} groupBy={groupBy} />,
+            content: (
+              <EventsTable
+                api={api}
+                filters={filters}
+                groupBy={groupBy}
+                page={page}
+                setFilters={setFilters}
+              />
+            ),
           }))}
         />
       ),

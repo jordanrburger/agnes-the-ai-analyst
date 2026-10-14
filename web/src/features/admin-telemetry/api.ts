@@ -78,13 +78,39 @@ export interface LlmCost {
   groups: LlmGroup[]
 }
 
+export const FILTER_KEYS = ['username', 'tool_name', 'source', 'event_type'] as const
+export type FilterKey = (typeof FILTER_KEYS)[number]
+
 export interface TelemetryFilters {
   window: TelemetryWindow
   q: string
+  username?: string
+  tool_name?: string
+  source?: string
+  event_type?: string
+  only_errors?: boolean
 }
 
-function baseQuery({ window, q }: TelemetryFilters) {
-  return { since_minutes: Number(window), q: q || undefined }
+export type TelemetryFacets = Record<FilterKey, Record<string, number>>
+
+function baseQuery({ window, q, only_errors, ...facets }: TelemetryFilters) {
+  return {
+    since_minutes: Number(window),
+    q: q || undefined,
+    username: facets.username || undefined,
+    tool_name: facets.tool_name || undefined,
+    source: facets.source || undefined,
+    event_type: facets.event_type || undefined,
+    only_errors: only_errors || undefined,
+  }
+}
+
+function countsOf(list: { value?: unknown; count: number }[]): Record<string, number> {
+  return Object.fromEntries(
+    list
+      .filter((item) => item.value !== null && item.value !== undefined && item.value !== '')
+      .map((item) => [String(item.value), item.count]),
+  )
 }
 
 export type SummaryWindow = '7d' | '30d' | 'all'
@@ -98,6 +124,19 @@ export function summaryWindow(window: TelemetryWindow): SummaryWindow {
 
 export function telemetryApi(api: ApiClient) {
   return {
+    facets: async (window: TelemetryWindow): Promise<TelemetryFacets> => {
+      const response = await unwrap(
+        api.GET('/api/admin/telemetry/facets', {
+          params: { query: { since_minutes: Number(window) } },
+        }),
+      )
+      return {
+        username: countsOf(response.users),
+        tool_name: countsOf(response.tools),
+        source: countsOf(response.sources),
+        event_type: countsOf(response.event_types),
+      }
+    },
     kpis: (filters: TelemetryFilters): Promise<TelemetryKpis> =>
       unwrap(api.GET('/api/admin/telemetry/kpis', { params: { query: baseQuery(filters) } })),
     events: async (
