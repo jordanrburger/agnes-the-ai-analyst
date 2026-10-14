@@ -42,6 +42,19 @@ def _api_reference_path() -> Path:
 @docs_app.command("api")
 def docs_api() -> None:
     """Render the API reference guide in the terminal (mirrors ``/documentation/api``)."""
+    from cli.client import AgnesTransportError, api_get, error_detail
+
+    try:
+        resp = api_get("/api/documentation/api-reference")
+    except AgnesTransportError:
+        resp = None
+    if resp is not None and resp.status_code == 200:
+        Console().print(Markdown(resp.json().get("markdown", "")))
+        typer.echo("source: server")
+        return
+    if resp is not None and resp.status_code != 404:
+        typer.echo(f"Failed: {error_detail(resp)}", err=True)
+        raise typer.Exit(code=1)
     md_path = _api_reference_path()
     try:
         md_text = md_path.read_text(encoding="utf-8")
@@ -49,6 +62,7 @@ def docs_api() -> None:
         typer.echo(f"docs/api-reference.md missing (looked at {md_path})", err=True)
         raise typer.Exit(code=1)
     Console().print(Markdown(md_text))
+    typer.echo("source: local (bundled with this CLI)")
 
 
 # ── The user guide (app/user_docs/ on the server) ────────────────────────
