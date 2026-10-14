@@ -14,7 +14,7 @@ from src.corporate_memory.improvement_decision import (
 )
 from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT_RULE, collapse
 from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
-from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates
+from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates, load_rejected_candidates
 from src.corporate_memory.review import auto_apply_if_allowed
 from src.corporate_memory.source_gaps import SOURCE_GAP, belongs_to_semantic_layer, load_semantic_coverage
 from src.grant_scopes import EVERYONE
@@ -28,7 +28,7 @@ from src.repositories import (
     user_group_members_repo,
     user_groups_repo,
 )
-from src.repositories.improvement_proposals_pg import normalise_statement
+from src.repositories.improvement_proposals_pg import REOPENS_PROPOSAL_KEY, normalise_statement
 from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
@@ -43,6 +43,8 @@ SKIPPED_KINDS = frozenset({"knowledge_missing"})
 RULE_ACTIONS = frozenset({"create", "update", "resolve_conflict"})
 MEMORY_DOMAIN_RESOURCE = "memory_domain"
 PROPOSAL_NOT_OPEN = "proposal_not_open"
+MATCHES_REJECTED = "matches_rejected"
+REOPEN_MIN_NEW_USERS = 2
 
 
 class _Stop(Exception):
@@ -102,6 +104,8 @@ class _Run:
         self.policy = policy
         self.proposals = improvement_proposals_repo()
         self.index = CandidateIndex(load_candidates(), embed=embed)
+        self.rejected = CandidateIndex(load_rejected_candidates(), embed=embed)
+        self.reopened: set[str] = set()
         self.domains = _offered_domains()
         self.system_groups = frozenset(g["name"] for g in user_groups_repo().list_all() if g.get("is_system"))
         self.author_groups: dict[str, list[str]] = {}
@@ -115,6 +119,8 @@ class _Run:
             "skipped": 0,
             "held_source_gaps": 0,
             "held_findings": 0,
+            "matched_rejected": 0,
+            "reopened_rejected": 0,
             "auto_applied": 0,
             "fallbacks": 0,
             "failed_conversations": 0,
@@ -154,7 +160,7 @@ class _Run:
         self._after_write(proposal_id)
         return True
 
-    def _write(self, decision: Decision, signal: dict) -> None:
+    def _write(self, decision: Decision, signal: dict, reopen: dict[str, str] | None = None) -> None:
         domain_ids = list(decision.domain_ids)
         if signal.get("source") == KAI_MEMORY_SOURCE:
             domain_ids = _connection_domain_ids(signal["source_ref"])
@@ -172,6 +178,9 @@ class _Run:
         }
         if signal.get("approved_upstream"):
             payload["approved_upstream"] = True
+        if reopen is not None:
+            payload[REOPENS_PROPOSAL_KEY] = reopen["proposal_id"]
+            payload["reason"] = f"{reopen['reason']} {decision.reason}".strip()
         findings = [f.to_dict() for f in scan_for_agent_directives(decision.statement)] if decision.statement else []
         proposal = self.proposals.create(
             action=decision.action,
@@ -184,6 +193,9 @@ class _Run:
         )
         self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids)))
         self.stats["created"] += 1
+        if reopen is not None:
+            self.reopened.add(reopen["proposal_id"])
+            self.stats["reopened_rejected"] += 1
         self._touch(proposal["id"])
         if decision.fallback:
             self.stats["fallbacks"] += 1
@@ -198,11 +210,35 @@ class _Run:
             and payload.get("statement_kind") == STATEMENT_RULE
         )
 
-    def _write_unless_finding(self, decision: Decision, signal: dict) -> None:
+    def _write_unless_finding(self, decision: Decision, signal: dict, reopen: dict[str, str] | None) -> None:
         if decision.statement_kind == STATEMENT_FINDING:
             self.stats["held_findings"] += 1
         else:
-            self._write(decision, signal)
+            self._write(decision, signal, reopen)
+
+    def _rejected_match(self, query: str, ranked: list[tuple[Candidate, float]]) -> tuple[Candidate, float] | None:
+        match = self.rejected.same_lesson(query)
+        if match is None or match[0].id in self.reopened:
+            return None
+        same_scale = self.index.uses_embeddings == self.rejected.uses_embeddings
+        if same_scale and ranked and ranked[0][1] > match[1]:
+            return None
+        return match
+
+    def _reopening(self, proposal_id: str, new_users: int, deliberate: bool) -> dict[str, str]:
+        proposal = self.proposals.get(proposal_id) or {}
+        decided = proposal.get("decided_at")
+        when = f" on {decided.date().isoformat()}" if decided else ""
+        why = (
+            "suggested again on purpose"
+            if deliberate
+            else f"taught again by {new_users} other people in conversations"
+        )
+        reason = f"Reopens rejected proposal {proposal_id}: {why} after it was rejected{when}."
+        note = redact_contact_details(collapse(proposal.get("decision_note"), 300))
+        if note:
+            reason = f"{reason} Rejection note: {note}"
+        return {"proposal_id": proposal_id, "reason": reason}
 
     def handle(self, signal: dict, handled: set[str]) -> str | None:
         self._last_touched = None
@@ -219,10 +255,33 @@ class _Run:
         if existing is not None and self._attach(existing, signal):
             handled.add(norm)
             return self._last_touched
+        query = f"{signal.get('subject')}. {signal.get('statement')}"
+        ranked = self.index.rank(query)
+        reopen = None
+        rejected = self._rejected_match(query, ranked)
+        if rejected is not None:
+            candidate, score = rejected
+            new_users = self.proposals.record_reteaching(candidate.id, _evidence(signal))
+            deliberate = signal.get("confirmed_by_user") is True or bool(signal.get("approved_upstream"))
+            if new_users is not None and new_users < REOPEN_MIN_NEW_USERS and not deliberate:
+                logger.info(
+                    "memory-improvement: signal %s/%s#%s not proposed: %s:%s (score %.2f)",
+                    signal.get("source"),
+                    signal.get("thread_id"),
+                    signal.get("signal_ordinal"),
+                    MATCHES_REJECTED,
+                    candidate.id,
+                    score,
+                )
+                self.stats["matched_rejected"] += 1
+                self._last_touched = candidate.id
+                handled.add(norm)
+                return candidate.id
+            if new_users is not None:
+                reopen = self._reopening(candidate.id, new_users, deliberate)
         remaining = self.deadline - time.monotonic()
         if remaining < MIN_CALL_SECONDS:
             raise _Stop
-        ranked = self.index.rank(f"{signal.get('subject')}. {signal.get('statement')}")
         try:
             decision = decide_signal(
                 {**signal, "author_groups": self._groups_of(signal.get("user_id"))},
@@ -241,9 +300,9 @@ class _Run:
             self.stats["no_change"] += 1
         elif decision.action == "attach" and decision.target_id:
             if not self._attach(decision.target_id, signal):
-                self._write_unless_finding(fallback_decision(signal, "attach target closed"), signal)
+                self._write_unless_finding(fallback_decision(signal, "attach target closed"), signal, reopen)
         else:
-            self._write(decision, signal)
+            self._write(decision, signal, reopen)
         handled.add(norm)
         return self._last_touched
 

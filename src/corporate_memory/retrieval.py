@@ -7,6 +7,9 @@ from dataclasses import dataclass
 MAX_CANDIDATES = 8
 MIN_LEXICAL_SCORE = 0.1
 MIN_EMBEDDING_SCORE = 0.35
+SAME_LESSON_LEXICAL = 0.3
+SAME_LESSON_EMBEDDING = 0.80
+REJECTED_CANDIDATE_LIMIT = 1000
 _WORD = re.compile(r"\w{3,}")
 _STOP = frozenset(
     {
@@ -114,6 +117,22 @@ class CandidateIndex:
         scored.sort(key=lambda pair: (-pair[1], pair[0].id))
         return scored[:k]
 
+    def same_lesson(self, query: str) -> tuple[Candidate, float] | None:
+        ranked = self.rank(query, k=1)
+        floor = SAME_LESSON_EMBEDDING if self.uses_embeddings else SAME_LESSON_LEXICAL
+        return ranked[0] if ranked and ranked[0][1] >= floor else None
+
+
+def _proposal_candidate(proposal: dict) -> Candidate:
+    payload = proposal.get("payload") or {}
+    return Candidate(
+        "proposal",
+        proposal["id"],
+        str(payload.get("title") or proposal["subject"]),
+        str(payload.get("statement") or ""),
+        tuple(payload.get("domain_ids") or []),
+    )
+
 
 def load_candidates() -> list[Candidate]:
     from src.repositories import improvement_proposals_repo, memory_items_repo
@@ -124,18 +143,14 @@ def load_candidates() -> list[Candidate]:
         for i in memory_items_repo().list_items(status="active", limit=None)
     ]
     for status in OPEN_STATUSES:
-        for proposal in improvement_proposals_repo().list(status=status, limit=None):
-            payload = proposal.get("payload") or {}
-            out.append(
-                Candidate(
-                    "proposal",
-                    proposal["id"],
-                    str(payload.get("title") or proposal["subject"]),
-                    str(payload.get("statement") or ""),
-                    tuple(payload.get("domain_ids") or []),
-                )
-            )
+        out.extend(_proposal_candidate(p) for p in improvement_proposals_repo().list(status=status, limit=None))
     return out
+
+
+def load_rejected_candidates(limit: int = REJECTED_CANDIDATE_LIMIT) -> list[Candidate]:
+    from src.repositories import improvement_proposals_repo
+
+    return [_proposal_candidate(p) for p in improvement_proposals_repo().rejected_lessons(limit=limit)]
 
 
 def default_embedder() -> Embedder | None:

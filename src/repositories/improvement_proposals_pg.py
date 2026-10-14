@@ -29,6 +29,7 @@ STATUS_VERIFIED = "verified"
 STATUS_REJECTED = "rejected"
 STATUS_APPLIED = "applied"
 OPEN_STATUSES = (STATUS_DRAFTED, STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED)
+REOPENS_PROPOSAL_KEY = "reopens_proposal_id"
 EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
 CHECKED_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY})
 _CHUNK = 500
@@ -373,6 +374,50 @@ class ImprovementProposalsPgRepository:
         )
         with self._engine.connect() as conn:
             return conn.execute(stmt).scalar()
+
+    def rejected_lessons(self, *, limit: int) -> list[dict]:
+        proposals = self._proposals
+        reopened = sa.select(proposals.c.payload[REOPENS_PROPOSAL_KEY].astext).where(
+            proposals.c.target_kind == TARGET_KIND_MEMORY,
+            proposals.c.payload[REOPENS_PROPOSAL_KEY].astext.is_not(None),
+        )
+        stmt = (
+            sa.select(proposals)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.status == STATUS_REJECTED,
+                proposals.c.id.notin_(reopened),
+            )
+            .order_by(proposals.c.decided_at.desc().nulls_last(), proposals.c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def record_reteaching(self, proposal_id: str, evidence: dict[str, Any]) -> int | None:
+        rows = self._evidence
+        taught_at = sa.func.coalesce(rows.c.conversation_end, rows.c.created_at)
+        with self._engine.begin() as conn:
+            proposal = self.lock(proposal_id, conn=conn)
+            if proposal is None or proposal["status"] != STATUS_REJECTED or proposal["decided_at"] is None:
+                return None
+            self._insert_evidence(conn, proposal_id, [evidence])
+            self._refresh_support(conn, proposal_id)
+            earlier = sa.select(rows.c.user_id).where(
+                rows.c.proposal_id == proposal_id,
+                rows.c.user_id.is_not(None),
+                taught_at <= proposal["decided_at"],
+            )
+            later = sa.select(sa.func.count(sa.distinct(rows.c.user_id))).where(
+                rows.c.proposal_id == proposal_id,
+                rows.c.user_id.is_not(None),
+                rows.c.user_id.notin_(earlier),
+                rows.c.confirmed_by_user.is_not(False),
+                rows.c.withdrawn_at.is_(None),
+                rows.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
+                taught_at > proposal["decided_at"],
+            )
+            return int(conn.execute(later).scalar() or 0)
 
     def _evidence_rows(self, conn: Connection, proposal_id: str) -> list[dict]:
         rows = conn.execute(
