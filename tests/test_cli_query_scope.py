@@ -334,7 +334,9 @@ class TestDryRun:
         conn.close()
 
         with patch("cli.client.api_post", return_value=_resp(200, self._REPORT)) as mock_post:
-            local = runner.invoke(app, ["query", "--dry-run", "--json", "WITH c AS (SELECT n FROM nums) SELECT * FROM c"])
+            local = runner.invoke(
+                app, ["query", "--dry-run", "--json", "WITH c AS (SELECT n FROM nums) SELECT * FROM c"]
+            )
             remote = runner.invoke(app, ["query", "--dry-run", "--json", "SELECT order_id FROM ue JOIN nums ON true"])
 
         assert json.loads(local.output)["scope"] == "local"
