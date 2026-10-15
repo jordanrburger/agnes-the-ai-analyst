@@ -176,6 +176,7 @@ class ConversationRecord:
     #: a driver without the signal — the analyst corpus — need not know it.
     external_outcome_rating: int | None = None
     user_id: str | None = None
+    agent_id: str | None = None
 
     @property
     def has_error(self) -> bool:
