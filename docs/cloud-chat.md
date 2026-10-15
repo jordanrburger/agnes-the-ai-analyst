@@ -608,7 +608,7 @@ account, a sandbox or a connector token.
 The default agent is seeded in `memory_write_mode: auto`, so personal notes
 save automatically unless the user picks **Ask before saving** (`propose`) or
 **Don't remember** (`off`) on `/me/memories`; an agent created any other way
-still starts in `propose`. Migration `0320` switched every default agent
+still starts in `propose`. Migration `0321` switched every default agent
 still in `propose` to `auto` and stamped `agents.memory_auto_notice_at`. The
 first time such a person's notes are delivered to a chat session
 (`app/api/kai.py::_user_memory_members`),
