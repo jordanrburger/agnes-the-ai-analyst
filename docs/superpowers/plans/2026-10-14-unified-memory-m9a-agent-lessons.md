@@ -23,7 +23,11 @@
     - **An agent set to `off`, or a conversation started without memory, keeps today's behaviour** (his point 7, a ruling). `off` refuses the agent's notebook, as for the agent's own writes; it does not take the conversation out of the organisation's loop, which never read the agent's setting. So `capturing_agent` returns `None` and the conversation's lessons go to organisation review exactly as a default-agent conversation's do. Spec §5.5 point 4 now says so. Cost if wrong: an owner who turned memory off expects the agent's conversations to teach nothing at all; the alternative is to drop the lessons, one line in `capture_signals`.
     - **Under the U5 hold, an agent set to `auto` still waits** (his point 8). The guide's section (Task 5) says so, and spec §14's M9b row covers agent lessons.
     - **Deferral at the pending cap is not silent** (his point 3, part). A lesson deferred because the owner's notebook holds `agent_memory_max_pending` notes logs `memory.agent_capture` with `status="deferred"` once per routing, so a full queue shows in the audit log. Whether an unread queue falls back to organisation review is for Jordan Burger (below).
-  - **Open for Jordan Burger's ruling** (his points 2, 3 and 5, pushing back on U17/U19 and on shipping M9a now): send organisation-kind lessons from an agent's conversation to organisation review as well ("learned in agent X"), or fall back to review after N days unread; give agent owners an Inbox item; and whether M9a ships before the switch's default is decided. Build nothing of M9a before that ruling.
+  - **Ruled 2026-10-15 (Jordan Burger; supersedes U17/U19 below where they differ):**
+    - **A1(b): an organisation-relevant lesson also goes to organisation review.** A lesson that stays with the agent (`_stays_with_agent`: an organisation kind, audience everyone, no personal data) is also kept in the conversation's organisation set, stamped with the agent's `agent_id`, so it reaches review like any signal, with "learned in agent *name*" shown from the evidence's `agent_id`. An unread owner queue therefore never loses a lesson. A narrower lesson stays in the organisation set only, as before. Task 4's split changes accordingly (below). Cost: if review approves the lesson and the owner approves the agent note too, the agent's runs get it twice (once from the organisation, once from the notebook); the router's `_known` check stops that whenever the organisation item already exists when the lesson routes.
+    - **A1(b): the agent's owner gets an Inbox item.** After `route_agent` writes, it calls `app/services/rolling_notify.py::announce_count(owner_id, payload, pending_count, resolution=...)` (#4464's per-person rolling item) with `event_key = "agent_lessons:<agent_id>"`, the title "N lessons from <agent name> wait on you", the URL of the agent's page, and the count of the agent's pending captured notes; a count of 0 closes it. If `rolling_notify` is not on `main` when this milestone is built, the Inbox item moves to the agent notes panel's milestone (spec §14, M14) and this plan only records the count.
+    - **A2: build M9a now**, after #4481 merges; its migration joins the session-analysis migration order (SA2-1, SA2-18, SA2-17, then memory), and the coordinator is told before it is queued.
+    - The review card shows "learned in agent *name*": `app/api/memory_review.py` resolves `MemoryEvidenceOut.agent_id` to the agent's name for the card (Task 2), and the web review card renders it beside the evidence (one label, through the existing evidence row pattern).
   - **Readers.** Once M10 lands, the router's reads take `MemoryReader.agent_router(agent_id)` (M10 adds it).
 
 - **Order.** Build after M9 (#4314) merges: this plan reuses M9's router module layout, `content_hash`, the lookback constant and M9's migration pattern. Until then, build on M9's branch.
@@ -927,7 +931,10 @@ def test_a_named_agents_lesson_goes_to_the_agent_and_its_open_question_to_the_or
         _facets(extractor), extractor, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
     )
     assert status is capture_mod.CaptureStatus.STORED
-    assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["knowledge_missing"]
+    assert sorted((row["signal_kind"], row["agent_id"]) for row in repo.calls[0]["rows"]) == [
+        ("knowledge_missing", "agent_7"),
+        ("user_corrected", "agent_7"),
+    ]
     assert [(row["signal_kind"], row["agent_id"]) for row in repo.calls[0]["agent_rows"]] == [
         ("user_corrected", "agent_7")
     ]
@@ -980,8 +987,8 @@ In `capture_signals`, after the incomplete branch, split the organisation drafts
     organisation = [draft for draft in drafts if draft.owner_user_id is None]
     lessons: list[MemorySignalDraft] = []
     if agent is not None:
-        lessons = [replace(d, agent_id=agent["id"]) for d in organisation if _stays_with_agent(d)]
-        organisation = [d for d in organisation if not _stays_with_agent(d)]
+        organisation = [replace(d, agent_id=agent["id"]) for d in organisation]
+        lessons = [d for d in organisation if _stays_with_agent(d)]
 ```
 
 The `replace_for_conversation` call stores `organisation` as `rows` and the lessons as `agent_rows`, in one transaction, so a lesson is never lost while its conversation is marked stored:
