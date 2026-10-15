@@ -275,10 +275,9 @@ reservation the old one released.
 - Turning it off needs `-replace` of the VM in the same apply. Without it the
   apply stops when it tries to delete the reservation the VM still consumes;
   nothing is destroyed.
-- Changing `zone` is not something this covers: the zonal data disk is
-  replaced with it too. With the reservation on, the guarded workflow stops
-  at `only-reservations`, because the targeted plan would also replace the
-  VM; move a zone by hand.
+- Changing `zone` is outside what this covers: the zonal data disk is
+  replaced with it, and neither the reservation nor the guard stops that.
+  Do not run a zone move through this workflow; move a zone by hand.
 - The reservation consumes CPU quota for its shape from the moment it exists.
   Changing shape needs quota for the new shape's reservation on top of the
   running VM until the apply finishes.
