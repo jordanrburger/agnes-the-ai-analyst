@@ -14,7 +14,8 @@
     "flipped": "2026-10-14",
     "heads": {
       "jinja": [
-        "app/web/templates/ontology_builder.html"
+        "app/web/templates/ontology_builder.html",
+        "app/web/static/css/type_map.css"
       ],
       "react": [
         "web/src/routes/admin/ontology.tsx",
