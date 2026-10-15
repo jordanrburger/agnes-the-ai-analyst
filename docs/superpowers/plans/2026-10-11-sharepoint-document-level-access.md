@@ -475,7 +475,7 @@ slice 2's walk, `document` mode:
    claims and delete aliases left without a source (code map §2.4 lists the five delete paths). Legacy rows without
    a file are hidden for SharePoint collections when `scope.sp_enforced` (a residual mode check listed in
    §2) until re-extraction (a backfill job re-runs fact extraction per collection, budgeted).
-4. Library facets and typeahead: labels from aliases with a readable file source; counts from readable claims with
+4. Superseded by slice 4b: do not build `node_file_membership`. Original text: Library facets and typeahead: labels from aliases with a readable file source; counts from readable claims with
    tiers and `wrong`/`restricted` corrections. The per-collection membership tables cannot express per-file access:
    add per-file membership (`node_file_membership`), and make one writer at ingest maintain it and
    `node_collection_membership` together (or turn the collection table into a view over it).
@@ -725,7 +725,7 @@ lost; every SharePoint file still bound; the leak matrix unchanged before and af
 ## 6. Rollout on the customer instance
 
 1. Slice 0 as soon as it is merged (no setting).
-2. Slices 1 and 2 deployed; `read_model` stays `collection`. The first walk runs; the connection page shows ACL set
+2. What deploying slices 1 and 2 means on the customer instance (it happens in step 5, together with the rest): `read_model` stays `collection`. The first walk runs; the connection page shows ACL set
    status, ignored entries (N9), redeemed organization links (N1) and the measured rate. Users see no change. Consent (design §6), added to the customer's
    existing app, which already has Graph `Sites.Selected` with `read` site grants and a certificate:
    SharePoint-API `Sites.Selected` (the existing site grants cover it) and Graph `User.Read.All`.
@@ -739,8 +739,8 @@ lost; every SharePoint file still bound; the leak matrix unchanged before and af
      chat).
    The numbers go into the go/no-go for the customer deploy. A cost that is too high is fixed before the deploy
    (first candidate: the batching follow-up of slice 4b).
-5. Deploy to the customer instance; `read_model` stays `collection`. Consent (step 2) and the first walk, with
-   numbers approved before it starts.
+5. Deploy to the customer instance. This is the first deploy of the slices there, so step 2 happens now:
+   `read_model` stays `collection`, consent, then the first walk with numbers approved before it starts.
 6. Before the switch, confirm with the customer's IT that they use neither restricted site access nor restricted
    content discovery on the connected sites (Agnes cannot read either with read-only consent and treats an unread
    policy as not restricted, design §3.4). Announce (D18), then switch the customer instance to `document`. TEAG-314's reworded negative test (O1(b)) runs
