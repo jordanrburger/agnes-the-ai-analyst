@@ -314,8 +314,8 @@ form answer, so the author reads it with the other comments. Someone who is
 not signed in yet is asked to sign in, and then presses the form's send
 button again.
 
-The form's send button can be an ordinary submit button, and pressing Enter in
-a field sends the form the way it would on any web page.
+The form's send button can be an ordinary submit button. Only pressing the
+button sends the answers: pressing Enter in a field of the form sends nothing.
 
 If the same person answers twice, their latest answer is the current one and
 the earlier ones stay as history. The form does not show a previous answer

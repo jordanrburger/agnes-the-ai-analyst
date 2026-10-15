@@ -49,7 +49,7 @@ Call `respond` from a click handler or a form's `submit` handler after
 `DOMContentLoaded`: it opens the confirmation window with `window.open`, and
 nothing is stored until the reader presses Save. The sandbox refuses real form
 submission, so the helper dispatches a synthetic `submit` event on the form
-when a submit button is clicked or Enter submits it. It resolves `{opened: true}` and rejects with
+when a submit button is clicked. Enter in a form field sends nothing. It resolves `{opened: true}` and rejects with
 `error.code` `popup_blocked`, `too_large` (the answer would not fit in a
 URL), `not_enabled` or `invalid_body` (missing or blank `body`). The
 document never learns whether the reader saved. `window.Agnes` exists with

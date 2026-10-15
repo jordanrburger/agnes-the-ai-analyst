@@ -73,11 +73,15 @@ const scenarios = {
     };
     const button = {id: 'send', tagName: 'BUTTON', type: 'submit', form, formNoValidate: false};
     button.closest = () => button;
-    form.elements = [button];
+    const field = {tagName: 'INPUT', type: 'text', form};
+    form.elements = [field, button];
+    const enter = {key: 'Enter', target: field, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }};
+    windowListeners.keydown.forEach(fn => fn(enter));
+    const submittedByEnter = submitted.length;
     const click = {target: button, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }};
     windowListeners.click.forEach(fn => fn(click));
     await Promise.resolve();
-    return {nativeSubmissionCancelled: click.defaultPrevented, submitted, opened: opened.length};
+    return {enterCancelled: enter.defaultPrevented, submittedByEnter, nativeSubmissionCancelled: click.defaultPrevented, submitted, opened: opened.length};
   },
   async data_calls_reject_without_a_token() {
     return {code: await settleError(window.Agnes.data('q')), fetched: fetched.length, forms: window.Agnes.formResponses()};
@@ -184,6 +188,8 @@ def test_window_renders_html_in_the_body_only_through_the_shared_sanitizer():
 
 def test_a_submit_button_reaches_the_form_submit_handler_despite_the_sandbox():
     result = _helper("submit_button_click_runs_the_form_submit_handler")
+    assert result["enterCancelled"] is True
+    assert result["submittedByEnter"] == 0
     assert result["nativeSubmissionCancelled"] is True
     assert result["submitted"] == [{"type": "submit", "cancelable": True, "submitter": "send"}]
     assert result["opened"] == 1

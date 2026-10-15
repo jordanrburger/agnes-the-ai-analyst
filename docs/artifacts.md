@@ -2442,13 +2442,14 @@ sees whether the reader pressed Save.
 `allow-forms`, and a browser refuses a sandboxed form submission *before* it
 fires the `submit` event, so on its own a `submit` listener would never run.
 With the switch on, the helper bridges it: a click on a submit control inside
-a form, or Enter in a field that would submit its form implicitly, has its
-default action cancelled, the form's constraint validation runs (unless
-`novalidate`/`formnovalidate`), and the helper dispatches a synthetic,
+a form has its default action cancelled, the form's constraint validation runs
+(unless `novalidate`/`formnovalidate`), and the helper dispatches a synthetic,
 cancelable `SubmitEvent` with the right `submitter` on the form. The author's
 `submit` listener therefore runs inside the same click, where `respond` may
-open its window. A click or Enter the document already cancelled is left
-alone. A synthetic event has no default action, so the bridge never makes a
+open its window. A click the document already cancelled is left alone. Only
+the button sends: Enter in a form field submits nothing (the helper cancels
+it), because a questionnaire with several fields must not be sent half filled
+by a reader pressing Enter in the first one. A synthetic event has no default action, so the bridge never makes a
 real submission, navigation or POST possible. A `type="button"` with a
 `click` listener needs no bridge and behaves the same.
 
