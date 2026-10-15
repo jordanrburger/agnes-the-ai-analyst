@@ -2679,6 +2679,7 @@ JOB_POSTURE: dict[str, str] = {
     # already writes is the only one.
     "session-topics-assign": "job.run",
     "session-topics-fit": "job.run",
+    "session-failure-issues": "session_analysis.failure_issue.filed",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "corpus-extraction": "job.run",
