@@ -505,7 +505,9 @@ conservatively backs up *every* changed file and establishes the baseline
 going forward. A new template commit therefore only touches the files it
 actually changed: a file the analyst maintains (a project list seeded with
 one example row, say) survives every later update until the template itself
-edits that file.
+edits that file. `agnes init --force` is the exception: it is the explicit
+reset, so a file you edited is backed up and replaced with the template copy
+even when the template did not change it.
 
 `agnes update-workspace` reads the server URL + PAT from the analyst's
 saved config (like `agnes pull`) and **does not re-pull parquets**. On an

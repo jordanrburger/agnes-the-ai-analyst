@@ -172,6 +172,7 @@ def test_classify_three_way(tmp_path):
     assert plan.created == ["c.md"]
     assert plan.updated == ["b.md"]
     assert plan.backed_up == ["a.md"]
+    assert classify_workspace_update(tmp_path, new, base, reset_edits=True).backed_up == ["a.md", "kept.md"]
 
 
 def test_update_applies_three_way_with_backup(tmp_path):

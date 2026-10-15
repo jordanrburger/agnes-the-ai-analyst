@@ -1218,6 +1218,8 @@ def classify_workspace_update(
     workspace: Path,
     new_zip_bytes: bytes,
     baseline_zip_bytes: bytes | None,
+    *,
+    reset_edits: bool = False,
 ) -> UpdatePlan:
     """Compute the 3-way diff plan WITHOUT touching disk.
 
@@ -1245,7 +1247,7 @@ def classify_workspace_update(
             # Already matches the template — nothing to do.
             continue
         baseline_content = baseline_files.get(name)
-        if baseline_content is not None and new_content == baseline_content:
+        if not reset_edits and baseline_content is not None and new_content == baseline_content:
             continue
         if baseline_content is None or disk_content != baseline_content:
             backed_up.append(name)
@@ -1268,6 +1270,7 @@ def update_workspace_from_template(
     server_url: str,
     template_source: str | None,
     template_sha: str | None,
+    reset_edits: bool = False,
 ) -> UpdateResult:
     """Backup-aware re-apply of the template zip into an existing workspace.
 
@@ -1292,7 +1295,7 @@ def update_workspace_from_template(
     for name in new_files:
         _assert_safe_entry(name, workspace)
 
-    plan = classify_workspace_update(workspace, new_zip_bytes, baseline_zip_bytes)
+    plan = classify_workspace_update(workspace, new_zip_bytes, baseline_zip_bytes, reset_edits=reset_edits)
     ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     backed_up: list[tuple[str, str]] = []
 
