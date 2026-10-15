@@ -85,7 +85,9 @@ check its version; every agent runs this executable, never the operator's
   python3 -m venv "$RUN/venvs/cli"
   wheel=$(curl -sf --max-redirs 0 -m 30 "$AGNES_RC_URL/cli/latest" | jq -er '.download_url_path | select(test("^/cli/wheel/[A-Za-z0-9._+-]+\\.whl$"))')
   curl -sf --max-redirs 0 -m 120 -o "$RUN/venvs/${wheel##*/}" "$AGNES_RC_URL$wheel"
-  "$RUN/venvs/cli/bin/pip" install -q "$RUN/venvs/${wheel##*/}"
+  mkdir -p "$RUN/venvs/pip-home"
+  env -i PATH="$PATH" HOME="$RUN/venvs/pip-home" PIP_CONFIG_FILE=/dev/null \
+    "$RUN/venvs/cli/bin/pip" install -q "$RUN/venvs/${wheel##*/}"
   "$RUN/venvs/cli/bin/agnes" --version
 )
 ```
