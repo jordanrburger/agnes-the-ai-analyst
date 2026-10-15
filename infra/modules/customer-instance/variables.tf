@@ -1074,9 +1074,9 @@ variable "artifacts_enabled" {
     not include it; scripts/bootstrap-gcp.sh grants it). Without it the
     apply fails with `Error 403: ... storage.hmacKeys.create access`.
 
-    On every VM that resolves a reader host (see `artifacts_host` below: an
-    explicit host, else `artifacts.<that VM's domain>`; a VM with no `domain`
-    and no explicit host serves no Artifacts) the startup script also turns
+    On every VM that resolves a reader host (see `artifacts_host` below:
+    prod gets an explicit host, else `artifacts.<prod domain>`; a dev VM
+    only its own explicit `artifacts_host`) the startup script also turns
     the feature on:
     AGNES_ARTIFACTS_ENABLED, AGNES_ARTIFACTS_HOST (read by the app AND by
     the shipped Caddyfile's reader-host site block, which then gets its own
@@ -1144,15 +1144,15 @@ variable "artifacts_host" {
     its own `dev_instances[].artifacts_host`. A non-empty
     `prod_instance.artifacts_host` wins over this.
 
-    Optional: with `artifacts_enabled = true`, a VM with no explicit host
-    (this variable for prod, or its own `artifacts_host`) gets
-    `artifacts.<that VM's domain>` — prod and every dev VM alike, each from
-    its own `domain`. A VM with an empty `domain` and no applicable explicit
-    host derives nothing and serves no Artifacts. Set a host explicitly only
-    when the reader host is not `artifacts.<domain>`. At least one VM must
-    resolve a host. Serving it needs DNS for the name and TLS on that VM
-    (`tls_mode = "caddy"`; a dev VM defaults to "none", which starts no
-    Caddy).
+    Optional: with `artifacts_enabled = true` and neither this variable nor
+    `prod_instance.artifacts_host` set, the prod VM gets
+    `artifacts.<prod_instance.domain>`; with an empty `domain` it derives
+    nothing. Set a host explicitly only when prod's reader host is not
+    `artifacts.<domain>`. Nothing is derived for a dev VM: it serves
+    Artifacts only with its own `dev_instances[].artifacts_host`, so turning
+    the feature on never replaces a dev VM that did not ask for it. At
+    least one VM must resolve a host. Serving it needs DNS for the name and
+    TLS on that VM (`tls_mode = "caddy"`).
   EOT
   type        = string
   default     = ""

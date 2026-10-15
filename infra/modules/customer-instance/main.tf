@@ -490,7 +490,7 @@ resource "google_storage_bucket" "artifacts" {
 
     precondition {
       condition     = !var.artifacts_enabled || length(local.artifacts_hosts_in_use) > 0
-      error_message = "artifacts_enabled = true needs a reader host on at least one VM — give a VM a domain (its host is then artifacts.<domain>), or set artifacts_host (prod) or an instance's own artifacts_host; the reader host has no same-origin fallback."
+      error_message = "artifacts_enabled = true needs a reader host on at least one VM — give the prod VM a domain (its host is then artifacts.<domain>), or set artifacts_host (prod) or an instance's own artifacts_host; the reader host has no same-origin fallback."
     }
     precondition {
       condition     = !var.artifacts_enabled || length(distinct(local.artifacts_hosts_canonical)) == length(local.artifacts_hosts_canonical)
@@ -628,8 +628,9 @@ locals {
     for inst in local.all_instances : inst.name => (
       !var.artifacts_enabled ? "" :
       try(inst.artifacts_host, "") != "" ? inst.artifacts_host :
-      inst.name == var.prod_instance.name && var.artifacts_host != "" ? var.artifacts_host :
-      try(inst.domain, "") != "" ? "artifacts.${inst.domain}" : ""
+      inst.name != var.prod_instance.name ? "" :
+      var.artifacts_host != "" ? var.artifacts_host :
+      var.prod_instance.domain != "" ? "artifacts.${var.prod_instance.domain}" : ""
     )
   }
   artifacts_hosts_in_use    = compact(values(local.artifacts_host_by_vm))

@@ -74,7 +74,7 @@ run "a_derived_host_equal_to_another_vms_domain_is_refused" {
   expect_failures = [google_storage_bucket.artifacts]
 }
 
-run "an_unset_host_derives_from_each_vms_domain" {
+run "an_unset_host_derives_from_the_prod_domain_only" {
   command = plan
 
   variables {
@@ -99,10 +99,10 @@ run "an_unset_host_derives_from_each_vms_domain" {
     condition = output.artifacts_hosts == {
       "agnes-prod"  = "artifacts.agnes.example.com"
       "agnes-dev"   = "hub.dev.agnes.example.com"
-      "agnes-stage" = "artifacts.stage.agnes.example.com"
+      "agnes-stage" = ""
       "agnes-other" = ""
     }
-    error_message = "an explicit host must win, a VM with a domain must derive artifacts.<domain>, and a VM without one must stay off"
+    error_message = "an explicit host must win, prod must derive artifacts.<domain>, and a dev VM without its own host must stay off even with a domain"
   }
 }
 

@@ -734,7 +734,7 @@ including the full rule:
 empty, the block sits on an inert loopback address, like `DOMAIN_ALIAS`. The
 block adds no framing or content headers — the app sets the reader host's
 own. The `customer-instance` Terraform module writes the variable for you
-(`artifacts_enabled`, with the host `artifacts.<domain>` unless
+(`artifacts_enabled`, with the prod host `artifacts.<domain>` unless
 `artifacts_host` names another). Setting only `artifacts.host` in
 `instance.yaml` does not reach Caddy.
 

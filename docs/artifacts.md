@@ -120,16 +120,16 @@ Which VM gets a reader host, first match wins:
 2. on the **prod VM only**, the module-wide `artifacts_host` (a module
    call's variables reach every VM, and two VMs cannot both answer one
    hostname);
-3. `artifacts.<that VM's domain>`, on prod and on every dev VM alike;
-4. nothing: a VM with an empty `domain` and no applicable explicit host
-   serves no Artifacts.
+3. on the **prod VM only**, `artifacts.<prod_instance.domain>`;
+4. nothing: a dev VM without its own `artifacts_host`, or a prod VM with an
+   empty `domain` and no explicit host, serves no Artifacts.
 
-So an instance whose reader host is `artifacts.<domain>` needs only
+So an instance whose prod reader host is `artifacts.<domain>` needs only
 `artifacts_enabled = true` in Terraform; set a host explicitly when it is
-anything else. Serving the host still needs a DNS record for it and Caddy on
-that VM (`tls_mode = "caddy"`): a dev VM defaults to `tls_mode = "none"`,
-which starts no Caddy, so its reader host is unreachable even though the app
-has Artifacts on.
+anything else. A dev VM stays opt-in: nothing is derived for it, so turning
+Artifacts on never replaces a dev VM that did not ask for it. Serving a host
+still needs a DNS record for it and Caddy on that VM (`tls_mode = "caddy"`;
+a dev VM defaults to `tls_mode = "none"`, which starts no Caddy).
 Plan fails when Artifacts is enabled with no host anywhere, when two VMs
 resolve the same host, or when a VM's host equals its `domain` /
 `domain_alias`.
@@ -146,7 +146,7 @@ module "customer" {
     name           = "agnes-dev"
     tls_mode       = "caddy"
     domain         = "dev.agnes.example.com"
-    artifacts_host = "hub.dev.agnes.example.com"   # explicit, wins over artifacts.dev.agnes.example.com
+    artifacts_host = "hub.dev.agnes.example.com"   # dev opt-in; nothing is derived for a dev VM
   }]
 }
 ```
