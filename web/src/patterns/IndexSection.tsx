@@ -5,10 +5,10 @@ import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
 import { applyFacets, appliedCount, countText } from './facets'
 import { useState } from 'react'
 import { GroupHeadTable, type GroupHeadProps } from './groupToggle'
-import { IndexBody, type IndexBodyProps, type IndexGroup } from './IndexBody'
+import { IndexBody, stateAction, type IndexBodyProps, type IndexGroup } from './IndexBody'
 import { searchRows, type IndexSearch, type QueryLike } from './IndexPage'
 import { useSharedSection } from './sharedToolbar'
-import type { ViewState } from './StateView'
+import { StateView, type ViewState } from './StateView'
 
 export interface IndexSectionProps<T> {
   sectionId?: string
@@ -22,7 +22,7 @@ export interface IndexSectionProps<T> {
   actions?: ReactNode
   query: QueryLike<T[]>
   search?: IndexSearch<T>
-  filter?: { control: ReactNode; active: boolean }
+  filter?: { control: ReactNode; active: boolean; clear?: () => void }
   facets?: ListFacets<T>
   /** Filtered-count readout at the toolbar's end; `countText` from facets.ts. */
   count?: { noun: string } | { text: ReactNode }
@@ -30,10 +30,8 @@ export interface IndexSectionProps<T> {
   toolbarLabel?: string
   /** Replaces the whole toolbar + body when the query returned no rows. */
   empty?: ReactNode
-  /** When search or facets match nothing: the header row stays and this
-      renders under the table, as the legacy `.adp-noresults`. Without it the
-      body's `messages.nothingFound` fills a row inside the table. */
-  nothingFound?: ReactNode
+  nothingFound?: string
+  nothingFoundActions?: ReactNode
   /** Controls beside Filter in the toolbar (a Display menu). */
   toolbarExtra?: ReactNode
   /** `groups` may be a function of the rows left after search and filters. */
@@ -74,6 +72,7 @@ export function IndexSection<T>({
   toolbarLabel,
   empty,
   nothingFound,
+  nothingFoundActions,
   toolbarExtra,
   body,
 }: IndexSectionProps<T>) {
@@ -100,6 +99,19 @@ export function IndexSection<T>({
   const loading = state === 'loading'
   const showToolbar = !shared && (loading || state === 'ready' || state === 'nothing_found')
   const belowTable = state === 'nothing_found' && nothingFound !== undefined
+  const clearable =
+    !shared &&
+    !(filter?.active === true && filter.clear === undefined) &&
+    (term !== '' ||
+      (facets ? appliedCount(facets.selection) > 0 : false) ||
+      filter?.active === true)
+  const onClear = clearable
+    ? () => {
+        if (search && term !== '') search.onChange('')
+        if (facets && appliedCount(facets.selection) > 0) facets.onChange({})
+        if (filter?.active) filter.clear?.()
+      }
+    : undefined
 
   const headMeta = shared ? countText(rows.length, all.length, shared.section.noun) : meta
   const groupHead: GroupHeadProps | undefined = shared
@@ -175,7 +187,25 @@ export function IndexSection<T>({
             groups={typeof body.groups === 'function' ? body.groups(rows) : body.groups}
             rows={rows}
             state={belowTable ? 'ready' : state}
-            footer={belowTable ? nothingFound : body.footer}
+            onClear={onClear}
+            footer={
+              belowTable ? (
+                <StateView
+                  state="nothing_found"
+                  message={nothingFound}
+                  action={
+                    onClear || nothingFoundActions ? (
+                      <>
+                        {stateAction('nothing_found', undefined, onClear)}
+                        {nothingFoundActions}
+                      </>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                body.footer
+              )
+            }
           />
         </>
       )}

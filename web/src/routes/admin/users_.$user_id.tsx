@@ -202,6 +202,7 @@ function AdminUserDetailRoute() {
 
   return (
     <DetailPage
+      wide
       query={query}
       header={(user) => ({
         eyebrow: 'People',
@@ -211,9 +212,9 @@ function AdminUserDetailRoute() {
         media: { name: displayName(user), seed: user.email, shape: 'avatar' },
         status: user.active
           ? user.is_sso_user
-            ? { label: 'Google Workspace', color: 'blue' }
-            : { label: 'Active', color: 'green' }
-          : { label: 'Deactivated', color: 'gray' },
+            ? { label: 'Google Workspace', color: 'blue-inverse' }
+            : { label: 'Active', color: 'green-inverse' }
+          : { label: 'Deactivated', color: 'gray-inverse' },
         facts: headerFacts(user, now),
         secondaryAction: secondaryFor(user),
         menu: menuFor(user),

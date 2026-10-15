@@ -68,7 +68,7 @@ The configuration panel's sections:
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Schedules** | Unattended runs on a cadence (see below) |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
-| **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation |
+| **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation. When the agent's data includes a table with an access policy or a SharePoint collection, a warning says that a schedule, **Run now** or an inbound trigger runs the agent with your access, and lists what that means for each: a table shows only the rows you can see; a SharePoint collection shows all documents in the collection, or, while SharePoint document-level access is on, only the documents you can open in SharePoint |
 
 Try it in **Preview** before you finish. Preview is a real conversation with
 the agent. Your changes are saved before each message, and the conversation
@@ -259,7 +259,10 @@ In chat, in a Slack channel bound to the agent, through the agent API and
 when another agent delegates to it, colleagues use the agent with their own
 access, never yours. In a bound Slack channel, each person who mentions the
 agent gets their own conversation with it, and its reply is posted in the
-thread for everyone in the channel to read. A scheduled run is the only way
+thread for everyone in the channel to read. The first reply in a new thread
+of a bound channel names the tables with an access policy and the SharePoint
+collections in the agent's data, as a reminder that the answer depends on who
+asked and the whole channel reads it. A scheduled run is the only way
 the agent runs as you, and only you can schedule or start one. For each person
 it reaches only what you attached **and** that person can see themselves: a
 colleague who cannot open a table you attached gets no answers from it through
@@ -362,10 +365,9 @@ carrying it into every future run.
 - A note from before this rule counts as written by whoever had the
   conversation it came from, and a note with no conversation counts as yours.
 - A scheduled run runs as you, so it uses the whole notebook.
-- In a Slack channel bound to the agent, each person who mentions it gets the
-  same notes as any colleague: the ones their own runs wrote, wherever they
-  ran the agent, plus the ones you shared. Your own mentions use the whole notebook. Replies
-  are posted in the thread, so everyone in the channel reads them.
+- In a Slack channel bound to the agent, replies are posted in the thread and
+  everyone in the channel reads them, so a channel conversation uses only the
+  notes you shared — even when you are the one who mentions it.
 - A conversation reads the notebook when it starts, so sharing or unsharing a
   note reaches a colleague's next conversation, not one already running.
 
@@ -373,6 +375,23 @@ There is no page for memories yet: you review them, and see the current mode
 (`agnes agent show <slug>`), with the CLI commands below. The listing shows who
 wrote each note and whether it is shared. The mode itself is changed through
 the agent API (`memory_write_mode`).
+
+## Running an agent without the knowledge graph
+
+On an instance that reads documents into a knowledge graph, every agent can
+use it by default. An agent's graph mode turns that off for one agent while
+everyone else keeps it:
+
+| Graph mode | What happens |
+|---|---|
+| `all` (default) | The agent gets the knowledge graph tools and the instructions on when to use them. |
+| `none` | The agent gets neither, and a knowledge graph tool called by name anyway is refused. |
+
+`all` never turns the knowledge graph on where the instance has it off. Set
+the mode with `agnes agent create … --graph-mode none` or
+`agnes agent update <slug> --graph-mode none`, or through the agent API
+(`graph_mode`); `agnes agent show <slug>` prints the current mode. A mode of
+`none` needs a Postgres-backed instance.
 
 ## For technical users: CLI and API
 

@@ -1,5 +1,4 @@
-import type { Column, QueryLike, ViewTab } from '../../patterns'
-import { formatDay } from './format'
+import { Timestamp, type Column, type QueryLike, type ViewTab } from '../../patterns'
 import type { CostRow, JudgementRow, Stage, TopicImpact } from './types'
 
 export const WINDOWS = [7, 14, 30] as const
@@ -57,7 +56,7 @@ export const STAGE_COLUMNS: Column<Stage>[] = [
   {
     id: 'finished',
     header: 'Last finished',
-    cell: (row) => formatDay(row.recent.find((r) => r.finished_at)?.finished_at),
+    cell: (row) => <Timestamp value={row.recent.find((r) => r.finished_at)?.finished_at} />,
   },
   { id: 'queued', header: 'Queued', cell: (row) => row.counts.queued ?? 0 },
   { id: 'running', header: 'Running', cell: (row) => row.counts.running ?? 0 },

@@ -351,6 +351,93 @@ class TestServe:
         assert disposition == "inline; filename*=utf-8''a.pngX-Evil%3A%201"
 
 
+def _thread(client, token, issue_id) -> list[dict]:
+    r = client.get(f"/api/issues/{issue_id}", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    return r.json()["comments"]
+
+
+def _queued_refs(repo, issue_id) -> dict[str, list[dict]]:
+    refs: dict[str, list[dict]] = {}
+    for ref in repo.list_pending_attachments(limit=100):
+        if ref["issue_id"] == issue_id:
+            refs.setdefault(ref["external_attachment_id"], []).append(ref)
+    return refs
+
+
+@PG_ONLY
+class TestTheThreadNamesAFileThatIsNotHere:
+    def test_a_stamped_file_is_unavailable_and_an_unfetched_one_pending(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+        files = [
+            _attachment(id="1", filename="shot.png"),
+            _attachment(id="2", filename="trace.log", media_type="text/plain"),
+            _attachment(id="3", filename="later.png"),
+        ]
+        assert _push(c, [_change(row["id"], files)]).status_code == 200
+        from src.repositories import issue_reports_repo
+
+        repo = issue_reports_repo()
+        refs = _queued_refs(repo, row["id"])
+        repo.mark_attachment_stored(refs["1"][0]["id"], stored_path=store_attachment_bytes(row["id"], "1", PNG))
+        repo.mark_attachment_error(refs["2"][0]["id"], error="400 invalid_payload from support intake")
+
+        [comment] = _thread(c, tok, row["id"])
+        assert comment["unavailable_attachments"] == [{"id": "2", "filename": "trace.log"}]
+        assert comment["pending_attachments"] == [{"id": "3", "filename": "later.png"}]
+        assert comment["removed_attachments"] == []
+        assert "invalid_payload" not in str(comment)
+
+    def test_a_removed_file_stays_removed_when_it_was_also_stamped(self, state_backend, seeded_app_both):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+        assert _push(c, [_change(row["id"], [_attachment()])]).status_code == 200
+        from src.repositories import issue_reports_repo
+
+        repo = issue_reports_repo()
+        [ref] = _queued_refs(repo, row["id"])["26793"]
+        repo.mark_attachment_error(ref["id"], error="too large")
+        removal = _change(row["id"], None, updated_at="2026-09-10T13:00:00+00:00", removed_attachments=["26793"])
+        removal["comments"] = []
+        assert _push(c, [removal]).status_code == 200
+
+        [comment] = _thread(c, tok, row["id"])
+        assert comment["removed_attachments"] == [{"id": "26793", "filename": "screenshot.png"}]
+        assert comment["unavailable_attachments"] == []
+        assert comment["pending_attachments"] == []
+
+    def test_a_file_two_comments_share_is_judged_on_all_its_copies(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+        change = _change(row["id"], [_attachment(id="7"), _attachment(id="8", filename="b.png")])
+        change["comments"].append({**change["comments"][0], "id": "10235"})
+        assert _push(c, [change]).status_code == 200
+        from src.repositories import issue_reports_repo
+
+        repo = issue_reports_repo()
+        refs = _queued_refs(repo, row["id"])
+        repo.mark_attachment_error(refs["7"][0]["id"], error="x")
+        repo.mark_attachment_stored(refs["7"][1]["id"], stored_path=store_attachment_bytes(row["id"], "7", PNG))
+        repo.mark_attachment_error(refs["8"][0]["id"], error="x")
+
+        lists = [(cm["unavailable_attachments"], cm["pending_attachments"]) for cm in _thread(c, tok, row["id"])]
+        assert lists == [([], [{"id": "8", "filename": "b.png"}])] * 2
+
+        repo.mark_attachment_error(refs["8"][1]["id"], error="x")
+        lists = [(cm["unavailable_attachments"], cm["pending_attachments"]) for cm in _thread(c, tok, row["id"])]
+        assert lists == [([{"id": "8", "filename": "b.png"}], [])] * 2
+
+
 @PG_ONLY
 class TestFetchClassification:
     """A failed fetch must leave the file fetchable unless it truly cannot be."""

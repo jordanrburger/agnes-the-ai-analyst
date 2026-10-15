@@ -11,6 +11,7 @@ from src.corporate_memory.check_adoption import adopt_checks
 from src.corporate_memory.checks import request_item_rechecks
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.policy import policy_decision as decide_policy
+from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo, user_groups_repo
 from src.repositories.improvement_proposals_pg import (
@@ -27,6 +28,8 @@ from src.repositories.memory_items_pg import (
     new_item_id,
 )
 from src.semantic import annotation_review
+from src.sharepoint_access.dependencies import SubjectKind, record
+from src.sharepoint_access.manifest import memory_revision_subject_id
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +128,12 @@ def _apply(
     raise ReviewError("unsupported_action", 422)
 
 
+def _record_revision_files(conn: Connection, item: dict[str, Any], proposal: dict[str, Any]) -> None:
+    files = proposal_files(proposal)
+    if not files.unknown:
+        record(SubjectKind.MEMORY_REVISION, memory_revision_subject_id(item), files.files, conn=conn)
+
+
 def _statement_edited(payload: dict[str, Any]) -> bool:
     return "statement" in (payload.get("edited_fields") or [])
 
@@ -192,14 +201,20 @@ def decide(
             if decision == "approve":
                 _require_curated(curated, payload["domain_ids"])
             findings = [f.to_dict() for f in scan_for_agent_directives(str(payload.get("statement") or ""))]
+            rechecked = {
+                **proposal,
+                "payload": payload,
+                "directive_findings": findings,
+                "evidence": proposals.evidence_rows(proposal_id, conn=conn),
+            }
             if policy_decision == "auto":
-                rechecked = {**proposal, "payload": payload, "directive_findings": findings}
-                if decide_policy(rechecked, get_memory_config()) != "auto":
+                if decide_policy(rechecked, get_memory_config(), manifest_unknown=manifest_blocks_auto(rechecked)) != "auto":
                     raise ReviewError("policy_declined", 409)
             if decision == "approve":
                 _validate(proposal["action"], payload)
                 item = _apply(conn, proposal, payload, actor_id, curated)
                 if item is not None and proposal["action"] in REVISING_ACTIONS:
+                    _record_revision_files(conn, item, rechecked)
                     verification = _verification_after_approval(proposal_id, payload)
                     items.set_verification(item["id"], verification, conn=conn)
                     item = {**item, "verification": verification}
@@ -290,7 +305,7 @@ def auto_apply_if_allowed(proposal_id: str) -> dict | None:
     if proposal is None:
         logger.info("memory auto-apply declined for %s: proposal_not_found", proposal_id)
         return None
-    if decide_policy(proposal, get_memory_config()) != "auto":
+    if decide_policy(proposal, get_memory_config(), manifest_unknown=manifest_blocks_auto(proposal)) != "auto":
         logger.info("memory auto-apply declined for %s: policy_review", proposal_id)
         return None
     try:

@@ -194,6 +194,7 @@ POSTURE: dict[str, str] = {
     # were rebuilt and whether the call was scoped — more than the fallback
     # middleware could say (it never sees the response body).
     "POST /api/admin/graph/stats/rebuild": "graph.stats.rebuild",
+    "POST /api/admin/graph/alias-provenance/rebuild": "graph.alias_provenance.rebuild",
     # -- app.api.admin_session_analysis --
     # A dry-run diagnostic: reports what a backfill would cost, spends and
     # writes nothing. POST only because it takes no cacheable identity.
@@ -699,9 +700,17 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/proposals/{proposal_id}/evaluations": "memory_check.evaluation_requested",
     "POST /api/memory/items/{item_id}/retire": "memory.item_retire",
     "POST /api/memory/proposals/{proposal_id}/retargeting": "memory.proposal_retargeted",
+    "POST /api/memory/proposals/{proposal_id}/promotion": "memory.source_gap_promoted",
     "POST /api/memory/open-questions/{question_id}/answer": "memory.open_question_answered",
     "PUT /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_dismissed",
     "DELETE /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_reopened",
+    "POST /api/decisions": "decision.record",
+    "PATCH /api/decisions/{decision_id}": "decision.update",
+    "POST /api/decisions/{decision_id}/supersession": "decision.supersede",
+    "POST /api/decisions/{decision_id}/retirement": "decision.retire",
+    "POST /api/decisions/{decision_id}/reaffirmation": "decision.reaffirm",
+    "POST /api/decisions/{decision_id}/confirmation": "decision.confirm",
+    "POST /api/decisions/{decision_id}/rejection": "decision.reject",
     "PUT /api/memory/received/{item_id}/dismissal": "memory.item_dismissed",
     "DELETE /api/memory/received/{item_id}/dismissal": "memory.item_restored",
     "POST /api/memory/received/{item_id}/reports": "memory.item_reported",
@@ -1016,6 +1025,9 @@ POSTURE: dict[str, str] = {
     "POST /api/me/artifact-watch-channels/{channel_id}/test": "artifact.watch_channel.test",
     "POST /api/artifacts/{artifact_id}/watches": "artifact.watch.create",
     "DELETE /api/artifacts/{artifact_id}/watches/{watch_id}": "artifact.watch.delete",
+    "POST /api/me/artifact-follows": "artifact.follow.add",
+    "DELETE /api/me/artifact-follows/{artifact_id}": "artifact.follow.remove",
+    "PATCH /api/me/personal-agent/settings": "personal_agent.settings.update",
     # Wave 3: a version's summary + keywords, edited after publishing. The
     # text is the author's content and never enters params.
     "PATCH /api/artifacts/{artifact_id}/versions/{number}/summary": "artifact.version.summary.update",
@@ -1812,6 +1824,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/items/{item_id}": "memory.items_browse",
     "GET /api/memory/items/{item_id}/usage": "memory.items_browse",
     "GET /api/memory/open-questions": "memory.signals_browse",
+    "GET /api/decisions": "decision.browse",
+    "GET /api/decisions/{decision_id}": "decision.browse",
     "GET /api/memory/pipeline": "exempt:ui_support",
     "GET /api/memory/impact": "exempt:ui_support",
     "GET /api/memory/checks": "memory_check.browse",
@@ -1876,6 +1890,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/semantic-feedback": "exempt:ui_support",
     # -- app.api.semantic_layer_coverage --
     "GET /api/admin/semantic-layer/health": "exempt:ui_support",
+    "GET /api/admin/semantic-layer/page-context": "exempt:ui_support",
     "GET /api/admin/semantic-layer/mutes": "exempt:ui_support",
     "GET /api/admin/semantic-model/coverage": "exempt:ui_support",
     # -- app.api.semantic_models --
@@ -2017,6 +2032,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/ontology": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/adoption/users/{user_id}": "exempt:ui_support",
+    "GET /_legacy/admin/sessions": "exempt:ui_support",
     "GET /_legacy/admin/sessions/{username}/{session_file}": "exempt:ui_support",
     # Lists other people's agents (owner, reach, grants, live tokens) — new
     # admin reach, so a real read action rather than the HTML-shell exemption.
@@ -2046,6 +2062,7 @@ READ_POSTURE: dict[str, str] = {
     # `GET /api/admin/sharepoint/extraction/runs` above.
     "GET /admin/extraction": "exempt:ui_support",
     "GET /_legacy/admin/extraction": "exempt:ui_support",
+    "GET /_legacy/admin/semantic-layer": "exempt:ui_support",
     "GET /admin/grants": "exempt:ui_support",
     "GET /admin/groups": "exempt:ui_support",
     "GET /admin/groups/{group_id}": "exempt:ui_support",
@@ -2078,6 +2095,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/server-config/history": "exempt:ui_support",
     "GET /admin/server-config/{area}": "exempt:ui_support",
     "GET /admin/session-analysis": "exempt:ui_support",
+    "GET /_legacy/admin/session-analysis": "exempt:ui_support",
     "GET /admin/sessions": "exempt:ui_support",
     "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",
     "GET /admin/store": "exempt:ui_support",
@@ -2269,6 +2287,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/artifact-watch-channels": "exempt:self",
     "GET /api/me/artifact-watches": "exempt:self",
     "GET /api/artifacts/{artifact_id}/watches": "exempt:self",
+    "GET /api/me/artifact-follows": "exempt:self",
+    "GET /api/me/artifact-events": "exempt:self",
+    "GET /api/me/personal-agent/settings": "exempt:self",
     # Wave 2 Task 5 (spec §3): a distinct action from "artifact.read" —
     # this is specifically the readership panel, not the document.
     "GET /api/artifacts/{artifact_id}/reads": "artifact.reads.read",
@@ -2403,6 +2424,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/kai/e2b-key": "kai.e2b_key.read",
     "GET /api/admin/telemetry/ingest": "telemetry.ingest_status.read",
     "GET /api/admin/telemetry/identities": "telemetry.identities.read",
+    "GET /api/admin/telemetry/required": "telemetry.required.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -2439,6 +2461,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/telemetry/export",
         "GET /api/admin/telemetry/identities",
         "GET /api/admin/telemetry/ingest",
+        "GET /api/admin/telemetry/required",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",
         "GET /api/admin/users/{user_id}/sessions/download-all",
@@ -2623,6 +2646,9 @@ JOB_POSTURE: dict[str, str] = {
     # nothing beyond the generic `job.run` row.
     "artifacts-summarize": "job.run",
     "artifacts-index": "job.run",
+    "artifact-event-sequence": "job.run",
+    "artifact-follow-backfill": "job.run",
+    "artifact-follow-maintenance": "job.run",
     # The viewer-data security review: its handler writes the more specific
     # `artifact.code_review.complete` row per verdict (a genuine second row,
     # see "Names a more specific action" above); the model call lands in the
@@ -2748,6 +2774,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "certification_request_list": "exempt:ui_support",
     "certified_queries_list": "exempt:ui_support",
     "certified_query_get": "exempt:ui_support",
+    "decisions_list": "decision.browse",
+    "decision_get": "decision.browse",
     "wallet_overview": "wallet.overview.read",
     "wallet_purchases": "wallet.purchases.read",
     "wallet_purchase": "wallet.purchase.read",
@@ -2859,6 +2887,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "store_delete": "store.entity.archive",
     "admin_telemetry_ingest_status": "telemetry.ingest_status.read",
     "admin_telemetry_identities": "telemetry.identities.read",
+    "admin_telemetry_required": "telemetry.required.read",
     "admin_telemetry_identity_assign": "telemetry.identity.assign",
     "admin_telemetry_identity_unassign": "telemetry.identity.unassign",
     "admin_store_lint_findings": "exempt:ui_support",
@@ -3084,6 +3113,11 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_watch_add": "artifact.watch.create",
     "artifact_watch_list": "exempt:self",
     "artifact_watch_remove": "artifact.watch.delete",
+    "artifact_follow_list": "exempt:self",
+    "artifact_follow_add": "artifact.follow.add",
+    "artifact_follow_remove": "artifact.follow.remove",
+    "artifact_events": "exempt:self",
+    "personal_agent_settings": "personal_agent.settings.update",
     "issue_unlink_external": "issue.external_unlinked",
     "remember": "agent.memory.write",
 }
