@@ -620,12 +620,15 @@ count as it was. After three failed attempts the capture is `abandoned` and the
 previous set stays. The chat driver retries pending captures at the start of
 every tick, oldest first and at most 20 per tick, wherever its walk is: the
 walk never holds its watermark for a capture, and a pending capture behind it is
-still found. A capture whose conversation has moved on is left for the walk to
+still found. The same sweep also picks up a conversation whose facets are
+stored at the signals version but which has no capture row at all (its capture
+failed before anything could be recorded), once its facets are 30 minutes old. A capture whose conversation has moved on is left for the walk to
 re-extract; one whose conversation can no longer be read counts a failed
 attempt. The tick reports the retries as `signals_recaptured`. The analyst
 driver leaves the session unprocessed so the runner offers it again. A capture
-the drivers cannot even record holds the walk (chat) or the session (analyst)
-for the next tick. See `src/corporate_memory/capture.py`.
+the analyst driver cannot record, or whose state it cannot read, leaves the
+session unprocessed for the next tick; facets are always stored first, so a
+broken signal store never costs a facet row. See `src/corporate_memory/capture.py`.
 Deleting a chat or an account, and transcript retention, delete a
 conversation's signals and capture state together with its facets. Nothing
 here is delivered to agents yet; this is the capture stage only.

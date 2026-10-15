@@ -4,7 +4,7 @@ import hashlib
 import json
 import secrets
 from collections.abc import Collection, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -660,6 +660,46 @@ class MemorySignalsPgRepository:
                     "knowledge_signals": _json_list(row.knowledge_signals),
                 }
                 for row in conn.execute(stmt)
+            ]
+
+    def uncaptured_facets(
+        self,
+        *,
+        source: str,
+        prompt_version: int,
+        limit: int,
+        thread_ids: Sequence[str] | None = None,
+        older_than: timedelta | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses = [
+            "f.source = :source",
+            "f.prompt_version = :version",
+            "c.thread_id IS NULL",
+        ]
+        params: dict[str, Any] = {"source": source, "version": prompt_version, "limit": limit}
+        if thread_ids is not None:
+            wanted = list(dict.fromkeys(t for t in thread_ids if t))
+            if not wanted:
+                return []
+            clauses.append("f.thread_id = ANY(:thread_ids)")
+            params["thread_ids"] = wanted
+        if older_than is not None:
+            clauses.append("f.extracted_at < now() - :older_than")
+            params["older_than"] = older_than
+        stmt = sa.text(
+            "SELECT f.thread_id, f.conversation_end, f.knowledge_signals FROM session_facets f "
+            "LEFT JOIN memory_signal_captures c ON c.source = f.source AND c.thread_id = f.thread_id "
+            "AND c.prompt_version = f.prompt_version "
+            f"WHERE {' AND '.join(clauses)} ORDER BY f.extracted_at, f.thread_id LIMIT :limit"
+        )
+        with self._engine.connect() as conn:
+            return [
+                {
+                    "thread_id": row.thread_id,
+                    "conversation_end": row.conversation_end,
+                    "knowledge_signals": _json_list(row.knowledge_signals),
+                }
+                for row in conn.execute(stmt, params)
             ]
 
     def capture_health(self, *, since: datetime) -> dict[str, Any]:

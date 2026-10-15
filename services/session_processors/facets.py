@@ -29,13 +29,7 @@ from connectors.llm.exceptions import LLMTimeoutError
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
 from services.session_pipeline.lib import CONVERSATION_TURN_TYPES, parse_jsonl, thread_id_of
 from services.session_processors.telemetry_merge import store_owns_file
-from src.corporate_memory.capture import (
-    CaptureStatus,
-    capture_memory_signals,
-    mark_capture_pending,
-    pending_captures,
-    retry_capture,
-)
+from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
 from src.corporate_memory.llm_client import build_memory_extractor, configured_memory_model
 from src.session_analysis.extract import FacetExtractionError, extract_facets, provider_refusal
 from src.session_analysis.llm_model import extractor_model
@@ -126,9 +120,9 @@ def _settle_capture(thread_id: str, status: CaptureStatus | None) -> None:
 def _pending_refs(thread_id: str, conversation_end: Any) -> list[dict[str, Any]] | None:
     try:
         pending = pending_captures("analyst", [thread_id]).get(thread_id)
-    except Exception:
+    except Exception as exc:
         logger.exception("memory-signals: could not read capture state for analyst/%s", thread_id)
-        return None
+        raise MemoryCaptureIncomplete(f"capture state for analyst/{thread_id} is unreadable") from exc
     if pending is None or pending[0] != conversation_end:
         return None
     return pending[1]
@@ -417,7 +411,6 @@ class FacetsProcessor:
             if refusal is None:
                 raise
             raise refusal from refusal.cause
-        mark_capture_pending(facets)
         stored = repo.upsert(facets.to_row())
         if not stored:
             # See SessionFacetsRepositoryPg.upsert: a concurrent pass already

@@ -64,7 +64,6 @@ from src.corporate_memory.capture import (
     capture_memory_signals,
     defer_capture,
     due_captures,
-    mark_capture_pending,
     retry_capture,
     unreadable_capture,
 )
@@ -681,11 +680,6 @@ def run_session_facets(payload: dict) -> dict:
         # channel, and the shared `Facets` dataclass should not grow a
         # chat-only field.
         row["feedback_seen_at"] = feedback_seen.get(record.thread_id)
-        try:
-            mark_capture_pending(result)
-        except Exception:
-            logger.exception("memory-signals: could not record the capture for chat/%s", record.thread_id)
-            return None
         stored = facets_repo.upsert(row)
         if not stored:
             # A concurrent job already stored a NEWER extraction of this same

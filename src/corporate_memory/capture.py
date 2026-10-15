@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 MIN_SIGNAL_CALL_SECONDS = 5.0
 MAX_CAPTURE_ATTEMPTS = 3
+
+UNCAPTURED_GRACE = timedelta(minutes=30)
 
 
 class CaptureStatus(StrEnum):
@@ -202,24 +204,6 @@ def capture_memory_signals(
     )
 
 
-def mark_capture_pending(facets: Facets, *, repo_factory: Callable[[], Any] | None = None) -> CaptureStatus:
-    if facets.prompt_version != SIGNALS_PROMPT_VERSION:
-        return CaptureStatus.OFF
-    repo = _repo(repo_factory)
-    if repo is None:
-        return CaptureStatus.OFF
-    status = repo.record_incomplete(
-        source=facets.record.source,
-        thread_id=facets.record.thread_id,
-        conversation_end=facets.record.conversation_end,
-        prompt_version=facets.prompt_version,
-        knowledge_signals=[ref.to_dict() for ref in facets.knowledge_signals if ref.kind != PERSONAL_KIND],
-        max_attempts=MAX_CAPTURE_ATTEMPTS,
-        count_attempt=False,
-    )
-    return CaptureStatus.STALE if status is None else CaptureStatus(status)
-
-
 def pending_captures(
     source: str,
     thread_ids: Sequence[str],
@@ -229,7 +213,16 @@ def pending_captures(
     repo = _repo(repo_factory)
     if repo is None or not thread_ids:
         return {}
-    return repo.pending_captures(source=source, prompt_version=SIGNALS_PROMPT_VERSION, thread_ids=list(thread_ids))
+    found = {
+        row["thread_id"]: (row["conversation_end"], row["knowledge_signals"])
+        for row in repo.uncaptured_facets(
+            source=source, prompt_version=SIGNALS_PROMPT_VERSION, limit=len(thread_ids), thread_ids=list(thread_ids)
+        )
+    }
+    found.update(
+        repo.pending_captures(source=source, prompt_version=SIGNALS_PROMPT_VERSION, thread_ids=list(thread_ids))
+    )
+    return found
 
 
 def due_captures(
@@ -238,7 +231,15 @@ def due_captures(
     repo = _repo(repo_factory)
     if repo is None:
         return []
-    return repo.pending_captures_due(source=source, prompt_version=SIGNALS_PROMPT_VERSION, limit=limit)
+    due = repo.pending_captures_due(source=source, prompt_version=SIGNALS_PROMPT_VERSION, limit=limit)
+    if len(due) < limit:
+        due += repo.uncaptured_facets(
+            source=source,
+            prompt_version=SIGNALS_PROMPT_VERSION,
+            limit=limit - len(due),
+            older_than=UNCAPTURED_GRACE,
+        )
+    return due
 
 
 def defer_capture(source: str, thread_id: str, *, repo_factory: Callable[[], Any] | None = None) -> None:

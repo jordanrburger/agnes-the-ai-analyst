@@ -161,6 +161,27 @@ def test_a_capture_reached_after_the_tick_budget_is_retried_once_the_walk_has_mo
     assert [ref["outcome"] for ref in row["knowledge_signals"]] == ["stored"]
 
 
+def test_a_capture_that_failed_after_the_facets_were_stored_is_found_by_the_sweep(stack, monkeypatch):
+    worker, capture, engine, extractor = stack
+    real_capture = worker.capture_memory_signals
+
+    def _down(*a, **kw):
+        raise RuntimeError("signal store is down")
+
+    monkeypatch.setattr(worker, "capture_memory_signals", _down)
+    first = worker.run_session_facets({})
+
+    assert first["processed"] == 1
+    assert _ledger(engine) == []
+
+    monkeypatch.setattr(worker, "capture_memory_signals", real_capture)
+    monkeypatch.setattr(capture, "UNCAPTURED_GRACE", timedelta(0))
+    later = worker.run_session_facets({})
+
+    assert later["signals_recaptured"] == 1
+    assert _stored_kinds(engine) == ["user_taught"]
+
+
 def test_a_signal_the_pass_rejects_is_recorded_with_its_reason(stack, monkeypatch):
     worker, capture, engine, extractor = stack
     extractor.signal_reply = dict(TAUGHT, evidence_quote="bench is the is_bench flag here")
