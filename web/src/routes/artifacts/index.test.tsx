@@ -484,7 +484,7 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Board pack')
     await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
     expect(screen.queryByRole('menuitem', { name: 'Show details' })).not.toBeInTheDocument()
-    const details = await screen.findByRole('menuitem', { name: 'Details' })
+    const details = await screen.findByRole('menuitem', { name: 'Open settings' })
     const href = details.getAttribute('href') ?? ''
     expect(href).toMatch(/^\/artifacts\/d9\?return=/)
     expect(decodeURIComponent(href)).not.toContain('sel=')

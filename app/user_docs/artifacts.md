@@ -632,7 +632,7 @@ in this browser. A preview loads once its card comes on screen and is let go
 when it scrolls away, so a long grid stays quick. It is read
 only: live data and the reader menu load only when you open the artifact
 itself. Select a card or a row, anywhere outside its checkbox and buttons,
-to open the artifact in a new tab; its **…** menu has **Details** for its page.
+to open the artifact in a new tab; its **…** menu has **Open settings** for its page.
 A trashed artifact cannot be opened, so its card or row opens its details
 page instead. Each card has a checkbox
 in the corner of its preview, shown on hover and on every card once you have
@@ -690,7 +690,8 @@ watch the eye sits on a filled background; select it again to stop.
 
 ### An artifact's details page
 
-Select **Details** in a row's or card's **…** menu to open the artifact's own
+Select **Open settings** (or **Open details**, if you cannot edit the
+artifact) in a row's or card's **…** menu to open the artifact's own
 page, in the same tab. There you share it, set it as draft or final, watch it,
 read and answer comments, see its versions and, if you can edit it, change its
 settings. The page's **⋯** menu has **Rename…** (if you can edit it), and the

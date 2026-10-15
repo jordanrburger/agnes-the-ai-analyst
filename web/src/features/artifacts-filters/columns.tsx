@@ -444,7 +444,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
           </DropdownMenu.Item>
         )}
         <DropdownMenu.Item asChild>
-          <a href={ctx.detailsHref(row)}>Details</a>
+          <a href={ctx.detailsHref(row)}>{canEdit ? 'Open settings' : 'Open details'}</a>
         </DropdownMenu.Item>
         {row.url && !trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onCopyLink(row)}>Copy link</DropdownMenu.Item>
