@@ -40558,6 +40558,8 @@ export interface components {
              * @default 0
              */
             abandonment_risk_score: number;
+            /** Agent Id */
+            agent_id?: string | null;
             /**
              * Assistant Responded After Last Tool
              * @default true
@@ -40694,6 +40696,8 @@ export interface components {
              * @default false
              */
             user_acknowledgment: boolean;
+            /** User Id */
+            user_id?: string | null;
             /** User Sentiment */
             user_sentiment?: string | null;
         };
@@ -72623,6 +72627,8 @@ export interface operations {
                 days?: number | null;
                 /** @description One conversation by id — what the sessions browser deep-links to when an operator clicks a verdict there and wants the rest of the facets. */
                 thread_id?: string | null;
+                /** @description Only conversations driven by this agent profile (`agents.id`). */
+                agent_id?: string | null;
                 /** @description Only conversations behind one Stage-1 audit check, or `any` for the union. */
                 flag?: string | null;
                 limit?: number;

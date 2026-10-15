@@ -1674,6 +1674,8 @@ Each row `facets` returns carries a `flags` list naming the audit checks it
 trips, evaluated by the same conditions `audit` counts with — so a caller
 never has to re-derive them and cannot disagree with the counts. `flag`
 narrows a request to one check, or `any` for the union.
+Each row also carries `agent_id`, the agent profile that drove the
+conversation (`null` for a plain chat or an analyst upload), and `agent_id` narrows a request to one agent.
 
 `status` reports whether the feature is on, which model actually resolved
 (a blank `session_analysis.model` inherits `ai.model`), the enabled corpora,

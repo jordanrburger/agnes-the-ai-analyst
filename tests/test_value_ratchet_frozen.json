@@ -462,7 +462,6 @@
     "tests/test_query_bigquery_query_blocked.py": 1,
     "tests/test_query_blocklist_literal_masking.py": 3,
     "tests/test_query_error_hints.py": 1,
-    "tests/test_query_from_string_literal_guard.py": 1,
     "tests/test_query_kbc_paths.py": 1,
     "tests/test_query_remote_rewrite.py": 14,
     "tests/test_query_runner_extraction.py": 1,
