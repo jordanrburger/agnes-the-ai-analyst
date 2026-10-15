@@ -103,12 +103,12 @@ class MemoryCaptureIncomplete(RuntimeError):
     pass
 
 
-def _guarded_capture(thread_id: str, capture: Callable[[], CaptureStatus]) -> CaptureStatus | None:
+def _guarded_capture(thread_id: str, capture: Callable[[], CaptureStatus]) -> CaptureStatus:
     try:
         return capture()
     except Exception:
-        logger.exception("memory-signals: capture failed for analyst/%s", thread_id)
-        return None
+        logger.exception("memory-signals: could not record the capture for analyst/%s", thread_id)
+        return CaptureStatus.PENDING
 
 
 def _settle_capture(thread_id: str, status: CaptureStatus | None) -> None:
@@ -121,9 +121,9 @@ def _settle_capture(thread_id: str, status: CaptureStatus | None) -> None:
 def _pending_refs(thread_id: str, conversation_end: Any) -> list[dict[str, Any]] | None:
     try:
         pending = pending_captures("analyst", [thread_id]).get(thread_id)
-    except Exception:
+    except Exception as exc:
         logger.exception("memory-signals: could not read capture state for analyst/%s", thread_id)
-        return None
+        raise MemoryCaptureIncomplete(f"capture state for analyst/{thread_id} is unreadable") from exc
     if pending is None or pending[0] != conversation_end:
         return None
     return pending[1]
