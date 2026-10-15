@@ -63,6 +63,7 @@ from app.auth.public_url import (
     pinned_public_base_url,
     public_base_url,
 )
+from app.middleware.single_response import SingleResponseMiddleware
 from src.mcp_tooling import surface_tool_failure_reasons
 
 logger = logging.getLogger(__name__)
@@ -714,7 +715,7 @@ def _make_streamable_app() -> ASGIApp:
     _patch_revocation_route_for_public_clients(inner, provider)
     # Layer 0: serve the MCP endpoint at the mount root — the URL clients
     # actually paste — not only at the SDK-internal /mcp sub-path.
-    rooted = _ServeStreamableAtMountRootMiddleware(inner)
+    rooted = _ServeStreamableAtMountRootMiddleware(SingleResponseMiddleware(inner))
     # Layer 1: patch WWW-Authenticate resource_metadata for proxied deployments.
     wrapped = _FixMcpOAuthResourceMetadataMiddleware(rooted)
     wrapped.state = inner.state
