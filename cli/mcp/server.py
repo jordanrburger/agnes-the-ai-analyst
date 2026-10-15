@@ -1266,16 +1266,15 @@ def data_app_create(slug: str, name: str, description: str = "") -> dict:
     the user picks "Publish". Deploying an empty repo fails with
     ``deploy_empty_repo``.
 
-    From a PAT client (agnes CLI, or a local agnes MCP server signed in with a PAT) or the browser,
-    the URL embeds a push credential valid for 24 hours, limited to this app's
-    repository. A credential minted by a PAT is revoked with that PAT.
-
-    From an MCP client connected through OAuth (a connector), the URL
-    has no embedded credential and no push credential is minted. Git asks for
-    credentials: use any username and your Agnes personal access token as the
-    password, or store it in your git credential helper. Alternatively, run
-    `agnes app git-credential <slug>` in a terminal. Never ask the user to paste
-    the token into chat.
+    The `git_url` returned here never carries a credential. To push from
+    outside the chat sandbox, ask `data_app_git_credential`: a PAT client
+    (agnes CLI, or a local agnes MCP server signed in with a PAT) or the
+    browser gets a URL with a push credential valid for 24 hours, limited
+    to this app's repository and revoked with that PAT. An MCP client
+    connected through OAuth (a connector) gets a URL without a credential;
+    git asks for credentials: any username and the user's Agnes personal
+    access token as the password, or the git credential helper. Never ask
+    the user to paste the token into chat.
 
     Args:
         slug:        URL-safe id, unique per instance (``[a-z0-9-]``).
