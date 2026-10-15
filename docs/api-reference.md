@@ -535,7 +535,10 @@ Response (`200`):
   "blocked_by": "people_outside_group",
   "people_outside_group": 3,
   "non_people_inside_group": 0,
-  "withheld_types": ["memory_domain", "memory_domain_curation", "memory_item", "slack_channel", "table"],
+  "withheld_types": [
+    "decision_domain", "memory_domain", "memory_domain_curation",
+    "memory_item", "slack_channel", "table"
+  ],
   "dry_run": false
 }
 ```
@@ -5797,6 +5800,28 @@ Audited as `certified_query.create`, `.update`, `.delete`, `.certify`, `.revoke`
 results. The CLI is `agnes certified-query`; agents read through the MCP tools
 `certified_queries_list` and `certified_query_get` (the reference result is not returned).
 
+### `/api/decisions` — Company decisions
+
+- /api/decisions
+- /api/decisions/{decision_id}
+- /api/decisions/{decision_id}/supersession
+- /api/decisions/{decision_id}/retirement
+- /api/decisions/{decision_id}/reaffirmation
+- /api/decisions/{decision_id}/confirmation
+- /api/decisions/{decision_id}/rejection
+
+The company decision log: binding decisions recorded by people with decision rights (a `decision_domain` grant on a memory domain, or admin). Behind the `company_decisions` switch (404 `feature_disabled` while off). Postgres app-state only: on the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
+
+- `GET /api/decisions?status=&domain_id=&q=&limit=&offset=` returns `{items, has_more}`. Readers see active decisions in domains they receive; owners and admins see every status in their domains; the recorder and decider of a pending or rejected decision see it.
+- `GET /api/decisions/{decision_id}` returns one decision, or 404 when you cannot see it.
+- `POST /api/decisions` (person credential, decision rights) records a decision. With `decided_by_user_id` naming someone else it is `pending` and binds nothing until that person confirms it.
+- `PATCH /api/decisions/{decision_id}` edits `title`, `rationale` or `review_by` only.
+- `POST /api/decisions/{decision_id}/supersession` records a replacement. It is active at once when you decided it, or pending until the named decider confirms it. When the body omits `domain_id`, the replacement keeps the predecessor's domain; an explicit `null` makes it organization-wide (admins only).
+- `POST /api/decisions/{decision_id}/retirement` ends a decision with a `reason` and rejects any pending replacement of it.
+- `POST /api/decisions/{decision_id}/reaffirmation` confirms a decision still holds and sets `review_by`.
+- `POST /api/decisions/{decision_id}/confirmation` lets the named decider, and only them, confirm a pending decision. It answers `409 predecessor_not_active` when the decision it would replace has since been retired or superseded.
+- `POST /api/decisions/{decision_id}/rejection` lets the named decider reject, or the recorder withdraw, a pending decision, with a `note`.
+
 ### `/api/certification-requests` — Certification requests
 
 - /api/certification-requests
@@ -8647,6 +8672,7 @@ fanned out into group members' installs and cannot be uninstalled
 
 - /api/otlp/v1/{signal} — `POST`: OTLP/HTTP protobuf export from Claude Code and Codex (`logs`, `traces`; `metrics` accepted and discarded). A person's sign-in session token, a person's or a service account's personal access token, or a `telemetry`-scoped token (which works only here); a chat, MCP-OAuth, agent or data-app credential gets `401`. 8 MB after decompression, 8 concurrent requests per process, `503` + `Retry-After` when busy. Postgres only (`501` on DuckDB).
 - /api/admin/telemetry/ingest — `GET` (admin): `{last_received_at, sessions: {total, last_24h}, batches_last_24h, unassigned_sessions, claimed_sessions, identities: {total, unassigned}, duplicate_summaries}`. `duplicate_summaries` counts sessions that still have a second summary row, never a merged session. CLI `agnes admin telemetry ingest-status`; MCP `admin_telemetry_ingest_status`.
+- /api/admin/telemetry/required — `GET` (admin) `?stale_after_days=<1-365>` (default 7) → `{stale_after_days, groups: [{name, found, members}], members: [{user_id, email, name, groups, last_telemetry_at, telemetry_token, stale}], stale_members}`: the active human members of the groups named by `session_telemetry.required_for_groups`, with when telemetry for one of their sessions last arrived (`client_sessions.last_telemetry_at`, advanced by every telemetry batch for the session and never by an uploaded transcript or a merge) and whether they hold an active telemetry token; `stale` when no session arrived within the window, stale rows first. A group that does not exist on the instance is listed with `found: false`. Postgres-only (`501` on a DuckDB app-state backend). CLI `agnes admin telemetry required`; MCP `admin_telemetry_required`.
 - /api/admin/telemetry/identities — `GET` (admin) `?unassigned=<bool>&limit=<1-500>` → `{identities: [{id, kind, value, user_id, user_email, assigned_by, assigned_at, first_seen_at, last_seen_at, sessions}]}`: the client identities seen through shared tokens. CLI `agnes admin telemetry identities`; MCP `admin_telemetry_identities`.
 - /api/admin/telemetry/identities/{identity_id} — `PUT {user}` (an e-mail or user id; `404` for an unknown identity or user) assigns the identity to an account and moves its unassigned and admin-assigned sessions there (never token-, upload-, management- or client-owned ones) → the identity plus `reowned_sessions`; `DELETE` → `204` removes the assignment and returns its admin-assigned sessions to unassigned. CLI `agnes admin telemetry assign|unassign`; MCP `admin_telemetry_identity_assign`, `admin_telemetry_identity_unassign`. `422 user_not_assignable` for an inactive or non-human account. Postgres only (`501` on DuckDB).
 

@@ -148,3 +148,47 @@ def test_assign_generic_422_not_mapped(monkeypatch):
     r = runner.invoke(app, ["admin", "telemetry", "assign", "id-1", "x"])
     out = _plain(r.output)
     assert r.exit_code == 1 and "422" in out and "cannot own telemetry sessions" not in out
+
+
+def test_required_lists_stale_members_first(monkeypatch):
+    import cli.commands.admin_usage as mod
+
+    seen = {}
+    payload = {
+        "stale_after_days": 7,
+        "groups": [{"name": "Contractors", "found": True, "members": 2}],
+        "members": [
+            {
+                "user_id": "u2",
+                "email": "late@example.com",
+                "name": None,
+                "groups": ["Contractors"],
+                "last_telemetry_at": None,
+                "telemetry_token": False,
+                "stale": True,
+            },
+            {
+                "user_id": "u1",
+                "email": "ok@example.com",
+                "name": "Ok",
+                "groups": ["Contractors"],
+                "last_telemetry_at": "2026-10-13T10:00:00Z",
+                "telemetry_token": True,
+                "stale": False,
+            },
+        ],
+        "stale_members": 1,
+    }
+
+    def fake_get(path, **kw):
+        seen["params"] = kw.get("params")
+        return _Resp(200, payload) if path == "/api/admin/telemetry/required" else _Resp(404)
+
+    monkeypatch.setattr(mod, "api_get", fake_get)
+    r = runner.invoke(app, ["admin", "telemetry", "required", "--stale-after-days", "3"])
+    assert r.exit_code == 0, r.output
+    lines = _plain(r.output).splitlines()
+    assert seen["params"] == {"stale_after_days": 3}
+    assert lines[0].startswith("group Contractors") and "stale" in lines[1]
+    assert lines[2].startswith("!") and "late@example.com" in lines[2]
+    assert lines[3].startswith(" ") and "ok@example.com" in lines[3]

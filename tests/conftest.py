@@ -21,6 +21,9 @@ import pytest
 # before any module-level code in app.auth.jwt caches the secret.
 os.environ.setdefault("TESTING", "1")
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
+for _blas_env_var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_blas_env_var, "1")
+del _blas_env_var
 
 # Ensure DATA_DIR-derived directories exist for modules that read DATA_DIR
 # at import time (e.g. services/telegram_bot/config.py builds NOTIFICATIONS_DIR
@@ -577,7 +580,7 @@ def _guard_real_shell_config():
 # Harmless while the saved token was sent wherever AGNES_SERVER pointed; since
 # `get_token()` withholds a token saved for another server, a leaked
 # AGNES_SERVER signs every later CLI test out.
-_CLI_PROCESS_ENV = ("AGNES_SERVER", "AGNES_TOKEN", "AGNES_REAL_SERVER")
+_CLI_PROCESS_ENV = ("AGNES_SERVER", "AGNES_TOKEN", "AGNES_REAL_SERVER", "AGNES_NO_UPDATE_CHECK")
 
 
 @pytest.fixture(autouse=True)
@@ -1180,11 +1183,9 @@ def duckdb_backend_pinned(monkeypatch, tmp_path, shared_app):
     A test that asserts a DuckDB-only outcome — most commonly the typed
     ``501 requires_postgres_backend`` fail-clean shape on a PG-only
     repository — normally gets that for free, since the DEFAULT (no env,
-    no overlay) resolution is DuckDB. But two things a ``tests/db_pg/``
-    fixture leaves behind do NOT reset on their own within one worker
-    process: a stale ``instance.yaml`` overlay at the frozen ``src.
-    db_state_machine._OVERLAY_PATH``, and the effects of ``importlib.
-    reload(src.repositories)``. Request this fixture (rather than relying on
+    no overlay) resolution is DuckDB. But the effects of ``importlib.
+    reload(src.repositories)`` a ``tests/db_pg/`` fixture leaves behind do
+    NOT reset on their own within one worker process. Request this fixture (rather than relying on
     ambient env) whenever a test's correctness depends on resolving DuckDB.
 
     Depends on ``shared_app`` (not ``seeded_app``) so it composes with
