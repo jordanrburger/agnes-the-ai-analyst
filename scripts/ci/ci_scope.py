@@ -435,8 +435,21 @@ def touches_web(paths: Iterable[str]) -> bool:
     return any(path.startswith(WEB_INPUTS) for path in paths)
 
 
-def plan(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool, main_shards: int, pg_shards: int) -> Plan:
+def plan(
+    repo_dir: Path,
+    base_sha: str,
+    head_sha: str,
+    *,
+    impacted: bool,
+    main_shards: int,
+    pg_shards: int,
+    also: Iterable[str] = (),
+) -> Plan:
     scope, tests, reason = decide(repo_dir, base_sha, head_sha, impacted=impacted)
+    extra = sorted(set(also) - set(tests))
+    if extra and scope in (IMPACTED, DOCS, SAMPLE):
+        scope, tests = (SAMPLE if scope == SAMPLE else IMPACTED), sorted({*tests, *extra})
+        reason = f"{reason}; plus {len(extra)} test files the merge queue left failed or unfinished"
     if scope == FULL:
         try:
             web = touches_web(changed_paths(repo_dir, base_sha, head_sha))
@@ -470,8 +483,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--impacted", action="store_true", help="allow the impacted lane and the stratified sample (pull requests only)"
     )
+    parser.add_argument(
+        "--also-file", type=Path, help="test files to add to an impacted or markdown scope, one per line"
+    )
     parser.add_argument("shas", nargs="*", metavar="SHA", help="<base_sha> <head_sha>; none runs the full suite")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    also = args.also_file.read_text(encoding="utf-8").split() if args.also_file else []
     if len(args.shas) not in (0, 2):
         print("usage: ci_scope.py --main-shards N --pg-shards N [--impacted] [<base_sha> <head_sha>]", file=sys.stderr)
         return 2
@@ -482,6 +499,7 @@ def main(argv: list[str] | None = None) -> int:
             impacted=args.impacted,
             main_shards=args.main_shards,
             pg_shards=args.pg_shards,
+            also=also,
         )
     else:
         result = full_plan(args.main_shards, args.pg_shards, "no diff to classify for this event")

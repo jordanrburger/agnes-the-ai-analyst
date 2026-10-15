@@ -77,6 +77,7 @@ from src.repositories import (
     file_corpora_repo,
     table_registry_repo,
 )
+from src.sharepoint_access import turn_marks
 from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 from src.sql_ident import quote_ident
 
@@ -202,6 +203,7 @@ def _collection_out(row: dict, *, sources: dict[str, dict] | None = None) -> dic
 
 
 def _file_out(row: dict) -> dict:
+    turn_marks.note_files([row["id"]])
     return {
         "file_id": row["id"],
         "corpus_id": row["corpus_id"],
@@ -594,6 +596,7 @@ async def search_collections(
         return visible_cache[corpus_id]
 
     results = [r for r in results if _chunk_text_visible(r.get("corpus_id"))]
+    turn_marks.note_files(r.get("file_id") for r in results)
     payload: dict = {"results": results, "retrieval": retrieval_mode()}
     if meta["truncated"]:
         # The bounded candidate scan filled its cap — `min(knowledge.
@@ -2548,6 +2551,7 @@ def _readable_file_or_404(collection_id: str, file_id: str, user: dict) -> dict:
     row = _collection_or_grant_file_or_404(collection_id, file_id, user)
     if not read_scope_for_request(user).sp_allows_file(file_id):
         raise HTTPException(status_code=404, detail="file_not_found")
+    turn_marks.note_files([file_id])
     return row
 
 

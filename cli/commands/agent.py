@@ -282,33 +282,27 @@ def _print_toolset_warning(row: dict, *, err: bool = False) -> None:
 
 
 def _print_policy_disclosure(row: dict) -> None:
-    """Design doc §12 — the same shared-agent warning the `/agents` builder
-    page shows, computed server-side for the OWNER and carried on every
-    `/api/v1/agents` response (`policied_tables_in_scope` /
-    `policied_tables`). A Slack channel bound to this agent, or a scheduled
-    run, answers everyone with the OWNER's slice of a policied table —
-    never the person actually asking — so this prints whenever that list is
-    non-empty, regardless of which subcommand got here.
-    """
-    ids = row.get("policied_tables_in_scope") or []
-    if not ids:
+    tables = row.get("policied_tables") or []
+    collections = row.get("sharepoint_collections_in_scope") or []
+    if not tables and not row.get("policied_tables_in_scope") and not collections:
         return
     typer.echo("")
-    plural = "s" if len(ids) != 1 else ""
-    typer.echo(
-        f"Warning: {len(ids)} table{plural} in this agent's data {'are' if plural else 'is'} filtered by an access policy."
-    )
-    typer.echo("  A Slack channel bound to this agent, or a scheduled run, answers everyone with the")
-    typer.echo("  OWNER's slice of that data — never the person asking. A direct caller (agent-as-API,")
-    typer.echo("  chat, or a delegated turn) sees its own slice instead.")
-    for t in row.get("policied_tables") or []:
-        p = t.get("policy") or {}
-        rows_visible = p.get("rows_visible")
+    typer.echo('Warning: a schedule, "run now" or an inbound trigger runs this agent with your access.')
+    typer.echo("For this data that means:")
+    for t in tables:
+        rows_visible = (t.get("policy") or {}).get("rows_visible")
         if rows_visible is not None:
-            slice_desc = f"{rows_visible} row(s) visible to the owner"
+            slice_desc = f"only the {rows_visible} row{'' if rows_visible == 1 else 's'} you can see"
         else:
-            slice_desc = p.get("note") or f"reason: {p.get('reason', 'unknown')}"
-        typer.echo(f"    - {t.get('name') or t.get('table_id')}: {slice_desc}")
+            slice_desc = "filtered by an access policy"
+        typer.echo(f"  - {t.get('name') or t.get('table_id')} (table) — {slice_desc}")
+    for c in collections:
+        reach = (
+            "all documents in the collection"
+            if c.get("documents") == "all"
+            else "only the documents you can open in SharePoint"
+        )
+        typer.echo(f"  - {c.get('name') or c.get('id')} (SharePoint collection) — {reach}")
 
 
 @agent_app.command("list")
