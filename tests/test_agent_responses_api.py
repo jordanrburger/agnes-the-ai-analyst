@@ -700,18 +700,15 @@ def test_idempotency_stale_reservation_allows_execution(env, monkeypatch):
     """A reservation whose owning request crashed and never fulfilled it is
     only held for `RESERVATION_TTL_S` — once stale, a fresh call under the
     same key must execute normally rather than 409 forever."""
-    import time
-
     import src.repositories.idempotency as idempotency_module
     from src.repositories import idempotency_repo
 
     calls = []
     _patch_run_one_shot(monkeypatch, answer="fresh execution", calls=calls)
 
-    monkeypatch.setattr(idempotency_module, "RESERVATION_TTL_S", 0)
+    monkeypatch.setattr(idempotency_module, "RESERVATION_TTL_S", -1)
     reserved = idempotency_repo().reserve("stale-key", "owner1", env["agent_id"], "some-other-hash")
     assert reserved is True
-    time.sleep(0.01)
 
     r = env["client"].post(
         "/api/v1/agents/support-bot/responses",

@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -39,6 +39,13 @@ _JSON_FIELDS = ("evidence_turn_ids", "entities", "pii_findings")
 
 class DirectCapReached(Exception):
     pass
+
+
+SupersededHook = Callable[[Connection, list[dict[str, Any]], list[dict[str, Any]]], None]
+
+
+def signal_key(kind: Any, subject: Any) -> tuple[str, str]:
+    return str(kind or ""), " ".join(str(subject or "").split()).lower()
 
 
 def external_thread_id(source_ref: str, external_id: str) -> str:
@@ -128,10 +135,6 @@ class MemorySignalsPgRepository:
             stmt.on_conflict_do_update(constraint="pk_memory_signal_captures", set_=values)
         )
 
-    @staticmethod
-    def _signal_key(kind: Any, subject: Any) -> tuple[str, str]:
-        return str(kind or ""), " ".join(str(subject or "").split()).lower()
-
     def _predecessors(
         self,
         conn: Connection,
@@ -179,7 +182,7 @@ class MemorySignalsPgRepository:
         )
         carried: dict[tuple[str, str], dict[str, Any]] = {}
         for row in conn.execute(stmt):
-            match = carried.setdefault(self._signal_key(row.signal_kind, row.subject), {})
+            match = carried.setdefault(signal_key(row.signal_kind, row.subject), {})
             if match.get("created_at") is None or row.created_at < match["created_at"]:
                 match["created_at"] = row.created_at
             if not row.same_state or "consumed_at" in match:
@@ -199,6 +202,31 @@ class MemorySignalsPgRepository:
         ).first()
         return carried, previous_consumed is not None
 
+    def _superseded(
+        self,
+        conn: Connection,
+        *,
+        source: str,
+        thread_id: str,
+        prompt_version: int,
+        conversation_end: datetime | None,
+    ) -> list[dict[str, Any]]:
+        if conversation_end is None:
+            return []
+        table = self._table
+        stmt = (
+            sa.select(table)
+            .where(
+                table.c.source == source,
+                table.c.thread_id == thread_id,
+                table.c.origin == ORIGIN_SESSION_ANALYSIS,
+                table.c.prompt_version < prompt_version,
+                table.c.conversation_end == conversation_end,
+            )
+            .order_by(table.c.prompt_version.desc(), table.c.signal_ordinal)
+        )
+        return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
+
     def replace_for_conversation(
         self,
         *,
@@ -207,6 +235,7 @@ class MemorySignalsPgRepository:
         conversation_end: datetime | None,
         prompt_version: int,
         rows: list[dict[str, Any]],
+        on_superseded: SupersededHook | None = None,
         knowledge_signals: list[dict[str, Any]] | None = None,
     ) -> bool:
         table = self._table
@@ -235,23 +264,29 @@ class MemorySignalsPgRepository:
                 conversation_end=conversation_end,
                 superseded=older,
             )
+            superseded = self._superseded(
+                conn, source=source, thread_id=thread_id, prompt_version=prompt_version, conversation_end=conversation_end
+            )
             conn.execute(sa.delete(table).where(same_conversation))
             unconsumed = 0
+            inserted: list[dict[str, Any]] = []
             for row in rows:
-                match = carried.get(self._signal_key(row.get("signal_kind"), row.get("subject")), {})
+                match = carried.get(signal_key(row.get("signal_kind"), row.get("subject")), {})
                 if match.get("consumed_at") is None:
                     unconsumed += 1
-                conn.execute(
-                    sa.insert(table).values(
-                        id="msig_" + secrets.token_hex(8),
-                        source=source,
-                        thread_id=thread_id,
-                        prompt_version=prompt_version,
-                        conversation_end=conversation_end,
-                        **row,
-                        **match,
-                    )
-                )
+                values = {
+                    "id": "msig_" + secrets.token_hex(8),
+                    "source": source,
+                    "thread_id": thread_id,
+                    "prompt_version": prompt_version,
+                    "conversation_end": conversation_end,
+                    **row,
+                    **match,
+                }
+                conn.execute(sa.insert(table).values(**values))
+                inserted.append(values)
+            if superseded and on_superseded is not None:
+                on_superseded(conn, superseded, inserted)
             self._write_capture_state(
                 conn,
                 source=source,

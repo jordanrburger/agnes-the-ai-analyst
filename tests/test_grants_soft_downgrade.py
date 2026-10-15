@@ -185,6 +185,14 @@ class TestRequiredToAvailableAutoMembership:
             headers=_auth(seeded_app["admin_token"]),
         )
         assert r.status_code == 200
+        assert r.json()["requirement"] == "available"
+
+        conn = get_system_db()
+        try:
+            cnt = conn.execute("SELECT COUNT(*) FROM user_stack_subscriptions WHERE resource_id='pkg_x'").fetchone()[0]
+        finally:
+            conn.close()
+        assert cnt == 0
 
     def test_put_nonexistent_grant_404(self, seeded_app):
         c = seeded_app["client"]

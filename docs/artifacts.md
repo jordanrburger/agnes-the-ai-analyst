@@ -2178,16 +2178,56 @@ Settings (`/admin/server-config`, section `personal_agent`): `model`,
 `wake_deadline_seconds`, `instance_concurrency`, `max_messages_per_day`,
 `rules_max_chars`.
 
+**Daily digest.** Once per local date (`personal_agent_settings.digest_local_time`
+in `timezone`, `08:00` UTC until set) the sweep enqueues a `personal-agent-digest`
+job per person whose agent is active and not paused. The job claims, in one
+transaction under a per-person lock, the digest items in state `pending` and the
+rows of the append-only `personal_agent_dispositions` log not yet claimed, writes
+the `personal_agent_digests` row (unique `(user_id, local_date)`, with its
+`timezone` and `cutoff_at`) and stages one outbox row. Nothing to report writes a
+row in state `empty` and sends nothing. A nonexistent local time (spring forward)
+is due at the first valid time after it, the repeated hour (fall back) produces
+no second digest, and after downtime only today's digest is made. Pausing stops
+digests; a digest staged before the pause is released back to `pending` and the
+next one covers it. The digest takes no model call and no budget, ignores
+`max_messages_per_day`, and is turned off with the `personal_agent_digest`
+switch. Items become `delivered` only after the inbox insert, which is idempotent
+on the outbox event key, so a retry after a crash reuses the row and sends one
+notification. An inbox destination left `uncertain` by a crash is reconciled by
+that key on the next delivery and each destination resumes on its own.
+
+**Reading a digest.** The page `/me/personal-agent` and `GET
+/api/me/personal-agent/digests[/{digest_id}]` recheck every item's dependencies
+(artifact and comment threads) as the person, admin flag removed, on every read;
+an item that fails is shown only as "N items no longer available". Changes the
+agent judged unimportant are listed with a "Report a missed change" action: `POST
+/api/me/personal-agent/missed {event_id}` accepts only an event in the caller's
+own dispositions (`404 event_not_found` otherwise), one report per event, counted
+as `missed_reports` in `GET /api/me/personal-agent`.
+
+**Suggested chat.** `message_owner` may carry `suggest_chat` (plain text, clipped
+to 500 characters). Delivery builds the link `/chat?agent=<slug>&q=<text>` from the
+agent binding, labels the draft "Suggested by your artifact agent" and sets it as
+the inbox item's link. It carries no artifact or session parameter; opening it
+prefills the composer and runs nothing until the person sends it, under the usual
+interactive authorization and approval policy (ADR 0013 §8).
+
 Surfaces: `GET /api/me/personal-agent` (binding, month spend, rules, the latest
-wakes with their disposition counts), `GET|POST /api/me/personal-agent/rules`,
-`DELETE /api/me/personal-agent/rules/{rule_id}` (both answer `202` with the
-proposal), `POST /api/me/personal-agent/rules/{rule_id}/confirmation|reject`; CLI
-`agnes personal-agent runs|rules [confirm|reject ID]` and `agnes artifact follow settings --pause|--resume`; MCP
-`personal_agent_status`, `personal_agent_rules`, `personal_agent_rule_set`,
-`personal_agent_rule_remove`. Audit: `personal_agent.rule.set`,
-`personal_agent.rule.remove`, `personal_agent.rule.confirm`,
-`personal_agent.rule.reject`, `personal_agent.settings.update`; the three
-`personal-agent-*` job kinds write `job.run`.
+wakes with their disposition counts, parked items waiting and missed reports),
+`GET|POST /api/me/personal-agent/rules`, `DELETE
+/api/me/personal-agent/rules/{rule_id}` (`202` and `204`; the proposal appears in `GET`),
+`POST /api/me/personal-agent/rules/{rule_id}/confirmation|rejection`, `GET
+/api/me/personal-agent/digests` and `/digests/{digest_id}`, `POST
+/api/me/personal-agent/missed`; the page `/me/personal-agent`; CLI `agnes
+personal-agent runs|rules [confirm|reject ID]|digests|missed` and `agnes artifact
+follow settings --pause|--resume`; MCP `personal_agent_status`,
+`personal_agent_rules`, `personal_agent_digests`, `personal_agent_report_missed`,
+`personal_agent_rule_set`, `personal_agent_rule_remove`. Audit:
+`personal_agent.rule.set`, `personal_agent.rule.remove`,
+`personal_agent.rule.confirm`, `personal_agent.rule.reject`,
+`personal_agent.missed.report`, `personal_agent.settings.update`; the four
+`personal-agent-*` job kinds that run unattended (`provision`, `wake`, `sweep`,
+`deliver`) and `personal-agent-digest` write `job.run`.
 
 ## Comments
 
@@ -2431,12 +2471,48 @@ so each person sees only their own and Editors see all.
 **The helper.** When the switch is on, the document's script gets two calls on
 `window.Agnes`: `Agnes.formResponses()` (true when it is on) and
 `Agnes.respond({title, body})`. `respond` must be called from a click
-handler after `DOMContentLoaded`: it opens the confirmation window with
+handler or a form's bridged `submit` handler (below) after
+`DOMContentLoaded`: it opens the confirmation window with
 `window.open`, which a browser allows only for a user gesture. It resolves
 `{opened: true}` and rejects with `error.code` `popup_blocked`, `too_large`
 (the encoded answer would not fit in a URL), `not_enabled` or `invalid_body`
 (missing or blank `body`). The document learns nothing else: it never
 sees whether the reader pressed Save.
+
+**A `<form>` with a submit button works too.** The sandbox has no
+`allow-forms`, and a browser refuses a sandboxed form submission *before* it
+fires the `submit` event, so on its own a `submit` listener would never run.
+With the switch on, the helper bridges it. It notes every click on an
+enabled submit control inside a form in the capture phase (found along
+`composedPath()`, so a form inside an open shadow root, or an icon component
+inside the button, counts too; a closed shadow root hides its form from the
+helper, so a form there sends with a `type="button"` click handler instead),
+so a handler that
+stops propagation does not hide the click, and leaves the click itself alone:
+the document's click handlers run as usual, and the browser still tries its
+own submission, which the sandbox refuses with the console message `Blocked
+form submission ... 'allow-forms' permission is not set` (expected, and
+harmless). Once every click handler has run, in a zero-delay timer, the
+helper reads the click's own cancellation state: a click the document
+cancelled (`event.preventDefault()`, `event.returnValue = false`, or an
+inline or `onclick` handler returning `false`; a listener added with
+`addEventListener` must call `preventDefault()`, its return value is ignored)
+sends nothing. Otherwise it checks the control again (still
+connected, still an enabled submit control of a form), runs the form's
+constraint validation (unless `novalidate`/`formnovalidate`) and dispatches a
+synthetic, cancelable `SubmitEvent` with that `submitter` on the form. A
+submit control clicked from inside that form's own `submit` listener sends
+nothing, as in a normal form. `respond` called directly from the `submit`
+listener opens its window only while the click's transient user activation
+still holds: browsers keep it for timers this short (Chromium and Firefox for
+a few seconds, Safari for timers up to one second), but `respond` after an
+`await` or a slow request may be blocked as a pop-up.
+Only the button sends: Enter in a form field submits nothing (the helper
+cancels it), because a questionnaire with several fields must not be sent
+half filled by a reader pressing Enter in the first one. A synthetic event
+has no default action, so the bridge never makes a real submission,
+navigation or POST possible. A `type="button"` with a `click` listener needs
+no bridge and behaves the same.
 
 With the switch on, `window.Agnes` exists even in a document without live
 data, so a document must never test `window.Agnes` to detect live data: it
@@ -2446,16 +2522,19 @@ whether the form can send.
 
 **The confirmation window.** The answer travels in the URL *fragment* of
 `GET /p/{share_id}/respond`, which a browser never sends to a server, and
-`respond.js` (a static file, not author code) renders it as plain text in a
-page the author does not control, showing the reader who they are signed in
-as and the exact text. Nothing is stored until the reader presses Save, which
-`POST`s to `/p/{share_id}/responses` from that same page with the reader's own
-session and CSRF token. An anonymous reader of an instance-shared artifact is
+`respond.js` (a static file, not author code) renders it, as Markdown through
+the shared sanitizer (`AgnesMarkdown.render`), in a page the author does not
+control, showing the reader who they are signed in as and the exact text.
+Nothing is stored until the reader presses Save, which `POST`s to
+`/p/{share_id}/responses` from that same page with the reader's own session.
+A cookie-authenticated write must carry the reader host's own `Origin`
+(`require_own_origin`); a PAT caller without a reader cookie may omit
+`Origin`, but one it sends must still be the reader host's. An anonymous reader of an instance-shared artifact is
 sent to sign in first; the fragment does not survive the redirect, so they press
 Save again from the document afterwards. Answers: `201` with the comment
-thread; `401 sign_in_required`; `403 view_as_read_only` (an Editor previewing
-as another reader); `403 form_responses_disabled`; `422 form_response_empty`;
-`413 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
+thread; `403 sign_in_required`; `403 view_as_read_only` (an Editor previewing
+as another reader); `409 form_responses_disabled`; `422 form_response_empty`;
+`422 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
 default 32768 bytes). The usual comment gates apply (commenting rights, the
 hourly comment counter, no writes on a trashed artifact; `final` still accepts them).
 
@@ -4558,7 +4637,9 @@ main session cookie is scoped to the parent domain, so a request the
 document causes towards the main origin does carry an Admin reader's
 `access_token` (`SameSite=Lax` treats a sibling sub-domain as same-site).
 It still cannot change anything: the document cannot submit a form
-(`sandbox` without `allow-forms`, `form-action 'none'`) or `fetch` the main
+(`sandbox` without `allow-forms`, `form-action 'none'`; the form-responses
+helper's submit bridge only dispatches a synthetic `submit` event, which
+submits nothing) or `fetch` the main
 origin (`connect-src`), so the only request it can cause there is a GET
 navigation, and main-origin GETs do not
 mutate (logout is GET-confirm / POST-act; the MCP OAuth callback checks a
@@ -4575,8 +4656,9 @@ document no way to write: `connect-src 'none'`, `form-action 'none'` and no
 `allow-forms` stay as they are. `Agnes.respond` only opens a reader-host page
 and puts the proposed text in its URL fragment, which is never sent to a
 server, never logged and never in a `Referer`; the page is a static script
-that shows the text as plain text and writes only after the reader presses
-Save, with their own session and CSRF token. That page needs the opener
+that shows the text through the shared Markdown sanitizer and writes only
+after the reader presses Save, with their own session, from the reader host's
+own origin. That page needs the opener
 severed (`Cross-Origin-Opener-Policy` against a sandboxed opener, see the
 popup paragraph below), so the document cannot observe the outcome. A
 document can therefore make a reader's browser *offer* a comment, never post

@@ -361,6 +361,25 @@ up; the settings say which. Nothing is lost while it is paused: it picks up
 where it stopped. `agnes personal-agent runs` shows each of its recent wakes,
 how many changes it messaged you about and how many it left alone.
 
+**Your daily digest.** Once a day, at the time you choose (08:00 by default, in
+your time zone once you set one), your agent sends one notification with what it
+parked for you and a count of the changes it judged not worth a message. Open it
+to read the digest at [Your artifact agent](/me/personal-agent), which also shows
+the agent's state, this month's spend, your rules, its latest wakes and your
+settings. Everything in a digest is checked against what you can read each time
+you open it: something you lost access to is only counted as no longer
+available. If the agent left alone a change you wanted to hear about, press
+**Report a missed change** next to it, or run `agnes personal-agent missed
+EVENT_ID`; `agnes personal-agent digests` lists them. Set the digest time and
+time zone on the same page or with `agnes artifact follow settings --digest-time
+08:00 --timezone Europe/Prague`.
+
+**Suggested chats.** When a change deserves a deeper look, the agent can offer a
+draft request instead of doing the work itself. The notification then opens a
+chat with your agent and the draft already typed in the message box, marked as
+the agent's suggestion. Nothing runs until you send it, so you can edit it or
+close the page.
+
 ## Agent memory
 
 An agent can keep a private notebook of things it has learned, separate from
@@ -370,12 +389,17 @@ notebook. How it writes is set per agent:
 | Mode | What happens |
 |---|---|
 | `off` | The agent cannot write memories. |
-| `propose` (default) | New memories wait for your approval; only approved ones are used in future runs. |
+| `propose` (default for an agent you create) | New memories wait for your approval; only approved ones are used in future runs. |
 | `auto` | New memories take effect immediately. |
 
 Keep `propose` unless you have a good reason. An agent that reads untrusted
 content could otherwise be tricked into remembering something harmful and
 carrying it into every future run.
+
+Your default agent is the exception: its notebook holds what the chat
+remembers about you, and it saves automatically unless you choose otherwise
+on [What Agnes remembers about you](/me/memories). See
+[What the chat remembers about you](/documentation/chat-memory).
 
 **Who a note reaches.** Every note records whose run wrote it.
 
@@ -397,7 +421,7 @@ carrying it into every future run.
 - A conversation reads the notebook when it starts, so sharing or unsharing a
   note reaches a colleague's next conversation, not one already running.
 
-There is no page for memories yet: you review them, and see the current mode
+Other agents have no memory page yet (your default agent's notes are on What Agnes remembers about you): you review them, and see the current mode
 (`agnes agent show <slug>`), with the CLI commands below. The listing shows who
 wrote each note and whether it is shared. The mode itself is changed through
 the agent API (`memory_write_mode`).

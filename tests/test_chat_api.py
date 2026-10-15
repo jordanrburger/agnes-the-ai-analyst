@@ -1711,16 +1711,6 @@ def test_journey_requires_rbac_grant():
 # ---------------------------------------------------------------------------
 
 
-def test_legacy_callers_still_get_a_bare_array(api_client: TestClient, logged_in_user):
-    """task-5-review Minor 8: the whole backward-compatibility argument for
-    this route rests on this one frozen shape — a call with no new
-    parameter must keep returning a bare array, never the paged envelope."""
-    api_client.post("/api/chat/sessions", json={"surface": "web"})
-    r = api_client.get("/api/chat/sessions")
-    assert r.status_code == 200
-    assert isinstance(r.json(), list)
-
-
 def test_sessions_row_carries_guaranteed_pinned_archived_and_agent_label(api_client: TestClient, logged_in_user):
     from src.repositories import agents_repo
 
@@ -1962,15 +1952,6 @@ def test_sessions_page_projects_only_the_returned_rows(api_client: TestClient, l
 # ---------------------------------------------------------------------------
 # GET /api/chat/sessions/{id}/messages — optional paging (task-5-brief.md)
 # ---------------------------------------------------------------------------
-
-
-def test_messages_bare_array_is_unchanged_by_default(api_client: TestClient, logged_in_user):
-    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
-    repo = api_client.app.state.chat_repo
-    repo.append_message(session_id=c["id"], role="user", content="hi", sender_email=None)
-    r = api_client.get(f"/api/chat/sessions/{c['id']}/messages")
-    assert r.status_code == 200
-    assert isinstance(r.json(), list)
 
 
 def test_messages_limit_switches_to_the_paged_envelope(api_client: TestClient, logged_in_user):

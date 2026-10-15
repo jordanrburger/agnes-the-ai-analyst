@@ -1497,6 +1497,12 @@ def _run_personal_agent_sweep(payload: dict) -> dict:
     return run_sweep_job(payload)
 
 
+def _run_personal_agent_digest(payload: dict, claim: ClaimContext) -> dict:
+    from src.personal_agent.digest import run_digest_job
+
+    return run_digest_job(payload, claim)
+
+
 def _run_personal_agent_deliver(payload: dict) -> dict:
     from src.personal_agent.delivery import run_deliver_job
 
@@ -2137,6 +2143,12 @@ def _run_session_topics_assign(payload: dict) -> dict:
     return run_assign(payload)
 
 
+def _run_corpus_chunks_embed(payload: dict) -> dict:
+    from src.ingest.embedding_backfill import backfill_missing_embeddings
+
+    return backfill_missing_embeddings()
+
+
 def _run_session_topics_fit(payload: dict) -> dict:
     """``session-topics-fit`` — one whole-corpus KMeans fit over already-
     embedded facet rows, landing as a new active clustering run (design
@@ -2678,6 +2690,16 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="personal-agent-digest",
+            handler=_run_personal_agent_digest,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+            takes_claim=True,
+        )
+    )
+    register_kind(
+        JobKind(
             name="personal-agent-deliver",
             handler=_run_personal_agent_deliver,
             lane=LIGHT_LANE,
@@ -3192,6 +3214,16 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
+        )
+    )
+
+    register_kind(
+        JobKind(
+            name="corpus-chunks-embed",
+            handler=_run_corpus_chunks_embed,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
         )
     )
 

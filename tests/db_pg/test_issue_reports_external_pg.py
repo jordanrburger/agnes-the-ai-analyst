@@ -141,6 +141,12 @@ class TestDeduplicationIsEnforcedBySchema:
         _insert_comment(engine, comment_id="isc_1", issue_id="iss_1", external_comment_id="10234")
         _insert_comment(engine, comment_id="isc_2", issue_id="iss_2", external_comment_id="10234")
 
+        with engine.connect() as conn:
+            stored = conn.execute(
+                sa.text("SELECT id, issue_id FROM issue_comments WHERE external_comment_id = '10234' ORDER BY id")
+            ).all()
+        assert [tuple(row) for row in stored] == [("isc_1", "iss_1"), ("isc_2", "iss_2")]
+
     def test_many_locally_authored_comments_coexist(self, engine):
         """A NULL external id is the ordinary case and must not collide.
 

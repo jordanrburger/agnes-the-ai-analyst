@@ -201,12 +201,11 @@ def test_per_turn_split_is_used_when_it_reconciles(usage_both, state_backend):
         assert sum(r["turns"] or 0 for r in result["by_model"]) == 3
 
 
+@pytest.mark.pg_only
 def test_a_backfill_gap_falls_back_instead_of_underpricing(usage_both, state_backend):
     """Turn rows cover only what the processor has walked. When they account
     for less than the summaries report, pricing them would put a cost on screen
     that does not add up to the tokens beside it — so the coarser split wins."""
-    if state_backend != "pg":
-        pytest.skip("the reconciliation branch only exists where usage_turns does")
     from app.services import usage_stats
 
     # A summary with no turns behind it — exactly the mid-backfill state.

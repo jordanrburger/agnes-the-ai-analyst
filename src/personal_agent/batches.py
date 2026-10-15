@@ -83,7 +83,7 @@ def finalize(
     now: datetime | None = None,
 ) -> str:
     from src.personal_agent.owner_reads import deps_still_valid
-    from src.repositories import personal_agent_batches_repo
+    from src.repositories import personal_agent_batches_repo, personal_agent_digests_repo
     from src.repositories.agent_runs_pg import close_run_on
 
     moment = now or datetime.now(UTC)
@@ -165,6 +165,7 @@ def finalize(
                     text=str(payload.get("text") or ""),
                     deps=intent["deps"],
                 )
+        personal_agent_digests_repo().record_dispositions(conn, user_id, batch_id, dispositions)
         counts: dict[str, int] = {}
         for value in dispositions.values():
             counts[value] = counts.get(value, 0) + 1
@@ -313,7 +314,12 @@ def sweep(now: datetime | None = None) -> int:
         except Exception:
             log.warning("personal agent: sweep failed for one person", exc_info=True)
     from src.personal_agent.delivery import enqueue_pending
+    from src.personal_agent.digest import enqueue_due
 
+    try:
+        enqueue_due(moment)
+    except Exception:
+        log.warning("personal agent: digest scheduling failed", exc_info=True)
     enqueue_pending()
     return started
 

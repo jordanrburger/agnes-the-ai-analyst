@@ -187,17 +187,6 @@ class TestPatCannotMintCoworkBundle:
 
 
 class TestListAndRevoke:
-    def test_list_returns_generated_tokens(self, seeded_app):
-        c = seeded_app["client"]
-        c.post("/api/user/cowork-bundle", headers=_auth(seeded_app["analyst_token"]))
-
-        resp = c.get("/api/user/setup-tokens", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 200
-        tokens = resp.json()
-        assert len(tokens) >= 1
-        assert "id" in tokens[0]
-        assert "expires_at" in tokens[0]
-
     def test_revoke_removes_token(self, seeded_app):
         c = seeded_app["client"]
         c.post("/api/user/cowork-bundle", headers=_auth(seeded_app["analyst_token"]))

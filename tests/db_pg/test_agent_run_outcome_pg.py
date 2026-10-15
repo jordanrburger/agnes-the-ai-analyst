@@ -141,11 +141,10 @@ def test_duckdb_answers_the_typed_501(seeded_app_both):
 
 @pytest.fixture
 def pg_env(seeded_app_both):
-    if seeded_app_both["backend"] != "pg":
-        pytest.skip("agent_runs / chat_message_feedback are Postgres-only; the DuckDB 501 is asserted separately")
     return seeded_app_both
 
 
+@pytest.mark.pg_only
 def test_owner_records_an_outcome_on_the_runs_last_turn(pg_env):
     env = pg_env
     seeded = _seed(env)
@@ -171,6 +170,7 @@ def test_owner_records_an_outcome_on_the_runs_last_turn(pg_env):
     assert row["comment"] == _MERGED["url"]
 
 
+@pytest.mark.pg_only
 def test_a_failure_is_a_thumbs_down_and_the_note_is_the_comment(pg_env):
     env = pg_env
     seeded = _seed(env)
@@ -188,6 +188,7 @@ def test_a_failure_is_a_thumbs_down_and_the_note_is_the_comment(pg_env):
     assert row["external_ref"] is None
 
 
+@pytest.mark.pg_only
 def test_reporting_the_same_kind_twice_is_one_row(pg_env):
     env = pg_env
     seeded = _seed(env)
@@ -207,6 +208,7 @@ def test_reporting_the_same_kind_twice_is_one_row(pg_env):
     assert first.json()["feedback_id"] == second.json()["feedback_id"]
 
 
+@pytest.mark.pg_only
 def test_a_later_turn_does_not_split_one_outcome_kind_across_two_rows(pg_env):
     """Idempotency is per (run, kind), not per (turn, kind): a re-report
     after the session grew a turn updates the row it already wrote."""
@@ -225,6 +227,7 @@ def test_a_later_turn_does_not_split_one_outcome_kind_across_two_rows(pg_env):
     assert len([r for r in rows if r["user_id"] == _ext(seeded["run_id"], "pr_merged")]) == 1
 
 
+@pytest.mark.pg_only
 def test_different_kinds_are_different_rows_and_the_latest_is_on_the_run(pg_env):
     env = pg_env
     seeded = _seed(env)
@@ -240,6 +243,7 @@ def test_different_kinds_are_different_rows_and_the_latest_is_on_the_run(pg_env)
     assert {r["user_id"] for r in rows} == {_ext(seeded["run_id"], "pr_merged"), _ext(seeded["run_id"], "reverted")}
 
 
+@pytest.mark.pg_only
 def test_the_agents_own_pat_may_report(pg_env):
     env = pg_env
     seeded = _seed(env)
@@ -248,6 +252,7 @@ def test_the_agents_own_pat_may_report(pg_env):
     assert r.status_code == 200, r.text
 
 
+@pytest.mark.pg_only
 def test_a_sibling_agents_pat_is_refused(pg_env):
     env = pg_env
     seeded = _seed(env)
@@ -261,6 +266,7 @@ def test_a_sibling_agents_pat_is_refused(pg_env):
     assert r.json()["detail"]["code"] == "agent_pat_wrong_agent"
 
 
+@pytest.mark.pg_only
 def test_a_stranger_gets_the_same_404_as_for_any_foreign_agent(pg_env):
     env = pg_env
     seeded = _seed(env)
@@ -273,6 +279,7 @@ def test_a_stranger_gets_the_same_404_as_for_any_foreign_agent(pg_env):
     assert r.status_code == 404, r.text
 
 
+@pytest.mark.pg_only
 def test_a_grantee_who_may_run_the_agent_may_not_report_its_outcomes(pg_env):
     """Reporting an outcome rewrites how the OWNER's agent is scored; being
     allowed to run a shared agent is not that."""
@@ -296,6 +303,7 @@ def test_a_grantee_who_may_run_the_agent_may_not_report_its_outcomes(pg_env):
     assert r.json()["detail"]["code"] == "agent_outcome_owner_only"
 
 
+@pytest.mark.pg_only
 def test_a_run_of_another_agent_is_a_404(pg_env):
     env = pg_env
     _seed(env)
@@ -309,6 +317,7 @@ def test_a_run_of_another_agent_is_a_404(pg_env):
     assert r.json()["detail"]["code"] == "run_not_found"
 
 
+@pytest.mark.pg_only
 @pytest.mark.parametrize("with_turn", [False, True])
 def test_a_run_with_no_session_or_no_turn_is_a_409(pg_env, with_turn):
     env = pg_env
@@ -320,6 +329,7 @@ def test_a_run_with_no_session_or_no_turn_is_a_409(pg_env, with_turn):
     assert r.json()["detail"]["code"] == "run_has_no_session"
 
 
+@pytest.mark.pg_only
 @pytest.mark.parametrize(
     "body",
     [
@@ -336,6 +346,7 @@ def test_an_invalid_body_is_a_422(pg_env, body):
     assert r.status_code == 422, r.text
 
 
+@pytest.mark.pg_only
 def test_the_outcome_is_audited_without_the_note(pg_env):
     env = pg_env
     seeded = _seed(env)
@@ -362,6 +373,7 @@ def test_the_outcome_is_audited_without_the_note(pg_env):
     assert "SECRET-NOTE-TEXT" not in str(rows[0]["params"])
 
 
+@pytest.mark.pg_only
 def test_a_chat_run_is_scored_on_its_own_turn_not_the_sessions_newest(pg_env):
     """A chat-triggered run is ONE turn of a long-lived session; a later turn
     (a later run) must not receive this run's outcome."""
@@ -395,6 +407,7 @@ def test_a_chat_run_is_scored_on_its_own_turn_not_the_sessions_newest(pg_env):
     assert chat_message_feedback_repo().get("t3", _ext(later, "pr_merged"))["verdict"] == "down"
 
 
+@pytest.mark.pg_only
 def test_two_runs_sharing_a_turn_keep_one_outcome_row_each(pg_env):
     """Two runs whose windows cover the same turn report the same kind for
     different pull requests: each keeps its own row, neither overwrites."""

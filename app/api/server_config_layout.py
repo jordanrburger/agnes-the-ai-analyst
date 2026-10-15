@@ -605,6 +605,22 @@ FIELDS: dict[str, _Field] = {
         "help": "Web address of the collector that receives traces from Agnes. Must "
         "be a public https address. Leave empty to send no traces.",
     },
+    "data_apps.credential_refresh_days": {
+        "label": "App credential renewal window",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Renew internal non-draft app credentials by redeploy this many days before expiry, 1 to 364 days.",
+    },
+    "data_apps.credential_expiry_warning_days": {
+        "label": "App credential expiry audit window",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Record an audit event for credentials that were not renewed this many days before expiry, 1 to 364 days.",
+    },
     "data_apps.deploy_wait_seconds": {
         "label": "Wait for app health check",
         "area": "server",
@@ -2999,6 +3015,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "characters",
         "help": "Most characters of standing rules one person's personal agent keeps.",
+    },
+    "features.personal_agent_digest_enabled": {
+        "label": "Send the daily personal agent digest",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Once a day, at each person's digest time, their personal agent sends one summary of what it parked and what it judged unimportant. Applies only while the personal artifact agent is on.",
     },
     "features.report_actions_enabled": {
         "label": "Let reports start an agent action",

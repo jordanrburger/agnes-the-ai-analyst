@@ -517,6 +517,13 @@ def _data_apps_nav_enabled() -> bool:
         return False
 
 
+def _personal_agent_nav_enabled() -> bool:
+    from src.artifacts.follows import feature_enabled
+    from src.repositories import use_pg
+
+    return _artifacts_nav_enabled() and use_pg() and feature_enabled()
+
+
 def _artifacts_nav_enabled() -> bool:
     """Whether the "Artifacts" rail entry should render (plan Task 11).
 
@@ -4941,6 +4948,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # each `/artifacts*` page route's own redirect-to-`/` when the
         # switch is off.
         "can_artifacts": _artifacts_nav_enabled(),
+        "can_personal_agent": _personal_agent_nav_enabled(),
         "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a

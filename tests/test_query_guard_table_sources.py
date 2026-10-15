@@ -319,6 +319,14 @@ def analytics_with_denied_views(registry_env):
 def test_ordinary_syntax_is_not_a_reference_to_a_keyword_named_view(analytics_with_denied_views, sql):
     enforce_with_gate_references(analytics_with_denied_views, sql, ["issues"])
 
+    with pytest.raises(HTTPException) as exc:
+        enforce_with_gate_references(analytics_with_denied_views, sql, [])
+    assert exc.value.status_code == 403
+    detail = str(exc.value.detail)
+    assert "'issues'" in detail
+    assert "'order'" not in detail
+    assert "'values'" not in detail
+
 
 def test_referencing_a_denied_keyword_named_view_still_403(analytics_with_denied_views):
     with pytest.raises(HTTPException) as exc:
@@ -352,3 +360,7 @@ def test_unparseable_sql_is_refused_before_the_denylist(analytics_with_denied_vi
 
 def test_admin_bypasses_the_denylist_entirely(analytics_with_denied_views):
     enforce_with_gate_references(analytics_with_denied_views, 'select * from "order"', None)
+
+    with pytest.raises(HTTPException) as exc:
+        enforce_with_gate_references(analytics_with_denied_views, 'select * from "order"', ["issues"])
+    assert exc.value.status_code == 403

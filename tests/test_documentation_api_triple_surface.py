@@ -543,6 +543,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/me/personal-agent/settings": ("artifact follow settings", "personal_agent_settings"),
     "/api/me/personal-agent": ("personal-agent runs", "personal_agent_status"),
     "/api/me/personal-agent/rules": ("personal-agent rules", "personal_agent_rules"),
+    "/api/me/personal-agent/digests": ("personal-agent digests", "personal_agent_digests"),
+    "/api/me/personal-agent/digests/{digest_id}": ("personal-agent digests", "personal_agent_digests"),
+    "/api/me/personal-agent/missed": ("personal-agent missed", "personal_agent_report_missed"),
     # Artifacts GC (Task 8, spec §6, §18) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
     # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
     "/api/admin/artifacts/gc": ("admin artifacts gc", "admin_artifacts_gc"),
@@ -3790,6 +3793,11 @@ _EXEMPT: dict[str, str] = {
     # compact-tables (task G) — same exemption class as reap-idle immediately
     # above: a scheduler-triggered admin maintenance op over every declared
     # app-owned table, not an analyst query surface.
+    "/api/data-apps/rotate-credentials": (
+        "scheduler-driven hosted-app credential rotation sweep — "
+        "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "
+        "run-corporate-memory exemptions; no analyst CLI/MCP analogue"
+    ),
     "/api/data-apps/compact-tables": (
         "scheduler-driven app-owned-tables compaction sweep (data-apps platform Task G) — "
         "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "

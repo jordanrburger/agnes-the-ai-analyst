@@ -41,6 +41,7 @@ spaArtifacts -> apiStackApi "Sharing" "HTTPS"
 
 spaPersonal -> apiAgentsApi "Agent memories and schedules" "HTTPS"
 spaPersonal -> apiIssues "Issue reports" "HTTPS"
+spaPersonal -> apiArtifacts "Personal artifact agent status, settings, digests and missed-change reports" "HTTPS"
 spaPersonal -> apiOnboarding "Notification inbox" "HTTPS"
 spaPersonal -> spaPatterns "Page patterns" "in-process"
 spaPersonal -> gwAgentSessions "Schedule overview, agent runs and run attention" "HTTPS"
