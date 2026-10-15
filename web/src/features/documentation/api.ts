@@ -15,5 +15,7 @@ export function documentationApi(api: ApiClient) {
       ),
     page: (slug: string): Promise<DocumentationPage> =>
       unwrap(api.GET('/api/documentation/{slug}', { params: { path: { slug } } })),
+    apiReference: (): Promise<DocumentationPage> =>
+      unwrap(api.GET('/api/documentation/api-reference')),
   }
 }
