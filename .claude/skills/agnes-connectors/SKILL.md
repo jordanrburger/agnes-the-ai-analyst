@@ -28,8 +28,9 @@ Every `extract.duckdb` MUST contain a `_meta` table with these columns:
 | `query_mode` | VARCHAR | one of `local`, `remote`, `materialized` |
 
 If `_meta` is missing or malformed, `SyncOrchestrator.rebuild()` skips the
-source with an error logged. Tests for new connectors MUST assert `_meta` is
-well-formed.
+source with an error logged. Verify a new connector by running its extractor
+and reading the `_meta` rows it wrote; a test is warranted only under the
+root `CLAUDE.md` test exceptions (a data transform running it does not show).
 
 ## Four connector shapes
 
@@ -60,8 +61,9 @@ For each remote-mode table in `_meta`, the extractor writes a row in
 3. If any table is `query_mode='remote'`, populate `_remote_attach`.
 4. Register the connector type in the catalog (search for existing
    `source_type` values to follow the pattern).
-5. Add a fixture-based test that runs the extractor against a fixture
-   upstream and asserts `_meta` is complete.
+5. Run the extractor and confirm `_meta` lists every table with its
+   `query_mode`. Add a test only for a transform that running it does not
+   show (`agnes-test-writing`), and name the exception in the PR body.
 6. CHANGELOG fragment (`changelog.d/<slug>.md`, `### Added`) per `agnes-release-process`.
 
 ## Stable infrastructure — do NOT modify
