@@ -2712,12 +2712,6 @@
              data-tab="{{ library_active_tab }}" hidden>
   
           {# ── Knowledge: the sources what Agnes KNOWS comes from ── #}
-        {# ONE list, on both tabs. It was split by tab for a release, which meant
-           a reader on Knowledge was never offered "Build a skill" and had to know
-           to switch tabs before they could create one — a create menu is where you
-           go when you do NOT yet know where the thing belongs. The grouping that
-           survives is the original one, by blast radius: publishing a skill, a
-           plugin, an agent template or a data package reaches other people. #}
         <div class="lib-new__group">
             {% if _ws_any %}<div class="lib-new__cap">Create for the workspace</div>{% endif %}
             {% if user.is_admin %}
