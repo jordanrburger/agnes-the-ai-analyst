@@ -206,17 +206,12 @@ POST /api/admin/run-knowledge-digests
 POST /api/admin/run-knowledge-packaging
 POST /api/admin/run-reap-stuck-reviews
 POST /api/admin/run-retention-prune
-POST /api/admin/run-semantic-sources-refresh
 POST /api/admin/run-session-collector
 POST /api/admin/run-session-processor
 POST /api/admin/semantic-auto-draft-sweep
-POST /api/admin/semantic-feedback/{feedback_id}/resolve
-POST /api/admin/semantic-layer/mutes
-POST /api/admin/semantic-model/coverage/tags
 POST /api/admin/semantic-models
 POST /api/admin/semantic-models/{model_id}/detach
 POST /api/admin/semantic-models/{model_id}/reattach
-POST /api/admin/sessions/views
 POST /api/admin/sharepoint/anonymization/preview
 POST /api/admin/sharepoint/connections/{connection_id}/acl-sync
 POST /api/admin/sharepoint/connections/{connection_id}/clone
@@ -337,7 +332,6 @@ PUT /api/admin/memory-domains/{domain_id}
 PUT /api/admin/ontology/drafts/{draft_id}
 PUT /api/admin/registry/{table_id}
 PUT /api/admin/semantic-models/{model_id}
-PUT /api/admin/sessions/{username}/{session_file}/annotation
 PUT /api/admin/source-connections/{connection_id}
 PUT /api/admin/welcome-template
 PUT /api/admin/workspace-prompt-template

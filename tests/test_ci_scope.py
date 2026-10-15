@@ -319,6 +319,26 @@ def test_code_change_on_a_pull_request_runs_only_the_impacted_tests(repo: Path, 
     assert (result.main_groups, result.pg_groups, result.web) == ([1], [1], False)
 
 
+@pytest.mark.parametrize(
+    ("change", "scope"),
+    [
+        pytest.param({"src/orders.py": "def total():\n    return 2\n"}, IMPACTED, id="impacted"),
+        pytest.param({"src/db.py": "SCHEMA = 2\n"}, SAMPLE, id="sample"),
+    ],
+)
+def test_test_files_the_merge_queue_left_failed_are_added_to_the_lane(
+    repo: Path, impacted_base: str, change: dict[str, str], scope: str
+) -> None:
+    head = _commit(repo, change, "change")
+
+    result = plan(
+        repo, impacted_base, head, impacted=True, main_shards=4, pg_shards=4, also=["tests/test_left_by_queue.py"]
+    )
+
+    assert result.scope == scope
+    assert "tests/test_left_by_queue.py" in result.tests
+
+
 def test_a_change_to_the_c4_model_runs_its_test_instead_of_the_full_suite(repo: Path, impacted_base: str) -> None:
     base = _commit(repo, {"tests/test_c4_model.py": 'MODEL = "docs/c4/workspace.dsl"\n'}, "c4 test")
     head = _commit(repo, {"docs/c4/l2/containers.dsl": 'x = container "X"\n'}, "model")
@@ -351,7 +371,9 @@ def test_code_change_without_the_impacted_flag_still_runs_the_full_suite(repo: P
 
 
 @pytest.mark.parametrize("path", ["web/src/app.tsx", "tests/snapshots/openapi.json"])
-def test_a_full_suite_diff_touching_web_inputs_still_runs_the_web_jobs(repo: Path, impacted_base: str, path: str) -> None:
+def test_a_full_suite_diff_touching_web_inputs_still_runs_the_web_jobs(
+    repo: Path, impacted_base: str, path: str
+) -> None:
     head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n", path: "changed\n"}, "both")
     assert _plan(repo, impacted_base, head, impacted=False).web is True
 

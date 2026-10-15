@@ -515,7 +515,7 @@ def test_top_bar_offset_survives_the_phone_menu_and_clears_on_desktop(open_page,
 
 
 def test_table_header_stays_at_the_top_of_its_table_under_the_phone_bar(open_page, seeded_app):
-    page = open_page("/admin/telemetry", PHONE, seeded_app["admin_token"])
+    page = open_page("/_legacy/admin/telemetry", PHONE, seeded_app["admin_token"])
     page.wait_for_selector(".obs-table thead th")
     page.wait_for_load_state("networkidle")
 

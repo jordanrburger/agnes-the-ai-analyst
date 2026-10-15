@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from app.middleware.gzip import ContentTypeGZipMiddleware, is_compressible_content_type
 from starlette.applications import Starlette
@@ -111,3 +113,36 @@ def test_a_client_without_gzip_support_gets_identity(tmp_path):
 )
 def test_compressible_content_type_policy(content_type, expected):
     assert is_compressible_content_type(content_type) is expected
+
+
+@pytest.mark.parametrize("accept_encoding", [b"gzip", b"identity"])
+@pytest.mark.parametrize(
+    "last_message",
+    [
+        {"type": "http.response.body", "body": b"data: done\n\n", "more_body": False},
+        {"type": "http.response.pathsend", "path": "/var/empty/events"},
+    ],
+    ids=["body", "pathsend"],
+)
+def test_an_event_stream_sends_its_headers_before_the_first_event(accept_encoding, last_message):
+    sent: list[dict] = []
+    headers_out_before_first_event: list[bool] = []
+
+    async def slow_stream(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/event-stream")]})
+        headers_out_before_first_event.append(any(m["type"] == "http.response.start" for m in sent))
+        await send(dict(last_message))
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "method": "POST", "path": "/mcp", "headers": [(b"accept-encoding", accept_encoding)]}
+    asyncio.run(ContentTypeGZipMiddleware(slow_stream, minimum_size=1024)(scope, receive, send))
+
+    assert headers_out_before_first_event == [True]
+    assert [m["type"] for m in sent] == ["http.response.start", last_message["type"]]
+    assert b"content-encoding" not in dict(sent[0]["headers"])
+

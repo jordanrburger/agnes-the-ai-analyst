@@ -38,7 +38,9 @@ from src.models.artifacts import (
     ArtifactCounter,
     ArtifactDataSnapshot,
     ArtifactDecision,
+    ArtifactEvent,
     ArtifactExpiryNotice,
+    ArtifactFollow,
     ArtifactGrant,
     ArtifactLink,
     ArtifactMetricUsage,
@@ -52,6 +54,7 @@ from src.models.artifacts import (
     ArtifactWatch,
     ArtifactWatchChannel,
     ArtifactWebhook,
+    PersonalAgentSetting,
 )
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
@@ -61,6 +64,7 @@ from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
 from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
+from src.models.company_decisions import CompanyDecision
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_tables import DataAppTable
@@ -79,7 +83,7 @@ from src.models.graph_collection_stats import (
     GraphCollectionStats,
     NodeCollectionTypeCounts,
 )
-from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
+from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasFileSource, NodeAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.source_access import (
@@ -276,6 +280,9 @@ __all__ = [
     "ArtifactWatch",
     "ArtifactWatchChannel",
     "ArtifactWebhook",
+    "ArtifactEvent",
+    "ArtifactFollow",
+    "PersonalAgentSetting",
     "AuditLog",
     "BqMetadataCache",
     "ChatBrokerTicket",
@@ -291,6 +298,7 @@ __all__ = [
     "ClientSession",
     "ClientSessionEvent",
     "ColumnMetadata",
+    "CompanyDecision",
     "ConnectionSecret",
     "CorpusChunk",
     "CorpusFile",
@@ -313,6 +321,7 @@ __all__ = [
     "ExtractionRun",
     "Node",
     "NodeAlias",
+    "NodeAliasFileSource",
     "NodeAliasSource",
     "NodeCollectionMembership",
     "GraphCollectionStats",

@@ -17,6 +17,7 @@ export interface Facet<T> {
   multi?: boolean
   order?: readonly string[]
   options?: readonly string[]
+  counts?: Readonly<Record<string, number>>
   single?: boolean
   match?: FacetMatch
   onMatchChange?: (match: FacetMatch) => void
@@ -39,7 +40,11 @@ export function facetOptions<T>(
   facet: Facet<T>,
   keep: readonly string[] = [],
 ): string[] {
-  const seen = new Set<string>([...(facet.options ?? []), ...keep])
+  const seen = new Set<string>([
+    ...(facet.options ?? []),
+    ...Object.keys(facet.counts ?? {}).filter((value) => value !== ''),
+    ...keep,
+  ])
   for (const row of rows) for (const v of facet.values(row)) if (v !== '') seen.add(v)
   const rank = (v: string) => {
     const i = facet.order?.indexOf(v) ?? -1

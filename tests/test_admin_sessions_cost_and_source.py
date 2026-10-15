@@ -628,16 +628,16 @@ class TestThePageSurvivesAHostileUrl:
     fails anyway says so instead of pretending to still be working."""
 
     def test_the_source_param_is_whitelisted_client_side(self, seeded_app):
-        text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        text = seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
         assert "['chat', 'cli', 'upload', 'telemetry'].includes(" in text
 
     def test_a_failed_load_renders_an_error_row_not_an_endless_loading(self, seeded_app):
-        text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        text = seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
         assert "renderTableError" in text and "renderKpiError" in text
 
     def test_facet_responses_are_sequenced(self, seeded_app):
         """Rapid window changes overlap; only the newest response may paint."""
-        text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        text = seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
         assert "requestSeq" in text
 
     def test_the_server_still_refuses_a_bad_source(self, seeded_app):
@@ -675,7 +675,7 @@ class TestTheLoadersAreStructurallySound:
         return bodies
 
     def _page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
 
     def test_every_loader_declares_the_sequence_it_checks(self, seeded_app):
         import re
@@ -734,7 +734,7 @@ class TestTheOutcomeColumnIsWiredIntoThePage:
     where it cannot be read."""
 
     def _page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_column_count_follows_the_outcome_column(self, seeded_app):
         """A hard-coded colspan leaves the empty state short by one cell the
@@ -756,7 +756,7 @@ class TestTheVerdictDeepLinkOpensSomethingVisible:
     first and the load has to be awaited."""
 
     def _analysis_page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_deep_link_switches_view_before_rendering(self, seeded_app):
         text = self._analysis_page(seeded_app)
@@ -777,7 +777,7 @@ class TestThePageRecoversFromAnUnreadableVerdict:
     and an empty table with no explanation."""
 
     def _page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_fetch_helper_keeps_the_status_and_body(self, seeded_app):
         """A bare `new Error(...)` throws the reason away: the catch cannot
@@ -818,12 +818,12 @@ class TestEveryProgrammaticSelectionRepaintsItsControl:
     def test_no_paired_select_is_assigned_directly(self, seeded_app):
         import re
 
-        text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        text = seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
         stray = re.findall(r"(winSel|fUser|fModel|fSource|fOutcome)\.value\s*=", text)
         assert not stray, f"{stray} assigned directly — go through setSelect() so the paired dropdown repaints"
 
     def test_the_helper_repaints_after_assigning(self, seeded_app):
-        text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        text = seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
         start = text.index("function setSelect(")
         body = text[start : text.index("\n  }", start)]
         assert body.index("sel.value = value") < body.index("syncDropdownFromSelect(sel)")
@@ -835,7 +835,7 @@ class TestADeepLinkedConversationIsInTheListBesideIt:
     pages down — opened beside a list that excluded it."""
 
     def _analysis_page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_link_pins_the_thread_for_the_list_query(self, seeded_app):
         text = self._analysis_page(seeded_app)
@@ -875,7 +875,7 @@ class TestAClearedFilterDoesNotLeaveFilteredRows:
     admits to — and no way to undo a filter the operator cannot see."""
 
     def _page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
 
     def test_clearing_reissues_the_request(self, seeded_app):
         text = self._page(seeded_app)
@@ -909,7 +909,7 @@ class TestAPinnedDeepLinkKeepsItsCorpus:
     link had just opened."""
 
     def _analysis_page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_pin_carries_the_corpus(self, seeded_app):
         text = self._analysis_page(seeded_app)
@@ -1104,7 +1104,7 @@ class TestAFailedKpiLoadClearsEverythingItDraws:
     worse than no data at all, because nothing says it is stale."""
 
     def _page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_percentiles_are_cleared_too(self, seeded_app):
         text = self._page(seeded_app)
@@ -1128,7 +1128,7 @@ class TestAFailedKpiLoadClearsEverythingItDraws:
 
 class TestTheSparklineDrawsGapsRatherThanZeroes:
     def _page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_whole_window_is_drawn(self, seeded_app):
         """Keeping the last twelve returned buckets dropped older history

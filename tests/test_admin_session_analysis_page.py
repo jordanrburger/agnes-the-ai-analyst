@@ -19,7 +19,7 @@ def test_page_renders_for_an_admin(seeded_app):
         headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
     )
     assert resp.status_code == 200
-    assert "Session analysis" in resp.text
+    assert 'id="agnes-spa"' in resp.text
 
 
 def test_the_drill_through_surfaces_the_facets_the_aggregate_hides(seeded_app):
@@ -32,7 +32,7 @@ def test_the_drill_through_surfaces_the_facets_the_aggregate_hides(seeded_app):
     what the model would change, and what the user actually said.
     """
     html = seeded_app["client"].get(
-        "/admin/session-analysis", headers=_auth(seeded_app["admin_token"])
+        "/_legacy/admin/session-analysis", headers=_auth(seeded_app["admin_token"])
     ).text
     for field in (
         "success_signal_source",
@@ -52,7 +52,7 @@ def test_the_page_escapes_model_written_text(seeded_app):
     build markup through its escaper, never by concatenating raw values.
     """
     html = seeded_app["client"].get(
-        "/admin/session-analysis", headers=_auth(seeded_app["admin_token"])
+        "/_legacy/admin/session-analysis", headers=_auth(seeded_app["admin_token"])
     ).text
     assert "function esc(" in html
     # The detail renderer and the card renderer both go through it.

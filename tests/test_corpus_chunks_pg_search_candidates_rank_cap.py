@@ -138,10 +138,10 @@ def test_search_candidates_sorts_narrow_rows_and_fetches_columns_for_the_top_lim
     assert "SELECT id, tsv, text FROM (SELECT * FROM corpus_chunks" in matched and "LIMIT :rank_cap" in matched
     assert (
         ranked.startswith("ranked AS (  SELECT id, ts_rank_cd(")
-        and "FROM matched ORDER BY rank DESC LIMIT :limit" in ranked
+        and "FROM matched ORDER BY rank DESC, id LIMIT :limit" in ranked
     )
     assert "JOIN corpus_chunks cc ON cc.id = ranked.id" in final
-    assert final.rstrip().endswith("ORDER BY ranked.rank DESC")
+    assert final.rstrip().endswith("ORDER BY ranked.rank DESC, ranked.id")
     assert "tsv" not in final and "text" not in final.replace("cc.text", "")
 
 
