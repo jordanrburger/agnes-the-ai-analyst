@@ -93,15 +93,12 @@ export function FeatureCards({ hidden }: { hidden: readonly string[] }) {
         <div className="feature-card" key={card.key}>
           <div className="feature-icon">{card.icon}</div>
           <div className="feature-text">
-            <h3>
+            <h3 className="tw:flex tw:items-center tw:gap-2">
               {card.title}
               {card.beta ? (
-                <>
-                  {' '}
-                  <Badge variant="pill" color="white">
-                    Beta
-                  </Badge>
-                </>
+                <Badge variant="pill" color="white">
+                  Beta
+                </Badge>
               ) : null}
             </h3>
             <p>{card.body}</p>

@@ -24,7 +24,7 @@ export function LoginSplit({ features, children }: { features: ReactNode; childr
 }
 
 export function Divider() {
-  return <Separator label="or" />
+  return <Separator label="or" className="tw:my-4" />
 }
 
 export function LoginLogo({ svg }: { svg: string }) {
