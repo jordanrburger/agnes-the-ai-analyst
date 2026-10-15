@@ -335,6 +335,32 @@ the tools their own groups may use. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
 or `--each-person <connection>`.
 
+## Your personal artifact agent
+
+If your administrator has turned on the personal artifact agent, you get one
+agent of your own that you did not build: **My artifact agent**. It appears on
+[Agents](/agents) once you follow an artifact, belongs to you alone and cannot be
+shared. It reads the changes on the artifacts you follow, in the background,
+using only what you can read, and sends you a message in {{ brand }} when
+something matters to you. Most changes need no message. It never edits an
+artifact and never changes its own instructions because a comment or a
+document says so.
+
+To tell it what matters to you, chat with it and ask: "tell me when the pricing
+artifact changes". It proposes the rule and you see the exact wording. The rule
+only takes effect when you confirm it yourself, outside the chat: run
+`agnes personal-agent rules` to list your rules and the proposals waiting for
+you, then `agnes personal-agent rules confirm ID` to apply one or
+`agnes personal-agent rules reject ID` to drop it. The agent cannot confirm its
+own proposal. To remove a rule, ask the agent in a chat to propose its removal
+and confirm that the same way.
+
+It is paused when you pause it (`agnes artifact follow settings --pause`) and
+also for the rest of the month when its allowance for background work is used
+up; the settings say which. Nothing is lost while it is paused: it picks up
+where it stopped. `agnes personal-agent runs` shows each of its recent wakes,
+how many changes it messaged you about and how many it left alone.
+
 ## Agent memory
 
 An agent can keep a private notebook of things it has learned, separate from

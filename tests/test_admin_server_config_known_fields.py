@@ -526,6 +526,35 @@ def test_saving_a_readable_interval_persists(seeded_app, tmp_path, monkeypatch):
         ic._instance_config = None
 
 
+def test_saving_a_dotted_model_id_warns_but_still_saves(seeded_app, tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    import app.instance_config as ic
+
+    ic._instance_config = None
+    try:
+
+        def _save(model):
+            return seeded_app["client"].post(
+                "/api/admin/server-config",
+                headers=_auth(seeded_app["admin_token"]),
+                json={"sections": {"session_analysis": {"model": model}}},
+            )
+
+        r = _save("claude-haiku-5.5")
+        assert r.status_code == 200, r.text
+        [warning] = r.json()["warnings"]
+        assert "session_analysis.model" in warning and "claude-haiku-5-5" in warning
+        import yaml as _yaml
+
+        assert _yaml.safe_load((state / "instance.yaml").read_text())["session_analysis"]["model"] == "claude-haiku-5.5"
+
+        assert _save("claude-haiku-5-5").json()["warnings"] == []
+    finally:
+        ic._instance_config = None
+
+
 def test_the_approvals_switch_hint_says_off_denies():
     """Off denies a gated call instantly (runner gate and the engine handle
     both); the hint once claimed it auto-allows, the opposite."""

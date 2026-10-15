@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import logging
+from typing import Any
+from uuid import NAMESPACE_URL, uuid5
+
+from src.personal_agent.settings import feature_enabled, setting
+
+log = logging.getLogger(__name__)
+
+PROVISION_JOB_KIND = "personal-agent-provision"
+AGENT_NAME = "My artifact agent"
+AGENT_SLUG = "artifact-agent"
+
+
+def _agent_id(user_id: str) -> str:
+    return str(uuid5(NAMESPACE_URL, f"agnes:personal-agent:{user_id}"))
+
+
+def _free_slug(owner_user_id: str) -> str:
+    from src.repositories import agents_repo
+
+    agents = agents_repo()
+    index = 1
+    while True:
+        slug = AGENT_SLUG if index == 1 else f"{AGENT_SLUG}-{index}"
+        if agents.get_by_slug(owner_user_id, slug, include_deleted=True) is None:
+            return slug
+        index += 1
+
+
+def ensure_personal_agent(user_id: str) -> dict[str, Any]:
+    from src.repositories import agents_repo, personal_agents_repo
+
+    repo = personal_agents_repo()
+    with repo.engine.begin() as conn:
+        repo.lock_user(conn, user_id)
+        binding = repo.get_in(conn, user_id)
+        if binding is not None:
+            return binding
+        agent_id = _agent_id(user_id)
+        agents = agents_repo()
+        if agents.get_by_id(agent_id) is None:
+            agents.create(
+                id=agent_id,
+                owner_user_id=user_id,
+                name=AGENT_NAME,
+                slug=_free_slug(user_id),
+                description="Watches the artifacts you follow and tells you when something matters.",
+                model=str(setting("model")),
+                plugins_mode="all",
+                connections_mode="all",
+                tables_mode="all",
+                memory_mode="all",
+                memory_write_mode="off",
+                is_default=False,
+                status="ready",
+            )
+        repo.insert(conn, user_id, agent_id)
+        return repo.get_in(conn, user_id) or {}
+
+
+def enqueue_provision(user_ids: list[str]) -> None:
+    if not user_ids or not feature_enabled():
+        return
+    try:
+        from src.repositories import jobs_repo, personal_agents_repo
+
+        bindings = personal_agents_repo()
+        jobs = jobs_repo()
+        for user_id in dict.fromkeys(user_ids):
+            if bindings.get(user_id) is not None:
+                continue
+            jobs.enqueue(
+                PROVISION_JOB_KIND,
+                {"user_id": user_id},
+                idempotency_key=f"{PROVISION_JOB_KIND}:{user_id}",
+            )
+    except Exception:
+        log.warning("personal agent: could not enqueue provisioning", exc_info=True)
+
+
+def run_provision_job(payload: dict) -> dict:
+    user_id = str(payload.get("user_id") or "")
+    if not user_id or not feature_enabled():
+        return {"skipped": True}
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_id(user_id)
+    if user is None or user.get("active") is False:
+        return {"skipped": True}
+    binding = ensure_personal_agent(user_id)
+    return {"agent_id": binding["agent_id"], "state": binding["state"]}
+
+
+def is_personal_agent(agent_id: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, personal_agents_repo
+
+    try:
+        return personal_agents_repo().is_personal_agent(str(agent_id))
+    except RequiresPostgresBackend:
+        return False
