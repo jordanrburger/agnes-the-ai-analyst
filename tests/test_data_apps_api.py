@@ -2963,8 +2963,15 @@ class TestIsMcpConnectorCredential:
         expired = create_access_token(
             "owner1", "owner@test.local", typ="session", extra_claims=claims, expires_delta=timedelta(seconds=-1)
         )
-        request = _request_with({"Authorization": f"Bearer {expired}"})
-        request.state.token_payload = {"sub": "owner1", "typ": "session", **claims}
+        assert is_mcp_connector_credential(_request_with({"Authorization": f"Bearer {expired}"})) is True
+
+    def test_a_synthetic_authenticated_payload_does_not_override_the_presented_token(self, e2e_env):
+        from app.auth.dependencies import is_mcp_connector_credential
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "mcp-oauth"})
+        request = _request_with({"Authorization": f"Bearer {token}"})
+        request.state.token_payload = {"typ": "session"}
         assert is_mcp_connector_credential(request) is True
 
     def test_invalid_bearer_does_not_fall_back_to_connector_cookie(self, e2e_env):

@@ -13,7 +13,7 @@ from typing import Any, Optional
 import duckdb
 from fastapi import Depends, HTTPException, Header, Request, status
 
-from app.auth.jwt import verify_token
+from app.auth.jwt import verify_token, verify_token_allow_expired
 from src.auth_error_literals import AUTH_DETAIL_BY_REASON, MISSING_AUTH_HEADER_DETAIL
 from src.db import get_system_db
 
@@ -572,10 +572,7 @@ def _request_credential(request: Request) -> tuple[str | None, dict]:
         token = request.cookies.get("access_token")
     if not token:
         return None, {}
-    authenticated_payload = getattr(request.state, "token_payload", None)
-    if isinstance(authenticated_payload, dict):
-        return token, authenticated_payload
-    return token, verify_token(token) or {}
+    return token, verify_token_allow_expired(token) or {}
 
 
 def non_interactive_credential_kind(request: Request) -> Optional[str]:
