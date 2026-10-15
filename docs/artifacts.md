@@ -2442,25 +2442,24 @@ sees whether the reader pressed Save.
 `allow-forms`, and a browser refuses a sandboxed form submission *before* it
 fires the `submit` event, so on its own a `submit` listener would never run.
 With the switch on, the helper bridges it. It notes every click on an
-enabled submit control inside a form in the capture phase. When the click
-reaches the window, the browser's own cancellation state says whether the
-document's click handlers cancelled it (`preventDefault()`, `returnValue =
-false`, an inline handler returning `false`); if they did not, the helper
-cancels the browser's own submission there, so no blocked-submission error
-appears, and from then on counts only cancellations made by later window
-listeners. A handler that stops propagation does not hide the click: the
-helper still sends it, and only then does the browser log its refused
-submission. Once every click handler has run, in a zero-delay timer, the
-helper checks the control again (still connected, still an enabled submit
-control of a form), runs the form's constraint validation (unless
-`novalidate`/`formnovalidate`) and dispatches a synthetic, cancelable
-`SubmitEvent` with that `submitter` on the form, unless the click was
-cancelled. A submit control clicked from inside that form's own `submit`
-listener sends nothing, as in a normal form. `respond` called directly from
-the `submit` listener opens its window only while the click's transient user
-activation still holds: browsers keep it for timers this short (Chromium and
-Firefox for a few seconds, Safari for timers up to one second), but
-`respond` after an `await` or a slow request may be blocked as a pop-up.
+enabled submit control inside a form in the capture phase, so a handler that
+stops propagation does not hide the click, and leaves the click itself alone:
+the document's click handlers run as usual, and the browser still tries its
+own submission, which the sandbox refuses with the console message `Blocked
+form submission ... 'allow-forms' permission is not set` (expected, and
+harmless). Once every click handler has run, in a zero-delay timer, the
+helper reads the click's own cancellation state: a click the document
+cancelled (`preventDefault()`, `returnValue = false`, a handler returning
+`false`) sends nothing. Otherwise it checks the control again (still
+connected, still an enabled submit control of a form), runs the form's
+constraint validation (unless `novalidate`/`formnovalidate`) and dispatches a
+synthetic, cancelable `SubmitEvent` with that `submitter` on the form. A
+submit control clicked from inside that form's own `submit` listener sends
+nothing, as in a normal form. `respond` called directly from the `submit`
+listener opens its window only while the click's transient user activation
+still holds: browsers keep it for timers this short (Chromium and Firefox for
+a few seconds, Safari for timers up to one second), but `respond` after an
+`await` or a slow request may be blocked as a pop-up.
 Only the button sends: Enter in a form field submits nothing (the helper
 cancels it), because a questionnaire with several fields must not be sent
 half filled by a reader pressing Enter in the first one. A synthetic event

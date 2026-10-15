@@ -689,22 +689,7 @@
     }
   }
 
-  function trackLaterCancellation(e, click) {
-    Event.prototype.preventDefault.call(e);
-    Object.defineProperties(e, {
-      preventDefault: { configurable: true, value: function () { click.cancelled = true; } },
-      defaultPrevented: { configurable: true, get: function () { return click.cancelled; } },
-      returnValue: {
-        configurable: true,
-        get: function () { return !click.cancelled; },
-        set: function (value) { if (value === false) { click.cancelled = true; } }
-      }
-    });
-  }
-
   function bridgeFormSubmission() {
-    var pending = null;
-
     window.addEventListener("keydown", function (e) {
       if (e.key !== "Enter" || e.isComposing) { return; }
       var field = e.target;
@@ -716,27 +701,12 @@
     window.addEventListener("click", function (e) {
       if (!e.target || typeof e.target.closest !== "function") { return; }
       var control = e.target.closest("button, input");
-      if (!isSubmitControl(control)) { return; }
-      if (submitting.indexOf(control.form) !== -1) {
-        Event.prototype.preventDefault.call(e);
-        return;
-      }
-      var click = { event: e, cancelled: false, bridged: false };
-      pending = click;
+      if (!isSubmitControl(control) || submitting.indexOf(control.form) !== -1) { return; }
       window.setTimeout(function () {
-        if (pending === click) { pending = null; }
-        var cancelled = click.bridged ? click.cancelled : e.defaultPrevented;
-        if (cancelled || !control.isConnected || !isSubmitControl(control)) { return; }
+        if (e.defaultPrevented || !control.isConnected || !isSubmitControl(control)) { return; }
         dispatchSubmit(control.form, control);
       }, 0);
     }, true);
-
-    window.addEventListener("click", function (e) {
-      var click = pending;
-      if (!click || click.event !== e || e.defaultPrevented) { return; }
-      click.bridged = true;
-      trackLaterCancellation(e, click);
-    });
   }
 
   if (formResponses && typeof window.addEventListener === "function") { bridgeFormSubmission(); }
