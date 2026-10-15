@@ -771,18 +771,19 @@ def _deliver_report(issue_id: str) -> bool:
         # its next snapshot reopened it.
         if not repo.mark_external_filed(issue_id, external_key=result.external_id):
             current = repo.get(issue_id) or {}
-            if current.get("external_key") != result.external_id:
-                resolved_here = current.get("status") == "resolved" and current.get("external_key") is None
-                logger.warning(
-                    "issue %s was not linked to %s, which the tracker created: %s. Close %s there.",
-                    issue_id,
-                    result.external_id,
-                    "it was resolved locally while it was being filed, and Agnes will not apply that ticket's updates"
-                    if resolved_here
-                    else "the report changed while it was being filed",
-                    result.external_id,
-                )
-                return False
+            if current.get("external_key") == result.external_id:
+                return True
+            resolved_here = current.get("status") == "resolved" and current.get("external_key") is None
+            logger.warning(
+                "issue %s was not linked to %s, which the tracker created: %s. Close %s there.",
+                issue_id,
+                result.external_id,
+                "it was resolved locally while it was being filed, and Agnes will not apply that ticket's updates"
+                if resolved_here
+                else "the report changed while it was being filed",
+                result.external_id,
+            )
+            return False
         from src.audit_helpers import log_safe
 
         log_safe(
