@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from scripts.bench_memory.run import ALL_ARMS, latest, read_jsonl
+from scripts.bench_memory.run import ALL_ARMS, E2E_ARM, NOTEBOOK_ARMS, _segment, latest, read_jsonl
 
 SHEET = "sheet.csv"
 KEY = "key.jsonl"
@@ -16,10 +16,24 @@ SHEET_FIELDS = ("audit_id", "category", "question", "gold", "response", "human",
 HUMAN_LABELS = {"c": True, "correct": True, "y": True, "yes": True, "w": False, "wrong": False, "n": False, "no": False}
 
 
+def _current_notebook(run_dir: Path, arm: str, row: dict[str, Any]) -> str | None:
+    meta = run_dir / arm / "items" / _segment(row["dataset"]) / _segment(row["item_id"]) / "notebook.json"
+    return json.loads(meta.read_text()).get("notebook_id") if meta.exists() else None
+
+
+def _current(run_dir: Path, arm: str, row: dict[str, Any]) -> bool:
+    if arm in NOTEBOOK_ARMS:
+        return row.get("notebook_id") == _current_notebook(run_dir, arm, row)
+    if arm == E2E_ARM:
+        return row.get("notebook_id") == _current_notebook(run_dir, "b1", row)
+    return True
+
+
 def _candidates(run_dir: Path) -> list[dict[str, Any]]:
     rows = []
     for arm in ALL_ARMS:
-        for row in latest(read_jsonl(run_dir / arm / "judged.jsonl")):
+        judged = [r for r in read_jsonl(run_dir / arm / "judged.jsonl") if _current(run_dir, arm, r)]
+        for row in latest(judged):
             strict = row.get("strict") or {}
             if row.get("dataset") != "locomo" or row.get("abstention") or row.get("error"):
                 continue

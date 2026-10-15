@@ -26,7 +26,7 @@ from scripts.bench_memory.run import (
 
 
 def _judged(rows: list[dict], key: str) -> list[dict]:
-    return [r for r in rows if r.get(key)]
+    return [r for r in rows if r.get(key) and (key == "j" or r[key]["label"] != "ERROR")]
 
 
 def _accuracy(rows: list[dict], key: str = "j") -> float | None:
@@ -62,7 +62,8 @@ def _score(rows: list[dict]) -> dict[str, Any]:
         "strict": _accuracy(rows, "strict"),
         "strict_ci95": _interval(rows, key="strict"),
         "f1": round(100 * sum(f1s) / len(f1s), 1) if f1s else None,
-        "judge_errors": sum(1 for r in rows if "ERROR" in (r["j"]["label"], (r.get("strict") or {}).get("label"))),
+        "judge_errors": sum(1 for r in rows if r["j"]["label"] == "ERROR"),
+        "strict_errors": sum(1 for r in rows if (r.get("strict") or {}).get("label") == "ERROR"),
         "answer_errors": sum(1 for r in rows if r.get("error")),
         "mean_context_chars": round(sum(contexts) / len(contexts)) if contexts else None,
     }

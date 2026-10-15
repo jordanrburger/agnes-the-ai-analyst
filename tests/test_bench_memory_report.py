@@ -200,7 +200,13 @@ def test_judge_audit_is_blind_and_scores_both_judges_against_the_auditor(tmp_pat
     for i, row in enumerate(rows):
         row["strict"] = {"correct": i < 3, "label": "YES" if i < 3 else "NO", "reasoning": ""}
     rows.append(_row("q10", "adversarial", True, abstention=True) | {"strict": None})
+    rows = [row | {"notebook_id": "current"} for row in rows]
+    rows.append(rows[0] | {"question_id": "q99", "notebook_id": "an earlier ingest"})
     _write(tmp_path / "b1" / "judged.jsonl", rows)
+    meta = tmp_path / "b1" / "items" / "locomo" / "conv-x" / "notebook.json"
+    meta.parent.mkdir(parents=True)
+    meta.write_text(json.dumps({"notebook_id": "current"}))
+    assert "q99" not in {r["question_id"] for r in audit._candidates(tmp_path)}
 
     sheet = audit.sample(tmp_path, tmp_path / "audit", n=4, seed=0)
     filled = list(csv.DictReader(sheet.open()))
@@ -218,3 +224,18 @@ def test_judge_audit_is_blind_and_scores_both_judges_against_the_auditor(tmp_pat
     assert result["audited"] == 4
     assert result["strict"]["agree"] == 100.0
     assert result["j"]["accepted_wrong"] == 2
+
+
+def test_a_failed_strict_judge_keeps_the_j_verdict() -> None:
+    from scripts.bench_memory.run import locomo_verdicts
+
+    class Judge:
+        def extract_json(self, prompt: str, **kwargs: object) -> dict:
+            if kwargs["schema_name"] == "verdict":
+                raise TimeoutError("strict judge timed out")
+            return {"label": "CORRECT", "reasoning": "same pet"}
+
+    judged = _row("q1", "single-hop", True) | locomo_verdicts(Judge(), _row("q1", "single-hop", True))
+    assert judged["j"]["label"] == "CORRECT"
+    assert judged["strict"]["label"] == "ERROR"
+    assert report._score([judged])["j"] == 100.0 and report._score([judged])["strict_errors"] == 1

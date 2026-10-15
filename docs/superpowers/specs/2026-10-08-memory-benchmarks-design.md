@@ -242,11 +242,13 @@ Different notebooks run concurrently.
 **Timestamps.** Chat messages are stamped by the server and cannot be
 backdated, and a note's `activated_at` stays the time of ingest. A note's
 `created_at` is backdated to its source session's date (amended 2026-10-14,
-after review on #3840). Since M8 (#4247) the notebook renders each note's saved
-date from `created_at`, and the answerer is told "Today is" the dataset's
-date. Left at the ingest date, every note would read as saved years after the
-question's "today", and a relative date left in a note would be anchored to the
-wrong year. After each relayed session the harness sets `created_at` on the
+after review on #3840). M8 (#4247, still open on 2026-10-14) makes the
+notebook render each note's saved date from `created_at`, and the answerer is
+told "Today is" the dataset's date. Left at the ingest date, every note would
+read as saved years after the question's "today", and a relative date left in a
+note would be anchored to the wrong year. Until M8 lands, `agnes_memory.md`
+shows no dates, so backdating changes only the newest-first order; B1 reads the
+delivered file, so it picks the dates up as soon as the renderer does. After each relayed session the harness sets `created_at` on the
 notes that session created (every new note id, whatever its status) to the
 session's date, and records how many in `notes_backdated` on the ingest row.
 This makes a note look as it would to a person who had these conversations on

@@ -367,7 +367,11 @@ def answer(settings: Settings, items: list[Item], arm: str) -> None:
     print(f"{arm}: answered {len(pending)} questions", flush=True)
 
 
-def _judge_row(extractor: Any, row: dict) -> dict:
+def _judge_error(exc: Exception) -> dict:
+    return {"correct": False, "label": "ERROR", "reasoning": str(exc)[:300]}
+
+
+def _judge_row(extractor: Any, row: dict, reuse_j: dict | None = None) -> dict:
     if row["dataset"] == "longmemeval":
         verdict = scoring.lme_judge(
             extractor,
@@ -384,9 +388,18 @@ def _judge_row(extractor: Any, row: dict) -> dict:
             extractor, kind=row["kind"], abstention=True, question=row["question"], answer="", response=row["response"]
         )
         return row | {"j": verdict, "f1": f1}
-    verdict = scoring.j_judge(extractor, question=row["question"], gold_answer=row["gold"], response=row["response"])
-    strict = scoring.strict_judge(extractor, question=row["question"], answer=row["gold"], response=row["response"])
-    return row | {"j": verdict, "strict": strict, "f1": f1}
+    return row | locomo_verdicts(extractor, row, reuse_j) | {"f1": f1}
+
+
+def locomo_verdicts(extractor: Any, row: dict, reuse_j: dict | None = None) -> dict:
+    verdict = reuse_j or scoring.j_judge(
+        extractor, question=row["question"], gold_answer=row["gold"], response=row["response"]
+    )
+    try:
+        strict = scoring.strict_judge(extractor, question=row["question"], answer=row["gold"], response=row["response"])
+    except Exception as exc:  # noqa: BLE001
+        strict = _judge_error(exc)
+    return {"j": verdict, "strict": strict}
 
 
 def judge_key(judge_model: str, epoch: str = "") -> str:
@@ -411,14 +424,23 @@ def judge(settings: Settings, arm: str) -> None:
     answers = list({r["question_id"]: r for r in rows}.values())
     path = settings.run_dir / arm / "judged.jsonl"
     verdicts = {row["question_id"]: row for row in latest(read_jsonl(path))}
+
+    def kept_j(row: dict) -> dict | None:
+        prior = verdicts.get(row["question_id"])
+        if (
+            prior is None
+            or prior["j"]["label"] == "ERROR"
+            or prior["response"] != row["response"]
+            or prior.get("notebook_id") != row.get("notebook_id")
+            or prior.get("judge_key") != current_judge
+        ):
+            return None
+        return prior["j"]
+
     pending = [
         row
         for row in answers
-        if row["question_id"] not in verdicts
-        or verdicts[row["question_id"]]["j"]["label"] == "ERROR"
-        or verdicts[row["question_id"]]["response"] != row["response"]
-        or verdicts[row["question_id"]].get("notebook_id") != row.get("notebook_id")
-        or verdicts[row["question_id"]].get("judge_key") != current_judge
+        if kept_j(row) is None or (verdicts[row["question_id"]].get("strict") or {}).get("label") == "ERROR"
     ]
     extractor = _extractor(settings.judge_model)
 
@@ -426,9 +448,9 @@ def judge(settings: Settings, arm: str) -> None:
         estimate = settings.budget.reserve("judge")
         with llm_context(workload="memory_benchmark", purpose=f"judge:{arm}"):
             try:
-                judged = _judge_row(extractor, row) | {"judge_key": current_judge}
+                judged = _judge_row(extractor, row, kept_j(row)) | {"judge_key": current_judge}
             except Exception as exc:  # noqa: BLE001
-                judged = row | {"j": {"correct": False, "label": "ERROR", "reasoning": str(exc)[:300]}, "f1": None}
+                judged = row | {"j": _judge_error(exc), "f1": None}
         settings.budget.settle("judge", estimate)
         return judged
 
