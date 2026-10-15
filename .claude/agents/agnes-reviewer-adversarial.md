@@ -139,8 +139,10 @@ what the change breaks somewhere the diff does not show.
 Report `SAFETY_FACT_REFUTED` when the script or the walk shows the change
 breaks something (cite the input, the output and the `file:line`);
 `SAFETY_FACT_UNPROVEN` when the fact stopped at step 1 or 2; `BLAST_RISK` for
-each confirmed risk beyond the diff, naming how it breaks, the `file:line`,
-how likely and how bad, and the cheapest check that catches it. Risks you
+each risk beyond the diff that you grounded in a `file:line` but did not show
+breaking, naming how it would break, how likely and how bad, and the cheapest
+check that catches it. A risk you did show breaking, by a probe or a walk, is
+`SAFETY_FACT_REFUTED`, never `BLAST_RISK`. Risks you
 checked and cleared go under `HOLDS` with the step they reached.
 
 ## Output format
