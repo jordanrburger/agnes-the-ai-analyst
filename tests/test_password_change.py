@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import tempfile
 import uuid
+from datetime import UTC
 
 import pytest
 from fastapi.testclient import TestClient
@@ -79,7 +80,7 @@ def _csrf_headers_and_cookies(client: TestClient, session_token: str) -> dict:
     return the header a subsequent POST must carry. The cookie itself rides
     the client's own cookie jar (TestClient persists Set-Cookie across
     requests on the same instance)."""
-    resp = client.get("/auth/password/change", headers=_auth(session_token))
+    resp = client.get("/_legacy/auth/password/change", headers=_auth(session_token))
     assert resp.status_code == 200, resp.text
     import re
 
@@ -131,7 +132,7 @@ class TestPasswordChange:
         assert new.status_code == 200, new.text
 
     def test_outstanding_reset_token_invalidated_after_change(self, app_client, fresh_db):
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         from app.auth.token_hash import hash_token
         from src.repositories import users_repo
@@ -140,7 +141,7 @@ class TestPasswordChange:
         users_repo().update(
             id=uid,
             reset_token=hash_token("stale-reset-tok"),
-            reset_token_created=datetime.now(timezone.utc),
+            reset_token_created=datetime.now(UTC),
         )
         token = _session_token(uid, "has-reset-token@test.com")
         csrf = _csrf_headers_and_cookies(app_client, token)
@@ -172,6 +173,11 @@ class TestPasswordChange:
         uid = _seed_user("pat-user@test.com", password="original-password-123")
         session_tok = _session_token(uid, "pat-user@test.com")
         pat = _mint_pat(app_client, session_tok)
+
+        page = app_client.get("/auth/password/change", headers=_auth(pat))
+        assert page.status_code == 403, page.text
+        assert page.json()["detail"]["code"] == "interactive_session_required"
+        assert app_client.get("/auth/password/change", headers=_auth(session_tok)).status_code == 200
 
         resp = app_client.post(
             "/auth/password/change",

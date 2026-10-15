@@ -182,6 +182,7 @@ export interface FormPageProps<T> {
   tabs?: FormPageTabs<T>
   loading: ReactNode
   failed?: ReactNode
+  width?: 'narrow'
   children?: ReactNode
 }
 
@@ -989,6 +990,7 @@ export function FormPage<T>({
   tabs,
   loading,
   failed,
+  width,
   children,
 }: FormPageProps<T>) {
   const { dirty, onDirtyChange } = useDirtySections()
@@ -1020,7 +1022,7 @@ export function FormPage<T>({
   )
   return (
     <>
-      <div className="form-page">
+      <div className={width ? `form-page form-page--${width}` : 'form-page'}>
         <PageHeader {...header(data)} />
         {notes?.(data)}
         {tabs ? (
