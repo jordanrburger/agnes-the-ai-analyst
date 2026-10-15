@@ -2106,7 +2106,8 @@ them in Agnes when something matters. Same switch as follows
 (`personal_artifact_agent`); decision record
 [ADR 0013](adr/0013-personal-agent-autonomous-wakes.md).
 
-**Who gets it.** The switch turns the feature on for the instance; three
+**Who gets it.** The switch turns the feature on for the instance; a service
+account never gets a personal agent (reason `service_account`); three
 `personal_agent` settings narrow it to members of some groups, read live on
 every call (`src/personal_agent/audience.py`): `include_groups` (group names,
 empty = everyone), `exclude_groups` (empty = nobody) and `group_precedence` (the
