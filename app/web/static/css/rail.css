@@ -4279,7 +4279,7 @@ html[data-ui-layout="rail"] .rail-setupchain-note {
 
 
 @media (min-width: 1025px) {
-    html[data-side-panel-open]:not(:has([role='dialog'][data-state='open']:not([data-side-panel]), [role='alertdialog'][data-state='open'])) .rail {
+    html[data-side-panel-open]:not(:has([role='dialog'][data-state='open']:not([data-side-panel]), [role='alertdialog'][data-state='open'], .modal-backdrop.is-open)) .rail {
         z-index: 1052;
         pointer-events: auto;
     }
