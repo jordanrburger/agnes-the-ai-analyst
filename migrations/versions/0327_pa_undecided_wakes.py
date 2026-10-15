@@ -23,7 +23,7 @@ def upgrade() -> None:
         )
     op.execute(
         "UPDATE agents SET model = NULL "
-        "WHERE model = 'claude-haiku-5-5' AND id IN (SELECT agent_id FROM personal_agents)"
+        "WHERE model IS NOT NULL AND id IN (SELECT agent_id FROM personal_agents)"
     )
 
 
