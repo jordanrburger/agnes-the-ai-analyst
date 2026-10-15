@@ -15,6 +15,11 @@ const EVIDENCE_COLUMNS: Column<Evidence>[] = [
     cell: (row) => (
       <>
         {row.evidence_quote || row.statement}{' '}
+        {row.agent_name && (
+          <Badge variant="pill" color="gray-inverse">
+            Learned in agent {row.agent_name}
+          </Badge>
+        )}
         {row.confirmed_by_user === false && (
           <Badge variant="pill" color="gray-inverse">
             Not confirmed

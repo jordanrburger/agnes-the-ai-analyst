@@ -77,6 +77,7 @@ def _evidence(signal: dict) -> dict[str, Any]:
         "conversation_end": signal.get("conversation_end"),
         "confirmed_by_user": signal.get("confirmed_by_user"),
         "approved_upstream": signal.get("approved_upstream"),
+        "agent_id": signal.get("agent_id"),
     }
 
 

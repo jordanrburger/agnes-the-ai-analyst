@@ -58,6 +58,8 @@ class MemoryEvidenceOut(BaseModel):
     legacy_item_id: str | None
     confirmed_by_user: bool | None = None
     withdrawn_at: str | None = None
+    agent_id: str | None = None
+    agent_name: str | None = None
 
 
 class SemanticEditOut(BaseModel):
@@ -390,9 +392,22 @@ def _verification(row: dict[str, Any] | None) -> MemoryVerificationOut | None:
     return MemoryVerificationOut.model_validate({**fields, "evaluation_id": row["id"]})
 
 
+def _agent_name(agent_id: str | None) -> str | None:
+    if not agent_id:
+        return None
+    from src.repositories import agents_repo
+
+    agent = agents_repo().get_by_id(agent_id)
+    return str(agent.get("name") or agent_id) if agent else None
+
+
 def _evidence(row: dict[str, Any]) -> MemoryEvidenceOut:
     return MemoryEvidenceOut.model_validate(
-        {**_fields(MemoryEvidenceOut, row, "conversation_end"), "withdrawn_at": _iso(row.get("withdrawn_at"))}
+        {
+            **_fields(MemoryEvidenceOut, row, "conversation_end"),
+            "withdrawn_at": _iso(row.get("withdrawn_at")),
+            "agent_name": _agent_name(row.get("agent_id")),
+        }
     )
 
 
