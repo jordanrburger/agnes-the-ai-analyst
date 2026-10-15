@@ -11845,6 +11845,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/tables/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Admin Tables Overview
+         * @description Typed read model for the /admin/tables page: per-table delivery (packages, reach, last sync), source project names, connected source types, pending semantic drafts and the switches the page branches on.
+         */
+        get: operations["get_admin_tables_overview_api_admin_tables_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/ask": {
         parameters: {
             query?: never;
@@ -32057,6 +32077,31 @@ export interface components {
             render_dry_run: components["schemas"]["RenderDryRun"];
             /** Synced At */
             synced_at: string;
+        };
+        /** AdminTablesOverview */
+        AdminTablesOverview: {
+            /** Access Policies Enabled */
+            access_policies_enabled: boolean;
+            /** Connected Sources */
+            connected_sources: string[];
+            /** Data Source Type */
+            data_source_type: string;
+            /** Delivery */
+            delivery: {
+                [key: string]: components["schemas"]["TableDelivery"];
+            };
+            /** Semantic Draft Pending Count */
+            semantic_draft_pending_count: number;
+            /** Semantic Draft Pending Overflow */
+            semantic_draft_pending_overflow: boolean;
+            /** Source Connections */
+            source_connections: {
+                [key: string]: string;
+            };
+            /** Studio Enabled */
+            studio_enabled: boolean;
+            /** Sync Cycle Minutes */
+            sync_cycle_minutes: number;
         };
         /**
          * AdminTokenItem
@@ -52743,6 +52788,15 @@ export interface components {
             /** Table Id */
             table_id: string;
         };
+        /** TableDelivery */
+        TableDelivery: {
+            /** Last Sync */
+            last_sync?: number | null;
+            /** Packages */
+            packages: components["schemas"]["TablePackageRef"][];
+            /** People */
+            people: number;
+        };
         /**
          * TableDocsRequest
          * @description Per-table docs surface — v52 (sample_questions / things_to_know /
@@ -52781,6 +52835,13 @@ export interface components {
              * @default false
              */
             key: boolean;
+        };
+        /** TablePackageRef */
+        TablePackageRef: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /**
          * TablePolicyDiagnosis
@@ -77931,6 +77992,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_admin_tables_overview_api_admin_tables_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTablesOverview"];
+                };
             };
             /** @description Not authenticated */
             401: {
