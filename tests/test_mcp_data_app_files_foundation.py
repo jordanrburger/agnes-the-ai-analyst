@@ -60,10 +60,10 @@ def test_put_decodes_base64_and_sends_the_raw_body_with_its_type(harness):
     assert request.headers["authorization"] == "Bearer t"
 
 
-def test_put_keeps_hostile_segments_inside_the_files_route(harness):
-    _run(harness["tools"]["data_app_file_put"]("demo", "../../x/..", base64.b64encode(PNG).decode()))
-    raw = harness["sent"][0].url.raw_path.decode()
-    assert raw == "/api/data-apps/demo/files/%2E%2E/%2E%2E/x/%2E%2E"
+def test_put_refuses_hostile_segments_before_any_request(harness):
+    with pytest.raises(ValueError):
+        _run(harness["tools"]["data_app_file_put"]("demo", "../../x/..", base64.b64encode(PNG).decode()))
+    assert harness["sent"] == []
 
 
 def test_put_refuses_bad_base64_and_oversize_before_any_request(harness):

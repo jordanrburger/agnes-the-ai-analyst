@@ -25,10 +25,11 @@ def test_put_without_a_type_lets_the_server_infer_it():
     assert put.call_args.args[2] == "application/octet-stream"
 
 
-def test_put_encodes_hostile_path_segments():
+def test_put_refuses_hostile_path_segments():
     with patch.object(server, "api_put_bytes", return_value={}) as put:
-        server.data_app_file_put("demo", "../x y/.png", base64.b64encode(PNG).decode())
-    assert put.call_args.args[0] == "/api/data-apps/demo/files/%2E%2E/x%20y/.png"
+        with pytest.raises(ValueError):
+            server.data_app_file_put("demo", "../x y/.png", base64.b64encode(PNG).decode())
+    put.assert_not_called()
 
 
 def test_put_rejects_invalid_base64_without_calling_the_server():
