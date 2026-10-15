@@ -1,10 +1,3 @@
-"""personal agent: bounded undecided wakes per batch, unpin the personal agent model
-
-Revision ID: 0327_pa_undecided_wakes
-Revises: 0326_session_failure_issues
-Create Date: 2026-10-16
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

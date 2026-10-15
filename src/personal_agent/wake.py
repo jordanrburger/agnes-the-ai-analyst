@@ -203,7 +203,9 @@ def _prompt_sent(user_id: str, room_chars: int) -> tuple[list[dict[str, Any]], l
     views: list[dict[str, Any]] = []
     deps: list[dict[str, Any]] = []
     used = len(wake_prompt.sent_block([]))
-    for message in personal_agent_batches_repo().recent_messages(user_id, since, SENT_IN_PROMPT):
+    for message in personal_agent_batches_repo().recent_messages(user_id, since, SENT_IN_PROMPT * 5):
+        if len(views) >= SENT_IN_PROMPT:
+            break
         if not deps_still_valid(user_id, message["deps"]):
             continue
         view = wake_prompt.sent_view(message)

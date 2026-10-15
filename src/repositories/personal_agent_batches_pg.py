@@ -299,7 +299,7 @@ class PersonalAgentBatchesPgRepository:
                     "FROM personal_agent_outbox o JOIN personal_agent_intents i ON i.id = o.intent_id "
                     "LEFT JOIN artifacts a ON a.id = i.payload->>'artifact_id' "
                     "WHERE o.user_id = :uid AND o.created_at >= :since AND i.kind = 'message' "
-                    "AND o.inbox_state <> 'skipped' ORDER BY o.created_at DESC, o.id DESC LIMIT :n"
+                    "AND o.inbox_state = 'sent' ORDER BY o.created_at DESC, o.id DESC LIMIT :n"
                 ),
                 {"uid": user_id, "since": since, "n": int(limit)},
             ).mappings()

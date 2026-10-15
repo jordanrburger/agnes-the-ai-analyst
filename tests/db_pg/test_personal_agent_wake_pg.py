@@ -153,6 +153,8 @@ def test_new_personal_agent_is_unpinned_and_wakes_use_the_setting(world, pg_engi
 
 
 def test_wake_prompt_lists_earlier_messages_the_owner_can_still_read(world, pg_engine, monkeypatch):
+    from src.personal_agent.delivery import deliver
+
     hidden = make_artifact(world, "Hidden")
     kept = make_artifact(world, "Budget")
 
@@ -167,6 +169,8 @@ def test_wake_prompt_lists_earlier_messages_the_owner_can_still_read(world, pg_e
             ],
         )
         assert run(batch, job=job, lease=job)["state"] == "done"
+        for row in rows(pg_engine, "SELECT id FROM personal_agent_outbox WHERE inbox_state = 'pending'"):
+            deliver(row["id"])
         return messages.calls[0]["messages"][0]["content"]
 
     wake(hidden, "Hidden plan leaked", "job_1")
