@@ -14,6 +14,8 @@ import pytest
 from src.artifacts.diff import DiffError, VersionText, compute_diff
 
 MAX_BYTES = 2 * 1024 * 1024
+MATCHER_REGION_CELLS_CEILING = 40_000
+MATCHER_WORK_CEILING = 50_000_000
 
 
 def _v(number: int, html: str = "", markdown: str | None = None) -> VersionText:
@@ -134,14 +136,23 @@ class TestBoundedWork:
         ids=["identical-lines", "alternating", "just-under-autojunk", "many-small-regions"],
     )
     @pytest.mark.parametrize("fmt", ["unified", "json", "html"])
-    def test_repetitive_documents_diff_fast(self, a_lines, b_lines, fmt):
-        import time
+    @pytest.mark.timeout(30)
+    def test_repetitive_documents_diff_in_bounded_work(self, a_lines, b_lines, fmt, monkeypatch):
+        import difflib
 
+        regions: list[tuple[int, int]] = []
+
+        class RecordingMatcher(difflib.SequenceMatcher):
+            def __init__(self, isjunk, a, b, autojunk=True):
+                regions.append((len(a), len(b)))
+                super().__init__(isjunk, a, b, autojunk=autojunk)
+
+        monkeypatch.setattr(difflib, "SequenceMatcher", RecordingMatcher)
         a = _v(1, markdown="\n".join(a_lines))
         b = _v(2, markdown="\n".join(b_lines))
-        started = time.monotonic()
         compute_diff(a, b, fmt, MAX_BYTES)
-        assert time.monotonic() - started < 3.0
+        assert all(n * m <= MATCHER_REGION_CELLS_CEILING for n, m in regions)
+        assert sum(n * m * min(n, m) for n, m in regions) <= MATCHER_WORK_CEILING
 
     @pytest.mark.parametrize("seed", range(6))
     def test_bounded_diff_is_still_a_correct_diff(self, seed):
