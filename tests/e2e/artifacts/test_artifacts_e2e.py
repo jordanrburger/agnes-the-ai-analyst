@@ -608,6 +608,43 @@ def test_live_data_loads_and_refreshes_from_the_sandboxed_document(artifacts_e2e
     assert page.inner_text("#rows") == "rows:1"
 
 
+_FORM_DOC_HTML = """<!doctype html>
+<html><head><meta charset="utf-8"><title>E2E Form Responses</title></head>
+<body>
+<form id="answers">
+  <input id="name" value="Ada">
+  <input id="team" value="Data">
+  <button type="submit" id="send">Send answers</button>
+</form>
+<p id="log">0</p>
+<script>
+document.getElementById("answers").addEventListener("submit", function (event) {
+  event.preventDefault();
+  var log = document.getElementById("log");
+  log.textContent = String(Number(log.textContent) + 1) + ":" + (event.submitter ? event.submitter.id : "none");
+  Agnes.respond({title: "E2E", body: document.getElementById("name").value});
+});
+</script>
+</body></html>
+"""
+
+
+def test_a_form_submit_button_opens_the_confirmation_window_and_enter_does_not(artifacts_e2e, api, page):
+    _, reader_base = artifacts_e2e
+    pub = _create_artifact(api, title="E2E Form Responses", html=_FORM_DOC_HTML, visibility="instance")
+    resp = api.patch(f"/api/artifacts/{pub['id']}", json={"form_responses": True})
+    assert resp.status_code == 200, resp.text
+
+    page.goto(_reader_url(reader_base, pub["share_id"]), wait_until="load")
+    page.wait_for_function("() => window.Agnes && window.Agnes.formResponses()", timeout=30_000)
+    page.press("#name", "Enter")
+    with page.expect_popup(timeout=10_000) as popup_info:
+        page.click("#send")
+    popup = popup_info.value
+    assert "/respond#" in popup.url
+    assert page.inner_text("#log") == "1:send"
+
+
 def test_viewer_refresh_not_stored_and_public_reader_refused(artifacts_e2e, api, page):
     """`viewer` mode caches per-reader, never stores an object (spec §2.1);
     a caller with no resolved instance identity is refused `sign_in_required`

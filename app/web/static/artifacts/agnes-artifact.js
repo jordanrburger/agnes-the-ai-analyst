@@ -659,24 +659,31 @@
 
   function isSubmitControl(el) {
     if (!el || !el.form) { return false; }
+    if (typeof el.matches === "function" && el.matches(":disabled")) { return false; }
     var tag = el.tagName;
     if (tag === "BUTTON") { return el.type === "submit"; }
     return tag === "INPUT" && (el.type === "submit" || el.type === "image");
   }
 
-  function dispatchSubmit(form, submitter) {
-    var novalidate = form.noValidate || submitter.formNoValidate;
-    if (!novalidate && typeof form.reportValidity === "function" && !form.reportValidity()) { return; }
-    var event;
+  function submitEvent(submitter) {
     try {
-      event = new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: submitter });
+      return new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: submitter });
     } catch (unsupported) {
-      event = new Event("submit", { bubbles: true, cancelable: true });
+      var event = new Event("submit", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "submitter", { value: submitter });
+      return event;
     }
-    form.dispatchEvent(event);
+  }
+
+  function dispatchSubmit(form, submitter) {
+    var novalidate = Element.prototype.hasAttribute.call(form, "novalidate") || submitter.formNoValidate;
+    if (!novalidate && !HTMLFormElement.prototype.reportValidity.call(form)) { return; }
+    EventTarget.prototype.dispatchEvent.call(form, submitEvent(submitter));
   }
 
   function bridgeFormSubmission() {
+    var pending = null;
+
     window.addEventListener("keydown", function (e) {
       if (e.key !== "Enter" || e.isComposing) { return; }
       var field = e.target;
@@ -684,12 +691,29 @@
         e.preventDefault();
       }
     }, true);
+
     window.addEventListener("click", function (e) {
-      if (e.defaultPrevented || !e.target || typeof e.target.closest !== "function") { return; }
+      if (!e.target || typeof e.target.closest !== "function") { return; }
       var control = e.target.closest("button, input");
       if (!isSubmitControl(control)) { return; }
+      var click = { event: e, control: control, done: false };
+      pending = click;
+      window.setTimeout(function () {
+        if (pending === click) { pending = null; }
+        if (click.done || e.defaultPrevented) { return; }
+        click.done = true;
+        dispatchSubmit(control.form, control);
+      }, 0);
+    }, true);
+
+    window.addEventListener("click", function (e) {
+      var click = pending;
+      if (!click || click.event !== e) { return; }
+      pending = null;
+      if (e.defaultPrevented) { click.done = true; return; }
       e.preventDefault();
-      dispatchSubmit(control.form, control);
+      click.done = true;
+      dispatchSubmit(click.control.form, click.control);
     });
   }
 

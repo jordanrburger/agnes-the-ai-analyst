@@ -22,22 +22,16 @@ const document = {
   hidden: false,
   dispatchEvent: () => {},
 };
-const windowListeners = {};
 const window = {
   setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
   open: (url, target) => { opened.push([url, target]); return popup; },
   btoa: s => Buffer.from(s, 'binary').toString('base64'),
-  addEventListener: (type, fn) => { (windowListeners[type] = windowListeners[type] || []).push(fn); },
 };
 window.window = window;
 window.document = document;
 const fetch = async () => { fetched.push(1); return {ok: true, status: 200, json: async () => ({})}; };
 class CustomEvent {}
-class SubmitEvent {
-  constructor(type, init) { Object.assign(this, init, {type, defaultPrevented: false}); }
-  preventDefault() { this.defaultPrevented = true; }
-}
-const context = {window, document, fetch, CustomEvent, SubmitEvent, Promise, Date, Math, Number, Object, Error, encodeURIComponent, parseInt, isFinite, String, JSON};
+const context = {window, document, fetch, CustomEvent, Promise, Date, Math, Number, Object, Error, encodeURIComponent, parseInt, isFinite, String, JSON};
 vm.runInNewContext(SOURCE, context);
 const settleError = p => p.then(() => null, e => e.code);
 
@@ -59,29 +53,6 @@ const scenarios = {
   },
   async empty_body() {
     return {code: await settleError(window.Agnes.respond({body: '  '})), opened: opened.length};
-  },
-  async submit_button_click_runs_the_form_submit_handler() {
-    const submitted = [];
-    const form = {
-      noValidate: false,
-      reportValidity: () => true,
-      dispatchEvent(event) {
-        submitted.push({type: event.type, cancelable: event.cancelable, submitter: event.submitter.id});
-        event.preventDefault();
-        window.Agnes.respond({title: 'Q', body: 'answer'});
-      },
-    };
-    const button = {id: 'send', tagName: 'BUTTON', type: 'submit', form, formNoValidate: false};
-    button.closest = () => button;
-    const field = {tagName: 'INPUT', type: 'text', form};
-    form.elements = [field, button];
-    const enter = {key: 'Enter', target: field, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }};
-    windowListeners.keydown.forEach(fn => fn(enter));
-    const submittedByEnter = submitted.length;
-    const click = {target: button, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }};
-    windowListeners.click.forEach(fn => fn(click));
-    await Promise.resolve();
-    return {enterCancelled: enter.defaultPrevented, submittedByEnter, nativeSubmissionCancelled: click.defaultPrevented, submitted, opened: opened.length};
   },
   async data_calls_reject_without_a_token() {
     return {code: await settleError(window.Agnes.data('q')), fetched: fetched.length, forms: window.Agnes.formResponses()};
@@ -184,12 +155,3 @@ def test_window_renders_html_in_the_body_only_through_the_shared_sanitizer():
     assert result["renderedInput"] == "<script>alert(1)</script> **b**"
     assert result["title"] == "<img src=x onerror=alert(1)>"
     assert result["titleInnerHtmlUnset"] is True
-
-
-def test_a_submit_button_reaches_the_form_submit_handler_despite_the_sandbox():
-    result = _helper("submit_button_click_runs_the_form_submit_handler")
-    assert result["enterCancelled"] is True
-    assert result["submittedByEnter"] == 0
-    assert result["nativeSubmissionCancelled"] is True
-    assert result["submitted"] == [{"type": "submit", "cancelable": True, "submitter": "send"}]
-    assert result["opened"] == 1

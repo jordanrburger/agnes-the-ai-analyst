@@ -2446,12 +2446,15 @@ a form has its default action cancelled, the form's constraint validation runs
 (unless `novalidate`/`formnovalidate`), and the helper dispatches a synthetic,
 cancelable `SubmitEvent` with the right `submitter` on the form. The author's
 `submit` listener therefore runs inside the same click, where `respond` may
-open its window. A click the document already cancelled is left alone. Only
-the button sends: Enter in a form field submits nothing (the helper cancels
-it), because a questionnaire with several fields must not be sent half filled
-by a reader pressing Enter in the first one. A synthetic event has no default action, so the bridge never makes a
-real submission, navigation or POST possible. A `type="button"` with a
-`click` listener needs no bridge and behaves the same.
+open its window. A click the document cancelled (`preventDefault`) sends
+nothing, a disabled button sends nothing, and a click whose propagation a
+document handler stopped still sends, right after the click's handlers have
+run (the bridge also watches clicks in the capture phase). Only the button
+sends: Enter in a form field submits nothing (the helper cancels it), because
+a questionnaire with several fields must not be sent half filled by a reader
+pressing Enter in the first one. A synthetic event has no default action, so
+the bridge never makes a real submission, navigation or POST possible. A
+`type="button"` with a `click` listener needs no bridge and behaves the same.
 
 With the switch on, `window.Agnes` exists even in a document without live
 data, so a document must never test `window.Agnes` to detect live data: it
