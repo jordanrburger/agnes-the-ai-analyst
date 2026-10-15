@@ -111,7 +111,9 @@ class PersonalAgentSettingsPgRepository:
                     "WHERE j.idempotency_key = 'artifact-follow-backfill:' || s.user_id "
                     "AND j.status IN ('queued', 'running')) "
                     f"AND {clause} "
-                    "ORDER BY s.user_id LIMIT :limit"
+                    "ORDER BY (SELECT MAX(j.created_at) FROM jobs j "
+                    "WHERE j.idempotency_key = 'artifact-follow-backfill:' || s.user_id) ASC NULLS FIRST, "
+                    "s.user_id LIMIT :limit"
                 ),
                 {"limit": int(limit), **params},
             )
