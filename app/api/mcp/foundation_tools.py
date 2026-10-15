@@ -2468,7 +2468,7 @@ def register_foundation_tools(
         `review_overdue`.
 
         Args:
-            query: Keep decisions whose title or statement contains this text.
+            query: Keep decisions where every word of this text appears, in any order, in the title or statement (case-insensitive).
             domain_id: Keep only decisions governing this memory domain.
             limit: Page size, 1-200 (default 50).
 

@@ -36696,6 +36696,10 @@ export interface components {
         };
         /** CompanyDecisionListOut */
         CompanyDecisionListOut: {
+            /** Decision Domain Ids */
+            decision_domain_ids: string[] | null;
+            /** Decision Domains */
+            decision_domains: components["schemas"]["DecisionDomainOut"][] | null;
             /** Has More */
             has_more: boolean;
             /** Items */
@@ -36705,6 +36709,10 @@ export interface components {
         CompanyDecisionOut: {
             /** Binding */
             binding: boolean;
+            /** Can Confirm */
+            can_confirm: boolean;
+            /** Can Manage */
+            can_manage: boolean;
             /** Confirmed At */
             confirmed_at: string | null;
             /**
@@ -36761,6 +36769,7 @@ export interface components {
             status: string;
             /** Superseded At */
             superseded_at: string | null;
+            supersedes: components["schemas"]["CompanyDecisionRef"] | null;
             /** Supersedes Id */
             supersedes_id: string | null;
             /** Title */
@@ -36779,6 +36788,13 @@ export interface components {
         CompanyDecisionReaffirmIn: {
             /** Review By */
             review_by?: string | null;
+        };
+        /** CompanyDecisionRef */
+        CompanyDecisionRef: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
         };
         /** CompanyDecisionRejectIn */
         CompanyDecisionRejectIn: {
@@ -39040,6 +39056,13 @@ export interface components {
              * @description The version this decision belongs to.
              */
             version_number?: number | null;
+        };
+        /** DecisionDomainOut */
+        DecisionDomainOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** DecisionDraft */
         DecisionDraft: {
