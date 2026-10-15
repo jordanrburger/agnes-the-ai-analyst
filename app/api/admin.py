@@ -3968,7 +3968,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "group_precedence": {
             "kind": "select",
             "options": ["exclude", "include"],
-            "default": "exclude",
+            "default": _switch_default_path(("personal_agent", "group_precedence"), "exclude"),
             "hint": (
                 "Which list wins for a person in both: exclude (default) keeps them out; include lets membership of an include group override the exclusion. With an empty include list exclusions always apply. Read on every call."
             ),

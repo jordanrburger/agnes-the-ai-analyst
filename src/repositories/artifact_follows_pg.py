@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -151,7 +152,23 @@ class ArtifactFollowsPgRepository:
             ).mappings()
             return [dict(r) for r in rows]
 
-    def users_missing_personal_agent(self, *, now: datetime, limit: int, after: str | None = None) -> list[str]:
+    def users_missing_personal_agent(
+        self,
+        *,
+        now: datetime,
+        limit: int,
+        include_groups: Iterable[str] = (),
+        exclude_groups: Iterable[str] = (),
+        include_wins: bool = False,
+    ) -> list[str]:
+        include = sorted({name.lower() for name in include_groups})
+        exclude = sorted({name.lower() for name in exclude_groups})
+        member_of = (
+            "EXISTS (SELECT 1 FROM user_group_members m JOIN user_groups g ON g.id = m.group_id "
+            "WHERE m.user_id = f.user_id AND lower(g.name) = ANY(CAST(:{names} AS TEXT[])))"
+        )
+        included = member_of.format(names="include")
+        excluded = member_of.format(names="exclude")
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -160,9 +177,17 @@ class ArtifactFollowsPgRepository:
                     "LEFT JOIN personal_agents p ON p.user_id = f.user_id "
                     "WHERE p.user_id IS NULL AND f.state = 'active' "
                     "AND (f.expires_at IS NULL OR f.expires_at > :now) "
-                    "AND (CAST(:after AS TEXT) IS NULL OR f.user_id > :after) "
+                    f"AND (NOT :has_include OR {included}) "
+                    f"AND (NOT {excluded} OR (:include_wins AND {included})) "
                     "ORDER BY f.user_id LIMIT :limit"
                 ),
-                {"now": now, "limit": limit, "after": after},
+                {
+                    "now": now,
+                    "limit": limit,
+                    "include": include,
+                    "exclude": exclude,
+                    "has_include": bool(include),
+                    "include_wins": include_wins,
+                },
             )
             return [str(row[0]) for row in rows]

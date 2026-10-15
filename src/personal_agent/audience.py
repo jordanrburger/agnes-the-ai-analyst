@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 
-from src.personal_agent.settings import feature_enabled, setting
+from src.personal_agent.settings import feature_enabled, include_wins, setting
 
 log = logging.getLogger(__name__)
 
@@ -31,16 +32,35 @@ def _report_unknown(configured: list[str]) -> None:
             log.warning("personal agent audience: group %r does not exist and is ignored", name)
 
 
+@dataclass(frozen=True)
+class AudienceFilter:
+    include: frozenset[str]
+    exclude: frozenset[str]
+    include_wins: bool
+
+    @property
+    def everyone(self) -> bool:
+        return not self.include and not self.exclude
+
+
+def audience_filter() -> AudienceFilter:
+    include_names: list[str] = setting("include_groups")
+    exclude_names: list[str] = setting("exclude_groups")
+    if include_names or exclude_names:
+        _report_unknown([*include_names, *exclude_names])
+    return AudienceFilter(
+        include=frozenset(name.casefold() for name in include_names),
+        exclude=frozenset(name.casefold() for name in exclude_names),
+        include_wins=include_wins(),
+    )
+
+
 def audience_decision(user_id: str) -> tuple[bool, str | None]:
     if not feature_enabled():
         return False, SWITCH_OFF
-    include_names: list[str] = setting("include_groups")
-    exclude_names: list[str] = setting("exclude_groups")
-    if not include_names and not exclude_names:
+    rule = audience_filter()
+    if rule.everyone:
         return True, None
-    _report_unknown([*include_names, *exclude_names])
-    include = {name.casefold() for name in include_names}
-    exclude = {name.casefold() for name in exclude_names}
     from src.repositories import user_group_members_repo
 
     groups = (
@@ -48,11 +68,11 @@ def audience_decision(user_id: str) -> tuple[bool, str | None]:
         if user_id
         else set()
     )
-    included = bool(include & groups)
-    excluded = bool(exclude & groups)
-    if excluded and not (included and setting("group_precedence") == "include"):
+    included = bool(rule.include & groups)
+    excluded = bool(rule.exclude & groups)
+    if excluded and not (included and rule.include_wins):
         return False, AUDIENCE
-    if include and not included:
+    if rule.include and not included:
         return False, AUDIENCE
     return True, None
 

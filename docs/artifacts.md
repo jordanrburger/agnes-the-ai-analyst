@@ -2105,13 +2105,14 @@ them in Agnes when something matters. Same switch as follows
 **Who gets it.** The switch turns the feature on for the instance; three
 `personal_agent` settings narrow it to members of some groups, read live on
 every call (`src/personal_agent/audience.py`): `include_groups` (group names,
-empty = everyone), `exclude_groups` (empty = nobody) and `group_precedence`
-(`exclude`, the default, keeps a person in both lists out; `include` lets
-membership of an include group override the exclusion; an empty include list
-never neutralises an exclusion). Names match case-insensitively; a name with no
-group is ignored and logged once. There is no implicit Admin bypass. A person it
-is not offered to gets `409 personal_artifact_agent_not_available` (`reason:
-"audience"`) on every `/api/me/artifact-follows`, `/api/me/artifact-events` and
+empty = everyone), `exclude_groups` (empty = nobody) and `group_precedence` (the
+`personal_agent_group_precedence` switch: `exclude`, the default, keeps a person
+in both lists out; `include` lets membership of an include group override the
+exclusion; an empty include list never neutralises an exclusion). Names match
+case-insensitively; a name with no group is ignored and logged once. There is no
+implicit Admin bypass. A person it is not offered to gets `409
+personal_artifact_agent_not_available` (`reason: "audience"`) on every
+`/api/me/artifact-follows`, `/api/me/artifact-events` and
 `/api/me/personal-agent*` route, so on the CLI and MCP tools too, and no new
 follow, backfill, provisioning, wake, delivery, digest or rule change; the
 navigation entry and `/me/personal-agent` page are hidden for them. Messages and

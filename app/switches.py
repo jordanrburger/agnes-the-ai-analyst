@@ -1513,6 +1513,23 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="personal_agent_group_precedence",
+        config_keys=("personal_agent", "group_precedence"),
+        env_var="",
+        kind="select",
+        options=("exclude", "include"),
+        default="exclude",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Which list wins for a person in both `personal_agent.include_groups` and "
+            "`personal_agent.exclude_groups`: `exclude` (default) keeps them out of the personal artifact agent; "
+            "`include` lets membership of an include group override the exclusion. An empty include list never "
+            "overrides an exclusion. Read on every call."
+        ),
+    ),
+    Switch(
         name="mcp_fast_start_windows",
         config_keys=("features", "mcp_fast_start_windows"),
         env_var="AGNES_MCP_FAST_START_WINDOWS",

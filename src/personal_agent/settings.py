@@ -19,10 +19,7 @@ DEFAULTS: dict[str, Any] = {
     "rules_max_chars": 4000,
     "include_groups": (),
     "exclude_groups": (),
-    "group_precedence": "exclude",
 }
-
-CHOICES: dict[str, tuple[str, ...]] = {"group_precedence": ("exclude", "include")}
 
 
 def _names(value: Any) -> list[str]:
@@ -40,9 +37,6 @@ def setting(key: str) -> Any:
     value = get_value(SECTION, key, default=default)
     if isinstance(default, tuple):
         return _names(value)
-    if key in CHOICES:
-        choice = value.strip().lower() if isinstance(value, str) else ""
-        return choice if choice in CHOICES[key] else default
     if isinstance(default, str):
         return value.strip() if isinstance(value, str) and value.strip() else default
     if isinstance(value, bool) or not isinstance(value, int | float):
@@ -56,3 +50,9 @@ def feature_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("personal_artifact_agent"))
+
+
+def include_wins() -> bool:
+    from app.switches import switch_value
+
+    return switch_value("personal_agent_group_precedence") == "include"

@@ -397,6 +397,9 @@ def run_maintenance_job(payload: dict) -> dict:
 
     moment = datetime.now(UTC)
     purged = artifact_events_repo().purge_older_than(moment - timedelta(days=events_retention_days()))
-    stale = personal_agent_settings_repo().stale_running_backfills(moment - BACKFILL_STALE_AFTER)
-    _enqueue_backfill(stale)
-    return {"purged": purged, "requeued": len(stale)}
+    settings = personal_agent_settings_repo()
+    stale = settings.stale_running_backfills(moment - BACKFILL_STALE_AFTER)
+    waiting = settings.pending_backfills_with_follows()
+    requeue = list(dict.fromkeys([*stale, *waiting]))
+    _enqueue_backfill(requeue)
+    return {"purged": purged, "requeued": len(requeue)}

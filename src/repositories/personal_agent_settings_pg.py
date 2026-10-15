@@ -90,6 +90,17 @@ class PersonalAgentSettingsPgRepository:
             )
             return [str(row[0]) for row in rows]
 
+    def pending_backfills_with_follows(self) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT s.user_id FROM personal_agent_settings s "
+                    "WHERE s.backfill_state = 'pending' AND s.auto_follow "
+                    "AND EXISTS (SELECT 1 FROM artifact_follows f WHERE f.user_id = s.user_id) ORDER BY s.user_id"
+                )
+            )
+            return [str(row[0]) for row in rows]
+
     def _ensure_row(self, conn: Connection, user_id: str) -> None:
         conn.execute(
             sa.text("INSERT INTO personal_agent_settings (user_id) VALUES (:uid) ON CONFLICT (user_id) DO NOTHING"),

@@ -406,3 +406,30 @@ def test_audience_exclusion_stops_wakes_without_touching_the_binding_and_resumes
 
     settings["exclude_groups"] = []
     assert claim_batch() is not None
+
+
+def test_provisioning_backstop_filters_the_audience_before_its_limit(world, pg_engine, monkeypatch):
+    from src.artifacts.follows import follow_from_interaction
+    from src.personal_agent.audience import audience_filter
+    from src.repositories import artifact_follows_repo, user_group_members_repo, user_groups_repo, users_repo
+
+    users_repo().create(id="pw-zlate", email="pw-zlate@example.com", name="pw-zlate")
+    artifact = make_artifact(world)
+    with artifact_follows_repo().engine.begin() as conn:
+        follow_from_interaction(
+            conn, user_ids=["pw-zlate"], artifact_id=artifact["id"], source="open", actor={"id": "pw-zlate"}
+        )
+    muted = user_groups_repo().create(name="Muted", created_by="admin1")
+    user_group_members_repo().add_member("pw-owner", muted["id"], source="admin", added_by="admin1")
+    setting_overrides(monkeypatch)["exclude_groups"] = ["muted"]
+    rule = audience_filter()
+
+    missing = artifact_follows_repo().users_missing_personal_agent(
+        now=datetime.now(UTC),
+        limit=1,
+        include_groups=rule.include,
+        exclude_groups=rule.exclude,
+        include_wins=rule.include_wins,
+    )
+
+    assert missing == ["pw-zlate"]

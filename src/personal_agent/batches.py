@@ -16,7 +16,6 @@ IMMEDIATE_KINDS = frozenset({"mention", "share"})
 FEED_LIMIT = 500
 SWEEP_BATCH_LIMIT = 100
 PROVISION_SWEEP_LIMIT = 50
-PROVISION_SWEEP_PAGES = 5
 STRANDED_AFTER = timedelta(minutes=5)
 STRANDED_RETRY = timedelta(minutes=15)
 TERMINAL_DISPOSITIONS = frozenset({"messaged", "digest", "unimportant", "inaccessible"})
@@ -272,21 +271,21 @@ def _claim_for(user_id: str, checkpoint: int, now: datetime) -> bool:
 
 
 def _provision_missing(now: datetime) -> None:
-    from src.personal_agent.audience import eligible_people
+    from src.personal_agent.audience import audience_filter
     from src.personal_agent.provisioning import enqueue_provision
     from src.repositories import artifact_follows_repo
 
     try:
-        follows = artifact_follows_repo()
-        wanted: list[str] = []
-        after: str | None = None
-        for _page in range(PROVISION_SWEEP_PAGES):
-            page = follows.users_missing_personal_agent(now=now, limit=PROVISION_SWEEP_LIMIT, after=after)
-            wanted.extend(eligible_people(page))
-            if len(page) < PROVISION_SWEEP_LIMIT or len(wanted) >= PROVISION_SWEEP_LIMIT:
-                break
-            after = page[-1]
-        enqueue_provision(wanted[:PROVISION_SWEEP_LIMIT])
+        rule = audience_filter()
+        enqueue_provision(
+            artifact_follows_repo().users_missing_personal_agent(
+                now=now,
+                limit=PROVISION_SWEEP_LIMIT,
+                include_groups=rule.include,
+                exclude_groups=rule.exclude,
+                include_wins=rule.include_wins,
+            )
+        )
     except Exception:
         log.warning("personal agent: could not find people missing an agent", exc_info=True)
 

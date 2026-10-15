@@ -574,3 +574,34 @@ def test_person_outside_the_audience_gets_no_follow_but_their_actions_still_reco
     with pg_engine.connect() as conn:
         queued = [json.loads(row[0]).get("user_id") for row in conn.execute(sa.text("SELECT payload_json FROM jobs"))]
     assert OTHER not in queued
+
+
+def test_backfill_skipped_while_excluded_runs_after_reinclusion(env, pg_engine, monkeypatch):
+    from datetime import UTC, datetime
+
+    from src.artifacts.follows import backfill_follows, run_maintenance_job
+    from src.repositories import personal_agent_settings_repo, user_group_members_repo, user_groups_repo
+    from tests.db_pg._personal_agent_wake_util import setting_overrides
+
+    seed = _artifact(env)
+    _follow([READER], seed["id"], "open")
+    muted = user_groups_repo().create(name="Muted", created_by="admin1")
+    user_group_members_repo().add_member(READER, muted["id"], source="admin", added_by="admin1")
+    settings = setting_overrides(monkeypatch)
+    settings["exclude_groups"] = ["Muted"]
+
+    assert backfill_follows(READER, days=30, now=datetime.now(UTC)) == 0
+    assert personal_agent_settings_repo().get(READER)["backfill_state"] == "pending"
+
+    settings["exclude_groups"] = []
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM jobs WHERE kind = 'artifact-follow-backfill'"))
+    run_maintenance_job({})
+    with pg_engine.connect() as conn:
+        queued = [
+            json.loads(row[0]).get("user_id")
+            for row in conn.execute(sa.text("SELECT payload_json FROM jobs WHERE kind = 'artifact-follow-backfill'"))
+        ]
+    assert READER in queued
+    backfill_follows(READER, days=30, now=datetime.now(UTC))
+    assert personal_agent_settings_repo().get(READER)["backfill_state"] == "done"
