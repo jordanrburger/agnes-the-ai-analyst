@@ -248,11 +248,15 @@ def main(argv: list[str]) -> int:
             at = args.index("--env-file")
             env_files.append(Path(args[at + 1]))
             args = args[:at] + args[at + 2 :]
-        secrets = tokens_from(env_files)
+        try:
+            secrets = tokens_from(env_files)
+        except (OSError, ValueError):
+            print("leakcheck could not run: an --env-file could not be read")
+            return 1
         skipped: list[Path] = []
         try:
             counts = leak_counts([Path(a) for a in args], secrets, skipped)
-        except (FileNotFoundError, PermissionError, ValueError) as err:
+        except (OSError, ValueError) as err:
             print(redact(f"leakcheck could not run: {err}", secrets))
             return 1
         for path in skipped:

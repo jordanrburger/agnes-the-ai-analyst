@@ -383,12 +383,15 @@ in the format of [`references/findings.md`](references/findings.md).
 the lead re-runs every major or blocker once more before triage. A check that
 did not run is `blocked: <reason>`, never `pass`.
 
-**Load is not a defect until it reproduces idle.** Timeouts and stalls seen
-while agents run (in the deterministic suite or a charter) are first matched
-against what other agents did at that time (UTC timestamps), then the lead
-measures `/api/health` on the idle instance for ten minutes and re-runs the
-RC-only suite failures with nothing else running. Only what still fails is a
-finding.
+**Other agents' load is not a defect until it reproduces without them.**
+Timeouts and stalls seen while agents run (in the deterministic suite or a
+charter) are first matched against what other agents did at that time (UTC
+timestamps). Then the lead stops the unrelated load, measures `/api/health`
+for ten minutes, and re-runs each failure in isolation with its own original
+concurrency: an RC-only suite failure as its test alone, a C5 or W2C finding
+with the same parallel requests it used. What still fails is a finding,
+including a contention or capacity failure that needs those parallel
+requests; what only failed under other agents' load is noted, not filed.
 
 **Every exploratory finding is then reproduced on `<baseline-instance>`** with
 the same steps and persona before it is classified, and the result goes into
