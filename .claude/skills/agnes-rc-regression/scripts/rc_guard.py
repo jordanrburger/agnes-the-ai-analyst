@@ -275,7 +275,9 @@ def token_id(token: str) -> str:
     if len(parts) != 3:
         raise ValueError("the captured credential is not a JWT")
     claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
-    jti = claims.get("jti") if isinstance(claims, dict) else None
+    if not isinstance(claims, dict) or claims.get("typ") != "pat":
+        raise ValueError("the captured credential is not a personal access token")
+    jti = claims.get("jti")
     if not isinstance(jti, str) or not jti:
         raise ValueError("the captured credential carries no token id")
     return jti
@@ -283,10 +285,14 @@ def token_id(token: str) -> str:
 
 def revoke(token_file: Path) -> int:
     payload = json.loads(token_file.read_text())
-    os.environ["AGNES_RC_URL"] = str(payload["server"])
-    os.environ["AGNES_RC_TOKEN"] = str(payload["access_token"])
+    server, token = payload.get("server"), payload.get("access_token")
+    if not isinstance(server, str) or not isinstance(token, str) or not server or not token:
+        raise ValueError("the token file needs server and access_token strings")
+    jti = token_id(token)
+    os.environ["AGNES_RC_URL"] = server
+    os.environ["AGNES_RC_TOKEN"] = token
     client = Client()
-    status, _ = client.call("DELETE", f"/auth/tokens/{urllib.parse.quote(token_id(payload['access_token']))}")
+    status, _ = client.call("DELETE", f"/auth/tokens/{urllib.parse.quote(jti)}")
     print(f"revoke captured token: {status}")
     return 0 if status in (200, 204, 404) else 1
 

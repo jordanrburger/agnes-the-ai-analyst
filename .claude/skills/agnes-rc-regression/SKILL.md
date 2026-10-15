@@ -183,7 +183,11 @@ copy the token anywhere.
 
 ## 2. Scope from the diff
 
-Everything that changed since `<prev>` is in scope; nothing else is.
+This step builds the must-check lists: everything that changed since `<prev>`
+lands in exactly one charter's list. It does not narrow coverage: in `full`
+mode the agents also work through the whole inventory (step 3b), in `patch`
+mode C1 its whole slice and the other charters the rows their must-check
+items name.
 
 - `git log --first-parent --oneline <prev>..<commit>` → every merged PR
   (`$RUN/scope/prs.tsv`: number, churn, files, title).
