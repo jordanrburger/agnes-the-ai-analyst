@@ -125,6 +125,12 @@ def _artifacts_available() -> bool:
     return _artifacts_enabled() and use_pg()
 
 
+def _personal_agent_available() -> bool:
+    from src.artifacts.follows import feature_enabled
+
+    return _artifacts_available() and feature_enabled()
+
+
 def _chat_page_available(request: Request, user: dict[str, Any] | None) -> bool:
     from app.auth.access import can_access
     from app.resource_types import ResourceType
@@ -141,6 +147,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "issue_reports": _issue_reporting_available,
     "agent_profiles": get_agent_profiles_enabled,
     "artifacts": _artifacts_available,
+    "personal_artifact_agent": _personal_agent_available,
     "store_moderation": get_store_moderation_enabled,
     "chat_user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,

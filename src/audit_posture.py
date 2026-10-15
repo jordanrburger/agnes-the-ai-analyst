@@ -1037,6 +1037,7 @@ POSTURE: dict[str, str] = {
     "POST /api/me/artifact-follows": "artifact.follow.add",
     "DELETE /api/me/artifact-follows/{artifact_id}": "artifact.follow.remove",
     "PATCH /api/me/personal-agent/settings": "personal_agent.settings.update",
+    "POST /api/me/personal-agent/missed": "personal_agent.missed.report",
     "POST /api/me/personal-agent/rules": "personal_agent.rule.set",
     "DELETE /api/me/personal-agent/rules/{rule_id}": "personal_agent.rule.remove",
     "POST /api/me/personal-agent/rules/{rule_id}/confirmation": "personal_agent.rule.confirm",
@@ -2243,6 +2244,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",
+    "GET /me/personal-agent": "exempt:ui_support",
     "GET /inbox": "exempt:ui_support",
     "GET /notifications": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
@@ -2316,6 +2318,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/personal-agent/settings": "exempt:self",
     "GET /api/me/personal-agent": "exempt:self",
     "GET /api/me/personal-agent/rules": "exempt:self",
+    "GET /api/me/personal-agent/digests": "exempt:self",
+    "GET /api/me/personal-agent/digests/{digest_id}": "exempt:self",
     # Wave 2 Task 5 (spec §3): a distinct action from "artifact.read" —
     # this is specifically the readership panel, not the document.
     "GET /api/artifacts/{artifact_id}/reads": "artifact.reads.read",
@@ -2678,6 +2682,7 @@ JOB_POSTURE: dict[str, str] = {
     "personal-agent-provision": "job.run",
     "personal-agent-wake": "job.run",
     "personal-agent-sweep": "job.run",
+    "personal-agent-digest": "job.run",
     "personal-agent-deliver": "job.run",
     # The viewer-data security review: its handler writes the more specific
     # `artifact.code_review.complete` row per verdict (a genuine second row,
@@ -3164,6 +3169,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "personal_agent_settings": "personal_agent.settings.update",
     "personal_agent_status": "exempt:self",
     "personal_agent_rules": "exempt:self",
+    "personal_agent_digests": "exempt:self",
+    "personal_agent_report_missed": "personal_agent.missed.report",
     "personal_agent_rule_set": "personal_agent.rule.set",
     "personal_agent_rule_remove": "personal_agent.rule.remove",
     "issue_unlink_external": "issue.external_unlinked",

@@ -71,6 +71,10 @@ def deps_still_valid(user_id: str, deps: list[dict[str, Any]]) -> bool:
         judged = _live_owner(user_id)
     except OwnerReadError:
         return False
+    return deps_readable_by(judged, deps)
+
+
+def deps_readable_by(judged: dict, deps: list[dict[str, Any]]) -> bool:
     from src.repositories import artifact_comments_repo
 
     for dep in deps:

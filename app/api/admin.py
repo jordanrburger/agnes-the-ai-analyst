@@ -5387,6 +5387,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once every API process and worker runs a release that carries it."
             ),
         },
+        "personal_agent_digest_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "personal_agent_digest_enabled", True),
+            "hint": (
+                "Daily digest of the personal artifact agent: the changes it parked and a count of those it judged "
+                "unimportant arrive once a day at each person's local digest time. OFF composes and delivers no "
+                "digest and parked items wait. Only has an effect while the personal artifact agent is on."
+            ),
+        },
         "stack_auto_membership": {
             "kind": "bool",
             "default": _flag_default("features", "stack_auto_membership", False),

@@ -2968,6 +2968,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A user changed their personal artifact agent settings (automatic following, digest time, time zone).",
     ),
+    "personal_agent.missed.report": AuditEvent(
+        "personal_agent.missed.report",
+        "mutation",
+        "A user reported a change their personal artifact agent judged unimportant as one it should have told them about.",
+    ),
     "personal_agent.rule.set": AuditEvent(
         "personal_agent.rule.set",
         "mutation",

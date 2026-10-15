@@ -267,7 +267,8 @@ def test_reads_straddling_a_window_slot_boundary_count_once(repos, pg_engine):
     count as already-read. Simulated by a transaction that holds that lock
     with its row in flight, exactly as a concurrent ``record`` would."""
     import threading
-    import time
+
+    from tests._wait import wait_until
 
     pubs, reads = repos
     pub = _mk(pubs)
@@ -290,7 +291,17 @@ def test_reads_straddling_a_window_slot_boundary_count_once(repos, pg_engine):
             target=lambda: results.append(reads.record(artifact_id=pub["id"], version_number=1, user_id="u1"))
         )
         worker.start()
-        time.sleep(0.5)
+
+        def queued() -> int:
+            with pg_engine.connect() as probe:
+                return probe.execute(
+                    sa.text(
+                        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+                        "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+                    )
+                ).scalar()
+
+        wait_until(lambda: queued() == 1, timeout=10)
         assert worker.is_alive(), "record() must wait for the in-flight read of the same reader"
         tx.commit()
     worker.join(timeout=10)

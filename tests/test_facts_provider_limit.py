@@ -359,8 +359,12 @@ class TestDuckDbBackendFailsClean:
         assert fe.streamed_pass_suppressed_by_provider_limit() is None
 
     def test_record_and_clear_are_silent_no_ops(self, monkeypatch):
+        from src.repositories import RequiresPostgresBackend, extraction_conditions_repo
+
         monkeypatch.delenv("DATABASE_URL", raising=False)
         monkeypatch.delenv("AGNES_DB_URL", raising=False)
+        with pytest.raises(RequiresPostgresBackend):
+            extraction_conditions_repo()
         fe.record_provider_limit_condition(
             reason="workspace_limit",
             provider="anthropic",
@@ -369,7 +373,8 @@ class TestDuckDbBackendFailsClean:
             message="m",
             retry_after_s=None,
         )
-        fe.clear_provider_limit_conditions("anthropic")  # must not raise
+        fe.clear_provider_limit_conditions("anthropic")
+        assert fe.active_provider_limit_conditions() == []
 
 
 # ---------------------------------------------------------------------------

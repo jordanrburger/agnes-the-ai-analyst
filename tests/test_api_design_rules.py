@@ -420,13 +420,12 @@ _PUBLIC_ADMIN_MUTATING: frozenset[str] = frozenset(
 )
 
 
-def test_admin_endpoints_all_require_admin():
+def test_admin_endpoints_all_require_admin(shared_app):
     from fastapi.routing import APIRoute
 
     from app.auth.access import require_admin, require_admin_all_surface
-    from app.main import create_app
 
-    app = create_app()
+    app = shared_app
 
     # `require_admin_all_surface` is the STRICTER sibling (admin AND a
     # full-surface credential -- a `surface='stack'` admin PAT is refused);

@@ -26,7 +26,7 @@ def test_run_endpoint_returns_run_id_not_none(seeded_app, monkeypatch):
     from app.api import cache_warmup
 
     async def fake_bg(trigger="manual", state=None):
-        await asyncio.sleep(0.01)  # don't actually warm
+        return None
 
     monkeypatch.setattr(cache_warmup, "WARMUP_STATE", None)
     monkeypatch.setattr(cache_warmup, "_warm_catalog_caches_bg", fake_bg)

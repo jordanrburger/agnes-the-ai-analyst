@@ -229,19 +229,25 @@ def test_compiled_sql_passes_the_real_validator():
     out = compile_policy(spec, cols)
     # The builder's own output must never be rejected by the gate every save runs,
     # including the remote transpile path.
-    validate_policy_sql(
-        out.sql,
-        table_id="invoices",
-        table_name="invoices",
-        mapping_table_names=set(),
-        for_remote=False,
+    assert (
+        validate_policy_sql(
+            out.sql,
+            table_id="invoices",
+            table_name="invoices",
+            mapping_table_names=set(),
+            for_remote=False,
+        )
+        is None
     )
-    validate_policy_sql(
-        out.sql,
-        table_id="invoices",
-        table_name="invoices",
-        mapping_table_names=set(),
-        for_remote=True,
+    assert (
+        validate_policy_sql(
+            out.sql,
+            table_id="invoices",
+            table_name="invoices",
+            mapping_table_names=set(),
+            for_remote=True,
+        )
+        is None
     )
 
 
@@ -396,12 +402,15 @@ def test_composite_column_masks_pass_the_real_validator():
     }
     out = compile_policy(spec, _STRUCT_COLS)
     for for_remote in (False, True):
-        validate_policy_sql(
-            out.sql,
-            table_id="invoices",
-            table_name="invoices",
-            mapping_table_names=set(),
-            for_remote=for_remote,
+        assert (
+            validate_policy_sql(
+                out.sql,
+                table_id="invoices",
+                table_name="invoices",
+                mapping_table_names=set(),
+                for_remote=for_remote,
+            )
+            is None
         )
 
 
@@ -504,12 +513,15 @@ def test_partial_masks_pass_the_real_validator_including_remote(choice):
     }
     out = compile_policy(spec, COLS)
     for for_remote in (False, True):
-        validate_policy_sql(
-            out.sql,
-            table_id="invoices",
-            table_name="invoices",
-            mapping_table_names=set(),
-            for_remote=for_remote,
+        assert (
+            validate_policy_sql(
+                out.sql,
+                table_id="invoices",
+                table_name="invoices",
+                mapping_table_names=set(),
+                for_remote=for_remote,
+            )
+            is None
         )
 
 
@@ -868,12 +880,15 @@ def test_tiered_and_modifier_masks_pass_the_real_validator_including_remote(mask
     }
     out = compile_policy(spec, COLS)
     for for_remote in (False, True):
-        validate_policy_sql(
-            out.sql,
-            table_id="invoices",
-            table_name="invoices",
-            mapping_table_names=set(),
-            for_remote=for_remote,
+        assert (
+            validate_policy_sql(
+                out.sql,
+                table_id="invoices",
+                table_name="invoices",
+                mapping_table_names=set(),
+                for_remote=for_remote,
+            )
+            is None
         )
 
 
