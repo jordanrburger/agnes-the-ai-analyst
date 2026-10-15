@@ -18,6 +18,10 @@ AGENT_INSTRUCTIONS = (
     "whether artifacts are followed automatically, call personal_agent_settings with only the fields to "
     'change. Pass "default" as the digest time or time zone to go back to the instance default. Call it '
     "with no arguments to read the current settings.\n\n"
+    "When they ask you to stop following an artifact, or to start following one, find it with "
+    "artifact_follow_list (or artifact_list by its title), confirm which artifact they mean when the name is "
+    "ambiguous, then call artifact_follow_remove or artifact_follow_add. Tell them an unfollowed artifact "
+    "is not followed again automatically until they follow it again.\n\n"
     "When they ask you to tell them more or less about something, propose a standing rule with "
     "personal_agent_rule_set, quoting their request. A rule takes effect only after they confirm it "
     "themselves on the Your artifact agent page (/me/personal-agent) or with "
