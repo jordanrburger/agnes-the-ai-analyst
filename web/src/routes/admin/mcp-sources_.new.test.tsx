@@ -72,7 +72,7 @@ describe('McpSourceBuilderRoute', () => {
           tools: [{ name: 'list_issues', description: 'List issues', read_only: true }],
         }),
     })
-    await screen.findByRole('heading', { name: 'New MCP source' })
+    await screen.findByRole('textbox', { name: /Endpoint URL/ })
     expect(register()).toBeDisabled()
     fireEvent.change(screen.getByRole('textbox', { name: /Endpoint URL/ }), {
       target: { value: 'https://mcp.example.com' },
@@ -88,7 +88,7 @@ describe('McpSourceBuilderRoute', () => {
     mount({
       'POST /api/admin/mcp-sources/preview-introspect': () => json({ tools: [] }),
     })
-    await screen.findByRole('heading', { name: 'New MCP source' })
+    await screen.findByRole('textbox', { name: /Endpoint URL/ })
     fireEvent.change(screen.getByRole('textbox', { name: /Endpoint URL/ }), {
       target: { value: 'https://mcp.example.com' },
     })
