@@ -866,7 +866,7 @@ The record of what one agent run said and did: its messages in order, each tool 
 _Avoid_: Run log, run history (that is the list of runs), conversation export (that is a whole chat)
 
 **Chat Channel** _(not built yet)_:
-A conversation that belongs to a group of people rather than to one person: its members, the agents added to it and its threads. Every member reads every answer, so an agent in it uses only data every member may read, and never data that differs per person.
+A conversation that belongs to a group of people rather than to one person: its members, the agents added to it and its threads. An agent in it uses only data every member may read, and never data that differs per person, so its answers are meant for all of them; a member who cannot read what one thread used does not see that thread.
 _Avoid_: Channel (on its own: a Slack channel, a delivery channel and a release channel are other things), room, group chat, shared chat, co-session (that is a temporary co-driven fork of one person's chat)
 
 **Channel Scope** _(not built yet)_:
