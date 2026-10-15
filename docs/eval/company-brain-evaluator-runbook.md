@@ -285,7 +285,7 @@ The brain coordinator approves the first two commands, with their estimates and 
   without errors. A4 runs are checked against the answer model after the ledger's flush window (about 35 seconds after
   the last run of an arm). A run answered by another model is recorded as failed and is never scored.
 - **Credentials are named, never guessed.** `judge` takes `--provider anthropic` with `--api-key-env`, or
-  `--provider vertex` with `--vertex-project` and `--vertex-region` (used as given, with Google application-default
+  `--provider vertex` with `--vertex-project` and `--vertex-region` (the default region; a model listed in the instance's `ai.vertex.model_regions` uses its mapped region, with Google application-default
   credentials). It prints the resolved provider and model before its first call. `run` reads the Claude arms' key
   from `api_key_env` (default `ANTHROPIC_API_KEY`) and prints it the same way. When the named credential is missing,
   either command exits with status 2 naming it, before any call. Neither one falls back to another credential, such

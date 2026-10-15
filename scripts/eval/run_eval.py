@@ -694,7 +694,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--api-key-env", default="ANTHROPIC_API_KEY", help="Env var holding the Anthropic key (--provider anthropic)"
     )
     judge_p.add_argument("--vertex-project", default=None, help="GCP project (--provider vertex), with Google ADC")
-    judge_p.add_argument("--vertex-region", default=None, help="Vertex region (--provider vertex), used as given")
+    judge_p.add_argument(
+        "--vertex-region",
+        default=None,
+        help="Vertex region (--provider vertex); ai.vertex.model_regions may map the model elsewhere",
+    )
     judge_p.set_defaults(func=_cmd_judge)
 
     audit_p = sub.add_parser("audit-sheet", help="Write the blind human audit sheet for a judged round.")
