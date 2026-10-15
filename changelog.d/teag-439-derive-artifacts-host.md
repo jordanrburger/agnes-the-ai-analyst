@@ -1,0 +1,2 @@
+### Changed
+- `customer-instance` Terraform module: with `artifacts_enabled = true`, a VM that names no Artifacts reader host now gets `artifacts.<that VM's domain>`, on prod and on every dev VM. Before, such a VM got no reader host. An explicit `artifacts_host` (module-wide for prod, or the VM's own) still wins, and a VM with no `domain` still serves no Artifacts. Because the host is now always in Terraform, a VM recreate can no longer drop `AGNES_ARTIFACTS_HOST` from `.env`. The derived name needs a DNS record like any other reader host (see the `artifacts_hosts` output).

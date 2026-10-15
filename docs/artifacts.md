@@ -113,22 +113,34 @@ and backups, is in the on-prem runbook:
   **per-VM prefix** `agnes/artifacts/<vm name>`, so instances sharing the
   one bucket never share object keys).
 
-Which VM gets a reader host: the module-wide `artifacts_host` applies to
-the **prod VM only** (a module call's variables reach every VM, and two VMs
-cannot both answer one hostname). A dev VM opts in with its own
-`artifacts_host`; `prod_instance.artifacts_host` overrides the module-wide
-value. Plan fails when Artifacts is enabled with no host anywhere, when two
-VMs resolve the same host, or when a VM's host equals its `domain` /
+Which VM gets a reader host, first match wins:
+
+1. the VM's own `artifacts_host` (`prod_instance.artifacts_host`,
+   `dev_instances[].artifacts_host`);
+2. on the **prod VM only**, the module-wide `artifacts_host` (a module
+   call's variables reach every VM, and two VMs cannot both answer one
+   hostname);
+3. `artifacts.<that VM's domain>`, on prod and on every dev VM alike;
+4. nothing: a VM with an empty `domain` serves no Artifacts.
+
+So an instance whose reader host is `artifacts.<domain>` needs only
+`artifacts_enabled = true`; set a host explicitly when it is anything else.
+Plan fails when Artifacts is enabled with no host anywhere, when two VMs
+resolve the same host, or when a VM's host equals its `domain` /
 `domain_alias`.
 
 ```hcl
 module "customer" {
   # ...
-  artifacts_enabled = true
-  artifacts_host    = "hub.agnes.example.com"      # prod
+  artifacts_enabled = true                         # prod: artifacts.agnes.example.com
+  prod_instance = {
+    name   = "agnes-prod"
+    domain = "agnes.example.com"
+  }
   dev_instances = [{
     name           = "agnes-dev"
-    artifacts_host = "hub.dev.agnes.example.com"   # optional, dev opt-in
+    domain         = "dev.agnes.example.com"
+    artifacts_host = "hub.dev.agnes.example.com"   # explicit, wins over artifacts.dev.agnes.example.com
   }]
 }
 ```
@@ -146,7 +158,8 @@ serves Artifacts, and the same apply deletes the HMAC key and both secrets;
 the bucket and its objects are untouched, so rolling back is setting `s3`
 again.
 
-The `artifacts_hosts` output lists the resolved host per VM (`""` = off).
+The `artifacts_hosts` output lists the resolved host per VM, derived ones
+included (`""` = off); each needs a DNS record pointing at its VM.
 The module does **not** manage DNS for any hostname (not even the primary
 `domain`); DNS is operator-managed the same way the main domain already is.
 

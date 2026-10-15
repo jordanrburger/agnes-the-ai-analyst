@@ -548,9 +548,7 @@ variable "dev_instances" {
     # Per-VM app origin base — see prod_instance for the DNS/TLS prerequisites
     # and the session-cookie widening this value drives.
     data_apps_subdomain_base = optional(string, "")
-    # Per-VM Artifacts reader host — see prod_instance. A dev VM does NOT
-    # inherit the module-wide `artifacts_host`; empty = Artifacts off here.
-    artifacts_host = optional(string, "")
+    artifacts_host           = optional(string, "")
     # Per-VM embedded kai-agent turn engine — see prod_instance for the
     # rationale. Same "must be on the type" rule as the fields above.
     kai_agent_enabled = optional(bool, false)
@@ -1076,16 +1074,18 @@ variable "artifacts_enabled" {
     not include it; scripts/bootstrap-gcp.sh grants it). Without it the
     apply fails with `Error 403: ... storage.hmacKeys.create access`.
 
-    On every VM that resolves a reader host (prod: `artifacts_host` below
-    or its own `prod_instance.artifacts_host`; a dev VM: only its own
-    `artifacts_host`) the startup script also turns the feature on:
+    On every VM that resolves a reader host (see `artifacts_host` below: an
+    explicit host, else `artifacts.<that VM's domain>`; a VM with no `domain`
+    and no explicit host serves no Artifacts) the startup script also turns
+    the feature on:
     AGNES_ARTIFACTS_ENABLED, AGNES_ARTIFACTS_HOST (read by the app AND by
     the shipped Caddyfile's reader-host site block, which then gets its own
     Let's Encrypt certificate) and the object-store settings, with a
     per-VM prefix `agnes/artifacts/<vm name>` so instances sharing this
     bucket never share object keys. No instance.yaml edit is needed. What
     stays manual: a DNS record for each reader host pointing at that VM's
-    IP (this module manages no DNS; see docs/artifacts.md). The startup
+    IP (this module manages no DNS; see docs/artifacts.md) — the
+    `artifacts_hosts` output lists them, derived ones included. The startup
     script is ignore_changes on existing VMs — see the `-replace` note on
     google_compute_instance.vm.
 
@@ -1142,8 +1142,14 @@ variable "artifacts_host" {
     Module-wide by position only: it applies to prod, never to a dev VM
     (two VMs claiming one hostname cannot both be reached) — a dev VM sets
     its own `dev_instances[].artifacts_host`. A non-empty
-    `prod_instance.artifacts_host` wins over this. When
-    `artifacts_enabled = true`, at least one VM must resolve a host.
+    `prod_instance.artifacts_host` wins over this.
+
+    Optional: with `artifacts_enabled = true`, a VM with no explicit host
+    (this variable for prod, or its own `artifacts_host`) gets
+    `artifacts.<that VM's domain>` — prod and every dev VM alike, each from
+    its own `domain`. A VM with an empty `domain` derives nothing and serves
+    no Artifacts. Set a host explicitly only when the reader host is not
+    `artifacts.<domain>`. At least one VM must resolve a host.
   EOT
   type        = string
   default     = ""

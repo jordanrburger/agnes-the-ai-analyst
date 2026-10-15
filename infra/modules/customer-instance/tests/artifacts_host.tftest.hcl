@@ -58,6 +58,38 @@ run "host_equal_to_domain_is_refused" {
   expect_failures = [google_storage_bucket.artifacts]
 }
 
+run "an_unset_host_derives_from_each_vms_domain" {
+  command = plan
+
+  variables {
+    artifacts_host = ""
+    dev_instances = [
+      {
+        name           = "agnes-dev"
+        domain         = "dev.agnes.example.com"
+        artifacts_host = "hub.dev.agnes.example.com"
+      },
+      {
+        name   = "agnes-stage"
+        domain = "stage.agnes.example.com"
+      },
+      {
+        name = "agnes-other"
+      },
+    ]
+  }
+
+  assert {
+    condition = output.artifacts_hosts == {
+      "agnes-prod"  = "artifacts.agnes.example.com"
+      "agnes-dev"   = "hub.dev.agnes.example.com"
+      "agnes-stage" = "artifacts.stage.agnes.example.com"
+      "agnes-other" = ""
+    }
+    error_message = "an explicit host must win, a VM with a domain must derive artifacts.<domain>, and a VM without one must stay off"
+  }
+}
+
 run "disabled_writes_nothing" {
   command = plan
 

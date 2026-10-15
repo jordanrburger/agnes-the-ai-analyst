@@ -490,7 +490,7 @@ resource "google_storage_bucket" "artifacts" {
 
     precondition {
       condition     = !var.artifacts_enabled || length(local.artifacts_hosts_in_use) > 0
-      error_message = "artifacts_enabled = true needs a reader host on at least one VM — set artifacts_host (prod) or an instance's own artifacts_host; the reader host has no same-origin fallback."
+      error_message = "artifacts_enabled = true needs a reader host on at least one VM — give a VM a domain (its host is then artifacts.<domain>), or set artifacts_host (prod) or an instance's own artifacts_host; the reader host has no same-origin fallback."
     }
     precondition {
       condition     = !var.artifacts_enabled || length(distinct(local.artifacts_hosts_in_use)) == length(local.artifacts_hosts_in_use)
@@ -629,16 +629,12 @@ locals {
   } : {}
   runtime_secret_env_effective = merge(var.runtime_secret_env, local.artifacts_secret_env)
 
-  # The reader host each VM serves, "" = Artifacts off on that VM. A VM's own
-  # `artifacts_host` wins; the module-wide `var.artifacts_host` applies to the
-  # PROD VM only — module variables reach every VM of the call, and two VMs
-  # claiming one hostname means one of them serves a name DNS never sends it
-  # (and loops on its certificate). A dev VM gets Artifacts by naming its own.
   artifacts_host_by_vm = {
     for inst in local.all_instances : inst.name => (
       !var.artifacts_enabled ? "" :
       try(inst.artifacts_host, "") != "" ? inst.artifacts_host :
-      inst.name == var.prod_instance.name ? var.artifacts_host : ""
+      inst.name == var.prod_instance.name && var.artifacts_host != "" ? var.artifacts_host :
+      try(inst.domain, "") != "" ? "artifacts.${inst.domain}" : ""
     )
   }
   artifacts_hosts_in_use = compact(values(local.artifacts_host_by_vm))
