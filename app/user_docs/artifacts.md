@@ -423,6 +423,11 @@ with unchanged queries keeps its numbers; with changed queries the numbers are
 computed again on the next open (per reader) or queued when you publish
 (shared).
 
+The author sets how often the data may be refreshed. Until the next refresh
+is allowed, *Refresh data* in the document menu stays greyed out and says, in
+your local time, when it becomes available again; it turns back on by itself
+at that time.
+
 **Verified numbers.** A query can name an approved metric instead of
 carrying SQL of its own. {{ brand }} then writes the SQL from the metric's
 approved definition, and each number is marked *verified* only while the

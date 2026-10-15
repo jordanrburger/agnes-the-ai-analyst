@@ -1209,6 +1209,7 @@ READ_POSTURE: dict[str, str] = {
     # GET /api/admin/sharepoint/extraction/runs below.
     "GET /api/admin/knowledge-packaging/status": "exempt:noise",
     "GET /api/admin/registry": "exempt:ui_support",
+    "GET /api/admin/tables/overview": "exempt:ui_support",
     # RBAC-reviewer finding on #1979 (was `exempt:ui_support`): the response
     # carries profiler-derived `samples` — real row values, potentially PII
     # (the endpoint even has a `pii` flag per column) — the same class of
@@ -2050,6 +2051,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/adoption": "exempt:ui_support",
     "GET /_legacy/admin/telemetry": "exempt:ui_support",
     "GET /_legacy/admin/ontology": "exempt:ui_support",
+    "GET /_legacy/admin/tables": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/sessions": "exempt:ui_support",
@@ -2122,6 +2124,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/store/lint": "exempt:ui_support",
     "GET /admin/store/submissions": "exempt:ui_support",
     "GET /_legacy/admin/store/submissions": "exempt:ui_support",
+    "GET /_legacy/admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /_legacy/admin/data-packages/new": "exempt:ui_support",
     "GET /_legacy/admin/data-packages/{package_id}/edit": "exempt:ui_support",
     "GET /_legacy/admin/mcp-sources/{source_id}": "exempt:ui_support",
@@ -2708,6 +2711,7 @@ JOB_POSTURE: dict[str, str] = {
     # already writes is the only one.
     "session-topics-assign": "job.run",
     "session-topics-fit": "job.run",
+    "session-failure-issues": "session_analysis.failure_issue.filed",
     "corpus-chunks-embed": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",

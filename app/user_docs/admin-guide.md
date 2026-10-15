@@ -302,6 +302,14 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   you fix the repository and sync again. The same tab binds an agent's system
   prompt to a file in the repository, so the prompt follows that file on
   every sync.
+- [Submissions](/admin/store/submissions): the skills, plugins and agent
+  templates people upload to the store, with their review state. One search
+  box finds a submission by its name, version or submitter's email; every
+  word you type must match. **Filter** narrows the list by status and type,
+  where you can pick several of each, and by one submitter. The search and
+  filters stay in the page address, so a reload or a shared link keeps them.
+  Open a submission to read its review findings, override a blocked review,
+  rescan it or download its bundle.
 
 ## 8. Server configuration
 
@@ -886,10 +894,24 @@ and `/api/admin/telemetry/identities`.
   conflicts between items, source gaps (data sources people found wrong or
   silent in conversation, which enter Review only when you promote one) and open
   knowledge questions you can answer; the same review is in the CLI as `agnes admin
-  memory proposals`. Memory domains are shared with groups on
+  memory proposals`. Its [Loop health](/admin/improvement/health) tab shows
+  whether each memory job runs, what memory costs, and what became of the
+  memory signals session analysis found in conversations: the ones
+  stored, the ones dropped with the reason (for example a quote that is not
+  the person's own words), and the ones waiting for a retry or given up after
+  repeated failures (`agnes admin memory pipeline`). Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
+- [Issue reports](/admin/issues): problems people reported. If you turn on
+  **failure_issues** under session analysis in
+  [Server config](/admin/server-config), {{ brand }} also files a report
+  when the same tool keeps failing, or the assistant keeps being unable to do
+  something, across several people's conversations. Such a report is from
+  `system:session-analysis`, links each conversation on
+  [Session analysis](/admin/session-analysis), and gets a comment when more
+  conversations fail the same way. When your instance sends reports to a
+  support team, these go to that team too.
 
 ## Best practices
 

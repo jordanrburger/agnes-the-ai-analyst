@@ -18,7 +18,7 @@ wkRuntime -> coordination "Per-job leases such as artifacts-refresh" "Redis"
 wkRuntime -> wkProductJobs "agent_run, agent-job-sweep, support-sync, voice and wallet jobs" "in-process"
 wkRuntime -> wkDeliveries "Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs" "in-process"
 wkRuntime -> wkPersonalAgent "personal-agent-provision, -sweep, -wake, -digest and -deliver jobs" "in-process"
-wkRuntime -> wkSessionAnalysis "session-facets, session-topics, conversation-export and client-session projection" "in-process"
+wkRuntime -> wkSessionAnalysis "session-facets, session-topics, session-failure-issues, conversation-export and client-session projection" "in-process"
 wkRuntime -> apiInstanceAdmin "analytics-rebuild materializes the BigQuery extract" "in-process"
 wkRuntime -> apiCollectionsApi "collections-purge runs the derived-table purge" "in-process"
 wkRuntime -> apiCollectionsIngest "collections-purge re-ingests the file" "in-process"
@@ -174,6 +174,7 @@ wkSessionAnalysis -> webhookReceivers "Conversation export as NDJSON batches to 
 wkSessionAnalysis -> appState "Chat sessions and messages, facets, topics and export watermarks" "SQL"
 wkSessionAnalysis -> apiSessionTelemetry "Conversation export records, client-session projection and usage events" "in-process"
 wkSessionAnalysis -> wkMemoryCapture "session-facets captures memory signals" "in-process"
+wkSessionAnalysis -> apiNotify "Mirrors the issue reports it files for recurring tool failures" "in-process"
 
 wkSessionCollector -> stateDisk "Copies home-directory transcripts into /data/user_sessions" "File"
 

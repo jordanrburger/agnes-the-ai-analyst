@@ -190,7 +190,15 @@ Write the Linear issue with:
   issue the sweep produced or touched. It is how the batch is found again as
   a whole: "what came out of the September sweep, and how much of it reached
   them" is a filter on that label, not a memory. An existing issue you
-  attached a new client to gets the new batch's label as well.
+  attached a new client to gets the new batch's label as well. The GitHub
+  issues the sweep spawns carry the same label. On GitHub a new batch label is
+  added to `.github/backlog/labels.yml` in a PR and created with
+  `scripts/backlog/sync_labels.py`, never by hand: its name is
+  `feedback-<mon><yy>` and its description has the fixed shape
+  `<Client|Pilot|User|Internal> feedback round-up, <Month> <YYYY>`, which the
+  `feedback-` prefix entry there enforces. Everyone with access to the
+  repository sees that description, so it names no person, client or
+  instance; who reported what lives in the Linear issue.
 - The repro, what you verified and how, and the failing path with file and
   line. Say what you deliberately left out.
 - GitHub references as **full links**, never a bare `#1234`. Linear resolves a

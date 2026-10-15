@@ -5,7 +5,8 @@
     "0322_personal_agent_wake_starts",
     "0323_pa_rule_proposals",
     "0324_agents_memory_auto_default",
-    "0325_personal_agent_digests"
+    "0325_personal_agent_digests",
+    "0326_session_failure_issues"
   ],
-  "stamp": "0327_data_app_deploy_approval"
+  "stamp": "0328_data_app_deploy_approval"
 }

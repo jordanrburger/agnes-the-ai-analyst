@@ -811,7 +811,8 @@ on a `shared`-mode artifact behind a `public` link with no password (and
 external access allowed), an anonymous reader's document gets the
 helper with no token, and `GET /p/{s}/data` and `GET /p/{s}/data/{name}`
 answer it — without an `Authorization` header — with the stored snapshot,
-read-only (`can_refresh: false`; refresh and job status still need a
+read-only (`can_refresh: false` and `next_allowed_at: null`, since
+this reader can never refresh; refresh and job status still need a
 token), subject to the same audience rule and trash/rotation cut-offs. A
 request that carries a bad token is refused, never downgraded to this path.
 
@@ -899,7 +900,11 @@ For the rightful reader the answer is `state: "ready"` with the record,
 recomputed; a new number needs a new refresh.
 
 **Limits** (`artifacts.limits.*` in `instance.yaml`; see
-[Limits and usage](#limits-and-usage) for where they are set):
+[Limits and usage](#limits-and-usage) for where they are set and which are
+editable in `/admin/server-config`). A query's effective row cap is the lower
+of its own `max_rows` (default 5000, at most 50000) and
+`max_rows_per_query`, so raising the instance limit only lets a query that
+declares a higher `max_rows` return more:
 
 | Limit | Default |
 |---|---|
@@ -4982,8 +4987,21 @@ a paused delivery is visible only on `/admin/server-config` and in
 
 All limits live under `artifacts.limits.*` (and
 `artifacts.design_systems.*`) in `instance.yaml` (the `artifacts:`
-section). They are NOT editable in
-`/admin/server-config`. Edit `instance.yaml` and restart:
+section). Seven of them are also editable in `/admin/server-config` (or
+`agnes admin config apply`) and are read on every call, so a save applies
+without a restart: `form_response_max_bytes` (1024 to 204800),
+`max_rows_per_query` (1 to 50000, the code ceiling on a query's own
+`max_rows`), `max_result_bytes` (65536 to 33554432),
+`viewer_results_per_query` (1 to 50) and the three `max_filtered_*` caps
+(0 disables). `max_result_bytes` stops at 32 MiB because every read
+parses a result whole in server memory (about four to five times its
+size) and a per-reader result is also held in the coordination cache,
+once for the latest run and once per retained result. 32 MiB fits
+50,000 rows of about 50 typical columns, and it equals the default
+`max_filtered_cache_bytes_per_artifact`, so a result of the largest size
+can still be cached as a filtered run. The rest, including everything in
+the table below except the form response cap, are set in
+`instance.yaml` only:
 
 | Limit | Default |
 |---|---|

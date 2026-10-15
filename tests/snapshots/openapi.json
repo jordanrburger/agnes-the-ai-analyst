@@ -3403,6 +3403,76 @@
         "title": "AdminInitialWorkspaceSyncResponse",
         "type": "object"
       },
+      "AdminTablesOverview": {
+        "properties": {
+          "access_policies_enabled": {
+            "title": "Access Policies Enabled",
+            "type": "boolean"
+          },
+          "connected_source_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Connected Source Types",
+            "type": "array"
+          },
+          "connected_sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Connected Sources",
+            "type": "array"
+          },
+          "data_source_type": {
+            "title": "Data Source Type",
+            "type": "string"
+          },
+          "delivery": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TableDelivery"
+            },
+            "title": "Delivery",
+            "type": "object"
+          },
+          "semantic_draft_pending_count": {
+            "title": "Semantic Draft Pending Count",
+            "type": "integer"
+          },
+          "semantic_draft_pending_overflow": {
+            "title": "Semantic Draft Pending Overflow",
+            "type": "boolean"
+          },
+          "source_connections": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Source Connections",
+            "type": "object"
+          },
+          "studio_enabled": {
+            "title": "Studio Enabled",
+            "type": "boolean"
+          },
+          "sync_cycle_minutes": {
+            "title": "Sync Cycle Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data_source_type",
+          "access_policies_enabled",
+          "studio_enabled",
+          "delivery",
+          "source_connections",
+          "connected_sources",
+          "connected_source_types",
+          "semantic_draft_pending_count",
+          "semantic_draft_pending_overflow",
+          "sync_cycle_minutes"
+        ],
+        "title": "AdminTablesOverview",
+        "type": "object"
+      },
       "AdminTokenItem": {
         "description": "Admin list row: adds owner identity + last IP for incident response.",
         "properties": {
@@ -15574,6 +15644,42 @@
           "cancelled"
         ],
         "title": "CancelResponse",
+        "type": "object"
+      },
+      "CaptureHealthOut": {
+        "properties": {
+          "abandoned": {
+            "title": "Abandoned",
+            "type": "integer"
+          },
+          "dropped": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Dropped",
+            "type": "object"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "refs": {
+            "title": "Refs",
+            "type": "integer"
+          },
+          "stored": {
+            "title": "Stored",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "refs",
+          "stored",
+          "dropped",
+          "pending",
+          "abandoned"
+        ],
+        "title": "CaptureHealthOut",
         "type": "object"
       },
       "CatalogParentPackage": {
@@ -49502,6 +49608,9 @@
       },
       "PipelineOut": {
         "properties": {
+          "captures": {
+            "$ref": "#/components/schemas/CaptureHealthOut"
+          },
           "check_budget_usd": {
             "title": "Check Budget Usd",
             "type": "number"
@@ -49554,7 +49663,8 @@
           "signals",
           "judgement",
           "embeddings",
-          "kai"
+          "kai",
+          "captures"
         ],
         "title": "PipelineOut",
         "type": "object"
@@ -66037,6 +66147,14 @@
             "title": "Skip",
             "type": "integer"
           },
+          "submitters": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/StoreSubmitterItem"
+            },
+            "title": "Submitters",
+            "type": "array"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -66049,6 +66167,30 @@
           "skip"
         ],
         "title": "StoreSubmissionsListResponse",
+        "type": "object"
+      },
+      "StoreSubmitterItem": {
+        "properties": {
+          "submitter_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitter Email"
+          },
+          "submitter_id": {
+            "title": "Submitter Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submitter_id"
+        ],
+        "title": "StoreSubmitterItem",
         "type": "object"
       },
       "StoredExecutionProfile": {
@@ -66715,6 +66857,38 @@
         "title": "TableAccessDiagnosis",
         "type": "object"
       },
+      "TableDelivery": {
+        "properties": {
+          "last_sync": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/TablePackageRef"
+            },
+            "title": "Packages",
+            "type": "array"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "packages",
+          "people"
+        ],
+        "title": "TableDelivery",
+        "type": "object"
+      },
       "TableDocsRequest": {
         "description": "Per-table docs surface \u2014 v52 (sample_questions / things_to_know /\npairs_well_with) extended in v56 with structured fields (grain /\nplatforms / partition_col / history / gotchas) for the\n/catalog/p/<slug> package detail page rewrite.\n\nAll fields optional. Sending `[]` for a list clears it; sending\n`\"\"` for a scalar clears it; omitting leaves it untouched\n(Optional-is-no-op contract).",
         "properties": {
@@ -66838,6 +67012,24 @@
           "body"
         ],
         "title": "TableGotcha",
+        "type": "object"
+      },
+      "TablePackageRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "TablePackageRef",
         "type": "object"
       },
       "TablePolicyDiagnosis": {
@@ -108994,7 +109186,7 @@
     },
     "/api/admin/store/submissions": {
       "get": {
-        "description": "List flea-market guardrail submissions newest-first.\n\nAll filters AND together. ``status`` is comma-separated\n(e.g. ``blocked_inline,blocked_llm``). ``submitter`` matches\n``submitter_id`` exactly. ``type`` is one of ``skill`` / ``agent`` /\n``plugin``. ``name`` and ``version`` are case-insensitive substrings.\n``limit`` clamped to [1, 500].",
+        "description": "List flea-market guardrail submissions newest-first.\n\nAll filters AND together. ``status`` is comma-separated\n(e.g. ``blocked_inline,blocked_llm``); ``archived`` and ``deleted`` are\nlifecycle states and combine with the verdict statuses as alternatives.\n``submitter`` matches ``submitter_id`` exactly. ``type`` is a\ncomma-separated list of ``skill`` / ``agent`` / ``plugin``. ``name`` and\n``version`` are case-insensitive substrings; ``q`` matches the name,\nversion or submitter email. ``limit`` clamped to [1, 500].",
         "operationId": "admin_list_store_submissions_api_admin_store_submissions_get",
         "parameters": [
           {
@@ -109075,6 +109267,22 @@
                 }
               ],
               "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -109883,6 +110091,62 @@
         "summary": "Set Support Secret",
         "tags": [
           "admin-support-secrets"
+        ]
+      }
+    },
+    "/api/admin/tables/overview": {
+      "get": {
+        "description": "Typed read model for the /admin/tables page: per-table delivery (packages, reach, last sync), source project names, connected source types, pending semantic drafts and the switches the page branches on.",
+        "operationId": "get_admin_tables_overview_api_admin_tables_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTablesOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Admin Tables Overview",
+        "tags": [
+          "admin"
         ]
       }
     },
@@ -140184,7 +140448,7 @@
     },
     "/api/memory/pipeline": {
       "get": {
-        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
+        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored (with drop reasons, pending and abandoned captures), how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
         "operationId": "memory_pipeline_api_memory_pipeline_get",
         "parameters": [
           {

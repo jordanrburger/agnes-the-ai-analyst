@@ -6894,6 +6894,7 @@ def _pending_semantic_draft_count() -> tuple[int, bool]:
     return len(rows), False
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/tables", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/tables", response_class=HTMLResponse)
 async def admin_tables(
     request: Request,
@@ -9144,8 +9145,13 @@ async def admin_store_submissions_page(
     return templates.TemplateResponse(request, "admin_store_submissions.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/store/submissions/{{submission_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/store/submissions/{submission_id}", response_class=HTMLResponse)
-async def admin_store_submission_detail_page(
+def admin_store_submission_detail_page(
     submission_id: str,
     request: Request,
     user: dict = Depends(require_admin),

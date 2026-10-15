@@ -11596,10 +11596,12 @@ export interface paths {
          * @description List flea-market guardrail submissions newest-first.
          *
          *     All filters AND together. ``status`` is comma-separated
-         *     (e.g. ``blocked_inline,blocked_llm``). ``submitter`` matches
-         *     ``submitter_id`` exactly. ``type`` is one of ``skill`` / ``agent`` /
-         *     ``plugin``. ``name`` and ``version`` are case-insensitive substrings.
-         *     ``limit`` clamped to [1, 500].
+         *     (e.g. ``blocked_inline,blocked_llm``); ``archived`` and ``deleted`` are
+         *     lifecycle states and combine with the verdict statuses as alternatives.
+         *     ``submitter`` matches ``submitter_id`` exactly. ``type`` is a
+         *     comma-separated list of ``skill`` / ``agent`` / ``plugin``. ``name`` and
+         *     ``version`` are case-insensitive substrings; ``q`` matches the name,
+         *     version or submitter email. ``limit`` clamped to [1, 500].
          */
         get: operations["admin_list_store_submissions_api_admin_store_submissions_get"];
         put?: never;
@@ -11875,6 +11877,26 @@ export interface paths {
          * @description Drop the vault row for ``name``. Resolution falls back to env / unset.
          */
         delete: operations["delete_support_secret_api_admin_support_secrets__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/tables/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Admin Tables Overview
+         * @description Typed read model for the /admin/tables page: per-table delivery (packages, reach, last sync), source project names, connected source types, pending semantic drafts and the switches the page branches on.
+         */
+        get: operations["get_admin_tables_overview_api_admin_tables_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -21789,7 +21811,7 @@ export interface paths {
         };
         /**
          * Memory Pipeline
-         * @description Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.
+         * @description Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored (with drop reasons, pending and abandoned captures), how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.
          */
         get: operations["memory_pipeline_api_memory_pipeline_get"];
         put?: never;
@@ -32239,6 +32261,33 @@ export interface components {
             /** Synced At */
             synced_at: string;
         };
+        /** AdminTablesOverview */
+        AdminTablesOverview: {
+            /** Access Policies Enabled */
+            access_policies_enabled: boolean;
+            /** Connected Source Types */
+            connected_source_types: string[];
+            /** Connected Sources */
+            connected_sources: string[];
+            /** Data Source Type */
+            data_source_type: string;
+            /** Delivery */
+            delivery: {
+                [key: string]: components["schemas"]["TableDelivery"];
+            };
+            /** Semantic Draft Pending Count */
+            semantic_draft_pending_count: number;
+            /** Semantic Draft Pending Overflow */
+            semantic_draft_pending_overflow: boolean;
+            /** Source Connections */
+            source_connections: {
+                [key: string]: string;
+            };
+            /** Studio Enabled */
+            studio_enabled: boolean;
+            /** Sync Cycle Minutes */
+            sync_cycle_minutes: number;
+        };
         /**
          * AdminTokenItem
          * @description Admin list row: adds owner identity + last IP for incident response.
@@ -35788,6 +35837,21 @@ export interface components {
         CancelResponse: {
             /** Cancelled */
             cancelled: boolean;
+        };
+        /** CaptureHealthOut */
+        CaptureHealthOut: {
+            /** Abandoned */
+            abandoned: number;
+            /** Dropped */
+            dropped: {
+                [key: string]: number;
+            };
+            /** Pending */
+            pending: number;
+            /** Refs */
+            refs: number;
+            /** Stored */
+            stored: number;
         };
         /** CatalogParentPackage */
         CatalogParentPackage: {
@@ -47305,6 +47369,7 @@ export interface components {
         };
         /** PipelineOut */
         PipelineOut: {
+            captures: components["schemas"]["CaptureHealthOut"];
             /** Check Budget Usd */
             check_budget_usd: number;
             /** Check Spent Today Usd */
@@ -52916,8 +52981,20 @@ export interface components {
             limit: number;
             /** Skip */
             skip: number;
+            /**
+             * Submitters
+             * @default []
+             */
+            submitters: components["schemas"]["StoreSubmitterItem"][];
             /** Total */
             total: number;
+        };
+        /** StoreSubmitterItem */
+        StoreSubmitterItem: {
+            /** Submitter Email */
+            submitter_email?: string | null;
+            /** Submitter Id */
+            submitter_id: string;
         };
         /**
          * StoredExecutionProfile
@@ -53157,6 +53234,15 @@ export interface components {
             /** Table Id */
             table_id: string;
         };
+        /** TableDelivery */
+        TableDelivery: {
+            /** Last Sync */
+            last_sync?: number | null;
+            /** Packages */
+            packages: components["schemas"]["TablePackageRef"][];
+            /** People */
+            people: number;
+        };
         /**
          * TableDocsRequest
          * @description Per-table docs surface — v52 (sample_questions / things_to_know /
@@ -53195,6 +53281,13 @@ export interface components {
              * @default false
              */
             key: boolean;
+        };
+        /** TablePackageRef */
+        TablePackageRef: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /**
          * TablePolicyDiagnosis
@@ -77944,6 +78037,7 @@ export interface operations {
                 type?: string | null;
                 name?: string | null;
                 version?: string | null;
+                q?: string | null;
                 sort?: string | null;
                 order?: string | null;
                 limit?: number;
@@ -78484,6 +78578,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_admin_tables_overview_api_admin_tables_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTablesOverview"];
+                };
             };
             /** @description Not authenticated */
             401: {
