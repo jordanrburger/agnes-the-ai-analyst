@@ -43,7 +43,7 @@ from markupsafe import Markup, escape
 from starlette.routing import compile_path
 
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
-from app.auth.dependencies import get_current_user, is_local_dev_mode
+from app.auth.dependencies import get_current_user, is_local_dev_mode, require_session_token
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_agent_profiles_enabled,
@@ -141,6 +141,18 @@ def _chat_page_available(request: Request, user: dict[str, Any] | None) -> bool:
     return can_access(user["id"], ResourceType.CHAT.value, "chat")
 
 
+def _password_provider_allowed() -> bool:
+    from app.auth.provider_registry import provider_allowed
+
+    return provider_allowed("password")
+
+
+def _sso_forced(email: str) -> bool:
+    from app.auth.providers.sso import sso_forced_for_email
+
+    return sso_forced_for_email(email)
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
@@ -156,11 +168,13 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "company_decisions": _company_decisions_available,
     "news": get_news_enabled,
     "corporate_memory_v2": _corporate_memory_available,
+    "password_provider": _password_provider_allowed,
+    "password_change": _password_provider_allowed,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
 }
-NOT_FOUND_GUARDS: Final = frozenset({"metric_governance", "company_decisions"})
+NOT_FOUND_GUARDS: Final = frozenset({"metric_governance", "company_decisions", "password_provider", "password_change"})
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
     "wallet_settings": wallet_settings_visible,
@@ -168,7 +182,7 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "memory_reviewer": _memory_reviewer_visible,
 }
 CHROMES: Final = frozenset({"admin", "app", "bare"})
-def _data_apps_library_redirect(user: dict[str, Any] | None) -> str | None:
+def _data_apps_library_redirect(_request: Request, user: dict[str, Any] | None) -> str | None:
     from app.instance_config import feature_enabled
     from app.resource_types import ResourceType
     from src.repositories import data_apps_repo, resource_grants_repo
@@ -187,9 +201,29 @@ def _data_apps_library_redirect(user: dict[str, Any] | None) -> str | None:
     return "/library?section=data_app" if visible else None
 
 
-REDIRECTS: dict[str, Callable[[dict[str, Any] | None], str | None]] = {
-    "privacy_policy": lambda _user: get_privacy_policy_url(),
+def _password_reset_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    email = request.query_params.get("email", "")
+    if _password_provider_allowed() and email and _sso_forced(email):
+        return "/auth/sso/login"
+    return None
+
+
+def _password_setup_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not _password_provider_allowed():
+        return None
+    email = request.query_params.get("email", "")
+    if not email or not request.query_params.get("token", ""):
+        return "/login/password"
+    if _sso_forced(email):
+        return "/auth/sso/login"
+    return None
+
+
+REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
+    "privacy_policy": lambda _request, _user: get_privacy_policy_url(),
     "data_apps_library": _data_apps_library_redirect,
+    "password_reset": _password_reset_redirect,
+    "password_setup": _password_setup_redirect,
 }
 _SHELL_TEMPLATES: Final = {
     "admin": "spa_shell_admin.html",
@@ -235,6 +269,7 @@ class SpaRoute:
     app_screen: bool = False
     private: bool = False
     public: bool = False
+    session_only: bool = False
     redirect: str | None = None
 
 
@@ -257,6 +292,7 @@ _ROUTE_KEYS: Final = frozenset(
         "app_screen",
         "private",
         "public",
+        "session_only",
         "redirect",
     }
 )
@@ -685,6 +721,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             app_screen=_typed(raw, "app_screen", bool, False, where),
             private=_typed(raw, "private", bool, False, where),
             public=_typed(raw, "public", bool, False, where),
+            session_only=_typed(raw, "session_only", bool, False, where),
             redirect=redirect,
         )
         if not route.path.startswith("/"):
@@ -701,6 +738,11 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             raise ValueError(
                 f"web/pages: {where}: a public route serves signed-out visitors, so it takes "
                 f"no 'admin', 'access' or 'entity': {route.path!r}"
+            )
+        if route.session_only and (route.public or route.admin):
+            raise ValueError(
+                f"web/pages: {where}: 'session_only' gates a signed-in, non-admin page, so it takes "
+                f"no 'public' or 'admin': {route.path!r}"
             )
         if route.public != (route.chrome == "bare"):
             raise ValueError(f"web/pages: {where}: 'public' and the 'bare' chrome go together: {route.path!r}")
@@ -1090,7 +1132,16 @@ def build_bootstrap(
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
     if route.guard == "artifacts":
         bootstrap["artifacts"] = _artifact_settings()
+    if route.guard == "password_change" and uid is not None:
+        bootstrap["password"] = {"has_password": _has_password(str(uid))}
     return bootstrap
+
+
+def _has_password(user_id: str) -> bool:
+    from src.repositories import users_repo
+
+    row = users_repo().get_by_id(user_id) or {}
+    return bool(row.get("password_hash")) and not _sso_forced(str(row.get("email") or ""))
 
 
 def _artifact_settings() -> dict[str, Any]:
@@ -1185,14 +1236,22 @@ def _no_user() -> None:
 
 
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
-    dependency = require_admin if route.admin else _no_user if route.public else get_current_user
+    dependency = (
+        require_admin
+        if route.admin
+        else _no_user
+        if route.public
+        else require_session_token
+        if route.session_only
+        else get_current_user
+    )
     params = _PARAM_RE.findall(route.path)
     param = params[0] if params else None
     splat = is_splat(route.path)
 
     async def handler(request: Request, user: dict | None = Depends(dependency)) -> Response:
         if route.redirect is not None:
-            target = await run_in_threadpool(REDIRECTS[route.redirect], user)
+            target = await run_in_threadpool(REDIRECTS[route.redirect], request, user)
             if target:
                 return RedirectResponse(target, status_code=302)
         if route.guard in REQUEST_GUARDS:

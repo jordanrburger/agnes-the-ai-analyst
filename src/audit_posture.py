@@ -2005,6 +2005,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /auth/password/change": "exempt:ui_support",
     "GET /auth/password/reset": "exempt:ui_support",
     "GET /auth/password/setup": "exempt:ui_support",
+    "GET /_legacy/auth/password/change": "exempt:ui_support",
+    "GET /_legacy/auth/password/reset": "exempt:ui_support",
+    "GET /_legacy/auth/password/setup": "exempt:ui_support",
     # -- app.auth.providers.sso --
     "GET /auth/sso/callback": "exempt:ui_support",
     "GET /auth/sso/login": "exempt:ui_support",
