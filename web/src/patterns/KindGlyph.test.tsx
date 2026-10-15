@@ -37,6 +37,15 @@ describe('KindGlyph', () => {
     },
   )
 
+  it.each([
+    ['connection', 'connection'],
+    ['app', 'app'],
+    ['collection', 'folder'],
+    ['metric', 'definitions'],
+  ] as const)('draws %s as kind_glyph.js draws %s', (kind, legacyName) => {
+    expect(describeSvg(rendered(kind))).toEqual(describeSvg(legacy(legacyName)))
+  })
+
   it('draws the neutral square for the unknown-kind fallback', () => {
     const fallback = /FALLBACK = '(<svg.*?<\/svg>)'/.exec(readFileSync(STATIC, 'utf8'))?.[1]
     expect(describeSvg(rendered('fallback'))).toEqual(describeSvg(fallback ?? ''))
