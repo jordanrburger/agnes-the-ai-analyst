@@ -1,5 +1,5 @@
 import { Button, Stepper, type StepStatus } from '@keboola/design'
-import { useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { SidePanel, type SidePanelProps } from './SidePanel'
 import { StateView } from './StateView'
 
@@ -93,7 +93,7 @@ function messageOf(error: unknown) {
   return error instanceof Error && error.message ? error.message : 'Something went wrong.'
 }
 
-type Pending = 'submit' | 'alternative' | null
+type Pending = 'validate' | 'finish' | 'alternative' | null
 
 export function PanelSteps({
   label,
@@ -124,6 +124,10 @@ export function PanelSteps({
     }
   }
 
+  useEffect(() => {
+    run.current += 1
+  }, [open])
+
   const index = Math.min(current, steps.length - 1)
   const step = steps[index]
   const last = index === steps.length - 1
@@ -133,7 +137,6 @@ export function PanelSteps({
 
   const finish = (at: number) => {
     if (result) setFinishedAt(at)
-    else onOpenChange(false)
   }
 
   const attempt = async (
@@ -166,12 +169,12 @@ export function PanelSteps({
 
   const advance = () => {
     if (working || !step) return
-    void attempt('submit', step.validate, () => {
+    void attempt('validate', step.validate, () => {
       if (!last) {
         setCurrent(index + 1)
         return
       }
-      void attempt('submit', onFinish, () => finish(index))
+      void attempt('finish', onFinish, () => finish(index))
     })
   }
 
@@ -185,10 +188,7 @@ export function PanelSteps({
     setCurrent(index - 1)
   }
 
-  const close = () => {
-    run.current += 1
-    onOpenChange(false)
-  }
+  const close = () => onOpenChange(false)
 
   const indicatorSteps = steps.map((s) => s.label)
   if (result) indicatorSteps.push(result.label)
@@ -198,10 +198,8 @@ export function PanelSteps({
       : []
 
   const submitText = (() => {
-    if (pending === 'submit' || (busy && last)) {
-      const text = last ? (busyLabel ?? step?.busyLabel) : step?.busyLabel
-      if (text) return text
-    }
+    if (pending === 'validate' && step?.busyLabel) return step.busyLabel
+    if ((pending === 'finish' || (busy && last)) && busyLabel) return busyLabel
     if (step?.submitLabel) return step.submitLabel
     return last ? finishLabel : 'Continue'
   })()
@@ -238,7 +236,7 @@ export function PanelSteps({
         type="submit"
         form={formId}
         variant="primary"
-        isLoading={pending === 'submit'}
+        isLoading={pending === 'validate' || pending === 'finish'}
         disabled={working}
       >
         {submitText}
