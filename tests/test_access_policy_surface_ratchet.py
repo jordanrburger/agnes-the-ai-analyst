@@ -343,6 +343,11 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "decides whether an attached item's name may be shown to the caller by comparing item ids against the "
         "caller's own grants; it returns a predicate and reads or returns no row, column or value"
     ),
+    "src/rbac.py::unsubscribed_package_hint": (
+        "names the data packages already granted to the caller that carry a table they cannot read yet, by "
+        "comparing registry ids against the caller's grants and stack; it returns a table id and package ids "
+        "and names only and reads or returns no row, column or value"
+    ),
 }
 
 EXEMPT: frozenset[str] = frozenset(
