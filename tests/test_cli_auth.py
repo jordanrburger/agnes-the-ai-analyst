@@ -262,6 +262,19 @@ class TestLoginKeepsOtherServerProfile:
         assert yaml.safe_load((new_profile / "config.yaml").read_text())["server"] == "https://b.example.org"
         assert json.loads((new_profile / "token.json").read_text())["access_token"] == "tok"
 
+    def test_suggested_names_tell_path_instances_apart_and_stay_valid(self, tmp_path):
+        from cli.profile import PROFILE_NAME_RE, suggest_profile_for
+
+        team_a = suggest_profile_for("https://example.com/team-a").name
+        team_b = suggest_profile_for("https://example.com/team-b").name
+        assert team_a != team_b
+        base = "a" * 32
+        profiles = tmp_path / "config" / "profiles"
+        for name in [base, *(f"{base[: 32 - len(str(n)) - 1]}-{n}" for n in range(2, 100))]:
+            (profiles / name).mkdir(parents=True)
+        crowded = suggest_profile_for(f"https://{base}.example").name
+        assert PROFILE_NAME_RE.fullmatch(crowded)
+
 
 class TestExchangeCliAuthCode:
     """`exchange_cli_auth_code` / `browser_login` — the shared helpers

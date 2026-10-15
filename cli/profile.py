@@ -424,9 +424,14 @@ def profile_name_from_server(server: str) -> str | None:
     except ValueError:
         port = None
     host = (parts.hostname or "").lower()
-    raw = f"{host}-{port}" if port else host
-    name = re.sub(r"[^a-z0-9]+", "-", raw).strip("-")[:29].strip("-")
+    raw = "-".join(part for part in (host, str(port or ""), parts.path.lower()) if part)
+    name = re.sub(r"[^a-z0-9]+", "-", raw).strip("-")[:32].strip("-")
     return name if PROFILE_NAME_RE.fullmatch(name) else None
+
+
+def _numbered(base: str, n: int) -> str:
+    suffix = f"-{n}"
+    return base[: 32 - len(suffix)].rstrip("-") + suffix
 
 
 @dataclass(frozen=True)
@@ -448,7 +453,7 @@ def suggest_profile_for(server: str) -> ProfileSuggestion | None:
         return None
     candidate, n = base, 2
     while candidate in names:
-        candidate, n = f"{base}-{n}", n + 1
+        candidate, n = _numbered(base, n), n + 1
     return ProfileSuggestion(candidate, exists=False)
 
 
