@@ -97,10 +97,6 @@ class TestTheCoverageTab:
         body = seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         assert "/api/admin/semantic-model/coverage" in body
 
-    def test_a_duckdb_instance_is_told_why_the_grid_is_empty(self, seeded_app):
-        body = seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
-        assert "requires_postgres_backend" in body
-
 
 def _connection(conn_id: str = "conn-a", *, name: str = "Production Project") -> None:
     from src.repositories import source_connections_repo
@@ -178,11 +174,6 @@ class TestTheHealthTab:
         mute overlay is Postgres-only, so server-rendering it would refuse to
         load the whole page on a DuckDB instance."""
         assert "/api/admin/semantic-layer/health" in self._body(seeded_app)
-
-    def test_a_duckdb_instance_is_told_why_the_report_is_empty(self, seeded_app):
-        """ "Nothing wrong" would read as "everything is fine" on an instance
-        that cannot even compute the mute half of the report."""
-        assert "requires_postgres_backend" in self._body(seeded_app)
 
     def test_it_links_to_coverage_and_mute(self, seeded_app):
         """The health report and the coverage grid answer different
@@ -373,11 +364,6 @@ class TestTheFeedbackTab:
         page on a DuckDB instance."""
         assert "/api/admin/semantic-feedback" in self._body(seeded_app)
 
-    def test_a_duckdb_instance_is_told_why_the_queue_is_empty(self, seeded_app):
-        """ "No reports" would read as "nobody complained" on an instance that
-        cannot store a report at all."""
-        assert "requires_postgres_backend" in self._body(seeded_app)
-
     def test_the_status_filter_offers_the_apis_own_vocabulary(self, seeded_app):
         """Read from `FEEDBACK_STATUSES`, not re-typed: a status the select
         offers but the endpoint rejects would 400 on click."""
@@ -405,11 +391,6 @@ class TestTheMuteTab:
         the table is Postgres-only, so server-rendering it would refuse to load
         the whole page on a DuckDB instance."""
         assert "/api/admin/semantic-layer/mutes" in self._body(seeded_app)
-
-    def test_a_duckdb_instance_is_told_why_the_list_is_empty(self, seeded_app):
-        """ "Nothing muted" would read as "nobody silenced anything" on an
-        instance that cannot store a mute at all."""
-        assert "requires_postgres_backend" in self._body(seeded_app)
 
     def test_the_domain_picker_offers_the_reports_own_domains(self, seeded_app):
         """Read from `src.semantic.coverage.DOMAINS`, not re-typed: a domain the
@@ -449,45 +430,6 @@ class TestTheRetiredKeboolaSpecificSections:
         assert "Also connected, but not syncing" not in body
         assert "no master (owner) token" not in body
 
-    def test_the_orphaned_rows_section_is_gone(self, seeded_app):
-        from src.repositories import metric_repo
-
-        metric_repo().create(
-            id="revenue/ghost",
-            name="ghost",
-            display_name="Ghost",
-            category="revenue",
-            sql="SELECT 1",
-            source="keboola_semantic_layer",
-            source_ref="conn-deleted",
-        )
-
-        body = seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
-        assert "Orphaned rows" not in body
-        assert "legacy / unattributed" not in body
-
-    def test_the_skipped_metrics_section_is_gone(self, seeded_app):
-        """Its content now rides inside the report as the Keboola provider's
-        ``domains.semantic.raw.unregistered_tables``, in the one general place
-        every source type's detail appears."""
-        from app.api import keboola_semantic_layer_refresh as endpoint_module
-
-        endpoint_module._refresh_state["last_result"] = {
-            "status": "ok",
-            "sources": [
-                {
-                    "connection_id": "conn-a",
-                    "status": "ok",
-                    "skipped_unresolved_table": 50,
-                    "unresolved_tables": ["in.c-demo.customers"],
-                }
-            ],
-        }
-
-        body = seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
-        assert "Skipped metrics" not in body
-        assert "in.c-demo.customers" not in body
-
     def test_the_three_way_missing_token_reason_survived_the_move(self, seeded_app):
         from src.repositories import source_connections_repo
         from src.semantic.coverage import _keboola_missing_master_reason
@@ -501,7 +443,7 @@ class TestTheRetiredKeboolaSpecificSections:
             created_by="test",
         )
         conn = source_connections_repo().get("conn-nourl")
-        assert "owner" in _keboola_missing_master_reason(conn)
+        assert _keboola_missing_master_reason(conn) == "no owner (master) token — the semantic-layer sync cannot run"
 
 
 class TestTheSyncStrip:

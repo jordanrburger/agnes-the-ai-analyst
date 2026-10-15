@@ -1935,6 +1935,7 @@ def how_it_works_page(
     ]
 
     from app.web.agent_registry import connect_agents
+    from cli.profile import profile_name_from_server
     from src.repositories import RequiresPostgresBackend, client_sessions_repo
 
     try:
@@ -1955,6 +1956,7 @@ def how_it_works_page(
         server_url=server_url,
         connect_agents=connect_agents(),
         session_telemetry_available=session_telemetry_available,
+        cli_profile_name=profile_name_from_server(server_url) or "<name>",
     )
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 
@@ -5280,6 +5282,7 @@ async def setup_page(
     """
     from jinja2 import TemplateError
 
+    from cli.profile import profile_name_from_server
     from src.prompt_render import make_prompt_env
     from src.welcome_template import _sanitize_banner_html, compute_default_agent_prompt
 
@@ -5340,6 +5343,7 @@ async def setup_page(
         # Override both variables so the partial and the JS array stay in sync.
         setup_instructions_lines=setup_instructions_lines,
         setup_script_text=setup_script_text,
+        cli_profile_name=profile_name_from_server(base_url) or "<name>",
     )
     return templates.TemplateResponse(request, "install.html", ctx)
 

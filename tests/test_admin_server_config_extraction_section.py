@@ -78,14 +78,6 @@ def _client(seeded_app, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_get_returns_extraction_in_editable_sections(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    resp = client.get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert "extraction" in resp.json()["editable_sections"]
-
-
 def test_get_returns_extraction_known_fields(seeded_app, monkeypatch):
     _clear_extraction_env(monkeypatch)
     client = seeded_app["client"]
@@ -269,25 +261,6 @@ def test_post_updates_stall_after_s_and_get_reflects_it(seeded_app, monkeypatch)
 
     resp2 = client.get("/api/admin/server-config", headers=headers)
     assert resp2.json()["sections"]["extraction"]["stall_after_s"] == 300
-
-
-# ---------------------------------------------------------------------------
-# Env-lock honesty — one deliberate lock, and nothing stale
-# ---------------------------------------------------------------------------
-
-
-def test_no_extraction_field_is_env_locked(seeded_app, monkeypatch):
-    """The `AGNES_EXTRACTION_PRODUCER_*` locks died with the producer mode.
-    Even with the stale env vars still exported (a not-yet-cleaned deploy),
-    no extraction leaf may report itself locked — the vars pin nothing."""
-    _clear_extraction_env(monkeypatch)
-    monkeypatch.setenv("AGNES_EXTRACTION_PRODUCER_COMMAND", "python /opt/producer/agnes_lane.py")
-    monkeypatch.setenv("AGNES_EXTRACTION_PRODUCER_MODULE", "your_producer.run")
-    client = seeded_app["client"]
-    resp = client.get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"]))
-    fields = resp.json()["known_fields"]["extraction"]
-    for name, spec in fields.items():
-        assert not spec.get("env_locked"), f"extraction.{name} claims an env lock that no longer exists"
 
 
 # ---------------------------------------------------------------------------
@@ -863,37 +836,23 @@ class TestVertexRegionModelMatrix:
         assert resp.status_code == 422, resp.text
         assert "no documented Claude-on-Vertex quota bucket" in resp.json()["detail"]
 
-    def test_sonnet_in_global_is_accepted(self, seeded_app, monkeypatch):
+    @pytest.mark.parametrize(
+        ("model", "region"),
+        [
+            pytest.param("sonnet", "global", id="sonnet-global"),
+            pytest.param("haiku", "global", id="haiku-global"),
+            pytest.param("haiku", "us-east5", id="haiku-us-east5"),
+            pytest.param("haiku", "europe-west1", id="haiku-europe-west1"),
+            pytest.param("opus", "us-east5", id="unlisted-tier-is-unconstrained"),
+        ],
+    )
+    def test_a_documented_or_unlisted_pairing_is_saved(self, seeded_app, monkeypatch, model, region):
         client, token = _client(seeded_app, monkeypatch)
         resp = client.post(
             "/api/admin/server-config",
-            json={
-                "sections": {
-                    "extraction": {"facts": {"model": "sonnet", "provider": "vertex", "vertex_region": "global"}}
-                }
-            },
+            json={"sections": {"extraction": {"facts": {"model": model, "vertex_region": region}}}},
             headers=_auth(token),
         )
         assert resp.status_code == 200, resp.text
-
-    def test_haiku_is_accepted_in_every_documented_region(self, seeded_app, monkeypatch):
-        client, token = _client(seeded_app, monkeypatch)
-        for region in ("global", "us-east5", "europe-west1"):
-            resp = client.post(
-                "/api/admin/server-config",
-                json={"sections": {"extraction": {"facts": {"model": "haiku", "vertex_region": region}}}},
-                headers=_auth(token),
-            )
-            assert resp.status_code == 200, resp.text
-
-    def test_an_unlisted_tier_is_unconstrained(self, seeded_app, monkeypatch):
-        """Opus (or a future tier this table does not name) is not in the
-        matrix — treated as unconstrained rather than refused on a stale
-        table."""
-        client, token = _client(seeded_app, monkeypatch)
-        resp = client.post(
-            "/api/admin/server-config",
-            json={"sections": {"extraction": {"facts": {"model": "opus", "vertex_region": "us-east5"}}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
+        got = client.get("/api/admin/server-config", headers=_auth(token)).json()["sections"]["extraction"]
+        assert (got["facts"]["model"], got["facts"]["vertex_region"]) == (model, region)

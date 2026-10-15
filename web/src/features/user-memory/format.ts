@@ -25,4 +25,4 @@ export function flagReasons(row: MemoryRow): string[] {
 }
 
 export const writeMode = (raw: string | null | undefined): WriteMode =>
-  raw === 'off' || raw === 'auto' ? raw : 'propose'
+  raw === 'off' || raw === 'propose' ? raw : 'auto'

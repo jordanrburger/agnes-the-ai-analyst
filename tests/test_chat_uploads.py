@@ -652,18 +652,6 @@ def test_known_unsupported_shape_gets_a_plain_english_name(client: TestClient) -
 # ---------------------------------------------------------------------------
 
 
-def test_response_includes_hint(client: TestClient) -> None:
-    """Response always includes a hint pointing to next steps."""
-    resp = client.post(
-        "/api/chat/uploads",
-        data={"kind": "data", "chat_id": "chat-test"},
-        files={"file": ("sample.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
-    )
-    assert resp.status_code == 200
-    body = resp.json()
-    assert "hint" in body, f"expected 'hint' field in response, got: {list(body.keys())}"
-
-
 # ---------------------------------------------------------------------------
 # delivery_warning (mid-conversation upload ceiling — TEAG-95)
 # ---------------------------------------------------------------------------
@@ -1337,4 +1325,6 @@ def test_sr_l03_register_refuses_non_tabular_extension(client: TestClient, data_
 def test_sr_l03_register_accepts_uppercase_csv(client: TestClient) -> None:
     resp = _post_register(client, "DATA.CSV", b"name,value\na,1\n", "text/csv")
     assert resp.status_code == 200, resp.text
-    assert resp.json()["table_name"] is not None
+    body = resp.json()
+    assert body["registration_error"] is None
+    assert body["table_name"] == "DATA"

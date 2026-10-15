@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+pytestmark = pytest.mark.pg_only
+
 
 def _set_document_mode(tmp_path) -> None:
     import app.instance_config as ic
@@ -37,8 +39,6 @@ def _stack_pat(user_id: str, email: str) -> str:
 
 @pytest.fixture
 def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
-    if state_backend != "pg":
-        pytest.skip("SharePoint read scope is Postgres-only (A3)")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
 
     from src.repositories import (

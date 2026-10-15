@@ -4,7 +4,9 @@ import pytest
 import sqlalchemy as sa
 
 from tests.artifacts.fakes import FakeObjectStore
-from tests.db_pg.test_artifacts_api_pg import _auth, _other_user, _skip_unless_pg
+from tests.db_pg.test_artifacts_api_pg import _auth, _other_user
+
+pytestmark = pytest.mark.pg_only
 
 OWNER_ID = "analyst1"
 READER_ID = "other1"
@@ -33,7 +35,6 @@ def switch(monkeypatch):
 
 @pytest.fixture
 def env(state_backend, seeded_app_both, switch):
-    _skip_unless_pg(state_backend)
     return {
         "c": seeded_app_both["client"],
         "owner": _auth(seeded_app_both["analyst_token"]),

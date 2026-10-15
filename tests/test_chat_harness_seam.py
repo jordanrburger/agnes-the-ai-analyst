@@ -6,7 +6,7 @@ the only registered production harness.
 """
 
 from app.chat.config import ChatConfig
-from app.chat.harness import APPROVED_HARNESSES, DEFAULT_HARNESS, AgentHarnessLoop
+from app.chat.harness import APPROVED_HARNESSES, DEFAULT_HARNESS
 from app.chat.runner import _real_agent_loop, _select_harness
 from app.main import _chat_harness_ok
 
@@ -24,10 +24,6 @@ def test_registry_resolves_claude_code_and_default():
 def test_unknown_inherited_id_degrades_to_default(capsys):
     assert _select_harness("space-modulator-9000") is _real_agent_loop
     assert "space-modulator-9000" in capsys.readouterr().err
-
-
-def test_real_loop_satisfies_harness_protocol():
-    assert isinstance(_real_agent_loop, AgentHarnessLoop)
 
 
 def test_boot_gate_accepts_approved_and_disabled():

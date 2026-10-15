@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.pg_only
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 CANARY = "Project Peregrine margin was 41.3 percent"
@@ -33,8 +35,6 @@ def _persona(name, token, *, expect_collections=()):
 
 @pytest.fixture
 def graph_matrix(state_backend, seeded_app_both, monkeypatch):
-    if state_backend != "pg":
-        pytest.skip("the graph is Postgres-only (A3)")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
 
     from src.repositories import (

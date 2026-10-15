@@ -2648,6 +2648,8 @@ class TestDeployWaitsForReadiness:
 
         r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
         assert r.status_code == 200, r.text
+        assert r.json()["state"] == "running"
+        assert r.json()["ready"] is True
 
     def test_dead_for_longer_than_the_grace_fails_the_deploy(
         self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch

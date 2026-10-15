@@ -416,7 +416,6 @@ def test_agent_cannot_reach_past_the_owners_own_stack_in_classic_mode(builder_en
     from tests.conftest import grant_table_via_package
 
     monkeypatch.setattr("app.instance_config.get_stack_auto_membership", lambda: False, raising=False)
-    monkeypatch.setattr("app.services.stack_resolver.get_stack_auto_membership", lambda: False, raising=False)
 
     # A table reachable ONLY through an AVAILABLE, never-subscribed package.
     # It needs no extract or view: the assertions below are grant-level

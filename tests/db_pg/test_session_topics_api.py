@@ -91,14 +91,13 @@ def test_topics_returns_an_empty_state_rather_than_an_error_with_no_run(client, 
     assert r.json()["topics"] == []
 
 
+@pytest.mark.pg_only
 def test_topics_response_never_carries_a_centroid(client, tokens, monkeypatch):
     """FIX 2 (whole-branch review): the browser response must not carry each
     topic's 384-float centroid — that vector is only for `_assign_pending`'s
     nearest-centroid math, not for rendering a table. PG-only (session_topics
     has no DuckDB sibling under the A3 ratchet); skip the DuckDB parametrize.
     """
-    if tokens["backend"] != "pg":
-        pytest.skip("session_topics is Postgres-only")
 
     from datetime import UTC, datetime
 
@@ -179,9 +178,8 @@ def test_topic_conversations_empty_state_with_no_run(client, tokens):
     assert body["conversations"] == []
 
 
+@pytest.mark.pg_only
 def test_refit_enqueues_under_the_shared_fixed_key(client, tokens, monkeypatch):
-    if tokens["backend"] != "pg":
-        pytest.skip("a fit resolves Postgres-only repos; the DuckDB refusal has its own tests")
 
     import app.api.admin_session_analysis as api
     from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY
@@ -239,6 +237,7 @@ def test_refit_skips_rather_than_enqueues_when_unavailable(client, tokens, monke
     assert called["enqueue"] is False
 
 
+@pytest.mark.pg_only
 def test_topics_reports_fit_availability_separately_from_its_own(client, tokens, monkeypatch):
     """The page must not infer the refit button's state from `available`.
 
@@ -247,8 +246,6 @@ def test_topics_reports_fit_availability_separately_from_its_own(client, tokens,
     gates the button on the second. Inferring it disabled the one control
     that still worked on a degraded worker (Devin review PR #2746).
     """
-    if tokens["backend"] != "pg":
-        pytest.skip("a fit resolves Postgres-only repos; the DuckDB refusal has its own tests")
 
     import app.api.admin_session_analysis as api
 
@@ -287,11 +284,10 @@ def test_topics_reports_the_fit_unavailable_without_scikit_learn(client, tokens,
     assert "scikit-learn" in body["refit_reason"]
 
 
+@pytest.mark.pg_only
 def test_an_available_topics_read_still_carries_the_fit_answer(client, tokens, monkeypatch):
     """The happy path must not omit it — the page reads the same two keys on
     every response, and a missing one would silently disable the button."""
-    if tokens["backend"] != "pg":
-        pytest.skip("a fit resolves Postgres-only repos; the DuckDB refusal has its own tests")
 
     import app.api.admin_session_analysis as api
 
@@ -307,6 +303,7 @@ def test_an_available_topics_read_still_carries_the_fit_answer(client, tokens, m
     assert body["refit_reason"] is None
 
 
+@pytest.mark.pg_only
 def test_refit_still_enqueues_while_the_embedder_is_degraded(client, tokens, monkeypatch):
     """A fit clusters stored vectors, so a dead embedder must not block it.
 
@@ -319,8 +316,6 @@ def test_refit_still_enqueues_while_the_embedder_is_degraded(client, tokens, mon
     longer job-chain the fit, so this button is the only way left to refresh
     a stale run (Devin review PR #2746).
     """
-    if tokens["backend"] != "pg":
-        pytest.skip("a fit resolves Postgres-only repos; the DuckDB refusal has its own tests")
 
     import app.api.admin_session_analysis as api
 

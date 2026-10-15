@@ -11,7 +11,8 @@
     "0320_session_facets_user_agent",
     "0321_personal_agents",
     "0322_personal_agent_wake_starts",
-    "0323_pa_rule_proposals"
+    "0323_pa_rule_proposals",
+    "0324_agents_memory_auto_default"
   ],
-  "stamp": "0324_data_app_files_deployments"
+  "stamp": "0325_data_app_files_deployments"
 }
