@@ -6526,6 +6526,7 @@ def _pkg_builder_return(from_: str | None, edit_pkg_id: str | None) -> tuple[str
     return ("/library", "Library")
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/data-packages/new", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/data-packages/new", response_class=HTMLResponse)
 async def admin_package_builder(
     request: Request,
@@ -6554,6 +6555,11 @@ async def admin_package_builder(
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/data-packages/{{package_id}}/edit",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/data-packages/{package_id}/edit", response_class=HTMLResponse)
 def admin_package_builder_edit(
     package_id: str,
