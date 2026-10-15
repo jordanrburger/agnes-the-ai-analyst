@@ -43,7 +43,7 @@ from markupsafe import Markup, escape
 from starlette.routing import compile_path
 
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
-from app.auth.dependencies import get_current_user, get_optional_user, is_local_dev_mode, require_session_token
+from app.auth.dependencies import bearer_token, get_current_user, get_optional_user, is_local_dev_mode, require_session_token
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_agent_profiles_enabled,
@@ -1252,7 +1252,7 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
     async def handler(request: Request, user: dict | None = Depends(dependency)) -> Response:
         if route.session_only:
             if user is None:
-                if request.headers.get("authorization"):
+                if bearer_token(request.headers.get("authorization", "")):
                     raise HTTPException(status_code=401, detail="Not authenticated")
                 target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
                 return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
