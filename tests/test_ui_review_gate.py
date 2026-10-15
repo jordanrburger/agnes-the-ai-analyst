@@ -24,6 +24,14 @@ def test_first_ui_edit_is_refused_until_the_actor_has_read_the_catalogue_and_pla
     assert gate.pre_edit_decision(ROUTE, state, "subagent-1") is not None
 
 
+def test_codex_patch_targets_and_shell_reads_are_recognised():
+    patch = f"*** Begin Patch\n*** Update File: {ROUTE}\n@@\n*** End Patch"
+    assert gate.patch_targets(patch) == [ROUTE]
+    command = "sed -n 1,400p web/src/patterns/README.md && cat .claude/skills/agnes-conventions/references/ui.md"
+    assert gate.reads_in_command(command) == list(gate.REQUIRED_READING)
+    assert gate.reads_in_command("cat web/src/patterns/IndexPage.tsx") == []
+
+
 def test_edits_outside_ui_and_to_ui_tests_are_never_gated():
     for rel in ("src/db.py", "web/src/routes/me/personal-agent.test.tsx", "web/src/routeTree.gen.ts", None):
         assert gate.pre_edit_decision(rel, {}, "main") is None

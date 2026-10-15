@@ -5,8 +5,8 @@ Applies to any change under `web/src/`, `app/web/templates/` or
 agent looks and behaves like every other Agnes page without the person having
 to correct it. `agnes-reviewer-ui` walks the same list at review time.
 
-Two Claude Code hooks (`scripts/dev/ui_review_gate.py`, wired in
-`.claude/settings.json`) make this the default rather than a choice:
+Hooks (`scripts/dev/ui_review_gate.py`, wired in `.claude/settings.json` and,
+for Codex, `.codex/hooks.json`) make this the default rather than a choice:
 
 - **Before the first UI edit.** An edit to a UI file is refused until the agent
   making it (the main session, or each subagent on its own) has read

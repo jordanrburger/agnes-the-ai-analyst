@@ -15,6 +15,7 @@ REVIEWER = "agnes-reviewer-ui"
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-ui-review-gate"
 BASE_CANDIDATES = ("origin/main", "main")
 LISTED_PATHS = 20
+PATCH_TARGETS = ("*** Add File: ", "*** Update File: ", "*** Move to: ")
 
 
 def is_ui_path(rel: str) -> bool:
@@ -92,6 +93,28 @@ def missing_reading(state: dict, actor: str) -> list[str]:
     return [doc for doc in REQUIRED_READING if doc not in done]
 
 
+def patch_targets(patch: str) -> list[str]:
+    return [
+        line[len(prefix) :].strip()
+        for line in patch.splitlines()
+        for prefix in PATCH_TARGETS
+        if line.startswith(prefix) and line[len(prefix) :].strip()
+    ]
+
+
+def edited_paths(tool_input: dict, root: Path, cwd: str) -> list[str]:
+    file_path = tool_input.get("file_path")
+    command = tool_input.get("command")
+    raw = [file_path] if isinstance(file_path, str) else []
+    if isinstance(command, str):
+        raw += [str(Path(cwd) / target) for target in patch_targets(command)]
+    return [rel for rel in (relative_to_repo(path, root) for path in raw) if rel is not None]
+
+
+def reads_in_command(command: str) -> list[str]:
+    return [doc for doc in REQUIRED_READING if doc in command]
+
+
 def pre_edit_decision(rel: str | None, state: dict, actor: str) -> dict | None:
     if rel is None or not is_ui_path(rel):
         return None
@@ -152,9 +175,13 @@ def handle(event: str, payload: dict) -> dict | None:
     actor = actor_of(payload)
 
     if event == "pre-edit":
-        return pre_edit_decision(rel, state, actor)
-    if event == "post-read":
-        if record_read(rel, state, actor):
+        decisions = (pre_edit_decision(path, state, actor) for path in edited_paths(tool_input, root, cwd))
+        return next((d for d in decisions if d is not None), None)
+    if event in ("post-read", "post-shell"):
+        command = tool_input.get("command")
+        reads = reads_in_command(command) if event == "post-shell" and isinstance(command, str) else [rel]
+        recorded = [doc for doc in reads if record_read(doc, state, actor)]
+        if recorded:
             save_state(session_id, state)
         return None
     if event == "subagent-stop":
