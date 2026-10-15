@@ -1059,7 +1059,14 @@ def reextract(
         knowledge_signals=get_memory_config() is not None,
     )
     repo = _repo()
-    repo.upsert(facets.to_row())
+    if not repo.upsert(facets.to_row()):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "the stored facets for this conversation state come from a newer prompt version, "
+                "such as the corporate memory prompt before memory was turned off; nothing was rewritten"
+            ),
+        )
     return {"row": _facet_row(source, thread_id)}
 
 

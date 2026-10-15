@@ -781,7 +781,6 @@ def test_list_collections_session_principal_filters_without_crash(seeded_app):
     ``user['id']`` (it is not subscriptable) and must be RBAC-filtered to its
     intersection — not see every collection.
     """
-    import asyncio
 
     from app.api.collections import list_collections
     from app.auth.session_principal import SessionPrincipal
@@ -797,7 +796,7 @@ def test_list_collections_session_principal_filters_without_crash(seeded_app):
         ["analyst@test.com"],
         {"collection": frozenset({granted})},
     )
-    result = asyncio.run(list_collections(user=principal))
+    result = list_collections(user=principal)
     ids = {c["id"] for c in result["items"]}
     assert granted in ids
     assert other not in ids

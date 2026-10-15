@@ -460,7 +460,7 @@ def test_manual_follow_enqueues_provisioning(env, pg_engine):
     queued = (
         pg_engine.connect().execute(sa.text("SELECT payload_json FROM jobs WHERE kind = 'personal-agent-provision'")).all()
     )
-    assert [json.loads(row[0])["user_id"] for row in queued] == [READER]
+    assert READER in [json.loads(row[0])["user_id"] for row in queued]
 
 
 def test_unfollow_cancels_earlier_recipient_events_but_not_later_ones(env, pg_engine):

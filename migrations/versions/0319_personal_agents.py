@@ -1,7 +1,7 @@
 """personal agent binding, batches, intents, outbox, digest, notes, rules and spend ledger
 
-Revision ID: 0318_personal_agents
-Revises: 0317_node_acl_membership
+Revision ID: 0319_personal_agents
+Revises: 0318_private_client_sessions
 Create Date: 2026-10-13
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0318_personal_agents"
-down_revision: str | Sequence[str] | None = "0317_node_acl_membership"
+revision: str = "0319_personal_agents"
+down_revision: str | Sequence[str] | None = "0318_private_client_sessions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

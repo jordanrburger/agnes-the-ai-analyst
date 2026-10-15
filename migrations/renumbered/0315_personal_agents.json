@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0317_node_acl_membership"
+    "0317_node_acl_membership",
+    "0318_private_client_sessions"
   ],
-  "stamp": "0318_personal_agents"
+  "stamp": "0319_personal_agents"
 }

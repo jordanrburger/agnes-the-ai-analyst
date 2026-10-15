@@ -1299,7 +1299,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
         {% if session_telemetry_available %}
         <div class="hiw-priv-row">
           <span class="hiw-priv-mark is-flow" aria-hidden="true">&rarr;</span>
-          <div><strong>It does not stop live telemetry.</strong> What live telemetry sent, and keeps sending, stays on the server. To keep a session out of {{ instance_brand_short }} completely, turn live telemetry off before you start it.</div>
+          <div><strong>Live telemetry keeps it without its content.</strong> The server erases the messages, replies and tool inputs and outputs live telemetry already sent and stores what it sends afterwards without them; the session stays listed with its usage and the tools it used. To keep a session out of {{ instance_brand_short }} completely, turn live telemetry off before you start it.</div>
         </div>
         {% endif %}
       </div>
