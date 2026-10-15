@@ -881,6 +881,72 @@ class TestChunkedFetch:
         stored = repo.get_attachment(row["id"], "26793")
         assert stored["fetch_error"] is None and stored["stored_path"]
 
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason="the give-up stamp does not check that the file is still unstored",
+    )
+    def test_a_give_up_does_not_stamp_a_file_another_process_stored_meanwhile(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, repo, ref = self._queued(c, tok, tmp_path, monkeypatch)
+
+        import app.services.support_sender as sender
+
+        self._failed(repo, ref, sender._FETCH_GIVE_UP_ATTEMPTS - 1)
+        pieces, _ = _sender_in_pieces(PNG, self.STEP)
+        monkeypatch.setattr(
+            sender,
+            "_post",
+            lambda payload, *, op: pieces(payload, op=op) if payload["offset"] == 0 else sender.SendResult(),
+        )
+
+        class _OtherProcessStoresBetweenTheTwoCommits:
+            def __getattr__(self, name):
+                return getattr(repo, name)
+
+            def record_failed_attachment_fetch(self, *args, **kwargs):
+                counts = repo.record_failed_attachment_fetch(*args, **kwargs)
+                path = store_attachment_bytes(row["id"], "26793", PNG)
+                assert repo.mark_attachment_stored(ref["id"], stored_path=path) is True
+                return counts
+
+        monkeypatch.setattr(sender, "_repo", _OtherProcessStoresBetweenTheTwoCommits)
+        assert sender.fetch_attachment(ref) is False
+
+        stored = repo.get_attachment(row["id"], "26793")
+        assert stored["stored_path"]
+        assert stored["fetch_error"] is None
+
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason="a permanent refusal is stamped without checking that the file is still unstored",
+    )
+    def test_a_permanent_refusal_does_not_stamp_a_file_another_process_stored(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, repo, api_read = self._queued(c, tok, tmp_path, monkeypatch)
+        worker_read = next(p for p in repo.list_pending_attachments() if p["id"] == api_read["id"])
+
+        import app.services.support_sender as sender
+
+        post, _ = _sender_in_pieces(PNG, self.STEP)
+        monkeypatch.setattr(sender, "_post", post)
+        assert sender.fetch_attachment(api_read) is True
+
+        refusal = sender.SendResult(permanent_error="404 unknown_issue from support intake")
+        monkeypatch.setattr(sender, "_post", lambda payload, *, op: refusal)
+        assert sender.fetch_attachment(worker_read) is False
+
+        stored = repo.get_attachment(row["id"], "26793")
+        assert stored["stored_path"]
+        assert stored["fetch_error"] is None
+
     def test_repeated_failures_warn_from_the_threshold_and_never_log_the_bytes(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch, caplog
     ):
