@@ -20,7 +20,7 @@ def _switch_on(monkeypatch):
 def test_provisioning_is_idempotent_and_keeps_pause(tmp_path, monkeypatch, pg_engine):
     _pg_client(tmp_path, monkeypatch, pg_engine)
     _make_owner_and_group()
-    from src.personal_agent.provisioning import ensure_personal_agent, run_provision_job
+    from src.personal_agent.provisioning import AGENT_INSTRUCTIONS, ensure_personal_agent, run_provision_job
     from src.repositories import agents_repo, personal_agents_repo
 
     first = ensure_personal_agent("owner1")
@@ -31,6 +31,7 @@ def test_provisioning_is_idempotent_and_keeps_pause(tmp_path, monkeypatch, pg_en
     assert agent["memory_write_mode"] == "off"
     assert agent["is_default"] is False
     assert agent["model"] == "claude-haiku-5-5"
+    assert agent["system_prompt"] == AGENT_INSTRUCTIONS
 
     personal_agents_repo().set_state("owner1", "paused", "user")
     run_provision_job({"user_id": "owner1"})

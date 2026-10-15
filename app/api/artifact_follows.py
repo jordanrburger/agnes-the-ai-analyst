@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import re
 from datetime import date, datetime
-from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -15,10 +13,9 @@ from src.artifacts import feed, follows
 from src.artifacts.errors import ArtifactError
 from src.artifacts.identity import is_agent_credential
 from src.audit_helpers import log_safe
+from src.personal_agent.settings import valid_digest_time, valid_timezone
 
 router = APIRouter(tags=["artifacts"], dependencies=[Depends(require_artifacts_enabled)])
-
-_TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 class FollowCreate(BaseModel):
@@ -62,10 +59,19 @@ class FeedResponse(BaseModel):
     next_after: int
 
 
+SettingSource = Literal["personal", "instance_default"]
+
+
 class PersonalAgentSettings(BaseModel):
     auto_follow: bool
-    digest_local_time: str
-    timezone: str | None = None
+    digest_local_time: str = Field(description="Effective local time of the daily digest, HH:MM.")
+    digest_local_time_source: SettingSource = Field(
+        description="personal (you set it) or instance_default (the instance's default, followed live)."
+    )
+    timezone: str = Field(description="Effective IANA time zone of the daily digest.")
+    timezone_source: SettingSource = Field(
+        description="personal (you set it) or instance_default (the instance's default, followed live)."
+    )
     backfill_state: str
     backfill_done_at: datetime | None = None
     paused: bool = False
@@ -77,8 +83,12 @@ class PersonalAgentSettings(BaseModel):
 class PersonalAgentSettingsUpdate(BaseModel):
     auto_follow: bool | None = None
     paused: bool | None = Field(default=None, description="Pause or resume the agent's autonomous wakes.")
-    digest_local_time: str | None = Field(default=None, description="Local time of the daily digest, HH:MM.")
-    timezone: str | None = Field(default=None, description="IANA time zone name, e.g. Europe/Prague.")
+    digest_local_time: str | None = Field(
+        default=None, description="Local time of the daily digest, HH:MM; null goes back to the instance default."
+    )
+    timezone: str | None = Field(
+        default=None, description="IANA time zone name, e.g. Europe/Prague; null goes back to the instance default."
+    )
 
 
 def _person(user: Any = Depends(get_current_user)) -> dict:
@@ -117,11 +127,12 @@ def _pause_state(user_id: str) -> tuple[bool, str | None]:
 
 
 def _settings_out(row: dict) -> dict:
+    from src.personal_agent.digest import effective_schedule
+
     paused, reason = _pause_state(row["user_id"])
     return {
         "auto_follow": row["auto_follow"],
-        "digest_local_time": row["digest_local_time"],
-        "timezone": row["timezone"],
+        **effective_schedule(row),
         "backfill_state": row["backfill_state"],
         "backfill_done_at": row["backfill_done_at"],
         "paused": paused,
@@ -196,29 +207,26 @@ def get_settings(user: dict = Depends(_person)) -> dict:
 
 @router.patch("/api/me/personal-agent/settings", response_model=PersonalAgentSettings)
 def update_settings(body: PersonalAgentSettingsUpdate, user: dict = Depends(_person)) -> dict:
-    """Change automatic following, the digest time or the time zone."""
+    """Change automatic following, the digest time or the time zone; null for either goes back to the instance default."""
     from src.repositories import personal_agent_settings_repo
 
     fields = body.model_dump(exclude_unset=True)
     if fields.get("auto_follow") is None:
         fields.pop("auto_follow", None)
     pause = fields.pop("paused", None)
-    if "digest_local_time" in fields and not _TIME.match(fields["digest_local_time"] or ""):
+    for name in ("digest_local_time", "timezone"):
+        if name in fields:
+            fields[name] = (fields[name] or "").strip() or None
+    if fields.get("digest_local_time") is not None and not valid_digest_time(fields["digest_local_time"]):
         raise HTTPException(
             status_code=400,
             detail={"error": "invalid_digest_time", "message": "digest_local_time must be HH:MM, 00:00 to 23:59"},
         )
-    if "timezone" in fields and not fields["timezone"]:
-        fields["timezone"] = None
-    zone = fields.get("timezone")
-    if zone:
-        try:
-            ZoneInfo(zone)
-        except (ZoneInfoNotFoundError, ValueError) as exc:
-            raise HTTPException(
-                status_code=400,
-                detail={"error": "invalid_timezone", "message": "timezone must be an IANA name, e.g. Europe/Prague"},
-            ) from exc
+    if fields.get("timezone") is not None and not valid_timezone(fields["timezone"]):
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_timezone", "message": "timezone must be an IANA name, e.g. Europe/Prague"},
+        )
     row = personal_agent_settings_repo().update(human_id(user), **fields)
     if pause is not None:
         _set_pause(human_id(user), bool(pause))

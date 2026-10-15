@@ -6,7 +6,6 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-DEFAULT_DIGEST_LOCAL_TIME = "08:00"
 UPDATABLE_FIELDS = frozenset({"auto_follow", "digest_local_time", "timezone"})
 
 
@@ -16,7 +15,7 @@ def _defaults(user_id: str) -> dict[str, Any]:
         "auto_follow": True,
         "backfill_state": "pending",
         "backfill_done_at": None,
-        "digest_local_time": DEFAULT_DIGEST_LOCAL_TIME,
+        "digest_local_time": None,
         "timezone": None,
         "updated_at": None,
     }

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import re
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 SECTION = "personal_agent"
 
@@ -17,7 +19,11 @@ DEFAULTS: dict[str, Any] = {
     "instance_concurrency": 4,
     "max_messages_per_day": 10,
     "rules_max_chars": 4000,
+    "default_digest_time": "08:00",
+    "default_timezone": "UTC",
 }
+
+DIGEST_TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 def setting(key: str) -> Any:
@@ -38,3 +44,27 @@ def feature_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("personal_artifact_agent"))
+
+
+def valid_digest_time(value: object) -> bool:
+    return isinstance(value, str) and DIGEST_TIME_PATTERN.match(value) is not None
+
+
+def valid_timezone(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        ZoneInfo(value.strip())
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return False
+    return True
+
+
+def instance_digest_time() -> str:
+    value = setting("default_digest_time")
+    return value if valid_digest_time(value) else DEFAULTS["default_digest_time"]
+
+
+def instance_timezone() -> str:
+    value = setting("default_timezone")
+    return value if valid_timezone(value) else DEFAULTS["default_timezone"]

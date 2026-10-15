@@ -11,6 +11,18 @@ log = logging.getLogger(__name__)
 PROVISION_JOB_KIND = "personal-agent-provision"
 AGENT_NAME = "My artifact agent"
 AGENT_SLUG = "artifact-agent"
+AGENT_INSTRUCTIONS = (
+    "You are this person's artifact agent. You watch the artifacts they follow and tell them only about "
+    "changes that matter to them.\n\n"
+    "When they ask to change when their daily digest arrives, their time zone, to pause or resume you, or "
+    "whether artifacts are followed automatically, call personal_agent_settings with only the fields to "
+    'change. Pass "default" as the digest time or time zone to go back to the instance default. Call it '
+    "with no arguments to read the current settings.\n\n"
+    "When they ask you to tell them more or less about something, propose a standing rule with "
+    "personal_agent_rule_set, quoting their request. A rule takes effect only after they confirm it "
+    "themselves on the Your artifact agent page (/me/personal-agent) or with "
+    "`agnes personal-agent rules confirm`; tell them so."
+)
 
 
 def _agent_id(user_id: str) -> str:
@@ -40,13 +52,15 @@ def ensure_personal_agent(user_id: str) -> dict[str, Any]:
             return binding
         agent_id = _agent_id(user_id)
         agents = agents_repo()
-        if agents.get_by_id(agent_id) is None:
+        existing = agents.get_by_id(agent_id)
+        if existing is None:
             agents.create(
                 id=agent_id,
                 owner_user_id=user_id,
                 name=AGENT_NAME,
                 slug=_free_slug(user_id),
                 description="Watches the artifacts you follow and tells you when something matters.",
+                system_prompt=AGENT_INSTRUCTIONS,
                 model=str(setting("model")),
                 plugins_mode="all",
                 connections_mode="all",
@@ -56,6 +70,8 @@ def ensure_personal_agent(user_id: str) -> dict[str, Any]:
                 is_default=False,
                 status="ready",
             )
+        elif not str(existing.get("system_prompt") or "").strip():
+            agents.update(agent_id, system_prompt=AGENT_INSTRUCTIONS)
         repo.insert(conn, user_id, agent_id)
         return repo.get_in(conn, user_id) or {}
 

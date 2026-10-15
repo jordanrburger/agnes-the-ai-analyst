@@ -3072,6 +3072,20 @@ FIELDS: dict[str, _Field] = {
         "unit": "characters",
         "help": "Most characters of standing rules one person's personal agent keeps.",
     },
+    "personal_agent.default_digest_time": {
+        "label": "Default digest time",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Local time, HH:MM, of the daily digest for everyone who has not chosen their own.",
+    },
+    "personal_agent.default_timezone": {
+        "label": "Default digest time zone",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "IANA time zone, e.g. Europe/Prague, of the daily digest for everyone who has not chosen their own.",
+    },
     "features.personal_agent_digest_enabled": {
         "label": "Send the daily personal agent digest",
         "area": "server",

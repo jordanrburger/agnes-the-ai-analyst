@@ -2181,11 +2181,16 @@ Settings (`/admin/server-config`, section `personal_agent`): `model`,
 `autonomous_budget_usd`, `max_wakes_per_day`, `batch_window_minutes`,
 `max_model_calls`, `max_tool_calls`, `max_input_tokens`, `max_output_tokens`,
 `wake_deadline_seconds`, `instance_concurrency`, `max_messages_per_day`,
-`rules_max_chars`.
+`rules_max_chars`, `default_digest_time` (`08:00`) and `default_timezone`
+(`UTC`).
 
 **Daily digest.** Once per local date (`personal_agent_settings.digest_local_time`
-in `timezone`, `08:00` UTC until set) the sweep enqueues a `personal-agent-digest`
-job per person whose agent is active and not paused. The job claims, in one
+in `timezone`; a field that is NULL follows `personal_agent.default_digest_time`
+and `personal_agent.default_timezone` live, and an invalid default falls back to
+`08:00` and `UTC`) the sweep enqueues a `personal-agent-digest` job per person
+whose agent is active and not paused. The job recomputes the effective time and
+zone when it runs and does nothing if the local date moved or the time is not
+reached yet. The job claims, in one
 transaction under a per-person lock, the digest items in state `pending` and the
 rows of the append-only `personal_agent_dispositions` log not yet claimed, writes
 the `personal_agent_digests` row (unique `(user_id, local_date)`, with its

@@ -85,7 +85,9 @@ beforeEach(() => {
       return json({
         auto_follow: true,
         digest_local_time: '08:00',
-        timezone: null,
+        digest_local_time_source: 'instance_default',
+        timezone: 'UTC',
+        timezone_source: 'instance_default',
         backfill_state: 'done',
         backfill_done_at: null,
         paused: false,
