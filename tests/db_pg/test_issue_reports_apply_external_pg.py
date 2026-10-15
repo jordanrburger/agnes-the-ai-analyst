@@ -322,6 +322,23 @@ class TestTheExternalKey:
         )
         assert repo.get(issue["id"])["external_key"] == "EXT-123"
 
+    def test_a_push_of_a_second_ticket_does_not_relink_a_filed_report(self, repo, issue):
+        assert repo.mark_external_filed(issue["id"], external_key="SUP-1") is True
+
+        outcome = repo.apply_external_change(
+            issue["id"],
+            status="resolved",
+            external_category=None,
+            external_updated_at=T0,
+            comments=[_comment("120771")],
+            external_key="SUP-2",
+        )
+
+        row = repo.get(issue["id"])
+        assert (row["external_key"], row["status"]) == ("SUP-1", "open")
+        assert (outcome["applied"], outcome["reason"]) == (False, "stale")
+        assert repo.list_comments(issue["id"]) == []
+
 
 class TestResolutionBookkeeping:
     def test_resolving_stamps_resolved_at_from_the_external_timestamp(self, repo, issue):

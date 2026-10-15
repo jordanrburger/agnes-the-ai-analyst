@@ -457,9 +457,8 @@ def test_manual_follow_enqueues_provisioning(env, pg_engine):
     pub = _artifact(env)
     follow_manual(READER, pub["id"])
 
-    queued = (
-        pg_engine.connect().execute(sa.text("SELECT payload_json FROM jobs WHERE kind = 'personal-agent-provision'")).all()
-    )
+    with pg_engine.connect() as conn:
+        queued = conn.execute(sa.text("SELECT payload_json FROM jobs WHERE kind = 'personal-agent-provision'")).all()
     assert READER in [json.loads(row[0])["user_id"] for row in queued]
 
 

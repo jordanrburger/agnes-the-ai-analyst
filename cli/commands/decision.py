@@ -51,7 +51,10 @@ def _body(title, statement, rationale, domain, decided_by, review_by) -> dict:
 
 @decision_app.command("list")
 def list_decisions(
-    search: str = typer.Argument("", help="Keep decisions whose title or statement contains this text"),
+    search: str = typer.Argument(
+        "",
+        help="Keep decisions where every word of this text appears, in any order, in the title or statement (case-insensitive)",
+    ),
     status: str = typer.Option(
         "active", "--status", help="active (default), pending, superseded, retired, rejected or all"
     ),

@@ -93,6 +93,20 @@ def test_owner_records_a_binding_decision_that_only_its_audience_sees(env):
     decision = created.json()
     assert decision["status"] == "active"
     assert decision["binding"] is True
+    assert decision["can_manage"] is True
+    assert client.get(f"{BASE}/{decision['id']}", headers=_h(tokens["owner"])).json()["can_manage"] is True
+    assert client.get(f"{BASE}/{decision['id']}", headers=_h(tokens["reader"])).json()["can_manage"] is False
+    assert client.get(f"{BASE}/{decision['id']}", headers=_h(tokens["owner_agent"])).json()["can_manage"] is False
+    rights = {
+        who: client.get(BASE, headers=_h(tokens[who])).json() for who in ("owner", "reader", "admin", "owner_agent")
+    }
+    assert rights["owner"]["decision_domain_ids"] == [finance]
+    assert rights["owner"]["decision_domains"] == [{"id": finance, "name": "Finance"}]
+    assert rights["owner"]["items"][0]["can_manage"] is True
+    assert rights["reader"]["decision_domain_ids"] == []
+    assert rights["reader"]["items"][0]["can_manage"] is False
+    assert rights["admin"]["decision_domain_ids"] is None
+    assert rights["owner_agent"]["decision_domain_ids"] == []
     assert client.get(f"{BASE}/{decision['id']}", headers=_h(tokens["reader"])).status_code == 200
     assert client.get(f"{BASE}/{decision['id']}", headers=_h(tokens["outsider"])).status_code == 404
     listed = client.get(BASE, headers=_h(tokens["outsider"])).json()
@@ -103,6 +117,8 @@ def test_owner_records_a_binding_decision_that_only_its_audience_sees(env):
     for reader in ("reader", "head_agent"):
         seen = client.get(BASE, headers=_h(tokens[reader])).json()
         assert [i["id"] for i in seen["items"]] == [decision["id"]]
+    searched = client.get(BASE, params={"q": "economy  FLIGHTS"}, headers=_h(tokens["reader"])).json()
+    assert [i["id"] for i in searched["items"]] == [decision["id"]]
     from src.repositories import memory_domains_repo
 
     memory_domains_repo().delete(finance)
@@ -191,18 +207,23 @@ def test_a_named_decider_without_rights_is_refused(env):
     resource_grants_repo().create(hr_deciders, "decision_domain", hr, assigned_by="admin1")
     resource_grants_repo().create(hr_deciders, "memory_domain", hr, assigned_by="admin1")
     original = _record(client, tokens["owner"], finance).json()
-    moved = client.post(
-        f"{BASE}/{original['id']}/supersession",
-        json={
-            "title": "Travel policy",
-            "statement": "HR owns travel.",
-            "domain_id": hr,
-            "decided_by_user_id": "hrhead1",
-        },
-        headers=_h(tokens["owner"]),
-    ).json()
+    move = {
+        "title": "Travel policy",
+        "statement": "HR owns travel.",
+        "domain_id": hr,
+        "decided_by_user_id": "hrhead1",
+    }
+    unconfirmable = client.post(f"{BASE}/{original['id']}/supersession", json=move, headers=_h(tokens["owner"]))
+    assert unconfirmable.status_code == 422
+    assert unconfirmable.json()["detail"]["code"] == "decider_lacks_decision_rights"
+    finance_deciders = user_groups_repo().create(name="Finance deciders too", created_by="admin1")["id"]
+    resource_grants_repo().create(finance_deciders, "decision_domain", finance, assigned_by="admin1")
+    user_group_members_repo().add_member("hrhead1", finance_deciders, source="admin", added_by="admin1")
+    moved = client.post(f"{BASE}/{original['id']}/supersession", json=move, headers=_h(tokens["owner"])).json()
     assert moved["status"] == "pending"
+    user_group_members_repo().remove_member("hrhead1", finance_deciders)
     hr_head = create_access_token("hrhead1", "hrhead@example.com")
+    assert client.get(f"{BASE}/{moved['id']}", headers=_h(hr_head)).json()["can_confirm"] is False
     across = client.post(f"{BASE}/{moved['id']}/confirmation", headers=_h(hr_head))
     assert across.status_code == 403
     assert across.json()["detail"]["code"] == "decision_rights_required"
@@ -268,3 +289,11 @@ def test_superseding_by_the_decider_replaces_the_old_decision_at_once(env):
     old = client.get(f"{BASE}/{original['id']}", headers=_h(tokens["owner"])).json()
     assert old["status"] == "superseded"
     assert client.get(f"{BASE}/{original['id']}", headers=_h(tokens["reader"])).status_code == 404
+    assert client.get(f"{BASE}/{replacement.json()['id']}", headers=_h(tokens["reader"])).json()["supersedes"] is None
+    assert client.get(f"{BASE}/{replacement.json()['id']}", headers=_h(tokens["owner"])).json()["supersedes"] == {
+        "id": original["id"],
+        "title": "Travel policy",
+    }
+    listed = client.get(BASE, headers=_h(tokens["owner"])).json()["items"]
+    assert [i["supersedes"] for i in listed] == [{"id": original["id"], "title": "Travel policy"}]
+

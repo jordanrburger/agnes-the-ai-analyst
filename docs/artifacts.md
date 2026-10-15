@@ -113,22 +113,46 @@ and backups, is in the on-prem runbook:
   **per-VM prefix** `agnes/artifacts/<vm name>`, so instances sharing the
   one bucket never share object keys).
 
-Which VM gets a reader host: the module-wide `artifacts_host` applies to
-the **prod VM only** (a module call's variables reach every VM, and two VMs
-cannot both answer one hostname). A dev VM opts in with its own
-`artifacts_host`; `prod_instance.artifacts_host` overrides the module-wide
-value. Plan fails when Artifacts is enabled with no host anywhere, when two
-VMs resolve the same host, or when a VM's host equals its `domain` /
-`domain_alias`.
+Which VM gets a reader host, first match wins:
+
+1. the VM's own `artifacts_host` (`prod_instance.artifacts_host`,
+   `dev_instances[].artifacts_host`);
+2. on the **prod VM only**, the module-wide `artifacts_host` (a module
+   call's variables reach every VM, and two VMs cannot both answer one
+   hostname);
+3. on the **prod VM only**, `artifacts.<prod_instance.domain>`;
+4. nothing: a dev VM without its own `artifacts_host`, or a prod VM with an
+   empty `domain` and no explicit host, serves no Artifacts.
+
+So an instance whose prod reader host is `artifacts.<domain>` needs only
+`artifacts_enabled = true` in Terraform; set a host explicitly when it is
+anything else. A dev VM stays opt-in: nothing is derived for it, so turning
+Artifacts on never replaces a dev VM that did not ask for it. Serving a host
+still needs a DNS record for it and TLS on that VM: `tls_mode = "caddy"`
+with a non-empty VM `domain` (the reader-host site block has no `tls`
+directive, so Caddy's automatic HTTPS gets it a public ACME certificate
+whatever the primary site's issuer is; an explicit reader host does not stand
+in for the domain), or corporate-PKI cert-file mode (`tls_mode = "none"` with
+certificate files that `agnes-tls-rotate.sh` keeps on disk and that cover the
+reader host). A dev VM defaults to `tls_mode = "none"` without certificates,
+which starts no Caddy.
+Plan fails when Artifacts is enabled with no host anywhere, when two VMs
+resolve the same host, or when a reader host equals any VM's `domain` /
+`domain_alias` (names compare case-insensitively, ignoring a trailing dot).
 
 ```hcl
 module "customer" {
   # ...
-  artifacts_enabled = true
-  artifacts_host    = "hub.agnes.example.com"      # prod
+  artifacts_enabled = true                         # prod: artifacts.agnes.example.com
+  prod_instance = {
+    name   = "agnes-prod"
+    domain = "agnes.example.com"
+  }
   dev_instances = [{
     name           = "agnes-dev"
-    artifacts_host = "hub.dev.agnes.example.com"   # optional, dev opt-in
+    tls_mode       = "caddy"
+    domain         = "dev.agnes.example.com"
+    artifacts_host = "hub.dev.agnes.example.com"   # dev opt-in; nothing is derived for a dev VM
   }]
 }
 ```
@@ -146,7 +170,8 @@ serves Artifacts, and the same apply deletes the HMAC key and both secrets;
 the bucket and its objects are untouched, so rolling back is setting `s3`
 again.
 
-The `artifacts_hosts` output lists the resolved host per VM (`""` = off).
+The `artifacts_hosts` output lists the resolved host per VM, derived ones
+included (`""` = off); each needs a DNS record pointing at its VM.
 The module does **not** manage DNS for any hostname (not even the primary
 `domain`); DNS is operator-managed the same way the main domain already is.
 

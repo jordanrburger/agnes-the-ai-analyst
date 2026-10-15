@@ -37,6 +37,7 @@ from app.instance_config import (
     FEATURE_FLAGS,
     feature_enabled,
     get_agent_profiles_enabled,
+    get_company_decisions_enabled,
     get_contribute_skill_enabled,
     get_custom_scripts,
     get_data_apps_config,
@@ -568,6 +569,16 @@ def _issue_reporting_available() -> bool:
     except Exception:
         pg = False
     return bool(switch_value("issue_reports")) and pg
+
+
+def _company_decisions_available() -> bool:
+    from src.repositories import use_pg
+
+    try:
+        pg = bool(use_pg())
+    except Exception:
+        pg = False
+    return get_company_decisions_enabled() and pg
 
 
 def _artifacts_enabled() -> bool:
@@ -4963,6 +4974,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # every _chrome_ctx page too.
         "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
         "can_metric_governance": get_metric_governance_enabled(),
+        "can_company_decisions": _company_decisions_available(),
         # Marketplace / Data Packages / Memory rail rows — off by default:
         # the three sections are Library bands, not separate destinations,
         # and were rendering unconditionally for every signed-in caller.
