@@ -510,12 +510,3 @@ def init_zero_grants_workspace(base_dir: Path, server: _ServerHandle, pat: str) 
         f"--- stderr ---\n{result.stderr}"
     )
     return workspace
-
-
-@pytest.fixture
-def zero_grants_workspace(
-    tmp_path: Path,
-    fastapi_test_server: _ServerHandle,
-    test_pat_no_grants: str,
-) -> Path:
-    return init_zero_grants_workspace(tmp_path, fastapi_test_server, test_pat_no_grants)

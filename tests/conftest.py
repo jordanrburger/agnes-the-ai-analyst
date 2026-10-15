@@ -989,25 +989,6 @@ def create_mock_extract(extracts_dir: Path, source_name: str, tables: list[dict]
     return db_path
 
 
-def write_test_parquet(path: str, data: list[dict]):
-    """Create a parquet file from list of dicts.
-
-    NB: every value is written as a string. This deliberately does NOT match
-    ``create_mock_extract`` above, which preserves Python scalar types so a
-    fixture can produce a non-VARCHAR column. Fixtures that care about column
-    type — anything exercising type-aware behaviour such as policy redaction —
-    want that helper, not this one.
-    """
-    conn = duckdb.connect()
-    selects = []
-    for row in data:
-        vals = ", ".join(f"'{v}' AS {k}" for k, v in row.items())
-        selects.append(f"SELECT {vals}")
-    union_sql = " UNION ALL ".join(selects)
-    conn.execute(f"COPY ({union_sql}) TO '{path}' (FORMAT PARQUET)")
-    conn.close()
-
-
 @pytest.fixture(scope="session")
 def _shared_seeded_app():
     """Build the FastAPI app ONCE for the whole test session and hand it to
@@ -1342,7 +1323,6 @@ from tests.fixtures.analyst_bootstrap import (  # noqa: E402,F401
     test_pat,
     test_pat_no_grants,
     web_session,
-    zero_grants_workspace,
 )
 
 

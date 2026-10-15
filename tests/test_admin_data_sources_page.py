@@ -2220,26 +2220,6 @@ console.log(JSON.stringify({{ html: _spAclSnapshotScopeRowHtml({json.dumps(scope
         assert "Anonymized" not in html
         assert "badge-warn" in html
 
-    # -- "Extract facts now" (the standalone sharepoint-facts-extraction pass) --
-
-    def _in_agnes(self, **over):
-        fs = dict(self._FILE_SOURCE)
-        fs["schedule"] = {
-            **fs["schedule"],
-            "in_agnes": {
-                "enabled": True,
-                "schedule": None,
-                "last_run_at": None,
-                "next_run_at": None,
-                "extraction_ready": True,
-                "extraction_unready_reason": None,
-                "facts_extraction_ready": True,
-                "facts_extraction_unready_switch": None,
-                **over,
-            },
-        }
-        return fs
-
 
 class TestSourceTypeAwareActionsMenu:
     """`_sourceMenuItems(row)` — a SharePoint connection gets its OWN verb

@@ -269,12 +269,6 @@ class TestTheRowIsOneLineAndTheGroupOpensOnItsGrants:
     def js(self):
         return access_js()
 
-    @pytest.fixture(scope="class")
-    def tpl(self):
-        from tests.helpers.access_page import access_template
-
-        return access_template()
-
     def test_the_per_family_counts_are_gone_from_every_row(self, js):
         assert "familyCounts" not in js or "`familyCounts()` stood here" in js
         assert 'class="ax-gs__counts"' not in js, (
