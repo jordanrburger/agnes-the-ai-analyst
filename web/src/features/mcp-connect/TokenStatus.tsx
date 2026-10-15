@@ -27,8 +27,7 @@ function message(state: TokenState) {
     case 'failed':
       return (
         <Note tone="warn">
-          Could not generate a token: {state.message}. Generate it again; if it keeps failing,
-          reload the page.
+          Could not generate a token: {state.message}. Try generating it again.
         </Note>
       )
   }
