@@ -18,7 +18,6 @@ export interface SidePanelBar {
 export interface SidePanelTab {
   value: string
   label: ReactNode
-  /** Draws a small attention dot on the tab; the text is its accessible name. */
   flag?: string
 }
 
@@ -105,15 +104,10 @@ export interface SidePanelProps {
   size?: 'default' | 'wide'
   /** A dialog stacked on the panel is open: Escape belongs to it, so the panel stays. */
   lockEscape?: boolean
-  /** Sits beside the main content, in the page's aside or `SplitView` pane, instead of over it,
-      and falls back to the overlay sheet on a phone. */
   docked?: boolean
-  /** Section tabs: the left of the docked header row, the first row of the sheet's body. */
   tabs?: SidePanelTabs
-  /** Actions in the header row, before Close. */
   bar?: SidePanelBar
   closeLabel?: string
-  /** Docked only: the scrolling body, for a feed that loads or restores by scroll position. */
   bodyRef?: Ref<HTMLDivElement>
   onBodyScroll?: (event: UIEvent<HTMLDivElement>) => void
 }
@@ -153,6 +147,8 @@ function SheetPanel({
   tabs,
   bar,
   closeLabel = 'Close',
+  bodyRef,
+  onBodyScroll,
 }: SidePanelProps) {
   const host = usePaneHost()
   const inline = useContext(InlineSidePanelContext)
@@ -267,7 +263,11 @@ function SheetPanel({
         ) : (
           <Sheet.Header title={title} description={subtitle} />
         )}
-        <Sheet.Body className={footer ? undefined : 'side-panel__body--end'}>
+        <Sheet.Body
+          ref={bodyRef}
+          onScroll={onBodyScroll}
+          className={footer ? undefined : 'side-panel__body--end'}
+        >
           {tabs && (
             <div className="side-panel__sheet-tabs">
               <Tabs tabs={tabs} />

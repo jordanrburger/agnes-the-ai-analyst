@@ -131,6 +131,27 @@ describe('Note items', () => {
     expect(screen.getByRole('button', { name: 'Answer' })).toHaveFocus()
   })
 
+  it('hands focus to the next control when the last problem is dismissed', async () => {
+    function Harness() {
+      const [shown, setShown] = useState(items.slice(0, 1))
+      return (
+        <>
+          <Note
+            items={shown.map((item) => ({
+              ...item,
+              onDismiss: () => setShown([]),
+            }))}
+          />
+          <button type="button">After</button>
+        </>
+      )
+    }
+    render(<Harness />)
+    await userEvent.click(screen.getByRole('button', { name: /^Dismiss/ }))
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'After' })).toHaveFocus()
+  })
+
   it('takes the tint of its most severe item, each item keeping its own icon', () => {
     const { container, rerender } = render(
       <Note

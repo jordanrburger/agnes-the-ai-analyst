@@ -434,4 +434,22 @@ describe('SidePanel docked', () => {
     fireEvent.scroll(screen.getByText('Body').parentElement as HTMLElement)
     expect(onBodyScroll).toHaveBeenCalled()
   })
+
+  it('exposes the scrolling body to a feed on a phone', () => {
+    setPhone(true)
+    const onBodyScroll = vi.fn()
+    render(
+      <SidePanel
+        open
+        docked
+        onOpenChange={() => undefined}
+        title="Feed"
+        onBodyScroll={onBodyScroll}
+      >
+        <p>Body</p>
+      </SidePanel>,
+    )
+    fireEvent.scroll(screen.getByText('Body').parentElement as HTMLElement)
+    expect(onBodyScroll).toHaveBeenCalled()
+  })
 })

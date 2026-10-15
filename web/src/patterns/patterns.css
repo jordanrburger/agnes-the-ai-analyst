@@ -5606,16 +5606,6 @@ button.resource-chip:active {
   .activity-row__actions[data-quiet] {
     opacity: 1;
   }
-
-  .activity-row--table .activity-row__actions[data-quiet] {
-    display: none;
-  }
-}
-
-@container (max-width: 600px) {
-  .activity-row--table .activity-row__actions[data-quiet] {
-    display: none;
-  }
 }
 
 .activity-list[data-layout='table'] > li > .activity-row--table {
@@ -5929,6 +5919,14 @@ button.resource-chip:active {
 
 .status-mark[data-colour='success'] .status-mark__label {
   color: var(--ds-accent-success-ink);
+}
+
+.status-mark[data-colour='warning'] .status-mark__label {
+  color: var(--ds-accent-warn-ink);
+}
+
+.status-mark[data-colour='destructive'] .status-mark__label {
+  color: var(--ds-accent-danger-ink);
 }
 
 .status-mark[data-colour='neutral'] .status-mark__label {

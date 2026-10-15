@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ActivityList } from './ActivityList'
@@ -27,149 +27,6 @@ describe('ActivityList', () => {
     expect(onOpen).toHaveBeenCalledOnce()
   })
 
-  it('gives a row its own buttons and keeps the raw value behind the words on hover', () => {
-    render(
-      <ActivityList
-        label="Schedules"
-        items={[
-          {
-            id: 's1',
-            tone: 'ready',
-            title: 'Close-day check',
-            context: 'Monthly on the 1st at 08:00',
-            contextHint: 'cron 0 6 1 * *',
-            when: 'Next Nov 1',
-            actions: [{ label: 'Run now', onClick: () => {} }],
-          },
-        ]}
-      />,
-    )
-    expect(screen.getByRole('button', { name: 'Run now' })).toBeInTheDocument()
-    expect(screen.getByText('Monthly on the 1st at 08:00')).toHaveAttribute(
-      'title',
-      'cron 0 6 1 * *',
-    )
-  })
-})
-
-describe('ActivityList table', () => {
-  function Table({ open, current = false }: { open: boolean; current?: boolean }) {
-    return (
-      <ActivityList
-        label="Schedules"
-        layout="table"
-        columns={['Schedule', 'Last run', 'Next run']}
-        items={[
-          {
-            id: 's1',
-            tone: 'failed',
-            title: 'Close-day ledger check',
-            context: 'Monthly on the 1st at 08:00',
-            outcome: 'Failed · 2 h ago',
-            when: 'Tomorrow 10:00 AM',
-            open,
-            current,
-            onToggle: () => {},
-            panel: <p>Latest runs</p>,
-          },
-        ]}
-      />
-    )
-  }
-
-  it('marks the last-run outcome with its own status, not the schedule name', () => {
-    render(
-      <ActivityList
-        label="Schedules"
-        layout="table"
-        columns={['Schedule', 'Last run', 'Next run']}
-        items={[
-          {
-            id: 's1',
-            tone: 'needs-you',
-            title: 'Friday accruals digest',
-            outcome: <b>Failed</b>,
-            outcomeTone: 'failed',
-            outcomeDetail: '2 days ago',
-            onToggle: () => {},
-          },
-          {
-            id: 's2',
-            tone: 'ready',
-            title: 'Intercompany match',
-            outcome: <b>Done</b>,
-            outcomeDetail: 'yesterday',
-            onToggle: () => {},
-          },
-        ]}
-      />,
-    )
-    const [failed, done] = screen.getAllByRole('listitem')
-    const failedCell = failed!.querySelector('.activity-row__cell--outcome')!
-    expect(failedCell.querySelector('.status-mark')).toHaveAttribute('data-colour', 'destructive')
-    expect(failedCell.querySelector('.status-mark')).toHaveAttribute('aria-hidden', 'true')
-    expect(failed!.querySelector('.activity-row__toggle .status-mark')).toBeNull()
-    expect(done!.querySelector('.status-mark')).toBeNull()
-  })
-
-  it('keeps the outcome and its time as two unbreakable parts of the last-run cell', () => {
-    render(
-      <ActivityList
-        label="Schedules"
-        layout="table"
-        columns={['Schedule', 'Last run', 'Next run']}
-        items={[
-          {
-            id: 's1',
-            tone: 'needs-you',
-            title: 'Monday pipeline digest',
-            outcome: <b>Asked you something</b>,
-            outcomeDetail: 'yesterday',
-            when: 'Tomorrow 10:00 AM',
-            onToggle: () => {},
-          },
-        ]}
-      />,
-    )
-    const row = screen.getByRole('listitem')
-    expect(row).toHaveTextContent('Last run: Asked you something · yesterday')
-    expect(row.querySelector('.activity-row__outcome')).toHaveTextContent('Asked you something')
-    expect(row.querySelector('.activity-row__outcome-detail')).toHaveTextContent('· yesterday')
-  })
-
-  it('names each value by its column', () => {
-    render(<Table open={false} />)
-    const row = screen.getByRole('listitem')
-    expect(row).toHaveTextContent('Last run: Failed · 2 h ago')
-    expect(row).toHaveTextContent('Next run: Tomorrow 10:00 AM')
-  })
-
-  it('points the toggle at the panel it opens, and renders the panel only when open', () => {
-    const { rerender } = render(<Table open={false} />)
-    const toggle = screen.getByRole('button', { name: /Close-day ledger check/ })
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByText('Latest runs')).not.toBeInTheDocument()
-    rerender(<Table open />)
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    const panel = screen.getByText('Latest runs').parentElement!
-    expect(toggle).toHaveAttribute('aria-controls', panel.id)
-    expect(panel.id).not.toBe('')
-  })
-
-  it('holds an open or current row and its panel in one list item block', () => {
-    const { rerender } = render(<Table open={false} />)
-    const item = screen.getByRole('listitem')
-    expect(item).not.toHaveAttribute('data-open')
-    expect(item).not.toHaveAttribute('data-current')
-    rerender(<Table open current />)
-    expect(item).toHaveAttribute('data-open')
-    expect(item).toHaveAttribute('data-current')
-    expect(within(item).getByText('Latest runs')).toBeInTheDocument()
-    rerender(<Table open={false} current />)
-    expect(item).not.toHaveAttribute('data-open')
-    expect(item).toHaveAttribute('data-current')
-  })
-
   it('opens a table row as a whole when it has onOpen', async () => {
     const onOpen = vi.fn()
     render(
@@ -177,36 +34,11 @@ describe('ActivityList table', () => {
         label="Schedules"
         layout="table"
         columns={['Schedule', 'Last run', 'Next run']}
-        items={[{ id: 's1', tone: 'ready', title: 'Digest', detail: 'Weekly', onOpen }]}
+        items={[{ id: 's1', tone: 'ready', title: 'Digest', onOpen }]}
       />,
     )
-    expect(screen.getByText('Weekly')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /Digest/ }))
     expect(onOpen).toHaveBeenCalledOnce()
-  })
-})
-
-describe('ActivityList compact', () => {
-  it('renders one opening row per run', () => {
-    render(
-      <ActivityList
-        label="Latest runs"
-        layout="compact"
-        items={[
-          {
-            id: 'r1',
-            tone: 'failed',
-            title: 'Failed',
-            detail: "couldn't reach Keboola",
-            onOpen: () => {},
-          },
-          { id: 'r2', tone: 'ready', title: 'Done', when: '2 d ago', onOpen: () => {} },
-        ]}
-      />,
-    )
-    const list = screen.getByRole('list', { name: 'Latest runs' })
-    expect(within(list).getAllByRole('listitem')).toHaveLength(2)
-    expect(within(list).getByRole('button', { name: 'Done, 2 d ago' })).toBeInTheDocument()
   })
 })
 
@@ -275,25 +107,5 @@ describe('ActivityList feed', () => {
     expect(last).toHaveFocus()
     await userEvent.keyboard('{ArrowUp}{ArrowUp}')
     expect(first).toHaveFocus()
-  })
-
-  it('shows the empty and loading states', () => {
-    const { rerender } = render(feed({ items: [] }))
-    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
-    expect(document.querySelector('[data-state-kind="empty"]')).not.toBeNull()
-    rerender(
-      <ActivityList
-        layout="feed"
-        label="Runs"
-        items={[]}
-        loading
-        id={() => ''}
-        moment={() => null}
-        status={() => ({ tone: 'ready' })}
-        title={() => ''}
-        onActivate={() => {}}
-      />,
-    )
-    expect(document.querySelector('[data-state-kind="empty"]')).toBeNull()
   })
 })

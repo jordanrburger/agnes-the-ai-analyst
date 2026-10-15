@@ -106,6 +106,14 @@ function DismissButton({
 
 const FOCUSABLE = 'a[href], button:not([disabled])'
 
+function focusNextOutside(root: HTMLElement) {
+  const next = Array.from(document.querySelectorAll<HTMLElement>(FOCUSABLE)).find(
+    (el) =>
+      !root.contains(el) && root.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING,
+  )
+  next?.focus()
+}
+
 function listTone(items: NoteItem[]): NoteItem['tone'] {
   return items.some((item) => item.tone === 'danger') ? 'danger' : 'warn'
 }
@@ -150,6 +158,7 @@ function NoteList({ id, heading, dismissLabel, items, children }: NoteListProps)
                     hint={item.dismissHint}
                     onClick={() => {
                       dismissing.current = { id: item.id, index }
+                      if (items.length === 1 && root.current) focusNextOutside(root.current)
                       onDismiss()
                     }}
                   />
