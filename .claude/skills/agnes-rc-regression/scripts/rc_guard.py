@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shlex
 import sys
 import urllib.error
 import urllib.parse
@@ -39,7 +38,10 @@ Reads AGNES_RC_URL and AGNES_RC_TOKEN from the environment and never prints eith
 ADMIN_GROUP = "Admin"
 CREDENTIAL_STORE_SUFFIXES = (".auth",)
 SCAN_CHUNK_BYTES = 1 << 20
-ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+LITERAL_ASSIGNMENT = re.compile(
+    r"^(?:export\s+)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)="
+    r"(?:'(?P<single>[^']*)'|\"(?P<double>[^\"$`\\]*)\"|(?P<bare>[^\s'\"$`\\;&|<>(){}#]*))$"
+)
 CREDENTIAL_STORE_LINE = re.compile(r"^Authorization: Bearer \S+$")
 LIST_KEYS = ("items", "sessions", "groups", "members", "users")
 
@@ -213,14 +215,16 @@ def tokens_from(env_files: list[Path]) -> list[str]:
     for env_file in env_files:
         found = []
         for line in env_file.read_text().splitlines():
-            words = shlex.split(line, comments=True, posix=True)
-            if words[:1] == ["export"]:
-                words = words[1:]
-            if not words:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
                 continue
-            if len(words) != 1 or not ENV_ASSIGNMENT.match(words[0]):
-                raise ValueError("an --env-file may hold only NAME=value assignments, one per line")
-            name, value = words[0].split("=", 1)
+            match = LITERAL_ASSIGNMENT.match(stripped)
+            if not match:
+                raise ValueError("an --env-file may hold only literal NAME=value assignments, one per line")
+            name = match.group("name")
+            value = next(
+                v for v in (match.group("single"), match.group("double"), match.group("bare")) if v is not None
+            )
             if name == "AGNES_RC_TOKEN":
                 found.append(value)
         if len(found) != 1:
