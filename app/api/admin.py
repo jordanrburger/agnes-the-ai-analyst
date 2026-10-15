@@ -34,6 +34,7 @@ from app.api.server_config_overview import (
     ServerConfigOverviewResponse,
 )
 from app.api.server_config_settings import ServerConfigSettingsResponse, ServerConfigUpdateResponse
+from app.api.tokens import MAX_PAT_TTL_DAYS
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
@@ -1721,20 +1722,20 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         return
     if not isinstance(patch, dict):
         raise HTTPException(status_code=422, detail="data_apps must be an object")
-    unknown = sorted(k for k in patch if k != "deploy_wait_seconds")
-    if unknown:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"data_apps.{unknown[0]} cannot be changed here; only data_apps.deploy_wait_seconds is. "
-                "The rest of data_apps is set in instance.yaml."
-            ),
-        )
-    value = patch.get("deploy_wait_seconds")
-    if value is None:
-        return
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 120:
-        raise HTTPException(status_code=422, detail="data_apps.deploy_wait_seconds must be a number from 0 to 120")
+    bounds = {
+        "deploy_wait_seconds": (0, 120),
+        "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
+        "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
+    }
+    for key, value in patch.items():
+        if key not in bounds:
+            raise HTTPException(status_code=422, detail=f"data_apps.{key} cannot be changed here")
+        if value is None:
+            continue
+        lower, upper = bounds[key]
+        numeric = isinstance(value, (int, float)) if key == "deploy_wait_seconds" else isinstance(value, int)
+        if isinstance(value, bool) or not numeric or not lower <= value <= upper:
+            raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a number from {lower} to {upper}")
 
 
 def _validate_voice_switchboard_number(sections: dict[str, dict[str, Any]]) -> None:
@@ -2788,7 +2789,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
     "data_apps": (
-        "only data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
+        "only data_apps.deploy_wait_seconds, data_apps.credential_refresh_days and "
+        "data_apps.credential_expiry_warning_days; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
     ),
     "agents": (
@@ -2837,7 +2839,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("follows", "feed_scan_limit"),
     ),
     "observability": (("otlp", "endpoint"),),
-    "data_apps": (("deploy_wait_seconds",),),
+    "data_apps": (("deploy_wait_seconds",), ("credential_refresh_days",), ("credential_expiry_warning_days",)),
     "agents": (
         ("run_start_deadline_seconds",),
         ("agent_run_cancel_lock_timeout_ms",),
@@ -3825,6 +3827,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "data_apps": {
+        "credential_refresh_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Days before expiry to renew internal non-draft app credentials by redeploy (1-364). Read on every call.",
+        },
+        "credential_expiry_warning_days": {
+            "kind": "int",
+            "default": 14,
+            "hint": "Days before expiry to audit credentials that were not rotated (1-364). Read on every call.",
+        },
         "deploy_wait_seconds": {
             "kind": "int",
             "default": 30,

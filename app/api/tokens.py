@@ -21,8 +21,8 @@ from src.repositories import (
     audit_repo,
 )
 
-_MAX_PAT_TTL_DAYS = 365
-_MAX_PAT_TTL_SECONDS = _MAX_PAT_TTL_DAYS * 86400
+MAX_PAT_TTL_DAYS = 365
+_MAX_PAT_TTL_SECONDS = MAX_PAT_TTL_DAYS * 86400
 
 router = APIRouter(prefix="/auth/tokens", tags=["tokens"])
 admin_router = APIRouter(prefix="/auth/admin/tokens", tags=["tokens-admin"])
@@ -141,18 +141,22 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
     if payload.expires_in_days is None and payload.ttl_seconds is None and payload.scope != TELEMETRY_SCOPE:
         raise HTTPException(
             status_code=400,
-            detail=f"A token must expire: set expires_in_days (at most {_MAX_PAT_TTL_DAYS})",
+            detail=f"A token must expire: set expires_in_days (at most {MAX_PAT_TTL_DAYS})",
         )
     if payload.expires_in_days is not None and payload.expires_in_days <= 0:
         raise HTTPException(status_code=400, detail="expires_in_days must be a positive integer")
-    if payload.ttl_seconds is None and payload.expires_in_days is not None and payload.expires_in_days > _MAX_PAT_TTL_DAYS:
-        raise HTTPException(status_code=400, detail=f"expires_in_days must not exceed {_MAX_PAT_TTL_DAYS} (1 year)")
+    if (
+        payload.ttl_seconds is None
+        and payload.expires_in_days is not None
+        and payload.expires_in_days > MAX_PAT_TTL_DAYS
+    ):
+        raise HTTPException(status_code=400, detail=f"expires_in_days must not exceed {MAX_PAT_TTL_DAYS} (1 year)")
     if payload.ttl_seconds is not None and payload.ttl_seconds <= 0:
         raise HTTPException(status_code=400, detail="ttl_seconds must be a positive integer")
     if payload.ttl_seconds is not None and payload.ttl_seconds > _MAX_PAT_TTL_SECONDS:
         raise HTTPException(
             status_code=400,
-            detail=f"ttl_seconds must not exceed {_MAX_PAT_TTL_SECONDS} ({_MAX_PAT_TTL_DAYS} days)",
+            detail=f"ttl_seconds must not exceed {_MAX_PAT_TTL_SECONDS} ({MAX_PAT_TTL_DAYS} days)",
         )
 
     never_expires = payload.scope == TELEMETRY_SCOPE and payload.expires_in_days is None and payload.ttl_seconds is None
@@ -242,9 +246,7 @@ async def create_telemetry_token(
     name = f"{TELEMETRY_NAME_PREFIX}{payload.device}"
     repo = access_token_repo()
     telemetry_rows = [
-        row
-        for row in repo.list_for_user(user["id"], include_revoked=False)
-        if row.get("scopes") == TELEMETRY_SCOPE
+        row for row in repo.list_for_user(user["id"], include_revoked=False) if row.get("scopes") == TELEMETRY_SCOPE
     ]
     same_device = [row for row in telemetry_rows if row["name"] == name]
     if len(telemetry_rows) - len(same_device) >= MAX_ACTIVE_TELEMETRY_TOKENS:

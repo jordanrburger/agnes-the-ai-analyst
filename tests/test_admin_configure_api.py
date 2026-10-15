@@ -1533,18 +1533,25 @@ class TestWalletAuthorizationCeilingSetting:
 
 
 class TestDataAppsSection:
-    def test_deploy_wait_is_editable_and_the_rest_is_refused(self):
+    def test_deploy_wait_and_credential_windows_are_editable_and_the_rest_is_refused(self):
         from fastapi import HTTPException
 
         from app.api.admin import _EDITABLE_SECTIONS, _validate_data_apps_section
 
         assert "data_apps" in _EDITABLE_SECTIONS
         _validate_data_apps_section({"data_apps": {"deploy_wait_seconds": 45}})
+        _validate_data_apps_section(
+            {"data_apps": {"credential_refresh_days": 30, "credential_expiry_warning_days": 14}}
+        )
         for bad in (
             {"enabled": True},
             {"allow_same_origin": True},
             {"deploy_wait_seconds": 500},
             {"deploy_wait_seconds": "x"},
+            {"credential_refresh_days": 0},
+            {"credential_expiry_warning_days": 400},
+            {"credential_refresh_days": 1.5},
+            {"credential_expiry_warning_days": True},
         ):
             with pytest.raises(HTTPException) as exc:
                 _validate_data_apps_section({"data_apps": bad})

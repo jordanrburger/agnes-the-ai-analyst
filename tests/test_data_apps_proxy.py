@@ -257,6 +257,14 @@ def _create_app_row(slug="s", owner_id="owner1", state="running", sleep_mode="re
         app_id = repo.create(slug=slug, name=slug.upper(), owner_user_id=owner_id, sleep_mode=sleep_mode)
         if state != "created":
             repo.set_state(app_id, state)
+        if sleep_mode == "pause":
+            from app.api.data_apps import _mint_container_git_token, _mint_service_token
+            from src.repositories import users_repo
+
+            owner = users_repo().get_by_id(owner_id)
+            service_id, _ = _mint_service_token(slug, owner)
+            _mint_container_git_token(slug, slug, owner)
+            repo.update(app_id, service_token_id=service_id)
     finally:
         conn.close()
     return app_id
@@ -1989,3 +1997,44 @@ def test_ws_handshake_carries_viewer_headers(monkeypatch, client_granted, fake_r
     headers = captured["additional_headers"]
     assert set(headers) == {VIEWER_HEADER}  # only ours; the caller's forged one never reaches upstream
     assert _decode_assertion(headers[VIEWER_HEADER], "s", row["service_token_id"])["sub"] == "owner1"
+
+
+@pytest.mark.parametrize("mode", ["internal", "draft", "external"])
+def test_due_pause_wake_rotates_only_pinned_internal_apps(proxy_env, client_granted, fake_runner, mode):
+    from datetime import datetime, timedelta
+
+    from app.api.data_apps import _mint_container_git_token, _mint_service_token
+    from src.db import get_system_db
+    from src.repositories import data_apps_repo
+
+    repo = data_apps_repo()
+    if mode == "draft":
+        parent = repo.create(slug="parent", name="Parent", owner_user_id="owner1")
+        app_id = repo.create_draft(
+            parent_app_id=parent, slug="due", branch="moving", owner_user_id="owner1", sleep_mode="pause"
+        )
+    else:
+        app_id = repo.create(slug="due", name="Due", owner_user_id="owner1", repo_mode=mode, sleep_mode="pause")
+    owner = {"id": "owner1", "email": "owner@test.local"}
+    token_id, _ = _mint_service_token("due", owner)
+    git_id, _ = _mint_container_git_token("parent" if mode == "draft" else "due", "due", owner)
+    repo.update(app_id, service_token_id=token_id)
+    repo.set_state(app_id, "sleeping")
+    conn = get_system_db()
+    try:
+        conn.execute(
+            "UPDATE personal_access_tokens SET expires_at = ? WHERE id = ?",
+            [datetime.now(UTC) + timedelta(days=2), git_id],
+        )
+    finally:
+        conn.close()
+    response = client_granted.get("/apps/due/", headers={"accept": "application/json"})
+    assert response.status_code == 503
+    if mode == "internal":
+        assert [call[0] for call in fake_runner.up_calls] == ["due"]
+        assert fake_runner.resume_calls == []
+        assert repo.get(app_id)["service_token_id"] != token_id
+    else:
+        assert fake_runner.up_calls == []
+        assert fake_runner.resume_calls == ["due"]
+        assert repo.get(app_id)["service_token_id"] == token_id

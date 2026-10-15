@@ -25,7 +25,10 @@ from __future__ import annotations
 import base64
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+import pytest
 
 from tests.test_data_apps_git import _basic, data_apps_git_env  # noqa: F401
 
@@ -48,7 +51,7 @@ def test_the_deploy_path_does_not_hand_the_service_token_to_git():
     )
 
 
-def test_the_two_minted_credentials_carry_their_own_scope_and_no_expiry(data_apps_git_env):  # noqa: F811
+def test_the_two_minted_credentials_carry_their_own_scope_and_yearly_expiry(data_apps_git_env):  # noqa: F811
     from app.api.data_apps import _mint_container_git_token, _mint_service_token
     from src.repositories import access_token_repo
 
@@ -59,16 +62,20 @@ def test_the_two_minted_credentials_carry_their_own_scope_and_no_expiry(data_app
     git_claims = _claims(git_tok)
     assert git_claims["scope"] == "data-app-git:sales"
     assert git_claims["git_write"] is False
-    assert "exp" not in git_claims
 
     service_claims = _claims(service_tok)
     assert service_claims["scope"] == "data-app:sales-draft"
     assert "git_write" not in service_claims
-    assert "exp" not in service_claims
 
     assert git_id != service_id
-    assert access_token_repo().get_by_id(git_id)["expires_at"] is None
-    assert access_token_repo().get_by_id(service_id)["expires_at"] is None
+    from app.api.data_apps import _credential_datetime
+    from app.api.tokens import MAX_PAT_TTL_DAYS
+
+    now = datetime.now(UTC)
+    for token_id, claims in ((git_id, git_claims), (service_id, service_claims)):
+        expires_at = _credential_datetime(access_token_repo().get_by_id(token_id)["expires_at"])
+        assert abs(expires_at.timestamp() - claims["exp"]) < 1
+        assert now < expires_at <= now + timedelta(days=MAX_PAT_TTL_DAYS)
 
 
 def test_the_container_token_is_scoped_to_the_repo_not_the_app():
@@ -144,7 +151,7 @@ def test_superseded_container_tokens_are_revoked_after_a_successful_deploy():
     reasoning the service token's own revoke is placed after `_runner().up`.
     """
     src = SOURCE.read_text(encoding="utf-8")
-    call = "_revoke_container_git_tokens(owner[\"id\"], repo_slug, slug, keep=git_token_id)"
+    call = '_revoke_container_git_tokens(owner["id"], repo_slug, slug, keep=git_token_id)'
     assert call in src, "superseded container git tokens are never revoked"
     assert src.index("_runner().up(slug, spec, config_json)") < src.index(call), (
         "revoking before the runner accepts the deploy strands a sleeping container"
@@ -228,3 +235,58 @@ def test_absent_claim_still_allows_a_push(data_apps_git_env):  # noqa: F811
     headers = {"Authorization": _basic("x", data_apps_git_env["git_scoped_pat"])}
 
     assert c.get("/data-apps.git/sales/info/refs?service=git-receive-pack", headers=headers).status_code == 200
+
+
+def test_credential_due_checks_both_credentials_and_legacy_age(data_apps_git_env):  # noqa: F811
+    from app.api.data_apps import _mint_container_git_token, _mint_service_token, credential_due
+    from app.api.tokens import MAX_PAT_TTL_DAYS
+    from src.db import get_system_db
+    from src.repositories import access_token_repo, data_apps_repo
+
+    repo = data_apps_repo()
+    row = repo.get_by_slug("sales")
+    assert credential_due(row)
+    owner = {"id": "owner1", "email": "owner@test.local"}
+    service_id, _ = _mint_service_token("sales", owner)
+    git_id, _ = _mint_container_git_token("sales", "sales", owner)
+    repo.update(row["id"], service_token_id=service_id)
+    row = repo.get(row["id"])
+    assert not credential_due(row)
+    conn = get_system_db()
+    try:
+        conn.execute(
+            "UPDATE personal_access_tokens SET expires_at = ? WHERE id = ?",
+            [datetime.now(UTC) + timedelta(days=10), git_id],
+        )
+        assert credential_due(row)
+        conn.execute(
+            "UPDATE personal_access_tokens SET expires_at = NULL, created_at = ? WHERE id = ?",
+            [datetime.now(UTC) - timedelta(days=MAX_PAT_TTL_DAYS - 31), git_id],
+        )
+        assert not credential_due(row)
+        conn.execute(
+            "UPDATE personal_access_tokens SET created_at = ? WHERE id = ?",
+            [(datetime.now(UTC) - timedelta(days=MAX_PAT_TTL_DAYS - 29)).replace(tzinfo=None).isoformat(), git_id],
+        )
+        assert credential_due(row)
+    finally:
+        conn.close()
+    access_token_repo().revoke(service_id)
+    assert credential_due(row)
+
+
+@pytest.mark.parametrize(
+    "overrides,eligible",
+    [
+        ({}, True),
+        ({"is_draft": True}, False),
+        ({"repo_mode": "external"}, False),
+        ({"repo_mode": "linked"}, False),
+        ({"state": "linked"}, False),
+        ({"state": "linked_hidden"}, False),
+    ],
+)
+def test_rotation_eligibility_excludes_moving_refs_and_linked_apps(overrides, eligible):
+    from app.api.data_apps import rotation_eligible
+
+    assert rotation_eligible({"repo_mode": "internal", "state": "running", **overrides}) is eligible

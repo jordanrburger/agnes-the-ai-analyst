@@ -2883,3 +2883,128 @@ class TestIsChatSessionCredential:
         token = create_access_token("owner1", "owner@test.local", typ="session")
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is False
         assert is_chat_session_credential(_request_with()) is False
+
+
+def test_credential_rotation_isolates_failures_honors_leases_and_audits(
+    api_env, admin_client, fake_runner, monkeypatch
+):
+    from datetime import UTC, datetime, timedelta
+
+    from app.api.data_apps import _mint_container_git_token, _mint_service_token, release_op_lease, try_acquire_op_lease
+    from src.db import get_system_db
+    from src.repositories import access_token_repo, audit_repo, data_apps_repo
+
+    repo = data_apps_repo()
+    owner = {"id": "owner1", "email": "owner@test.local"}
+    ids = {}
+    credentials = {}
+    for slug, mode in (
+        ("renew", "internal"),
+        ("bad", "internal"),
+        ("busy", "internal"),
+        ("external", "external"),
+        ("linked", "linked"),
+    ):
+        ids[slug] = repo.create(slug=slug, name=slug, owner_user_id="owner1", repo_mode=mode)
+    ids["draft"] = repo.create_draft(parent_app_id=ids["renew"], slug="draft", branch="draft", owner_user_id="owner1")
+    for slug, app_id in ids.items():
+        repo.set_state(app_id, "linked" if slug == "linked" else "running")
+        if slug == "linked":
+            continue
+        service_id, _ = _mint_service_token(slug, owner)
+        git_id, _ = _mint_container_git_token("renew" if slug == "draft" else slug, slug, owner)
+        repo.update(app_id, service_token_id=service_id)
+        credentials[slug] = (service_id, git_id)
+    repo.record_deploy(ids["renew"], "pinned-sha")
+    conn = get_system_db()
+    try:
+        for pair in credentials.values():
+            for token_id in pair:
+                conn.execute(
+                    "UPDATE personal_access_tokens SET expires_at = ? WHERE id = ?",
+                    [datetime.now(UTC) + timedelta(days=3), token_id],
+                )
+    finally:
+        conn.close()
+    up = fake_runner.up
+
+    def fail_one(slug, spec, config_json):
+        if slug == "bad":
+            raise RunnerUnavailable("unavailable")
+        return up(slug, spec, config_json)
+
+    monkeypatch.setattr(fake_runner, "up", fail_one)
+    acquired, holder = try_acquire_op_lease("busy")
+    assert acquired
+    try:
+        response = admin_client.post("/api/data-apps/rotate-credentials")
+        assert response.status_code == 200, response.text
+        assert response.json() == {"rotated": 1, "skipped_ineligible": 2, "skipped_busy": 1, "failed": 1, "warned": 8}
+    finally:
+        release_op_lease("busy", holder)
+    renewed = repo.get(ids["renew"])
+    assert renewed["state"] == "running"
+    assert renewed["deployed_sha"] == "pinned-sha"
+    assert [call[0] for call in fake_runner.up_calls] == ["renew"]
+    for token_id in credentials["renew"]:
+        assert access_token_repo().get_by_id(token_id)["revoked_at"] is not None
+    assert repo.get(ids["bad"])["state"] == "error"
+    for slug in ("bad", "draft", "external", "busy"):
+        for token_id in credentials[slug]:
+            assert access_token_repo().get_by_id(token_id)["revoked_at"] is None
+    events, _ = audit_repo().query(action="data_app.credential_expiring")
+    params = [json.loads(event["params"]) if isinstance(event["params"], str) else event["params"] for event in events]
+    assert {(p["slug"], p["kind"], p["reason"]) for p in params} == {
+        (slug, kind, reason)
+        for slug, reason in (
+            ("draft", "ineligible"),
+            ("external", "ineligible"),
+            ("busy", "busy"),
+            ("bad", "rotation_failed"),
+        )
+        for kind in ("service", "container_git")
+    }
+    events, _ = audit_repo().query(action="data_app.credentials_rotate")
+    assert [event["resource"] for event in events] == ["data_app:renew"]
+    acquired, holder = try_acquire_op_lease("bad")
+    assert acquired
+    release_op_lease("bad", holder)
+
+
+def test_credential_rotation_requires_admin(client_as_user):
+    response = client_as_user.post("/api/data-apps/rotate-credentials")
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("wait_seconds", "status", "expected_state", "rotated", "failed"),
+    [
+        (5, {"container": "running", "ready": True}, "running", 1, 0),
+        (0, {"container": "running", "ready": False}, "deploying", 1, 0),
+        (0.2, {"container": "stopped", "ready": False}, "error", 0, 1),
+    ],
+)
+def test_credential_rotation_follows_deploy_readiness(
+    api_env, admin_client, fake_runner, wait_seconds, status, expected_state, rotated, failed
+):
+    from app import instance_config
+    from src.repositories import data_apps_repo
+
+    (api_env["data_dir"] / "state" / "instance.yaml").write_text(
+        yaml.dump({"data_apps": {"enabled": True, "deploy_wait_seconds": wait_seconds}})
+    )
+    instance_config._instance_config = None
+    repo = data_apps_repo()
+    app_id = repo.create(slug="readiness", name="Readiness", owner_user_id="owner1")
+    repo.set_state(app_id, "running")
+    fake_runner._status = status
+    response = admin_client.post("/api/data-apps/rotate-credentials")
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "rotated": rotated,
+        "failed": failed,
+        "skipped_ineligible": 0,
+        "skipped_busy": 0,
+        "warned": 0,
+    }
+    assert repo.get(app_id)["state"] == expected_state

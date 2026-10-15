@@ -66,6 +66,7 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import exc as sa_exc
 from starlette.concurrency import run_in_threadpool
 
+from app.api.tokens import MAX_PAT_TTL_DAYS
 from app.auth.access import (
     access_denied_detail,
     has_resource_access,
@@ -209,6 +210,8 @@ _CONFIG_DEFAULTS = {
     # three-way mode, not a feature flag (see `_deploy_check_mode`).
     "deploy_checks": "warn",
     "deploy_wait_seconds": 30,
+    "credential_refresh_days": 30,
+    "credential_expiry_warning_days": 14,
     # App-owned tables (data-apps write-back path, task C) — flat integer
     # caps read by `src.data_apps.tables_service.TableLimits.from_config`.
     # Plain ints, not switches — see `config/instance.yaml.example`'s
@@ -841,8 +844,8 @@ def _mint_service_token(slug: str, owner: dict) -> tuple[str, str]:
     fail-closed refuses it everywhere else. Before that gate existed, code
     running in the container — including an externally-cloned, less-trusted
     repo — reached `/api/admin/*` whenever the owner was an Admin, and could
-    call `POST /cli/auth/rescope-surface` to trade this token (minted WITHOUT
-    expiry, see `omit_exp` below) for a fresh 90-day full-surface PAT.
+    call `POST /cli/auth/rescope-surface` to trade this token for a fresh
+    90-day full-surface PAT.
 
     What the gate does NOT change: within that surface the app still reads
     with the OWNER's grants, evaluated live per request. That is the
@@ -860,18 +863,14 @@ def _mint_service_token(slug: str, owner: dict) -> tuple[str, str]:
     (as `#password`/`AGNES_TOKEN`), never returned to the caller.
     """
     token_id = str(uuid.uuid4())
+    ttl = timedelta(days=MAX_PAT_TTL_DAYS)
+    expires_at = datetime.now(UTC) + ttl
     jwt_token = create_access_token(
         user_id=owner["id"],
         email=owner["email"],
         token_id=token_id,
         typ="pat",
-        # No `exp` claim, matching the `expires_at=None` on the row below. The
-        # two disagreed: the record said "never", the JWT carried the default
-        # 30-day expiry, so a hosted app that slept and woke more than a month
-        # after its last deploy started failing every Agnes call with nothing
-        # anywhere saying why. (Devin Review on this PR, on the sibling git
-        # token; the same mismatch was here.)
-        omit_exp=True,
+        expires_delta=ttl,
         extra_claims={"scope": f"data-app:{slug}"},
     )
     prefix = token_id.replace("-", "")[:8]
@@ -882,7 +881,7 @@ def _mint_service_token(slug: str, owner: dict) -> tuple[str, str]:
         name=f"data-app:{slug}",
         token_hash=token_hash,
         prefix=prefix,
-        expires_at=None,
+        expires_at=expires_at,
         surface="stack",
     )
     return token_id, jwt_token
@@ -903,39 +902,26 @@ def _mint_container_git_token(repo_slug: str, app_slug: str, owner: dict) -> tup
     stuck in `error`, and nothing in the Agnes log to say why — the rejection
     happens inside the git surface, which does not log a denial.
 
-    Two properties matter and they pull in different directions from
-    `_mint_git_credential`, which is the *analyst's* 24-hour authoring
-    credential:
-
-    - **Scope follows the REPO, not the app.** A draft shares its parent's
-      repository, and the git surface pins `scope`'s slug to the repo being
-      requested — a token minted for the draft's own slug is refused against
-      the parent's repo. Callers pass `repo_slug`, already resolved.
-    - **No expiry.** The container re-clones whenever it is recreated, which
-      includes waking from `sleep_mode: recreate` long after the deploy. A
-      24-hour token would leave an app that deployed fine on Monday unable to
-      wake on Wednesday — a failure that looks like a hosting bug and is not
-      one. This matches `_mint_service_token`, which is unbounded for the same
-      reason, and carries the same documented trade-off.
+    Scope follows the REPO, not the app. A draft shares its parent's
+    repository, and the git surface pins `scope`'s slug to the repo being
+    requested — a token minted for the draft's own slug is refused against
+    the parent's repo. Callers pass `repo_slug`, already resolved.
     """
     token_id = str(uuid.uuid4())
+    ttl = timedelta(days=MAX_PAT_TTL_DAYS)
+    expires_at = datetime.now(UTC) + ttl
     jwt_token = create_access_token(
         user_id=owner["id"],
         email=owner["email"],
         token_id=token_id,
         typ="pat",
-        # No `exp` claim — see `_mint_service_token`. The container re-clones
-        # on every recreate, including waking from `sleep_mode: recreate` long
-        # after the deploy, which is the whole reason this credential is
-        # unbounded; a 30-day JWT expiry made that wake fail to fetch its own
-        # code and crash-loop with no explanation. (Devin Review on this PR.)
-        omit_exp=True,
+        expires_delta=ttl,
         # Clone-only. The scope encodes WHICH repo, never what may be done to
         # it, and this credential is minted for the app's OWNER — so without
         # this claim the git surface saw an owner and allowed pushes, making
-        # "the clone token" a non-expiring read/write credential sitting in
-        # every hosted container's `config.json`. Enforced in
-        # `app/api/data_apps_git.py`. (agnes-reviewer-rbac on this PR.)
+        # "the clone token" a read/write credential sitting in every hosted
+        # container's `config.json`. Enforced in `app/api/data_apps_git.py`.
+        # (agnes-reviewer-rbac on this PR.)
         extra_claims={"scope": f"data-app-git:{repo_slug}", "git_write": False},
     )
     access_token_repo().create(
@@ -944,7 +930,7 @@ def _mint_container_git_token(repo_slug: str, app_slug: str, owner: dict) -> tup
         name=_container_git_token_name(repo_slug, app_slug),
         token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
         prefix=token_id.replace("-", "")[:8],
-        expires_at=None,
+        expires_at=expires_at,
     )
     return token_id, jwt_token
 
@@ -973,13 +959,6 @@ def _container_git_token_name(repo_slug: str, app_slug: str) -> str:
 def _revoke_container_git_tokens(owner_id: str, repo_slug: str, app_slug: str, *, keep: str | None = None) -> None:
     """Revoke this app's container git tokens, optionally sparing the newest.
 
-    These are minted with **no expiry** on purpose — a container re-clones
-    whenever it is recreated, including waking from `sleep_mode: recreate`
-    long after the deploy — so nothing ages them out. Every deploy minted
-    another and none was recorded anywhere, so they accumulated without bound
-    and stayed valid forever, including for apps that had since been deleted.
-    Each one grants read/write on the app's repository.
-
     Best-effort per token: on the deploy path this runs after a deploy the
     caller already considers successful, and a bookkeeping failure must not
     turn it into an error. (Devin Review on this PR.)
@@ -993,6 +972,71 @@ def _revoke_container_git_tokens(owner_id: str, repo_slug: str, app_slug: str, *
     for token in tokens:
         if token.get("name") == name and token.get("id") != keep:
             _revoke_quietly(token["id"])
+
+
+def _credential_window_days(key: str) -> int:
+    try:
+        value = int(_effective_config()[key])
+    except (TypeError, ValueError, OverflowError):
+        value = _CONFIG_DEFAULTS[key]
+    return max(1, min(value, MAX_PAT_TTL_DAYS - 1))
+
+
+def _credential_datetime(value: datetime | str | None) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def rotation_eligible(row: dict) -> bool:
+    return (
+        not row.get("is_draft")
+        and row.get("repo_mode") == "internal"
+        and row.get("state") not in ("linked", "linked_hidden")
+    )
+
+
+def _app_credentials(row: dict) -> list[tuple[str, dict]]:
+    tokens = access_token_repo()
+    result = []
+    if row.get("service_token_id"):
+        service = tokens.get_by_id(row["service_token_id"])
+        if service:
+            result.append(("service", service))
+    repo_slug = row["slug"]
+    if row.get("is_draft") and row.get("parent_app_id"):
+        parent = data_apps_repo().get(row["parent_app_id"])
+        if parent:
+            repo_slug = parent["slug"]
+    name = _container_git_token_name(repo_slug, row["slug"])
+    result.extend(
+        ("container_git", token)
+        for token in tokens.list_for_user(row["owner_user_id"], include_revoked=False)
+        if token.get("name") == name
+    )
+    return result
+
+
+def credential_due(row: dict) -> bool:
+    credentials = _app_credentials(row)
+    if not any(kind == "service" and not token.get("revoked_at") for kind, token in credentials):
+        return True
+    now = datetime.now(UTC)
+    refresh = _credential_window_days("credential_refresh_days")
+    for _, token in credentials:
+        if token.get("revoked_at"):
+            continue
+        expires_at = _credential_datetime(token.get("expires_at"))
+        if expires_at is not None:
+            if expires_at <= now + timedelta(days=refresh):
+                return True
+        else:
+            created_at = _credential_datetime(token.get("created_at"))
+            if created_at is not None and created_at <= now - timedelta(days=MAX_PAT_TTL_DAYS - refresh):
+                return True
+    return False
 
 
 _GIT_CREDENTIAL_TTL = timedelta(hours=24)
@@ -3171,6 +3215,92 @@ async def record_runner_event(
     resource = f"data_app:{slug}" if slug else None
     log_safe(action=payload.action, resource=resource, params=payload.params, client_kind="system")
     return Response(status_code=204)
+
+
+@router.post("/rotate-credentials")
+def rotate_data_app_credentials(user: dict = Depends(require_admin)) -> dict[str, int]:
+    """Renew expiring credentials by redeploying pinned internal apps; audit unrotated credentials near expiry."""
+    _feature_gate()
+    repo = data_apps_repo()
+    counts = {"rotated": 0, "skipped_ineligible": 0, "skipped_busy": 0, "failed": 0, "warned": 0}
+    for row in repo.list(limit=100000):
+        if row.get("repo_mode") == "linked" or row["state"] in ("linked", "linked_hidden"):
+            continue
+        rotated = False
+        reason = "ineligible"
+        try:
+            if row["state"] == "running" and credential_due(row):
+                if not rotation_eligible(row):
+                    counts["skipped_ineligible"] += 1
+                else:
+                    acquired, holder = try_acquire_op_lease(row["slug"])
+                    if not acquired:
+                        counts["skipped_busy"] += 1
+                        reason = "busy"
+                        logger.info("rotate-credentials: skipping %s; another operation is in flight", row["slug"])
+                    else:
+                        try:
+                            fresh = repo.get(row["id"])
+                            if (
+                                fresh
+                                and fresh["state"] == "running"
+                                and rotation_eligible(fresh)
+                                and credential_due(fresh)
+                            ):
+                                reason = "rotation_failed"
+                                repo.set_state(row["id"], "deploying", "renewing credentials")
+                                try:
+                                    redeploy_current(fresh)
+                                    repo.set_state(row["id"], "deploying", "starting")
+                                    readiness = _await_container_ready(row["slug"], _deploy_wait_seconds())
+                                    if readiness == "failed":
+                                        raise RuntimeError("container exited after credential rotation")
+                                    if readiness == "ready":
+                                        repo.set_state(row["id"], "running")
+                                except Exception:
+                                    current = repo.get(row["id"])
+                                    if current and current["state"] == "deploying":
+                                        repo.set_state(row["id"], "error", "credential rotation failed")
+                                    raise
+                                rotated = True
+                                counts["rotated"] += 1
+                                log_safe(
+                                    user_id=user["id"],
+                                    action="data_app.credentials_rotate",
+                                    resource=f"data_app:{row['slug']}",
+                                    params={"slug": row["slug"]},
+                                )
+                        finally:
+                            release_op_lease(row["slug"], holder)
+        except Exception:
+            counts["failed"] += 1
+            reason = "rotation_failed"
+            logger.exception("credential rotation failed for data app %s", row["slug"])
+        if rotated:
+            continue
+        try:
+            current = repo.get(row["id"])
+            if not current or current.get("repo_mode") == "linked" or current["state"] in ("linked", "linked_hidden"):
+                continue
+            deadline = datetime.now(UTC) + timedelta(days=_credential_window_days("credential_expiry_warning_days"))
+            for kind, token in _app_credentials(current):
+                expires_at = _credential_datetime(token.get("expires_at"))
+                if not token.get("revoked_at") and expires_at is not None and expires_at <= deadline:
+                    log_safe(
+                        user_id=user["id"],
+                        action="data_app.credential_expiring",
+                        resource=f"data_app:{row['slug']}",
+                        params={
+                            "slug": row["slug"],
+                            "kind": kind,
+                            "expires_at": expires_at.isoformat(),
+                            "reason": reason,
+                        },
+                    )
+                    counts["warned"] += 1
+        except Exception:
+            logger.exception("credential expiry audit failed for data app %s", row["slug"])
+    return counts
 
 
 @router.post("/reap-idle")

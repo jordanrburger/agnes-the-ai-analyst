@@ -61,10 +61,12 @@ from app.api.data_apps import (
     OwnerNotFoundError,
     _can_view,
     _feature_gate,
+    credential_due,
     get_data_app_readiness,
     preview_cookie_name,
     redeploy_current,
     release_op_lease,
+    rotation_eligible,
     same_origin_serving_allowed,
     try_acquire_op_lease,
 )
@@ -431,7 +433,16 @@ async def _trigger_wake(app_row: dict) -> None:
         return  # another request/replica already owns this app's wake, or a manual deploy/stop is in flight
 
     repo = data_apps_repo()
-    if app_row.get("sleep_mode") == "pause":
+    try:
+        renew_on_wake = (
+            app_row.get("sleep_mode") == "pause"
+            and rotation_eligible(app_row)
+            and await run_in_threadpool(credential_due, app_row)
+        )
+    except Exception:
+        release_op_lease(slug, holder)
+        raise
+    if app_row.get("sleep_mode") == "pause" and not renew_on_wake:
 
         def _resume_and_release() -> None:
             try:
