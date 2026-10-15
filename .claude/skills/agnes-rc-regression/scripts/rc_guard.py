@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -27,6 +28,9 @@ Reads AGNES_RC_URL and AGNES_RC_TOKEN from the environment and never prints eith
       never titles). With --delete, archive and permanently delete exactly the listed ids that
       are also in the window; an id outside it is refused. Agent-builder conversations are not
       listed by the chat API; the agent that opens one deletes it.
+  rc_guard.py revoke <run-local token.json>
+      Revoke exactly the captured operator PAT (DELETE /auth/tokens/<its jti>, sent with
+      that token to the server recorded next to it). Prints the status only.
   rc_guard.py leakcheck [--token-file <CLI profile token.json>]... <file or directory>...
       Count occurrences of the operator tokens (access_token from each --token-file, or
       AGNES_RC_TOKEN from the environment) in agent outputs and evidence, directories recursively. Only a persona header file
@@ -266,6 +270,27 @@ def all_sessions(client: Client) -> list[dict]:
         seen.add(cursor)
 
 
+def token_id(token: str) -> str:
+    parts = token.split(".")
+    if len(parts) != 3:
+        raise ValueError("the captured credential is not a JWT")
+    claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+    jti = claims.get("jti") if isinstance(claims, dict) else None
+    if not isinstance(jti, str) or not jti:
+        raise ValueError("the captured credential carries no token id")
+    return jti
+
+
+def revoke(token_file: Path) -> int:
+    payload = json.loads(token_file.read_text())
+    os.environ["AGNES_RC_URL"] = str(payload["server"])
+    os.environ["AGNES_RC_TOKEN"] = str(payload["access_token"])
+    client = Client()
+    status, _ = client.call("DELETE", f"/auth/tokens/{urllib.parse.quote(token_id(payload['access_token']))}")
+    print(f"revoke captured token: {status}")
+    return 0 if status in (200, 204, 404) else 1
+
+
 def take_snapshot(client: Client) -> dict:
     me = client.get("/api/me")
     account_id = me.get("account_id")
@@ -326,6 +351,12 @@ def main(argv: list[str]) -> int:
             print(redact(f"TOKEN FOUND {hits}x in {path}", secrets))
         print("no token found" if not counts else f"token found in {len(counts)} file(s): stop and rotate it")
         return 1 if counts else 0
+    if cmd == "revoke":
+        try:
+            return revoke(Path(args[0]))
+        except (OSError, KeyError, ValueError):
+            print("revoke could not run: the token file is unreadable or not a captured credential")
+            return 1
     client = Client()
     if cmd == "snapshot":
         snap = take_snapshot(client)

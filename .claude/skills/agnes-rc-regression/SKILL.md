@@ -608,15 +608,22 @@ operator account is admin, the Admin group has exactly its original members
 drift=0; for i in rc baseline; do (set -a; . $RUN/$i.env; set +a; python -I $S/rc_guard.py verify $RUN/baseline/guard.$i.json) || drift=1; done; [ $drift -eq 0 ]
 ```
 
+The lead first revokes the two captured operator PATs themselves, which
+holds even if the operator signed the CLI profile in again during the run:
+
+```bash
+for i in rc baseline; do python -I $S/rc_guard.py revoke $RUN/$i.token.json; done
+```
+
 The lead then deletes `$RUN/state.json`,
 `$RUN/state.baseline-instance.json`, `$RUN/rc.token.json`, `$RUN/baseline.token.json`, `$RUN/rc.env`, `$RUN/baseline.env`,
 `$RUN/rc.auth`, `$RUN/baseline.auth`, every persona header file the agents
 created (`find "$RUN" -name '*.auth' -delete`) and every CLI credential store
 under the run (`find "$RUN" -path '*/.config/agnes' -prune -exec rm -rf {} +`),
-checks that `find "$RUN" \( -name '*token.json' -o -name '*.auth' -o -name
-'*.env' \)` prints nothing, and records the result in
-`$RUN/triage/final_cleanup.md`. The admin PATs themselves stay in the
-operator's CLI profiles until the operator removes them: `agnes profile remove
-<profile>` deletes the profile and attempts to revoke the token; when it
-reports that the server-side token was not revoked, the operator revokes it on
-`/me/profile` of that instance. The lead says so in the final message.
+checks that `find "$RUN" -path "$RUN/src" -prune -o \( -name '*token.json' -o
+-name '*.auth' -o -name '*.env' \) -print` prints nothing (the RC checkout
+holds test fixtures with such names), and records the result in
+`$RUN/triage/final_cleanup.md`. The operator's CLI profiles stay; `agnes profile remove
+<profile>` removes one and attempts to revoke its current token. When a
+`revoke` above did not answer 204 or 404, the operator revokes that PAT on
+`/me/profile` of the instance. The lead says so in the final message.
