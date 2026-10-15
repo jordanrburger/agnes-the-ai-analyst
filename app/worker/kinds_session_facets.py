@@ -446,6 +446,12 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
     )
 
 
+def _personal_capture_on() -> bool:
+    from src.corporate_memory.personal_capture import personal_capture_on
+
+    return personal_capture_on()
+
+
 def _skipped(reason: str) -> dict:
     return {"status": "skipped", "reason": reason, "processed": 0}
 
@@ -494,7 +500,8 @@ def run_session_facets(payload: dict) -> dict:
     if "chat" not in cfg["corpora"]:
         return _skipped("chat corpus not enabled")
     knowledge_signals = get_memory_config() is not None
-    version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    personal_signals = knowledge_signals and _personal_capture_on()
+    version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
     walk_name = walk_watermark_name(version)
 
     try:
@@ -651,7 +658,12 @@ def run_session_facets(payload: dict) -> dict:
             return None
         try:
             result = extract_facets(
-                record, extractor, model=model, timeout_s=remaining, knowledge_signals=knowledge_signals
+                record,
+                extractor,
+                model=model,
+                timeout_s=remaining,
+                knowledge_signals=knowledge_signals,
+                personal_signals=personal_signals,
             )
         except FacetExtractionError as exc:
             refusal = _provider_refusal(exc)

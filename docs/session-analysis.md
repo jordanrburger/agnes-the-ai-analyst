@@ -272,6 +272,33 @@ Two things invalidate the whole cache, not just one conversation:
   deliberate prompt change: every existing row becomes stale project-wide
   the moment you do, and reprocessing the backlog costs real LLM money.
 
+## Facet definitions
+
+The system prompt defines every value it asks for, from one source each in
+`src/session_analysis/record.py`: `OUTCOME_TYPE_DEFINITIONS`,
+`FAILURE_TYPE_DEFINITIONS` and `SENTIMENT_DEFINITIONS` (the enums are their
+keys, so a value cannot be added without its definition). Sentiment is judged
+only from the user's own messages after their first request:
+
+- `no_reaction` (the default, also for a reply the parser cannot read): the
+  user sent nothing after the request, or nothing evaluative. It is never
+  counted as neutral.
+- `positive`: thanks, praise, acceptance, or building on an answer approvingly.
+- `neutral`: further engaged turns with no feeling either way.
+- `negative`: the user says an answer is wrong, unhelpful or not what they
+  asked, or corrects it once.
+- `frustrated`: repeated correction, restating the same request, an escalating
+  tone, or giving up.
+
+The page's sentiment breakdown, the sentiment filter and the Audit
+"contradiction" check read multi-turn conversations only (`turn_count` of at
+least `MULTI_TURN_MIN_TURNS`, 2), where there is a reaction to read. The
+contradiction check compares the verdict with the sentiment: a success the user
+reacted to negatively or with frustration, or a failure they reacted to
+positively, unless explicit feedback or an external outcome decided the
+verdict. `estimated_satisfaction` is no longer asked for since prompt versions
+2 and 5; the column stays for older rows and new rows leave it null.
+
 ## Reconciliation: how `task_succeeded` is decided
 
 The LLM's own verdict is not the last word. Six ordered rules run in
@@ -422,14 +449,25 @@ is delivered.
 
 With `corporate_memory_v2.enabled` on (`instance.yaml`, off by default,
 Postgres-only), facet extraction runs the signals prompt version
-(`SIGNALS_PROMPT_VERSION`, currently 4), which also asks the model for
+(`SIGNALS_PROMPT_VERSION`, currently 5), which also asks the model for
 `knowledge_signals` of four kinds: `user_taught` and `user_corrected` (a person
 taught or corrected knowledge about the organization), `source_gap` (the
 assistant found that what is written down about the data, such as a semantic
 model, metric, glossary entry or skill, is wrong, out of date or silent about
 something the answer depended on) and `knowledge_missing` (the organization has
 not decided or written down something the conversation needed; its subject is
-the open question). The prompt also lists what is not knowledge: what the
+the open question). The personal kind `user_stated_self` is asked for only in
+the chat corpus, and only when `personal_memory_capture` is on: that run uses
+`PERSONAL_SIGNALS_PROMPT_VERSION` (6), whose prompt adds the kind's definition
+(a lasting fact about the person's own work, in words they typed, with a
+subject that names only the kind of fact). Uploaded analyst sessions never get
+it: a sample of that corpus fired it in most conversations, because briefs and
+automated prompts sit in the user's turn. Turning the switch on re-extracts
+that instance's chat conversations once. The parser and the guards are in place for it (`PERSONAL_KIND`, at most three
+per conversation outside the organization's cap of five), and it is never
+stored in a shared table: the facet row and the capture ledger
+(`memory_signal_captures`) leave it out, so `session_facets.knowledge_signals`
+never holds it. The prompt also lists what is not knowledge: what the
 assistant read from a written source and used as written, the state of the
 workspace (what is registered, synced or permitted, how the tools work), what a
 document collection, knowledge base or fact graph contains, lacks or gets wrong,
@@ -440,15 +478,18 @@ results of one analysis, one-off details of a deal, the assistant's unconfirmed
 assumptions and guesses, refused requests and formatting preferences. Its transcript lines carry
 a `[tN]` turn marker (`src/session_analysis/prompt.py::render_marked_transcript`)
 so a signal can cite which turn it came from. With the switch off, extraction
-keeps prompt version 1, unchanged, with no `knowledge_signals` and no turn
-markers. The version is part of the facet cache key, so turning the switch on
+runs prompt version 2 (`PROMPT_VERSION`), with no `knowledge_signals` and no
+turn markers. The version is part of the facet cache key, so turning the switch on
 re-analyzes both corpora once (the chat walk restarts under its
-`session_facets:v4` watermark; the analyst processor's `version` moves to 4 and
+`session_facets:v5` watermark; the analyst processor's `version` moves to 5 and
 the runner re-offers every file), and turning it off re-analyzes nothing,
-because a signals-version row counts as current for version 1. The analyst
+because a signals-version row counts as current for version 2. A row from
+signals version 3 or 4 also counts as current for version 2 although it
+predates the version 5 definitions, so an instance that turns memory off
+keeps those rows' older sentiment until the conversation changes. The analyst
 processor declares `accepts_newer_versions`, so the runner's state check
 (`scan_unprocessed_for`/`is_processed` with `accept_newer=True`) also treats a
-file processed at a newer version as done for version 1 and does not re-offer
+file processed at a newer version as done for version 2 and does not re-offer
 it. Raising `SIGNALS_PROMPT_VERSION` re-analyzes both corpora once more on an
 instance with the switch on, and only there. Each
 `knowledge_signals` entry of an excerptable kind gets one further LLM call

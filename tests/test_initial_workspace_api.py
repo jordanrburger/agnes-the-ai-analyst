@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.process_env import restore_env_after_test
+
 # ---------------------------------------------------------------------------
 # Fake-remote helpers (mirror tests/test_marketplace.py)
 # ---------------------------------------------------------------------------
@@ -580,13 +582,14 @@ def test_list_template_files_deterministic(clean_env, fake_remote):
 # ===========================================================================
 
 
-def test_persist_overlay_token_concurrent_writes(clean_env):
+def test_persist_overlay_token_concurrent_writes(clean_env, monkeypatch):
     """Two threads writing different keys produce a valid merged overlay.
 
     Before the refactor, this test would intermittently fail because
     marketplaces._persist_token had no lock. With the shared helper,
     the lock guarantees both keys land in the final file.
     """
+    restore_env_after_test(monkeypatch, "AGNES_KEY_A", "AGNES_KEY_B")
     from app.secrets import _state_dir, persist_overlay_token
 
     barrier = threading.Barrier(2)
@@ -756,6 +759,7 @@ def test_admin_post_https_validation(web_client):
 
 def test_admin_post_token_routes_to_env_overlay(web_client, monkeypatch):
     """Token in POST body lands in .env_overlay, env-var name in YAML."""
+    restore_env_after_test(monkeypatch, "AGNES_INITIAL_WORKSPACE_TOKEN")
     import yaml
 
     from app.secrets import _state_dir

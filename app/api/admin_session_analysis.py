@@ -809,11 +809,14 @@ def prompt_disclosure(_user: dict = Depends(require_admin)) -> dict:
     always answered with the base generation would show the wrong live
     prompt on every instance with memory enabled.
     """
+    from src.corporate_memory.personal_capture import personal_capture_on
+
     knowledge_signals = get_memory_config() is not None
-    version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    personal_signals = knowledge_signals and personal_capture_on()
+    version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
     return {
         "prompt_version": version,
-        "system_prompt": system_prompt(knowledge_signals=knowledge_signals),
+        "system_prompt": system_prompt(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
         "task_categories": list(TASK_CATEGORIES),
         "outcome_types": list(OUTCOME_TYPES),
         "failure_types": list(FAILURE_TYPES),
@@ -1059,7 +1062,14 @@ def reextract(
         knowledge_signals=get_memory_config() is not None,
     )
     repo = _repo()
-    repo.upsert(facets.to_row())
+    if not repo.upsert(facets.to_row()):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "the stored facets for this conversation state come from a newer prompt version, "
+                "such as the corporate memory prompt before memory was turned off; nothing was rewritten"
+            ),
+        )
     return {"row": _facet_row(source, thread_id)}
 
 

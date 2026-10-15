@@ -8,9 +8,10 @@
   shown to anyone else. Shared conversations and conversations started without memory are never used.
 
 ### Changed
-- **Session analysis signals prompt, next version.** The `user_stated_self` kind is defined in the prompt
-  (its structure and guards shipped in the previous version); instances with corporate memory on
-  re-extract their corpus once.
+- **Session analysis asks for personal facts only where personal capture is on.** With the
+  `personal_memory_capture` switch on, the chat corpus's facet prompt gains the `user_stated_self` kind at
+  a new prompt version, so those chat conversations are re-extracted once. Uploaded sessions, and every
+  instance with the switch off (the default), keep the current prompt and re-extract nothing.
 
 ### Fixed
 - **A lesson a guest teaches in a shared conversation is credited to the guest.** In a co-session, or a

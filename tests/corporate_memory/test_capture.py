@@ -21,7 +21,6 @@ FACETS_REPLY = {
     "user_acknowledgment": True,
     "follow_up_question": False,
     "task_completed": True,
-    "estimated_satisfaction": 5,
     "user_sentiment": "positive",
     "task_success_confidence": 0.9,
     "explicit_feedback": "",
@@ -142,7 +141,9 @@ def test_each_excerptable_lesson_gets_one_call_and_missing_knowledge_gets_none(m
 
 
 def test_a_failed_signal_call_keeps_the_stored_set_and_records_a_pending_capture(memory_on):
-    extractor = Sequenced(FACETS_REPLY, LLMError("boom"))
+    personal = {"kind": "user_stated_self", "subject": "user's role", "turn_ids": [0]}
+    reply = dict(FACETS_REPLY, knowledge_signals=[*FACETS_REPLY["knowledge_signals"], personal])
+    extractor = Sequenced(reply, LLMError("boom"))
     facets = _facets(extractor)
     repo = FakeRepo()
     status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)

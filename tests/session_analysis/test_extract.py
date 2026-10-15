@@ -20,7 +20,6 @@ _GOOD = {
     "user_acknowledgment": True,
     "follow_up_question": False,
     "task_completed": True,
-    "estimated_satisfaction": 5,
     "user_sentiment": "positive",
     "task_success_confidence": 0.9,
     "explicit_feedback": "thanks!",
@@ -144,9 +143,10 @@ def test_missing_optional_fields_do_not_crash():
     assert row["task_succeeded"] is False
 
 
-def test_out_of_range_satisfaction_is_clamped():
-    facets = extract_facets(_record(), FakeExtractor(dict(_GOOD, estimated_satisfaction=9)), model="m1")
-    assert facets.to_row()["estimated_satisfaction"] == 5
+def test_an_unknown_sentiment_reads_as_no_reaction_and_satisfaction_is_not_stored():
+    facets = extract_facets(_record(), FakeExtractor(dict(_GOOD, user_sentiment="ecstatic")), model="m1")
+    assert facets.to_row()["user_sentiment"] == "no_reaction"
+    assert facets.to_row()["estimated_satisfaction"] is None
 
 
 def test_recorded_error_beats_the_model_verdict_end_to_end():
@@ -225,6 +225,19 @@ def test_knowledge_signals_are_parsed_into_facets_and_the_row():
     ]
 
 
+def test_a_personal_signal_is_parsed_but_never_stored_on_the_facet_row():
+    payload = dict(_GOOD)
+    payload["knowledge_signals"] = [
+        {"kind": "user_stated_self", "subject": "user's role", "turn_ids": [0]},
+        {"kind": "user_taught", "subject": "order count source", "turn_ids": [0]},
+    ]
+    facets = extract_facets(_record(), FakeExtractor(payload), model="m1", knowledge_signals=True)
+    assert [ref.kind for ref in facets.knowledge_signals] == ["user_stated_self", "user_taught"]
+    assert facets.to_row()["knowledge_signals"] == [
+        {"kind": "user_taught", "subject": "order count source", "turn_ids": [0]}
+    ]
+
+
 def test_without_signals_a_stray_knowledge_signals_reply_is_ignored():
     payload = dict(_GOOD)
     payload["knowledge_signals"] = [{"kind": "user_taught", "subject": "order count source", "turn_ids": [0]}]
@@ -240,9 +253,9 @@ def test_a_reply_without_knowledge_signals_stores_an_empty_list():
 
 
 def test_rows_carry_the_prompt_version_of_the_prompt_that_ran():
-    assert PROMPT_VERSION == 1
-    assert SIGNALS_PROMPT_VERSION == 4
-    assert extract_facets(_record(), FakeExtractor(), model="m1").to_row()["prompt_version"] == 1
+    assert PROMPT_VERSION == 2
+    assert SIGNALS_PROMPT_VERSION == 5
+    assert extract_facets(_record(), FakeExtractor(), model="m1").to_row()["prompt_version"] == 2
     signals = extract_facets(_record(), FakeExtractor(), model="m1", knowledge_signals=True)
     assert signals.to_row()["prompt_version"] == SIGNALS_PROMPT_VERSION
 

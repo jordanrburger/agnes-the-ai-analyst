@@ -79,6 +79,7 @@ export function SharingDecisionPanel({
   const shared = matchIds.some((id) => (state.data?.group_ids ?? []).includes(id))
 
   const dismiss = useMutation({
+    meta: { errorShownInline: true },
     mutationFn: () => client.dismiss(agentId, decline?.group_id ?? ''),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: stateKey }),
   })

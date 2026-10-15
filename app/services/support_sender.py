@@ -770,15 +770,17 @@ def _deliver_report(issue_id: str) -> bool:
         # tracker took ownership of a report an admin had just closed, and
         # its next snapshot reopened it.
         if not repo.mark_external_filed(issue_id, external_key=result.external_id):
-            # The ticket exists on the tracker and Agnes will not point at
-            # it. That is the better of the two outcomes — the alternative
-            # reopens a closed report — but it is not free, so it is said
-            # plainly rather than logged as a debug line.
+            current = repo.get(issue_id) or {}
+            if current.get("external_key") == result.external_id:
+                return True
+            resolved_here = current.get("status") == "resolved" and current.get("external_key") is None
             logger.warning(
-                "issue %s was resolved locally while it was being filed; the tracker created %s and Agnes "
-                "will not link it. Close %s there — nothing will retry it.",
+                "issue %s was not linked to %s, which the tracker created: %s. Close %s there.",
                 issue_id,
                 result.external_id,
+                "it was resolved locally while it was being filed, and Agnes will not apply that ticket's updates"
+                if resolved_here
+                else "the report changed while it was being filed",
                 result.external_id,
             )
             return False
