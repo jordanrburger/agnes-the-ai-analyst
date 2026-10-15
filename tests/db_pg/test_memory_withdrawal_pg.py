@@ -650,3 +650,42 @@ def test_a_re_read_of_a_longer_conversation_leaves_earlier_evidence_alone(store)
     after = proposals.get(proposal["id"])
     assert after["evidence"][0]["withdrawn_at"] is None
     assert after["support_distinct_users"] == 1
+
+
+def test_a_re_read_onto_withdrawn_wording_restores_it_instead_of_losing_the_support(store):
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    proposals, _ = store
+    _read([_signal_row(0, "definition of bench", BENCH)], version=SIGNALS_PROMPT_VERSION - 1)
+    proposal = proposals.create(
+        action="create",
+        subject="bench",
+        payload=_payload(BENCH),
+        evidence=[_signal_evidence(BENCH), _signal_evidence(BENCH_V4)],
+    )
+    proposals.withdraw_evidence_rows(source="chat", thread_id="s1", statement=BENCH_V4)
+
+    _read([_signal_row(0, "definition of bench", BENCH_V4)], version=SIGNALS_PROMPT_VERSION)
+
+    after = proposals.get(proposal["id"])
+    live = [e["statement"] for e in after["evidence"] if e["withdrawn_at"] is None]
+    assert live == [BENCH_V4]
+    assert after["support_distinct_users"] == 1
+
+
+def test_a_re_read_carries_a_new_kind_or_teacher_onto_unchanged_wording(store):
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    proposals, _ = store
+    _read([_signal_row(0, "definition of bench", BENCH)], version=SIGNALS_PROMPT_VERSION - 1)
+    proposal = proposals.create(
+        action="create", subject="bench", payload=_payload(BENCH), evidence=[_signal_evidence(BENCH)]
+    )
+
+    _read(
+        [_signal_row(0, "bench flag", BENCH, kind="user_corrected") | {"user_id": "u2"}],
+        version=SIGNALS_PROMPT_VERSION,
+    )
+
+    (evidence,) = proposals.get(proposal["id"])["evidence"]
+    assert (evidence["signal_kind"], evidence["user_id"], evidence["withdrawn_at"]) == ("user_corrected", "u2", None)

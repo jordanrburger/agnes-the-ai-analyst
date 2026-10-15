@@ -289,13 +289,16 @@ class ImprovementProposalsPgRepository:
             .with_for_update()
         ).all()
         rows = [dict(r._mapping) for r in conn.execute(sa.select(evidence).where(candidates).order_by(evidence.c.id))]
-        keys_by_proposal: dict[str, set[str]] = {}
+        keyed: dict[str, dict[str, dict[str, Any]]] = {}
         for existing in conn.execute(
-            sa.select(evidence.c.proposal_id, evidence.c.evidence_key).where(
+            sa.select(evidence.c.id, evidence.c.proposal_id, evidence.c.evidence_key, evidence.c.withdrawn_at).where(
                 evidence.c.proposal_id.in_(sorted({row["proposal_id"] for row in rows}))
             )
         ):
-            keys_by_proposal.setdefault(existing.proposal_id, set()).add(existing.evidence_key)
+            keyed.setdefault(existing.proposal_id, {})[existing.evidence_key] = {
+                "id": existing.id,
+                "withdrawn": existing.withdrawn_at is not None,
+            }
         out: dict[str, list[dict[str, Any]]] = {"repointed": [], "withdrawn": []}
         for row in rows:
             key = (str(row["signal_kind"] or ""), normalise_statement(row["statement"]))
@@ -304,18 +307,27 @@ class ImprovementProposalsPgRepository:
                 values = {field: replacement.get(field) for field in _REPOINTED_FIELDS}
                 values["statement"] = values["statement"] or ""
                 values["evidence_quote"] = values["evidence_quote"] or ""
-                new_key = _evidence_key({**row, **values})
-                if new_key == row["evidence_key"] and values["evidence_quote"] == row["evidence_quote"]:
+                if all(values[field] == row[field] for field in _REPOINTED_FIELDS):
                     continue
-                taken = keys_by_proposal.setdefault(row["proposal_id"], set())
-                if new_key != row["evidence_key"] and new_key in taken:
-                    conn.execute(sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now()))
-                else:
+                new_key = _evidence_key({**row, **values})
+                held = keyed.setdefault(row["proposal_id"], {})
+                holder = held.get(new_key) if new_key != row["evidence_key"] else None
+                if holder is None:
                     conn.execute(
                         sa.update(evidence).where(evidence.c.id == row["id"]).values(evidence_key=new_key, **values)
                     )
-                    taken.discard(row["evidence_key"])
-                    taken.add(new_key)
+                    held.pop(row["evidence_key"], None)
+                    held[new_key] = {"id": row["id"], "withdrawn": False}
+                else:
+                    conn.execute(
+                        sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now())
+                    )
+                    held[row["evidence_key"]]["withdrawn"] = True
+                    if holder["withdrawn"]:
+                        conn.execute(
+                            sa.update(evidence).where(evidence.c.id == holder["id"]).values(withdrawn_at=None, **values)
+                        )
+                        holder["withdrawn"] = False
                 out["repointed"].append(row)
             elif key in withdraw:
                 conn.execute(sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now()))

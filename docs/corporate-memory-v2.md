@@ -346,11 +346,12 @@ evidence from an earlier, shorter state of the conversation are left alone.
 For each older signal being replaced:
 
 - a new signal matches it by the rule above (kind and normalized subject), or
-  has the same kind and normalized statement: the evidence row is
-  **re-pointed** in place to the new signal's statement, quote and
+  has the same normalized statement under any kind: the evidence row is
+  **re-pointed** in place to the new signal's statement, quote, kind and
   attribution, so the proposal keeps its support and the agent's
   already-recorded check sees the new wording. If the proposal already holds
-  that new evidence, the old row is withdrawn as a duplicate;
+  that new evidence, the old row is withdrawn as a duplicate, and the holding
+  row is restored when it had been withdrawn earlier;
 - nothing matches: the evidence row is **withdrawn** (`withdrawn_at`), and it
   stops counting toward `support_distinct_users` and `min_distinct_users`.
 
@@ -362,7 +363,11 @@ itself, a rejected proposal stays rejected, and a source gap stays on the
 Source gaps tab. Each proposal touched writes one `memory.evidence_superseded`
 audit row with how many rows were withdrawn and re-pointed, and the proposal's
 evidence history shows the withdrawal. A second capture at the same version
-finds no older signals and changes nothing.
+finds no older signals and changes nothing. If the reconcile fails, the whole
+capture rolls back, the older signals stay, and the capture is recorded as
+pending, so it is retried like a capture whose signal pass failed (and
+abandoned after the same number of attempts, with the older signals still in
+place).
 
 This starts with the signals prompt version 5 re-read. The 3 → 4 re-read
 happened before it and deleted the version-3 signals, and the evidence keeps
