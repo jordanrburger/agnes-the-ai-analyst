@@ -9,6 +9,8 @@ export interface SubmissionsFilters {
   submitter: string
   type: string
   q: string
+  name: string
+  version: string
   sort: string
   order: 'asc' | 'desc'
   limit: number
@@ -20,6 +22,8 @@ export const DEFAULT_FILTERS: SubmissionsFilters = {
   submitter: '',
   type: '',
   q: '',
+  name: '',
+  version: '',
   sort: 'created_at',
   order: 'desc',
   limit: 100,

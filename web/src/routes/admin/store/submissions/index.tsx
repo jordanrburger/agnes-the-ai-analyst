@@ -36,7 +36,9 @@ function validateSearch(raw: Record<string, unknown>): SubmissionsSearch {
   const status = str(raw.status)
   const submitter = str(raw.submitter)
   const type = str(raw.type)
-  const q = str(raw.q) ?? ([str(raw.name), str(raw.version)].filter(Boolean).join(' ') || undefined)
+  const q = str(raw.q)
+  const name = str(raw.name)
+  const version = str(raw.version)
   const sort = str(raw.sort)
   const limit = int(raw.limit, 1, 500)
   const skip = int(raw.skip, 0)
@@ -44,6 +46,8 @@ function validateSearch(raw: Record<string, unknown>): SubmissionsSearch {
   if (submitter !== undefined) out.submitter = submitter
   if (type !== undefined) out.type = type
   if (q !== undefined) out.q = q
+  if (name !== undefined) out.name = name
+  if (version !== undefined) out.version = version
   if (sort !== undefined) out.sort = sort
   if (order !== undefined) out.order = order
   if (limit !== undefined) out.limit = limit
@@ -106,7 +110,7 @@ function StoreSubmissionsRoute() {
         label: 'Search',
         placeholder: 'Name, version or submitter…',
         value: filters.q,
-        onChange: (q) => setFilters({ q }),
+        onChange: (q) => setFilters({ q, name: '', version: '' }),
         server: true,
       }}
       facets={{

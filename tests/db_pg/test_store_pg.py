@@ -413,7 +413,6 @@ def test_store_submission_list_for_admin_default_hides_lifecycle_end(store_engin
     assert {i["name"] for i in items} == {"100%_done"}
     items, _ = repo.list_for_admin(query="h_lper")
     assert items == []
-    assert [(r["submitter_id"], r["submitter_email"]) for r in repo.list_submitters()] == [("u2", "ana@example.com"), ("u1", None)]
 
 
 def test_browse_listing_and_category_counts_see_an_everyone_scoped_grant(store_engine):

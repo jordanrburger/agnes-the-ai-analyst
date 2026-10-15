@@ -13,6 +13,8 @@ export function storeSubmissionsApi(api: ApiClient) {
               submitter: filters.submitter || undefined,
               type: filters.type || undefined,
               q: filters.q || undefined,
+              name: filters.name || undefined,
+              version: filters.version || undefined,
               sort: filters.sort || undefined,
               order: filters.order || undefined,
               limit: filters.limit,

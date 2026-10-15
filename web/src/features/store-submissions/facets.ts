@@ -45,7 +45,10 @@ export function submissionFacets(
   const submitter: Facet<StoreSubmissionAdminItem> = {
     key: 'submitter',
     label: 'Submitter',
-    values: (item) => [submitterLabel(item)],
+    values: (item) => {
+      const known = submitters.find((s) => s.submitter_id === item.submitter_id)
+      return [submitterLabel(known ?? item)]
+    },
     options,
     single: true,
   }
