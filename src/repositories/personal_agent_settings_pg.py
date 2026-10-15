@@ -100,18 +100,18 @@ class PersonalAgentSettingsPgRepository:
     ) -> list[str]:
         from src.repositories.artifact_follows_pg import audience_clause
 
-        clause, params = audience_clause("s.user_id", include_groups, exclude_groups, include_wins)
+        clause, params = audience_clause("u.user_id", include_groups, exclude_groups, include_wins)
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT s.user_id FROM personal_agent_settings s "
-                    "WHERE s.backfill_state = 'pending' AND s.auto_follow "
-                    "AND EXISTS (SELECT 1 FROM artifact_follows f WHERE f.user_id = s.user_id) "
+                    "SELECT u.user_id FROM (SELECT DISTINCT user_id FROM artifact_follows) u "
+                    "LEFT JOIN personal_agent_settings s ON s.user_id = u.user_id "
+                    "WHERE COALESCE(s.backfill_state, 'pending') = 'pending' AND COALESCE(s.auto_follow, TRUE) "
                     "AND NOT EXISTS (SELECT 1 FROM jobs j "
-                    "WHERE j.idempotency_key = 'artifact-follow-backfill:' || s.user_id "
+                    "WHERE j.idempotency_key = 'artifact-follow-backfill:' || u.user_id "
                     "AND j.status IN ('queued', 'running')) "
                     f"AND {clause} "
-                    "ORDER BY s.updated_at ASC NULLS FIRST, s.user_id LIMIT :limit"
+                    "ORDER BY s.updated_at ASC NULLS FIRST, u.user_id LIMIT :limit"
                 ),
                 {"limit": int(limit), **params},
             )
@@ -124,8 +124,9 @@ class PersonalAgentSettingsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE personal_agent_settings SET updated_at = CURRENT_TIMESTAMP "
-                    "WHERE user_id = ANY(:ids) AND backfill_state = 'pending'"
+                    "INSERT INTO personal_agent_settings (user_id) SELECT unnest(CAST(:ids AS TEXT[])) "
+                    "ON CONFLICT (user_id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP "
+                    "WHERE personal_agent_settings.backfill_state = 'pending'"
                 ),
                 {"ids": ids},
             )
