@@ -34,14 +34,14 @@ readonly MODULE_VMS_JQ='
   def customer_instance_calls($prefix):
     (.module_calls // {}) | to_entries[]
     | ($prefix + "module." + .key) as $path
-    | (if (.value.source // "" | test("(^|/)infra/modules/customer-instance(/|[?]|$)")) then $path else empty end),
+    | (if (.value.source // "" | sub("[?].*$"; "") | test("(^|/)modules/customer-instance/?$")) then $path else empty end),
       (.value.module // {} | customer_instance_calls($path + "."));
   [.configuration.root_module // {} | customer_instance_calls("")] as $modules
   | [.resource_changes[]?
       | select(.type == "google_compute_instance" and .mode == "managed")
       | . + {module_vm: (
           .name == "vm"
-          and ((.module_address // "" | gsub("\\[[^\\]]*\\]"; "")) as $module | $modules | index($module)) != null
+          and ((.module_address // "" | gsub("\\[(\"([^\"\\\\]|\\\\.)*\"|[0-9]+)\\]"; "")) as $module | $modules | index($module)) != null
         )}]
 '
 
