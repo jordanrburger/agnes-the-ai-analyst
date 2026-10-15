@@ -274,6 +274,9 @@ python -m scripts.eval.run_eval decide --lock <private>/protocol.lock --runs <pr
 
 The brain coordinator approves the first two commands, with their estimates and run counts, before they run.
 
+- **`--max-usd` is the round's total, not one invocation's.** Every settled cost is appended to
+  `runs/<round>/spend.jsonl`. `run` counts the relay and answer entries already there, and `judge` the judge entries,
+  so a resumed command never gets a fresh cap.
 - **`run`** stops before any call that would take the spend past `--max-usd`, exits with status 3 and prints the
   command that resumes it. The resume command adds `--resume`, which skips every run whose record is already on disk
   without errors. A4 runs are checked against the answer model after the ledger's flush window (about 35 seconds after
@@ -293,7 +296,8 @@ The brain coordinator approves the first two commands, with their estimates and 
     question;
   - every A4 answer to an access probe, for every persona.
 
-  It groups the answers by the persona that asked. The arm behind each answer is kept in `audit.md.nonces.json`
+  It groups the answers by the persona that asked. When an arm has no usable answer in a stratum, it names the gap
+  and exits with status 1. The arm behind each answer is kept in `audit.md.nonces.json`
   beside the sheet; keep that file away from whoever grades.
 - **`decide`** prints Test A and, when the lock has A4g-, Test B. Each comes with:
   - its mean difference and 95% interval;
@@ -302,6 +306,9 @@ The brain coordinator approves the first two commands, with their estimates and 
   - the named next test when the result is inconclusive.
 
   It writes the same report to `runs/<round>/decision.json`. Your gate wins over the judge's on every answer you
-  graded. Any ungraded answer makes the round `incomplete`. If your scores agree with the judge's on fewer than 80% of
+  graded. A slot the lock expects (question × arm × persona × run) that was never run counts as ungraded, and any
+  ungraded answer makes the round `incomplete`. Until every answer on the audit sheet has a gate and all seven scores,
+  each verdict is `audit_missing`. A judge grade belongs to the answer it read: if a run is redone, `judge` grades
+  the new answer again. If your scores agree with the judge's on fewer than 80% of
   the answers, every verdict is `inconclusive_judge`, unless you found a leak, which fails the gate whatever the
   agreement.
