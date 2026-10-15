@@ -53,6 +53,22 @@ export function readerUrl(row: ArtifactRowData): string | null {
   return row.status === 'trashed' ? null : row.url || null
 }
 
+function isPlainClick(event: MouseEvent<HTMLElement>): boolean {
+  return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
+}
+
+export function toggleCheck(row: ArtifactRowData, ctx: RowContext) {
+  ctx.onCheck(row, !ctx.checked.has(row.id))
+}
+
+function toggleWhileSelecting(row: ArtifactRowData, ctx: RowContext) {
+  return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (ctx.checked.size === 0 || !isPlainClick(event)) return
+    event.preventDefault()
+    toggleCheck(row, ctx)
+  }
+}
+
 export function isMine(row: ArtifactRowData, me: string | null): boolean {
   return me !== null && row.owner_user_id === me
 }
@@ -175,24 +191,29 @@ function TitleLine({
   actions,
   wrap = false,
   showFlags = true,
-  opens = null,
 }: {
   row: ArtifactRowData
   ctx: RowContext
   actions?: ReactNode
   wrap?: boolean
   showFlags?: boolean
-  opens?: string | null
 }) {
   const flags = showFlags ? rowFlags(row, ctx.me) : []
+  const opens = readerUrl(row)
   const link = opens
-    ? { href: opens, target: '_blank', rel: 'noopener noreferrer' }
+    ? {
+        href: opens,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        onClick: toggleWhileSelecting(row, ctx),
+      }
     : {
         href: ctx.detailsHref(row),
         onClick: (event: MouseEvent<HTMLAnchorElement>) => {
-          if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+          if (!isPlainClick(event)) return
           event.preventDefault()
-          ctx.onShowDetails(row)
+          if (ctx.checked.size > 0) toggleCheck(row, ctx)
+          else ctx.onShowDetails(row)
         },
       }
   return (
@@ -538,6 +559,7 @@ function GridPreview({
           tabIndex={-1}
           aria-hidden
           data-row-actions
+          onClick={toggleWhileSelecting(row, ctx)}
           className="tw:block"
         >
           {preview}
@@ -685,7 +707,6 @@ export function ArtifactCard({
         }
         wrap
         showFlags={false}
-        opens={readerUrl(row)}
       />
       {seen(ctx, 'summary') && <SummaryLine row={row} />}
       {flags.length + tags.length > 0 && (

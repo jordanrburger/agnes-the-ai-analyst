@@ -37,6 +37,7 @@ import { ArtifactDrawer } from './ArtifactDrawer'
 import {
   ArtifactCard,
   readerUrl,
+  toggleCheck,
   columns,
   ownerName,
   type DetailsFocus,
@@ -1071,7 +1072,6 @@ export function ArtifactsFiltersPage({
             : 'indeterminate',
       onChange: (on) => setChecked(on ? new Set(visibleIds) : new Set()),
     }).filter((col) => !(docked && (col.id === 'made_by' || col.id === 'status')))
-    const cards = narrow || layout === 'grid'
     return (
       <IndexBody<ArtifactRowData>
         columns={tableColumns}
@@ -1079,7 +1079,7 @@ export function ArtifactsFiltersPage({
         rowKey={(r) => r.id}
         state={ready}
         messages={messages}
-        view={cards ? 'cards' : 'table'}
+        view={narrow || layout === 'grid' ? 'cards' : 'table'}
         card={(row) => (
           <ArtifactCard
             row={row}
@@ -1088,7 +1088,8 @@ export function ArtifactsFiltersPage({
           />
         )}
         onRowActivate={(row) => {
-          const url = cards ? readerUrl(row) : null
+          if (checked.size > 0) return toggleCheck(row, ctx)
+          const url = readerUrl(row)
           if (url) window.open(url, '_blank', 'noopener,noreferrer')
           else showDetails(row)
         }}
