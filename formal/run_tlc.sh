@@ -38,6 +38,10 @@ for arg in "$@"; do
     out="$(cd "$dir" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto \
       -deadlock -metadir "$meta/$name" -config "$name.cfg" "$model.tla" 2>&1)"
     got="$(sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated.*/\1/p' <<<"$out" | head -1)"
+    if [ -z "$got" ] && grep -q '^Error: Temporal properties were violated' <<<"$out"; then
+      props="$(awk '/^PROPERT(Y|IES)/{f=1;next} /^[A-Z]/{f=0} f&&NF{print $1}' "$cfg")"
+      [ "$(grep -c . <<<"$props")" -eq 1 ] && got="$props" || got="temporal"
+    fi
     states="$(grep -Eo '[0-9,]+ distinct states found' <<<"$out" | tail -1)"
     if [ -n "$expect" ]; then
       [ "$got" = "$expect" ] && v=PASS || v=FAIL
