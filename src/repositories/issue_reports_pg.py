@@ -694,9 +694,9 @@ class IssueReportsPgRepository:
             prior_key = prior["external_key"] if prior else None
             if prior and prior_key is None and prior["status"] == "resolved" and prior["resolved_by"] is not None:
                 logger.warning(
-                    "support change for %s from %s ignored: the report was resolved here before it was linked",
+                    "support change for %s (ticket %s) ignored: the report was resolved here while it had no key",
                     issue_id,
-                    external_key,
+                    external_key or "unnamed",
                 )
                 return {**self._not_applied("stale"), "attachments_removed": 0}
             previous = (
@@ -1734,8 +1734,7 @@ class IssueReportsPgRepository:
         that request was made before either write. A pre-send claim could
         prevent it, at the cost of a claim that leaks on a crash and blocks
         the report for ever, which is a worse failure than an orphan ticket a
-        human can close, and whose pushes ``apply_external_change`` ignores.
-        The caller logs loudly instead.
+        human can close. The caller logs loudly instead.
 
         Setting ``external_key`` is what hands the report's status over: from
         here the tracker is the system of record for it, and the local

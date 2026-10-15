@@ -406,15 +406,23 @@ class TestActivityAndResolutionBookkeeping:
 
         assert repo.get(issue["id"])["last_activity_at"] == settled
 
-    def test_a_resolved_snapshot_keeps_the_note_it_already_had(self, repo, issue):
-        """Clearing on reopen must not mean clearing on every apply."""
+    @pytest.mark.parametrize(
+        ("status", "note"),
+        [("open", None), ("resolved", "fixed in version 1")],
+        ids=["reopen-clears-it", "resolved-keeps-it"],
+    )
+    def test_only_a_reopen_clears_the_resolution_note(self, repo, issue, pg_engine_at_head, status, note):
         repo.resolve(issue["id"], resolved_by="admin@example.com", resolution_note="fixed in version 1")
+        with pg_engine_at_head.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE issue_reports SET external_key = 'EXT-123' WHERE id = :id"), {"id": issue["id"]}
+            )
 
         repo.apply_external_change(
-            issue["id"], status="resolved", external_category=None, external_updated_at=T0, comments=[]
+            issue["id"], status=status, external_category=None, external_updated_at=T0, comments=[]
         )
 
-        assert repo.get(issue["id"])["resolution_note"] == "fixed in version 1"
+        assert repo.get(issue["id"])["resolution_note"] == note
 
 
 class TestAtomicity:

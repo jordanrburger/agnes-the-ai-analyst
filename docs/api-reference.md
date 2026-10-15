@@ -4629,7 +4629,7 @@ It **releases rather than severs**: a tracker that still holds the item
 re-asserts ownership on its next push (`apply_external_change` restores the
 key), so an unnecessary unlink undoes itself and nothing tombstones the
 report against a re-link. The exception is a report an admin resolves here
-after the unlink: the tracker's pushes for it are then ignored (see
+while it is unlinked: the tracker's pushes for it are then ignored (see
 `POST /api/support/changes`).
 
 **Since the outbound sender exists, that re-link also happens from this side**,
@@ -4875,12 +4875,15 @@ local resolution is reverted by the tracker's next snapshot. Reports with no
 `external_key` resolve exactly as before.
 
 A change for a report that was resolved here while it had no `external_key`
-applies nothing, removals included, and is counted `stale`. That is a report
-an admin closed while it was being filed: the tracker created the ticket
-anyway, and the receiver neither links the report to it nor lets its updates
-reopen the report or clear the resolution note. Each such change is logged
-with the issue id; close the ticket in the tracker. A report with no key
-that is still open is linked by the change as before.
+applies nothing, removals included, and is counted `stale`. The usual case
+is a report an admin closed while it was being filed: the tracker created the
+ticket anyway. The same holds however the report got there (a filing whose
+answer was lost before the admin resolved it, or a resolve after an unlink).
+The receiver neither links the report to that ticket nor lets its updates
+reopen the report or clear the resolution note; the admin's resolution is
+final, and the ticket's later replies do not reach the report. Each such
+change is logged with the issue id; close the ticket in the tracker. A
+report with no key that is still open is linked by the change as before.
 
 The way back is `POST /api/admin/issues/{id}/unlink-external` (`agnes admin
 issue unlink <id> --reason "<why>"`, MCP `issue_unlink_external`), documented
