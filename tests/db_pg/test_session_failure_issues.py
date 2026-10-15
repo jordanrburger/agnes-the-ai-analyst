@@ -134,3 +134,23 @@ def test_a_second_overlapping_run_files_nothing(pg_app):
         assert acquired
         assert job.run(now=NOW) == {"status": "skipped", "reason": "already_running"}
     assert _issues() == []
+
+
+def test_a_report_filed_before_its_link_was_written_is_adopted_not_filed_again(pg_app):
+    from src.repositories import issue_reports_repo
+
+    for i, user in enumerate(["u1", "u2", "u3"]):
+        _failure(f"t{i}", user, ended=NOW - timedelta(days=1))
+    orphan = issue_reports_repo().create(
+        title="orphan",
+        body=None,
+        kind="bug",
+        created_by=SYSTEM_REPORTER_ID,
+        created_by_email=None,
+        source_surface="session_analysis",
+        page_url=None,
+        context={"session_analysis_cluster": "tool_error:run_query"},
+    )
+
+    assert job.run(now=NOW)["filed"] == 0
+    assert [row["id"] for row in _issues()] == [orphan["id"]]

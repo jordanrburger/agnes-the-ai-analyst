@@ -11,6 +11,7 @@ TRACKED_FAILURE_TYPES: tuple[str, ...] = ("tool_error", "capability_gap")
 SYSTEM_REPORTER_ID = "system:session-analysis"
 SOURCE_SURFACE = "session_analysis"
 UNATTRIBUTED_TOOL = "unknown"
+_LINK_BUDGET = 6000
 _SAFE_SUBJECT = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}\Z")
 
 
@@ -40,12 +41,11 @@ def cluster_subjects(row: dict[str, Any]) -> list[str]:
 def _raw_subjects(row: dict[str, Any]) -> list[str]:
     if row.get("failure_type") == "capability_gap":
         return [str(row.get("task_category") or "other")]
-    by_name = row.get("tool_error_count_by_name") or {}
-    named = sorted(name for name, count in by_name.items() if count and name != UNATTRIBUTED_TOOL)
-    if named:
-        return named
+    by_name = row.get("tool_error_count_by_name")
+    if by_name is not None:
+        return sorted(name for name, count in by_name.items() if count and name != UNATTRIBUTED_TOOL)
     tools = row.get("tools_used") or []
-    if not by_name and (row.get("tool_error_count") or 0) > 0 and len(tools) == 1:
+    if (row.get("tool_error_count") or 0) > 0 and len(tools) == 1:
         return [str(tools[0])]
     return []
 
@@ -99,13 +99,18 @@ def _what(cluster: FailureCluster) -> str:
 
 def _links(conversations: Sequence[dict[str, Any]], base_url: str, limit: int) -> list[str]:
     newest = sorted(conversations, key=lambda row: row["ended_at"], reverse=True)
-    lines = []
+    lines: list[str] = []
+    used = 0
     for row in newest[:limit]:
         ended = row.get("ended_at")
         when = f" ({ended:%Y-%m-%d})" if isinstance(ended, datetime) else ""
-        lines.append(f"- {conversation_link(base_url, row)}{when}")
-    if len(newest) > limit:
-        lines.append(f"- and {len(newest) - limit} more")
+        line = f"- {conversation_link(base_url, row)}{when}"
+        if used + len(line) + 1 > _LINK_BUDGET:
+            break
+        lines.append(line)
+        used += len(line) + 1
+    if len(newest) > len(lines):
+        lines.append(f"- and {len(newest) - len(lines)} more")
     return lines
 
 
@@ -132,7 +137,7 @@ def issue_body(
         "",
         "Filed automatically by session analysis. Later failing conversations are added here as comments.",
     ]
-    return "\n".join(lines)[:8000]
+    return "\n".join(lines)
 
 
 def evidence_comment(
@@ -140,7 +145,7 @@ def evidence_comment(
 ) -> str:
     lines = [f"{_count(len(conversations), 'more conversation')} where {_what(cluster)}."]
     lines += ["", "Conversations:"] + _links(conversations, base_url, link_limit)
-    return "\n".join(lines)[:8000]
+    return "\n".join(lines)
 
 
 def issue_closed_at(issue: dict[str, Any]) -> datetime | None:

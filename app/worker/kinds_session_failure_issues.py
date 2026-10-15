@@ -68,6 +68,11 @@ def _process(
 ) -> str | None:
     link = links.get(cluster.key)
     issue = issues.get(link["issue_id"]) if link else None
+    if issue is None or issue_closed_at(issue) is not None:
+        orphan = links.open_issue_for(cluster.key, SYSTEM_REPORTER_ID)
+        if orphan is not None:
+            _adopt(cluster, orphan, now=now, links=links)
+            link, issue = links.get(cluster.key), orphan
     if issue is not None and issue_closed_at(issue) is None:
         outcome = _append(
             cluster,
@@ -113,14 +118,14 @@ def _append(
             links.set_attached(cluster.key, attached, now=now)
         return None
     body = evidence_comment(cluster, new, base_url=base_url, link_limit=cfg["max_sessions_per_update"])
+    attached.update({evidence_key(row): _stamp(row) for row in new})
+    links.set_attached(cluster.key, attached, now=now)
     try:
         comment = issues.add_comment(
             issue["id"], author_id=SYSTEM_REPORTER_ID, author_email=None, author_kind="reporter", body=body
         )
     except IssueRepliesClosed:
         return "replies_closed"
-    attached.update({evidence_key(row): _stamp(row) for row in new})
-    links.set_attached(cluster.key, attached, now=now)
     log_safe(
         user_id=SYSTEM_REPORTER_ID,
         action="session_analysis.failure_issue.evidence_appended",
@@ -185,6 +190,17 @@ def _file(
         client_kind="system",
     )
     _mirror_report(row, base_url=base_url)
+
+
+def _adopt(cluster: FailureCluster, issue: dict[str, Any], *, now: datetime, links: Any) -> None:
+    links.link(
+        cluster_key=cluster.key,
+        failure_type=cluster.failure_type,
+        subject=cluster.subject,
+        issue_id=issue["id"],
+        attached={evidence_key(r): _stamp(r) for r in cluster.conversations if r["ended_at"] <= issue["created_at"]},
+        now=now,
+    )
 
 
 def _stamp(row: dict[str, Any]) -> str:

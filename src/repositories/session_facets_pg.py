@@ -902,9 +902,7 @@ class SessionFacetsPgRepository:
                 yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3], "is_probe": r[4]}
 
     def failing_conversations(self, failure_types: Sequence[str], since: datetime) -> list[dict[str, Any]]:
-        ended = sa.func.coalesce(
-            SessionFacet.conversation_end, SessionFacet.conversation_start, SessionFacet.extracted_at
-        ).label("ended_at")
+        ended = sa.func.coalesce(SessionFacet.conversation_end, SessionFacet.conversation_start).label("ended_at")
         stmt = (
             sa.select(
                 SessionFacet.source,

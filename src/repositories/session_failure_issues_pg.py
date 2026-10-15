@@ -35,6 +35,22 @@ class SessionFailureIssuesPgRepository:
         finally:
             conn.close()
 
+    def open_issue_for(self, cluster_key: str, created_by: str) -> dict[str, Any] | None:
+        stmt = sa.text(
+            """
+            SELECT * FROM issue_reports
+            WHERE created_by = :created_by
+              AND context_json ->> 'session_analysis_cluster' = :cluster_key
+              AND status <> 'resolved'
+              AND NOT external_replies_closed
+            ORDER BY created_at DESC
+            LIMIT 1
+            """
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt, {"created_by": created_by, "cluster_key": cluster_key}).mappings().first()
+        return dict(row) if row else None
+
     def get(self, cluster_key: str) -> dict[str, Any] | None:
         table = SessionFailureIssue.__table__
         with self._engine.connect() as conn:

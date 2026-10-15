@@ -784,7 +784,8 @@ failing conversations attached by link.
 
 - **What counts.** A failed conversation (`task_succeeded = false`) whose
   `failure_type` is `tool_error` or `capability_gap`, ending inside the
-  window.
+  window. A conversation with neither an end nor a start timestamp is left
+  out: when it was extracted says nothing about when it happened.
 - **Clusters.** A `tool_error` is keyed by the tool that errored, taken from
   `tool_error_count_by_name`. Both drivers fill it when they extract, from the
   `is_error` flag on each tool call. A conversation with errors in two tools
@@ -814,6 +815,10 @@ failing conversations attached by link.
   replies, only conversations that ended after the close count. If they meet
   the threshold again, a new issue is filed that names the old one. A closed
   issue is never reopened.
+  If a run stops after filing a report but before recording it, the next run
+  finds that open report by its cluster and adopts it rather than filing
+  again. Evidence is recorded before its comment is posted, so a run that
+  stops in between loses that one comment rather than posting it twice.
 - **What the issue carries.** The tool or category, counts (conversations,
   distinct users, window) and a link per conversation to
   `/admin/session-analysis?thread=<id>&source=<corpus>`, which only an
@@ -850,7 +855,7 @@ overlaps it (a manual enqueue, a reclaimed lease) skips with
 | `min_conversations` | `3` | 1-10000 |
 | `min_users` | `2` | 1-1000 |
 | `window_days` | `14` | 1-365 |
-| `max_sessions_per_update` | `25` | 1-200: links listed per issue or comment; the rest are counted |
+| `max_sessions_per_update` | `25` | 1-200: links listed per issue or comment, within about 6,000 characters of links; the rest are counted |
 
 **Rollout.** Off by default. It is turned on first for the internal dev
 instance only, and a week of real output (issues filed, clusters, false

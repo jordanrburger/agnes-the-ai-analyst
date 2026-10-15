@@ -1,10 +1,3 @@
-"""session_failure_issues + session_facets.tool_error_count_by_name
-
-Revision ID: 0321_session_failure_issues
-Revises: 0320_session_facets_user_agent
-Create Date: 2026-10-14
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

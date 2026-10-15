@@ -382,11 +382,24 @@ def test_legacy_top_level_tool_results_are_tagged_and_counted():
     """
     turns = [
         {"type": "user", "sessionId": "s1", "message": {"role": "user", "content": "run it"}},
+        {
+            "type": "assistant",
+            "sessionId": "s1",
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": "tu_1", "name": "run_query", "input": {}},
+                    {"type": "tool_use", "id": "tu_2", "name": "search", "input": {}},
+                ],
+            },
+        },
         {"type": "tool_use_result", "sessionId": "s1", "tool_use_id": "tu_1", "is_error": True},
+        {"type": "tool_use_result", "sessionId": "s1", "toolUseId": "tu_1", "is_error": True},
     ]
     rec = record_from_turns(turns, thread_id="s1")
     assert rec.messages[-1].role == "tool"
-    assert rec.tool_error_count == 1
+    assert rec.tool_error_count == 2
+    assert rec.tool_error_count_by_name == {"run_query": 2}
 
     from src.session_analysis.deterministic import compute_deterministic
 
