@@ -274,6 +274,9 @@ def _report(passes: list[PassResult], extractor: Budgeted, args, sampled: int, s
     return {
         "generated_at": datetime.now(UTC).isoformat(),
         "model": args.model,
+        "provider": args.provider,
+        "vertex_project": args.vertex_project if args.provider == "vertex" else None,
+        "vertex_region": args.vertex_region if args.provider == "vertex" else None,
         "sampled_conversations": sampled,
         "cap_usd": args.max_cost_usd,
         "estimated_spend_usd": round(extractor.spent_usd, 4),
@@ -350,6 +353,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         return 0
 
+    where = f"vertex {args.vertex_project}/{args.vertex_region}" if args.provider == "vertex" else "anthropic"
+    print(f"model {args.model} on {where}", file=sys.stderr)
     extractor = Budgeted(_extractor(args), args.model, args.max_cost_usd)
     passes: list[PassResult] = []
     stopped = None
