@@ -19,6 +19,7 @@ PROVISION_SWEEP_LIMIT = 50
 STRANDED_AFTER = timedelta(minutes=5)
 STRANDED_RETRY = timedelta(minutes=15)
 TERMINAL_DISPOSITIONS = frozenset({"messaged", "digest", "unimportant", "inaccessible"})
+MAX_UNDECIDED_WAKES = 2
 
 
 @dataclass
@@ -61,6 +62,22 @@ def _judged(user_id: str) -> dict[str, Any] | None:
 
 def _covered(intent: dict[str, Any]) -> list[int]:
     return [int(p) for p in (intent["payload"].get("event_positions") or [])]
+
+
+def _overlapping_messages(
+    intents: list[dict[str, Any]], dispositions: dict[int, str], members: set[int]
+) -> list[dict[str, Any]]:
+    messaged = {position for position, value in dispositions.items() if value == "messaged"}
+    overlapping: list[dict[str, Any]] = []
+    for intent in intents:
+        if intent["kind"] != "message":
+            continue
+        positions = {position for position in _covered(intent) if position in members}
+        if positions & messaged:
+            overlapping.append(intent)
+        else:
+            messaged |= positions
+    return overlapping
 
 
 def live_reason(user_id: str) -> str | None:
@@ -108,6 +125,10 @@ def finalize(
     for position in members:
         if prior.get(position) in TERMINAL_DISPOSITIONS:
             dispositions[position] = prior[position]
+    overlapping = _overlapping_messages(final, dispositions, set(members))
+    overlapping_ids = {intent["id"] for intent in overlapping}
+    final = [intent for intent in final if intent["id"] not in overlapping_ids]
+    dropped = dropped + overlapping
     for intent in sorted(final, key=lambda i: i["kind"] != "message"):
         if intent["kind"] not in ("message", "digest"):
             continue
@@ -115,15 +136,27 @@ def finalize(
             if position in members and position not in dispositions:
                 dispositions[position] = "messaged" if intent["kind"] == "message" else "digest"
     for intent in dropped:
-        if inactive is not None or intent["kind"] not in ("message", "digest"):
+        if inactive is not None or intent["kind"] not in ("message", "digest") or intent["id"] in overlapping_ids:
             continue
         for position in _covered(intent):
             if position in members and position not in dispositions:
                 dispositions[position] = "inaccessible"
+    for intent in overlapping:
+        for position in _covered(intent):
+            if position in members and position not in dispositions:
+                dispositions[position] = "unfinished"
     for position in members:
         dispositions.setdefault(position, uncovered.get(position, "unfinished"))
 
     unfinished = [p for p, value in dispositions.items() if value == "unfinished"]
+    undecided_wakes = int(batch.get("undecided_wakes") or 0)
+    open_before = sum(1 for position in members if prior.get(position) not in TERMINAL_DISPOSITIONS)
+    if unfinished and deferral is None:
+        undecided_wakes = 0 if len(unfinished) < open_before else undecided_wakes + 1
+        if undecided_wakes >= MAX_UNDECIDED_WAKES:
+            for position in unfinished:
+                dispositions[position] = "unimportant"
+            unfinished = []
     state = "deferred" if unfinished else "done"
     effective = deferral or Deferral("caps", moment + timedelta(minutes=int(setting("batch_window_minutes"))))
     run_status = "failed" if summary.error else "succeeded"
@@ -197,6 +230,7 @@ def finalize(
             retry_at=effective.retry_at if unfinished else None,
             defer_reason=effective.reason if unfinished else None,
             now=moment,
+            undecided_wakes=undecided_wakes,
         )
         if not unfinished:
             repo.advance_checkpoint(conn, user_id, int(batch["to_position"]))

@@ -114,6 +114,71 @@ def test_retry_after_crash_reuses_semantic_keys(world, pg_engine, monkeypatch):
     assert stale == {"skipped": "claim_lost"}
 
 
+def test_retry_after_crash_drops_what_the_crashed_wake_staged(world, pg_engine, monkeypatch):
+    pub = make_artifact(world)
+    event_id = share_event(pg_engine, pub["id"])
+    batch = claim_batch()
+    send = tool("message_owner", "t1", artifact_id=pub["id"], event_ids=[event_id], text="Shared with you")
+
+    install_client(monkeypatch, [reply(send), Crash()])
+    with pytest.raises(Crash):
+        run(batch, job="job_1", lease="lease_1")
+
+    install_client(monkeypatch, [reply(text("Nothing here matters."))])
+    result = run(batch, job="job_1", lease="lease_2")
+
+    assert result["state"] == "done"
+    assert rows(pg_engine, "SELECT * FROM personal_agent_outbox") == []
+    assert [i["state"] for i in rows(pg_engine, "SELECT state FROM personal_agent_intents")] == ["dropped"]
+    done = rows(pg_engine, "SELECT dispositions FROM personal_agent_batches")[0]
+    assert set(done["dispositions"].values()) == {"unimportant"}
+
+
+def test_new_personal_agent_is_unpinned_and_wakes_use_the_setting(world, pg_engine, monkeypatch):
+    from src.repositories import agents_repo, personal_agents_repo
+
+    agent_id = personal_agents_repo().get(PERSON)["agent_id"]
+    assert agents_repo().get_by_id(agent_id)["model"] is None
+    agents_repo().update(agent_id, model="claude-opus-5")
+    setting_overrides(monkeypatch)["model"] = "claude-haiku-4-5"
+    pub = make_artifact(world)
+    share_event(pg_engine, pub["id"])
+    batch = claim_batch()
+    messages = install_client(monkeypatch, [reply(text("Nothing here matters."))])
+
+    result = run(batch)
+
+    assert result["state"] == "done"
+    assert [call["model"] for call in messages.calls] == ["claude-haiku-4-5"]
+
+
+def test_wake_prompt_lists_earlier_messages_the_owner_can_still_read(world, pg_engine, monkeypatch):
+    hidden = make_artifact(world, "Hidden")
+    kept = make_artifact(world, "Budget")
+
+    def wake(artifact, text_value, job):
+        event_id = share_event(pg_engine, artifact["id"])
+        batch = claim_batch()
+        messages = install_client(
+            monkeypatch,
+            [
+                reply(tool("message_owner", "t1", artifact_id=artifact["id"], event_ids=[event_id], text=text_value)),
+                reply(text("ok")),
+            ],
+        )
+        assert run(batch, job=job, lease=job)["state"] == "done"
+        return messages.calls[0]["messages"][0]["content"]
+
+    wake(hidden, "Hidden plan leaked", "job_1")
+    narrow(pg_engine, hidden["id"])
+    second = wake(kept, "Budget raised to EUR 18,000", "job_2")
+    third = wake(kept, "A new comment", "job_3")
+
+    assert "Hidden plan leaked" not in second
+    assert "Budget raised to EUR 18,000" in third
+    assert "Hidden plan leaked" not in third
+
+
 def test_intents_carry_deps_of_prompted_notes_and_batch_events(world, pg_engine, monkeypatch):
     from src.personal_agent.delivery import deliver
 

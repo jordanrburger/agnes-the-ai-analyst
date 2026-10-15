@@ -30,7 +30,7 @@ def test_provisioning_is_idempotent_and_keeps_pause(tmp_path, monkeypatch, pg_en
     assert agent["owner_user_id"] == "owner1"
     assert agent["memory_write_mode"] == "off"
     assert agent["is_default"] is False
-    assert agent["model"] == "claude-haiku-5-5"
+    assert agent["model"] is None
 
     personal_agents_repo().set_state("owner1", "paused", "user")
     run_provision_job({"user_id": "owner1"})
