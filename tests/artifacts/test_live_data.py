@@ -731,6 +731,53 @@ def test_a_viewer_refresh_runs_its_queries_four_at_a_time_as_the_viewer(svc, rep
     assert all(out["results"][f"q{i}"]["rows"] == [[i]] for i in range(16))
 
 
+def test_two_viewer_refreshes_of_one_reader_share_its_four_query_slots(svc, repos, live, runner, monkeypatch):
+    import threading
+
+    queries = [{"name": f"q{i}", "sql": f"SELECT {i} AS n FROM orders"} for i in range(8)]
+    first, second = (_artifact(svc, repos, mode="viewer", queries=queries) for _ in range(2))
+    guard = threading.Lock()
+    state = {"running": 0, "peak": 0}
+    full, over, proceed = threading.Event(), threading.Event(), threading.Event()
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        with guard:
+            state["running"] += 1
+            state["peak"] = max(state["peak"], state["running"])
+            if state["running"] == 4:
+                full.set()
+            if state["running"] > 4:
+                over.set()
+        try:
+            assert proceed.wait(30)
+            plain_run(sql, **kwargs)
+            return FakeResult(rows=[[int(sql.split()[1])]])
+        finally:
+            with guard:
+                state["running"] -= 1
+
+    monkeypatch.setattr(runner, "run", run)
+    outs: dict[str, dict] = {}
+
+    def refresh(pub):
+        outs[pub["id"]] = live.refresh_viewer(pub, viewer=VIEWER)
+
+    threads = [threading.Thread(target=refresh, args=(first,), daemon=True)]
+    threads[0].start()
+    assert full.wait(30)
+    threads.append(threading.Thread(target=refresh, args=(second,), daemon=True))
+    threads[1].start()
+    assert not over.wait(2)
+    proceed.set()
+    for thread in threads:
+        thread.join(60)
+    assert state["peak"] == 4
+    assert set(outs) == {first["id"], second["id"]}
+    for out in outs.values():
+        assert all(out["results"][f"q{i}"]["rows"] == [[i]] for i in range(8))
+
+
 POLICIED = {"policied_tables": ["orders"], "note": "filtered by an access policy"}
 
 

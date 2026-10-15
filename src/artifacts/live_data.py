@@ -44,6 +44,7 @@ stale result over a newer one.
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import functools
 import hashlib
@@ -51,8 +52,9 @@ import json
 import logging
 import math
 import secrets
+import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -754,9 +756,8 @@ class LiveDataService:
             expires_at=expires_at,
         )
         queries = list(manifest.queries)
-        results = {
-            query.name: entry for query, entry in zip(queries, self._run_viewer_queries(run, queries), strict=True)
-        }
+        entries = self._run_viewer_queries(run, queries, str(self._viewer_id(viewer)))
+        results = {query.name: entry for query, entry in zip(queries, entries, strict=True)}
         payload = {"refreshed_at": attempt, "enforcement_mode": enforcement_mode, "results": results}
         key = self._viewer_cache_key(artifact, viewer)
         # A slower run that started earlier must not replace a newer one that
@@ -864,13 +865,21 @@ class LiveDataService:
             return _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
         return entry
 
-    def _run_viewer_queries(self, run: Callable[[Any], dict[str, Any]], queries: list[Any]) -> list[dict[str, Any]]:
-        workers = min(len(queries), _viewer_query_concurrency())
+    def _run_viewer_queries(
+        self, run: Callable[[Any], dict[str, Any]], queries: list[Any], viewer_id: str
+    ) -> list[dict[str, Any]]:
+        limit = _viewer_query_concurrency()
+
+        def held(query: Any) -> dict[str, Any]:
+            with _VIEWER_QUERY_SLOTS.hold(viewer_id, limit):
+                return run(query)
+
+        workers = min(len(queries), limit)
         if workers <= 1:
-            return [run(query) for query in queries]
+            return [held(query) for query in queries]
         contexts = [contextvars.copy_context() for _ in queries]
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-viewer-query") as pool:
-            return list(pool.map(lambda ctx, query: ctx.run(run, query), contexts, queries))
+            return list(pool.map(lambda ctx, query: ctx.run(held, query), contexts, queries))
 
     def _retain_viewer_results(
         self, conn: Any, artifact: dict, viewer: dict, results: dict[str, Any], enforcement_mode: str, ttl_s: int
@@ -1949,6 +1958,31 @@ def _viewer_query_concurrency() -> int:
     except (TypeError, ValueError):
         scan_slots = 5
     return max(1, min(_VIEWER_QUERY_CONCURRENCY, scan_slots - 1))
+
+
+class _ViewerQuerySlots:
+    def __init__(self) -> None:
+        self._held: dict[str, int] = {}
+        self._changed = threading.Condition()
+
+    @contextlib.contextmanager
+    def hold(self, viewer_id: str, limit: int) -> Iterator[None]:
+        with self._changed:
+            self._changed.wait_for(lambda: self._held.get(viewer_id, 0) < limit)
+            self._held[viewer_id] = self._held.get(viewer_id, 0) + 1
+        try:
+            yield
+        finally:
+            with self._changed:
+                remaining = self._held[viewer_id] - 1
+                if remaining:
+                    self._held[viewer_id] = remaining
+                else:
+                    del self._held[viewer_id]
+                self._changed.notify_all()
+
+
+_VIEWER_QUERY_SLOTS = _ViewerQuerySlots()
 
 
 def _viewer_refreshed_at(cached: dict, result: dict) -> str | None:

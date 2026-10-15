@@ -5,4 +5,6 @@
   showed. It now runs up to four at a time (one fewer than the instance's
   per-user concurrent-scan limit, `api.scan.max_concurrent_per_user`, when
   that is lower), each still under the reader's own identity with the same
-  access checks, timeout, result-size cap and audit as before.
+  access checks, timeout, result-size cap and audit as before. The four are
+  shared by everything one reader refreshes at once, so two reports open side
+  by side never run more than four queries together.
