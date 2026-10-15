@@ -11,7 +11,7 @@ from cli.main import app
 def options_of(command: click.Command) -> list[str]:
     flags: list[str] = []
     for param in command.params:
-        if isinstance(param, click.Option):
+        if getattr(param, "param_type_name", None) == "option":
             flags += [*param.opts, *param.secondary_opts]
     return sorted(set(flags) - {"--help"})
 

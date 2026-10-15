@@ -37,12 +37,13 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
   clean environment, `mkdir -p $RUN/<charter>/workspace && cd
   $RUN/<charter>/workspace && env -i PATH="$RUN/venvs/cli/bin:$PATH" LANG="${LANG:-C.UTF-8}" HOME=$RUN/<charter>/home
   AGNES_CONFIG_DIR=$RUN/<charter>/home/.config/agnes
-  AGNES_LOCAL_DIR=$RUN/<charter>/workspace AGNES_SERVER=$AGNES_RC_URL
+  AGNES_LOCAL_DIR=$RUN/<charter>/workspace AGNES_SERVER=$AGNES_RC_URL AGNES_NO_UPDATE_CHECK=1
   $RUN/venvs/cli/bin/agnes ...` (the RC's own CLI, installed by the lead),
   so no exported server, token, marketplace URL, workspace or client
   directory of the operator redirects it, it never writes to the operator's
   own profiles or workspace, and the cleanup finds its store. A command that
-  reinstalls the CLI (`self-upgrade`, `self-update`) runs only from a
+  reinstalls the CLI (`self-upgrade`, `self-update`, `update`, `onboard` in
+  an initialized workspace) runs only from a
   disposable venv of your own with the same wheel, never from the shared
   `$RUN/venvs/cli`. Select response fields explicitly with jq.
   No `curl -v` or `-i` on auth endpoints; when a header matters, print only its
