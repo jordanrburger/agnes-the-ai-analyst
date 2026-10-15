@@ -15,9 +15,7 @@ Key responsibilities:
   verbatim under ``extensions.agnes.tokens``.
 - Do the same for the two ``:root[data-theme="dark"]`` blocks (a small
   resource-kind-colour block and the shared dark palette) to build
-  ``theme.colorsDark``, flattening an ``rgba()`` tint onto the dark canvas.
-  A registry colour whose dark source is not redeclared or does not resolve
-  is left out, which ``colorSetPartial`` in brand.schema.json allows.
+  ``theme.colorsDark``.
 - Pull ``theme.typography``, ``theme.shadows`` (light-mode) straight out of
   the paper block's own declarations, and ``theme.typography.fontMono`` from
   the theme-independent base block (declared once, no per-theme override).
@@ -182,15 +180,6 @@ def _resolve_self_aliases(declarations: dict[str, str]) -> dict[str, str]:
 
 
 def build_colors_dark(css_text: str) -> dict[str, str]:
-    """Registry colours whose dark-mode source resolves to hex, projected as
-    "R G B" triplets. An ``rgba()`` tint (``accent``'s dark source) is
-    flattened onto the dark ``--ds-bg``, as ``_resolved_hex`` does for the
-    legacy brands. A registry colour whose dark source is not redeclared, or
-    resolves to anything else, is left out rather than guessed at. A
-    literal-hex registry source (``destructiveForeground``) is
-    scheme-independent, so it is skipped here; ``add_dark_fill_labels``
-    re-picks it for its dark fill.
-    """
     declarations = _resolve_self_aliases(dark_declarations(css_text))
     background = _normalized_hex(declarations.get("--ds-bg", ""))
     colors: dict[str, str] = {}
