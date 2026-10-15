@@ -170,16 +170,18 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
     (directory / "failed.json").unlink(missing_ok=True)
     ingest_id = uuid.uuid4().hex
     agnes.reset_notebook(user.agent_id)
+    agnes.read_notebook(user)
     for session in item.sessions:
         estimate = settings.budget.reserve("relay")
         before_costs = admin.user_costs()
-        before_notes = agnes.read_notebook(user.agent_id).active_notes
+        before_ids = agnes.note_ids(user.agent_id)
+        before_notes = agnes.active_note_count(user.agent_id)
         try:
             result = _relay_with_retry(settings, user, item.relay(session, instructed=arm == "b1i"))
             status, error = "ok", None
         except Exception as exc:  # noqa: BLE001
             result, status, error = {}, "error", str(exc)[:500]
-        row = {
+        row: dict[str, Any] = {
             "session_index": session.index,
             "session_date": session.date_text,
             "status": status,
@@ -187,7 +189,8 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
             "seconds": result.get("seconds"),
             "chat_session_id": result.get("session_id"),
             "notes_before": before_notes,
-            "notes_after": agnes.read_notebook(user.agent_id).active_notes,
+            "notes_after": agnes.active_note_count(user.agent_id),
+            "notes_backdated": agnes.backdate_notes(agnes.note_ids(user.agent_id) - before_ids, session.date),
             "cost": agnes.cost_delta(before_costs, admin.user_costs(), user.user_id),
         }
         settings.budget.settle("relay", estimate, row["cost"]["cost_usd"])
@@ -198,7 +201,7 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
     if arm == "b1" and E2E_ARM in settings.arms and not _e2e_item(settings, admin, user, item, ingest_id):
         (directory / "failed.json").write_text(json.dumps({"reason": "an end-to-end question failed"}))
         return
-    notebook = agnes.read_notebook(user.agent_id)
+    notebook = agnes.read_notebook(user)
     (directory / "notebook.md").write_text(notebook.text)
     (directory / "notebook_all.md").write_text(notebook.all_notes_text)
     meta = {k: v for k, v in notebook.__dict__.items() if not k.endswith("text")}
@@ -380,11 +383,10 @@ def _judge_row(extractor: Any, row: dict) -> dict:
         verdict = scoring.lme_judge(
             extractor, kind=row["kind"], abstention=True, question=row["question"], answer="", response=row["response"]
         )
-    else:
-        verdict = scoring.j_judge(
-            extractor, question=row["question"], gold_answer=row["gold"], response=row["response"]
-        )
-    return row | {"j": verdict, "f1": f1}
+        return row | {"j": verdict, "f1": f1}
+    verdict = scoring.j_judge(extractor, question=row["question"], gold_answer=row["gold"], response=row["response"])
+    strict = scoring.strict_judge(extractor, question=row["question"], answer=row["gold"], response=row["response"])
+    return row | {"j": verdict, "strict": strict, "f1": f1}
 
 
 def judge_key(judge_model: str, epoch: str = "") -> str:

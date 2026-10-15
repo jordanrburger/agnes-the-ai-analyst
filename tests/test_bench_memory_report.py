@@ -63,6 +63,8 @@ def test_headline_excludes_adversarial_and_reports_outcomes_and_subjects(tmp_pat
         _row("q2", "single-hop", False, question="What did Ben paint?"),
         _row("q3", "adversarial", True, abstention=True),
     ]
+    rows[0]["strict"] = {"correct": False, "label": "NO", "reasoning": ""}
+    rows[1]["strict"] = {"correct": False, "label": "NO", "reasoning": ""}
     _write(settings.run_dir / "b1" / "judged.jsonl", rows)
     _write(
         settings.run_dir / "b1" / "diagnosis.jsonl",
@@ -76,6 +78,8 @@ def test_headline_excludes_adversarial_and_reports_outcomes_and_subjects(tmp_pat
     locomo = result["arms"]["b1"]["locomo"]
     assert locomo["headline"]["n"] == 2
     assert locomo["headline"]["j"] == 50.0
+    assert locomo["headline"]["strict"] == 0.0 and locomo["headline"]["strict_n"] == 2
+    assert locomo["by_kind"]["adversarial"]["strict"] is None
     assert locomo["by_kind"]["adversarial"]["j"] == 100.0
     assert locomo["by_subject"]["about the notebook owner"]["j"] == 100.0
     assert locomo["by_subject"]["about the conversation partner"]["j"] == 0.0
@@ -89,6 +93,9 @@ def test_interval_brackets_the_accuracy() -> None:
     rows = [_row(f"q{i}", "single-hop", i % 2 == 0) for i in range(40)]
     low, high = report._interval(rows)
     assert low <= 50.0 <= high
+
+    by_conversation = [{**row, "item_id": f"conv-{row['j']['correct']}"} for row in rows]
+    assert report._interval(by_conversation) == [0.0, 100.0]
 
 
 def test_item_directories_stay_inside_the_run_directory(tmp_path: Path) -> None:
@@ -182,3 +189,32 @@ def test_a_judge_error_in_this_run_is_not_counted_as_a_decline(tmp_path: Path, m
     result = report._vs_previous(settings, {"b1": [_row("q1", "single-hop", True), failed]})
     assert result["arms"]["b1"]["locomo"]["n"] == 1
     assert result["arms"]["b1"]["locomo"]["delta"] == 0.0
+
+
+def test_judge_audit_is_blind_and_scores_both_judges_against_the_auditor(tmp_path: Path) -> None:
+    import csv
+
+    from scripts.bench_memory import audit
+
+    rows = [_row(f"q{i}", "single-hop", i < 6) for i in range(10)]
+    for i, row in enumerate(rows):
+        row["strict"] = {"correct": i < 3, "label": "YES" if i < 3 else "NO", "reasoning": ""}
+    rows.append(_row("q10", "adversarial", True, abstention=True) | {"strict": None})
+    _write(tmp_path / "b1" / "judged.jsonl", rows)
+
+    sheet = audit.sample(tmp_path, tmp_path / "audit", n=4, seed=0)
+    filled = list(csv.DictReader(sheet.open()))
+    assert set(filled[0]) == set(audit.SHEET_FIELDS)
+    key = {r["audit_id"]: r for r in map(json.loads, (tmp_path / "audit" / audit.KEY).read_text().splitlines())}
+    assert sum(r["j"] != r["strict"] for r in key.values()) == 2
+    for row in filled:
+        row["human"] = "c" if key[int(row["audit_id"])]["strict"] else "w"
+    with sheet.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=audit.SHEET_FIELDS)
+        writer.writeheader()
+        writer.writerows(filled)
+
+    result = audit.score(tmp_path / "audit")
+    assert result["audited"] == 4
+    assert result["strict"]["agree"] == 100.0
+    assert result["j"]["accepted_wrong"] == 2
