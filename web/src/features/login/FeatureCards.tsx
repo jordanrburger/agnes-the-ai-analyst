@@ -1,3 +1,4 @@
+import { Badge } from '@keboola/design'
 import type { ReactNode } from 'react'
 
 const ICON = {
@@ -97,7 +98,9 @@ export function FeatureCards({ hidden }: { hidden: readonly string[] }) {
               {card.beta ? (
                 <>
                   {' '}
-                  <span className="feature-beta">Beta</span>
+                  <Badge variant="pill" color="white">
+                    Beta
+                  </Badge>
                 </>
               ) : null}
             </h3>

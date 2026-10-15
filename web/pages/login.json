@@ -27,6 +27,7 @@
     "shared": []
   },
   "gate": {
+    "skip": "Never renders under the gate: the gate server signs every request in as an admin, and `/login` sends a signed-in caller straight on (app/web/router.py::login_page). The sign-in variants are compared on /login/email and /login/password, which render signed in too.",
     "maxDiffRatio": 0.001,
     "masks": []
   }

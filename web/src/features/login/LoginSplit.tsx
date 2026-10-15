@@ -1,3 +1,4 @@
+import { Separator } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { KeboolaWordmark } from './KeboolaWordmark'
 
@@ -23,11 +24,7 @@ export function LoginSplit({ features, children }: { features: ReactNode; childr
 }
 
 export function Divider() {
-  return (
-    <div className="divider">
-      <span>or</span>
-    </div>
-  )
+  return <Separator label="or" />
 }
 
 export function LoginLogo({ svg }: { svg: string }) {

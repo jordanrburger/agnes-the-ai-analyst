@@ -1,7 +1,7 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { Fragment, useState } from 'react'
-import { useFormValues } from './useFormValues'
 import { Divider, LoginSplit } from './LoginSplit'
+import { NativeForm } from './NativeForm'
 
 export interface EmailLoginPageProps {
   instanceName: string
@@ -11,7 +11,6 @@ export interface EmailLoginPageProps {
 
 export function EmailLoginPage({ instanceName, next, allowedDomains }: EmailLoginPageProps) {
   const [email, setEmail] = useState('')
-  const formRef = useFormValues({ next })
   return (
     <LoginSplit
       features={
@@ -27,14 +26,13 @@ export function EmailLoginPage({ instanceName, next, allowedDomains }: EmailLogi
       <p className="login-description">
         We'll send a magic link to your email. Click it to sign in — no password needed.
       </p>
-      <form
-        ref={formRef}
-        method="POST"
+      <NativeForm
         action="/auth/email/send-link/web"
-        className="login-form"
+        label="Send sign-in link"
+        values={{ next }}
         style={{ width: '100%', maxWidth: 320 }}
       >
-        <FormGroup style={{ marginBottom: 16 }}>
+        <FormGroup>
           <Label htmlFor="email">Email Address</Label>
           <TextInput
             id="email"
@@ -51,7 +49,7 @@ export function EmailLoginPage({ instanceName, next, allowedDomains }: EmailLogi
         <Button type="submit" variant="primary" className="btn-block">
           Send Sign-In Link
         </Button>
-      </form>
+      </NativeForm>
       {allowedDomains.length ? (
         <p className="login-note">
           For{' '}

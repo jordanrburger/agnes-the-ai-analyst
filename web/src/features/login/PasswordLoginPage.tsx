@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { UrlTabs } from '../../patterns'
 import { GoogleIcon } from './GoogleIcon'
 import { Divider } from './LoginSplit'
-import { useFormValues } from './useFormValues'
+import { NativeForm } from './NativeForm'
 
 export interface PasswordLoginPageProps {
   instanceName: string
@@ -14,7 +14,6 @@ export interface PasswordLoginPageProps {
 export function PasswordLoginPage({ instanceName, next, googleUrl }: PasswordLoginPageProps) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const signInRef = useFormValues({ next })
   return (
     <div className="login-container">
       <div className="login-card">
@@ -39,12 +38,7 @@ export function PasswordLoginPage({ instanceName, next, googleUrl }: PasswordLog
               title: 'Sign In',
               content: (
                 <>
-                  <form
-                    ref={signInRef}
-                    method="POST"
-                    action="/auth/password/login/web"
-                    className="login-form"
-                  >
+                  <NativeForm action="/auth/password/login/web" label="Sign in" values={{ next }}>
                     <FormGroup>
                       <Label htmlFor="email-signin">Email Address</Label>
                       <TextInput
@@ -74,7 +68,7 @@ export function PasswordLoginPage({ instanceName, next, googleUrl }: PasswordLog
                     <Button type="submit" variant="primary" className="btn-block">
                       Sign In
                     </Button>
-                  </form>
+                  </NativeForm>
                   <div className="login-links">
                     <Button asChild variant="invisible" className="btn-link">
                       <a href="/auth/password/reset">Forgot Password?</a>
@@ -92,7 +86,7 @@ export function PasswordLoginPage({ instanceName, next, googleUrl }: PasswordLog
                     Enter your email to receive a setup link. You must be pre-approved by an
                     administrator.
                   </p>
-                  <form method="POST" action="/auth/password/setup/request" className="login-form">
+                  <NativeForm action="/auth/password/setup/request" label="Request access">
                     <FormGroup>
                       <Label htmlFor="email-signup">Email Address</Label>
                       <TextInput
@@ -109,7 +103,7 @@ export function PasswordLoginPage({ instanceName, next, googleUrl }: PasswordLog
                     <Button type="submit" variant="primary" className="btn-block">
                       Request Access
                     </Button>
-                  </form>
+                  </NativeForm>
                   <p className="signup-note">
                     We'll send you an email with instructions to set up your password.
                   </p>
