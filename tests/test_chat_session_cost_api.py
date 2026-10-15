@@ -31,6 +31,7 @@ from fastapi.testclient import TestClient
 
 from app.auth.dependencies import get_current_user
 from app.chat.persistence import ChatRepository
+from src import chat_cost
 from src.repositories import RequiresPostgresBackend
 from tests.test_chat_api import TEST_USER, _make_app
 
@@ -219,11 +220,17 @@ def test_cost_window_narrows_since(monkeypatch):
         return []
 
     monkeypatch.setattr(ChatRepository, "cost_breakdown", fake_cost_breakdown)
-    before = datetime.now(UTC)
+    frozen = datetime(2026, 3, 15, 12, 0, tzinfo=UTC)
+
+    class _FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return frozen
+
+    monkeypatch.setattr(chat_cost, "datetime", _FrozenDatetime)
     r = client.get(f"/api/chat/sessions/{chat_id}/cost", params={"window": "7d"})
-    after = datetime.now(UTC)
     assert r.status_code == 200, r.text
-    assert before - timedelta(days=7) <= seen["since"] <= after - timedelta(days=7)
+    assert seen["since"] == frozen - timedelta(days=7)
     assert r.json()["window"] == "7d"
 
 

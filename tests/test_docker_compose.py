@@ -1,5 +1,3 @@
-"""Static contract tests for docker-compose.yml."""
-
 from __future__ import annotations
 
 from pathlib import Path
