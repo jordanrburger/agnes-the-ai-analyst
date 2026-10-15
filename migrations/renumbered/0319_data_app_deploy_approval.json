@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0318_private_client_sessions"
+  ],
+  "stamp": "0320_data_app_deploy_approval"
+}

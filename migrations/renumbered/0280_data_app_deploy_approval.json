@@ -17,7 +17,8 @@
     "0313_session_last_telemetry",
     "0314_company_decisions",
     "0311_sharepoint_chat_marks",
-    "0317_node_acl_membership"
+    "0317_node_acl_membership",
+    "0318_private_client_sessions"
   ],
-  "stamp": "0319_data_app_deploy_approval"
+  "stamp": "0320_data_app_deploy_approval"
 }

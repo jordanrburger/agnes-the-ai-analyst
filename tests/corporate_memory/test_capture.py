@@ -21,7 +21,6 @@ FACETS_REPLY = {
     "user_acknowledgment": True,
     "follow_up_question": False,
     "task_completed": True,
-    "estimated_satisfaction": 5,
     "user_sentiment": "positive",
     "task_success_confidence": 0.9,
     "explicit_feedback": "",
@@ -137,7 +136,9 @@ def test_each_excerptable_lesson_gets_one_call_and_missing_knowledge_gets_none(m
 
 
 def test_a_failed_signal_call_keeps_the_stored_set_and_records_a_pending_capture(memory_on):
-    extractor = Sequenced(FACETS_REPLY, LLMError("boom"))
+    personal = {"kind": "user_stated_self", "subject": "user's role", "turn_ids": [0]}
+    reply = dict(FACETS_REPLY, knowledge_signals=[*FACETS_REPLY["knowledge_signals"], personal])
+    extractor = Sequenced(reply, LLMError("boom"))
     facets = _facets(extractor)
     repo = FakeRepo()
     status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
@@ -219,6 +220,7 @@ def test_a_personal_audience_signal_is_dropped_but_its_sibling_is_kept(memory_on
         knowledge_signals=[
             {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2]},
             {"kind": "user_taught", "subject": "personal preference", "turn_ids": [2]},
+            {"kind": "user_stated_self", "subject": "user's team", "turn_ids": [0]},
         ],
     )
     personal_reply = dict(SIGNAL_REPLY, audience_hint="personal")
@@ -230,6 +232,7 @@ def test_a_personal_audience_signal_is_dropped_but_its_sibling_is_kept(memory_on
     assert len(repo.calls) == 1
     kinds = [row["signal_kind"] for row in repo.calls[0]["rows"]]
     assert kinds == ["user_corrected"]
+    assert extractor.calls == 3
 
 
 def test_a_duckdb_backend_is_a_quiet_no_op(memory_on):

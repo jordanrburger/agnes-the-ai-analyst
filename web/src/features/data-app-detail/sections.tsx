@@ -286,6 +286,7 @@ function IdentityForm({
   const [generation, setGeneration] = useState(0)
 
   const patch = useMutation({
+    meta: { errorShownInline: true },
     mutationFn: (vars: { identity: 'owner' | 'viewer'; confirmBroadShare: boolean }) =>
       client.patch(app.slug, {
         data_identity: vars.identity,
