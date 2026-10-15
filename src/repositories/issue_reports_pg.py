@@ -698,7 +698,7 @@ class IssueReportsPgRepository:
                     issue_id,
                     external_key or "unnamed",
                 )
-                return {**self._not_applied("stale"), "attachments_removed": 0}
+                return self._not_applied("stale")
             previous = (
                 {"status": prior["status"], "replies_closed": prior["external_replies_closed"]} if prior else None
             )
@@ -793,6 +793,7 @@ class IssueReportsPgRepository:
             "comments_added": 0,
             "attachments_added": 0,
             "last_new_support_comment_id": None,
+            "attachments_removed": 0,
         }
 
     @staticmethod

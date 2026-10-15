@@ -450,6 +450,26 @@ def test_the_delivery_layer_refuses_a_report_still_awaiting_its_screenshot(
     assert calls["file"] == 1
 
 
+def _resolved_while_being_filed(seeded: dict, monkeypatch) -> dict:
+    import app.services.support_sender as sender
+
+    c = seeded["client"]
+    row = _file(c, seeded["analyst_token"])
+
+    def _resolve_mid_flight(_row):
+        done = c.post(
+            f"/api/admin/issues/{row['id']}/resolve",
+            json={"resolution_note": "fixed while it was being filed"},
+            headers=_auth(seeded["admin_token"]),
+        )
+        assert done.status_code == 200, done.text
+        return sender.SendResult(external_id="SUP-42")
+
+    monkeypatch.setattr(sender, "post_file", _resolve_mid_flight)
+    assert sender.deliver_report(row["id"]) is False
+    return row
+
+
 def test_a_resolve_that_wins_the_race_is_not_overwritten(state_backend, seeded_app_both, configured, monkeypatch):
     """`resolve()` and the filing UPDATE now guard on each other.
 
@@ -465,24 +485,7 @@ def test_a_resolve_that_wins_the_race_is_not_overwritten(state_backend, seeded_a
     orphan ticket a human can close.
     """
     _pg_only(state_backend)
-    import app.services.support_sender as sender
-
-    c = seeded_app_both["client"]
-    row = _file(c, seeded_app_both["analyst_token"])
-
-    def _resolve_mid_flight(_row):
-        # Exactly the window: the request is away, the answer has not landed.
-        done = c.post(
-            f"/api/admin/issues/{row['id']}/resolve",
-            json={"resolution_note": "fixed while it was being filed"},
-            headers=_auth(seeded_app_both["admin_token"]),
-        )
-        assert done.status_code == 200, done.text
-        return sender.SendResult(external_id="SUP-42")
-
-    monkeypatch.setattr(sender, "post_file", _resolve_mid_flight)
-
-    assert sender.deliver_report(row["id"]) is False
+    row = _resolved_while_being_filed(seeded_app_both, monkeypatch)
 
     stored = _repo().get(row["id"])
     assert stored["status"] == "resolved", "the local resolve must stand"
@@ -494,22 +497,8 @@ def test_a_resolve_that_wins_the_race_is_not_reopened_by_the_orphan_tickets_push
     state_backend, seeded_app_both, configured, monkeypatch
 ):
     _pg_only(state_backend)
-    import app.services.support_sender as sender
-
     c = seeded_app_both["client"]
-    row = _file(c, seeded_app_both["analyst_token"])
-
-    def _resolve_mid_flight(_row):
-        done = c.post(
-            f"/api/admin/issues/{row['id']}/resolve",
-            json={"resolution_note": "fixed while it was being filed"},
-            headers=_auth(seeded_app_both["admin_token"]),
-        )
-        assert done.status_code == 200, done.text
-        return sender.SendResult(external_id="SUP-42")
-
-    monkeypatch.setattr(sender, "post_file", _resolve_mid_flight)
-    assert sender.deliver_report(row["id"]) is False
+    row = _resolved_while_being_filed(seeded_app_both, monkeypatch)
     before = _repo().get(row["id"])
     assert before["status"] == "resolved" and before["external_key"] is None
 

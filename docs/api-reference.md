@@ -4874,16 +4874,13 @@ and the `issue_resolve` MCP tool answer `409 externally_managed`, because a
 local resolution is reverted by the tracker's next snapshot. Reports with no
 `external_key` resolve exactly as before.
 
-A change for a report that was resolved here while it had no `external_key`
-applies nothing, removals included, and is counted `stale`. The usual case
-is a report an admin closed while it was being filed: the tracker created the
-ticket anyway. The same holds however the report got there (a filing whose
-answer was lost before the admin resolved it, or a resolve after an unlink).
-The receiver neither links the report to that ticket nor lets its updates
-reopen the report or clear the resolution note; the admin's resolution is
-final, and the ticket's later replies do not reach the report. Each such
-change is logged with the issue id; close the ticket in the tracker. A
-report with no key that is still open is linked by the change as before.
+A change for a report resolved here while it had no `external_key` applies
+nothing, removals included, and is counted `stale`: the report is not linked,
+reopened or stripped of its note, and the ticket's later replies do not
+reach it. The usual case is an admin resolving a report while it was being
+filed, but a lost filing answer or a resolve after an unlink ends the same
+way. Each such change is logged with the issue id. A report with no key that
+is still open is linked by the change as before.
 
 The way back is `POST /api/admin/issues/{id}/unlink-external` (`agnes admin
 issue unlink <id> --reason "<why>"`, MCP `issue_unlink_external`), documented
