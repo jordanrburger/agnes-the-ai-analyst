@@ -58,11 +58,17 @@ Conservative defaults taken without asking (say if any is wrong):
 |---|---|---|
 | `source_gaps` | an open `source_gap` proposal | **rolled up**: one item per admin, "N source gaps found in conversations", that comes back as new when N grows |
 | `semantic_findings` | an open `semantic_model` proposal with no live owner route | the object's name; "Proposed change" · who found it |
-| `semantic_reports` | an open `issue` report with no live owner route | the question, shortened; "Answer looked wrong" · reporter |
-| `certification_requests` | an open certification request | the question, shortened; "Wants a certified number" · votes |
+| `semantic_reports` | `semantic_feedback.kind = 'issue' AND status <> 'resolved'`, with no live owner route | the question, shortened; "Answer looked wrong" · reporter |
+| `certification_requests` | its own predicate, `kind = 'certification_request' AND status <> 'resolved'` (the certification-requests repository's `OPEN_PREDICATE`); it never overlaps `semantic_reports` though both read `semantic_feedback` | the question, shortened; "Wants a certified number" · votes |
 | `data_requests` | added when `target_kind='data_request'` exists | its subject; "Data isn't in Agnes" · votes |
 
-Each queue is one `_Queue` row in `src/repositories/admin_queue_items_pg.py` (SQL predicates, joining `metric_owners` and `users` live for "no live owner route"), one `SignalSpec` in `app/web/admin_signals.py` (zone *Needs you*, severity `action`), one card builder, and its outcome texts. **Rolled-up mode** is new: a queue listed in `ROLLED_UP_QUEUES` keeps every waiting item in its rolled-up count and never splits into per-item rows. It reuses `_announce_backlog`'s rolling item, with the title "N source gaps found in conversations".
+Each queue is one `_Queue` row in `src/repositories/admin_queue_items_pg.py` (SQL predicates, joining `metric_owners` and `users` live for "no live owner route"), one `SignalSpec` in `app/web/admin_signals.py` (zone *Needs you*, severity `action`), one card builder, and its outcome texts. **Rolled-up mode** is new. Today `_run_queue` rolls up only the items waiting at rollout (`admin_queue_backlog`), and anything that arrives later becomes its own item. A queue listed in `ROLLED_UP_QUEUES` takes a separate branch in `_run_queue` on every run:
+- its count is the whole current waiting set, with no rollout backlog and no `admin_queue_backlog` rows;
+- it never calls `_sync_items`, so it has no per-item rows;
+- it upserts one rolling item per admin with the `queue_event_key`, titled "N source gaps found in conversations", and re-arms only when N exceeds the queue's stored `last_count`;
+- it stores the new N with `set_count`, which also records a drop, so the next rise re-arms;
+- it closes the item with "Queue cleared" when N is 0, and closes it for anyone no longer an admin.
+Per-item rows of the same queue cannot exist, so there's nothing to reconcile between the two modes.
 
 The decide paths for these items get `@refreshes_admin_queue`: memory proposal decisions, source-gap promotion and dismissal, report resolution, certification-request resolution and filing, and finding submission.
 
@@ -113,7 +119,7 @@ The section is a new pattern slot on Padák's metric page; the #4215 comment tel
 | Fifty reports on one metric | One owner item per metric; the count grows in its text, and it is re-armed only when the count rises. |
 | Hundreds of source gaps | One rolled-up item per admin for the whole queue. |
 | A backlog on first rollout | The existing backlog roll-up: one "N from before the Inbox" item per queue. Owner items start from the current counts, so there is one item per metric with nothing per finding. |
-| Many open findings on one metric | `submit_finding` already refuses a second open finding on the same address (`open_with_payload_value` on `address`). A metric has at most two such findings (description, ai_context). |
+| Many open findings on one metric | Not capped: `submit_finding` refuses a duplicate only for an open `replace_text` on the same address, and any number of `append_caveat` findings can be open. The bound is the owner item itself, which stays one per metric whatever the count, and the admin side, where a finding routed to an owner is not an admin item. |
 | Notifications after the work is done | Both reconcilers mark items handled on the next run, and a decision queues a refresh within seconds. |
 
 ## 7. Language
