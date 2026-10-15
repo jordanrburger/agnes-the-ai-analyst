@@ -71,9 +71,8 @@ def _search(client, token, q: str, **params) -> dict:
 
 
 class TestTheAnalysisSummaryIsSearchable:
+    @pytest.mark.pg_only
     def test_a_word_from_the_stored_summary_finds_the_session(self, seeded_app_both, tmp_path, monkeypatch):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         monkeypatch.setenv("SESSION_DATA_DIR", str(tmp_path / "sessions"))
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("d/s1.jsonl", "s1")
@@ -85,9 +84,8 @@ class TestTheAnalysisSummaryIsSearchable:
         assert row["match"] == "summary"
         assert "ledger" in row["snippet"]
 
+    @pytest.mark.pg_only
     def test_the_label_matches_too(self, seeded_app_both, tmp_path, monkeypatch):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         monkeypatch.setenv("SESSION_DATA_DIR", str(tmp_path / "sessions"))
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("d/s2.jsonl", "s2")
@@ -95,11 +93,10 @@ class TestTheAnalysisSummaryIsSearchable:
 
         assert _search(c, token, "reconciliation")["rows"][0]["match"] == "summary"
 
+    @pytest.mark.pg_only
     def test_a_summary_match_needs_no_transcript_on_disk(self, seeded_app_both, tmp_path, monkeypatch):
         """This is the point of matching the stored text: it answers for
         sessions whose files the read budget would never have reached."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         monkeypatch.setenv("SESSION_DATA_DIR", str(tmp_path / "nothing-here"))
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("d/s3.jsonl", "s3")
@@ -110,14 +107,14 @@ class TestTheAnalysisSummaryIsSearchable:
         assert d["search"]["scanned"] == 0
         assert d["search"]["unreadable"] == 0
 
+    @pytest.mark.pg_only
     def test_the_transcript_still_wins_when_the_summary_is_silent(self, seeded_app_both, tmp_path, monkeypatch):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         root = tmp_path / "sessions"
         monkeypatch.setenv("SESSION_DATA_DIR", str(root))
         (root / "d").mkdir(parents=True)
         (root / "d" / "s4.jsonl").write_text(
-            json.dumps({"type": "user", "message": {"role": "user", "content": "the pipeline stalled overnight"}}) + "\n"
+            json.dumps({"type": "user", "message": {"role": "user", "content": "the pipeline stalled overnight"}})
+            + "\n"
         )
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("d/s4.jsonl", "s4")

@@ -1,10 +1,3 @@
-"""Deployment-gate tests for the cloud-chat feature.
-
-The multi-worker / coordination-backend gate is covered by
-tests/test_chat_gate_lift.py; this file covers the startup refusals
-(JWT secret, LLM credentials, sandbox rails URL, egress proxy).
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -345,7 +338,6 @@ def test_the_resolver_probe_does_not_hang_the_boot_or_the_shutdown(monkeypatch):
     """
     import socket
     import threading
-    import time
 
     from app.chat.config import resolved_host_scope
 
@@ -358,18 +350,21 @@ def test_the_resolver_probe_does_not_hang_the_boot_or_the_shutdown(monkeypatch):
 
     monkeypatch.setattr(threading.Thread, "start", _spy)
 
+    black_hole = threading.Event()
+
     def _slow(*a, **k):
-        time.sleep(5)
-        raise AssertionError("should have been abandoned")
+        black_hole.wait()
+        return []
 
     monkeypatch.setattr(socket, "getaddrinfo", _slow)
-    started = time.monotonic()
-    assert resolved_host_scope("slow.example.com", timeout=0.2) == "unknown"
-    assert time.monotonic() - started < 2.0
-    # The abandoned worker must not be something the interpreter will join.
-    workers = [t for t in started_threads if t.name == "agnes-rails-dns"]
-    assert workers, "the lookup must run on its own named thread"
-    assert all(t.daemon for t in workers), "the resolver thread must be a daemon"
+    try:
+        assert resolved_host_scope("slow.example.com", timeout=0.2) == "unknown"
+        workers = [t for t in started_threads if t.name == "agnes-rails-dns"]
+        assert workers, "the lookup must run on its own named thread"
+        assert all(t.daemon for t in workers), "the resolver thread must be a daemon"
+        assert all(t.is_alive() for t in workers), "the probe answered only after the lookup returned"
+    finally:
+        black_hole.set()
 
 
 @pytest.mark.parametrize("mode", ["open", "allowlist"])

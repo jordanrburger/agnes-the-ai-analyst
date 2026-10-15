@@ -10,15 +10,14 @@ Follows the pattern established in ``test_ticket_contract.py``.
 
 from __future__ import annotations
 
+import itertools
+import sys
 import threading
-import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -53,16 +52,8 @@ def _make_duckdb_repo(tmp_path):
     return JobsRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    """Run migrations on the per-test PG engine, then return a PG repo."""
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -73,8 +64,20 @@ def _make_pg_repo(pg_engine, monkeypatch):
     return JobsPgRepository(db_pg.get_engine()), None
 
 
+def _stepping_clock(monkeypatch, repo) -> None:
+    start = datetime.now(UTC) - timedelta(hours=1)
+    ticks = itertools.count(1)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return start + timedelta(seconds=next(ticks))
+
+    monkeypatch.setattr(sys.modules[type(repo).__module__], "datetime", _Clock)
+
+
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     """Yields a ``jobs`` repo bound to either DuckDB or PG."""
     backend = request.param
     if backend == "duckdb":
@@ -83,7 +86,8 @@ def repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo
 
 
@@ -98,7 +102,7 @@ def _repo_from_resource(backend: str, resource: Any):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo_factory(request, tmp_path, pg_engine, monkeypatch):
+def repo_factory(request, tmp_path, monkeypatch):
     """Yields a zero-arg callable that builds a FRESH repo instance on
     every call, all sharing the same underlying connection (DuckDB) or
     engine (PG).
@@ -118,7 +122,8 @@ def repo_factory(request, tmp_path, pg_engine, monkeypatch):
         yield lambda: _repo_from_resource("duckdb", conn)
         conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         import src.db_pg as db_pg
 
         engine = db_pg.get_engine()
@@ -470,11 +475,10 @@ def test_claim_next_claims_job_with_past_run_after(repo):
     assert claimed["id"] == job["id"]
 
 
-def test_claim_next_orders_by_priority_then_fifo(repo):
+def test_claim_next_orders_by_priority_then_fifo(repo, monkeypatch):
+    _stepping_clock(monkeypatch, repo)
     low = repo.enqueue("ordered", {}, priority=0)
-    time.sleep(0.02)
     high1 = repo.enqueue("ordered", {}, priority=5)
-    time.sleep(0.02)
     high2 = repo.enqueue("ordered", {}, priority=5)
 
     first = repo.claim_next(kinds=["ordered"], worker_id="w1")
@@ -493,7 +497,6 @@ def test_claim_next_prefers_a_queued_facts_pass_over_a_queued_shard(repo):
     threshold — or the finalizer — enqueues) is never starved behind a
     fresh site's initial K-shard fan-out."""
     shard = repo.enqueue("corpus-extraction-shard", {"connection_id": "conn-1"}, priority=-1)
-    time.sleep(0.02)
     facts = repo.enqueue("sharepoint-facts-extraction", {"connection_id": "conn-1"}, priority=0)
 
     first = repo.claim_next(kinds=["corpus-extraction-shard", "sharepoint-facts-extraction"], worker_id="w1")
@@ -1133,7 +1136,7 @@ def test_concurrent_enqueue_same_key_dedups_to_exactly_one_row(repo_factory):
 # ---------------------------------------------------------------------------
 
 
-def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine, monkeypatch):
+def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine_at_head, monkeypatch):
     """Regression test for the PG fallback-miss race.
 
     Sequence: our INSERT loses the ``ON CONFLICT`` race (another job
@@ -1153,14 +1156,8 @@ def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine, monkey
     READ COMMITTED that SELECT then deterministically observes the
     post-flip state and misses too, forcing the retry path.
     """
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -1217,7 +1214,6 @@ def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine, monkey
     all_matching = repo.list(kind="send_email", limit=50)
     ids = {r["id"] for r in all_matching}
     assert {winner["id"], second["id"]} <= ids
-
 
 
 def _raw_update(repo, sql: str, params: dict) -> None:

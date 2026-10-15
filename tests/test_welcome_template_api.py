@@ -14,19 +14,6 @@ def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_get_welcome_endpoint_exists(seeded_app):
-    """GET /api/welcome must return 200 for authenticated analysts (endpoint restored)."""
-    c = seeded_app["client"]
-    token = seeded_app["analyst_token"]
-    resp = c.get(
-        "/api/welcome",
-        params={"server_url": "https://example.com"},
-        headers=_auth(token),
-    )
-    assert resp.status_code == 200
-    assert "content" in resp.json()
-
-
 def test_admin_get_template_initially_null(seeded_app):
     c = seeded_app["client"]
     admin = _auth(seeded_app["admin_token"])

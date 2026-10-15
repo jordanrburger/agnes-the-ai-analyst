@@ -111,6 +111,13 @@ class AgentMemoriesRepository:
             [id],
         )
 
+    def undo(self, id: str) -> bool:
+        row = self.get(id)
+        if row is None or row["status"] != "active":
+            return False
+        self.archive(id)
+        return True
+
     def archive(self, id: str) -> None:
         self.conn.execute(
             "UPDATE agent_memories SET status = 'archived', archived_at = ? WHERE id = ?",

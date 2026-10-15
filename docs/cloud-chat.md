@@ -122,9 +122,9 @@ multi-worker topology, with a fatal log line.
 1. At api.slack.com/apps → Create New App → From manifest, paste
    `services/slack_bot/manifest.yaml` (replace `YOUR-AGNES-HOST` with
    your server's public hostname).
-2. Install to your workspace; copy the Bot User OAuth Token to
-   `SLACK_BOT_TOKEN` and the Signing Secret to `SLACK_SIGNING_SECRET`
-   in Agnes env.
+2. Install to your workspace; save the Bot User OAuth Token as
+   `SLACK_BOT_TOKEN` and the Signing Secret as `SLACK_SIGNING_SECRET`
+   in `/admin/server-config` → Slack bot (stored in the vault).
 3. Slack users DM the bot to receive a 6-digit verification code,
    which they paste at `/setup` while logged into Agnes.
 
@@ -546,7 +546,7 @@ notes, one per line with its id and with `&`, `<` and `>` written as entities,
 inside a fence the header names as saved data, and the recipe for
 proposing a new one
 (`app/chat/user_memory_rules.py`). The notebook file the agent overlay
-writes, `.claude/agent-memory.md`, is withheld for that session — nothing
+writes, `.claude/rules/agent_memory.md`, is withheld for that session — nothing
 loads it, and it would otherwise carry the notes of a conversation started
 without memory.
 
@@ -604,6 +604,17 @@ itself; the live default on that page shows the text to copy. Only a
 person's own credential writes: a session or a personal PAT whose scope is
 one a person signs in with (`require_person_credential`), never a service
 account, a sandbox or a connector token.
+
+The default agent is seeded in `memory_write_mode: auto`, so personal notes
+save automatically unless the user picks **Ask before saving** (`propose`) or
+**Don't remember** (`off`) on `/me/memories`; an agent created any other way
+still starts in `propose`. Migration `0324` switched every default agent
+still in `propose` to `auto` and stamped `agents.memory_auto_notice_at`. The
+first time such a person's notes are delivered to a chat session
+(`app/api/kai.py::_user_memory_members`),
+`app/services/memory_auto_default_notify.py` posts one Inbox item (kind
+`memory_auto_default`, event key `memory_auto_default:<agent id>`) and clears
+the stamp; a failure there never stops the chat.
 
 Two ways to be without it: the user's default agent in
 `memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
@@ -1067,7 +1078,7 @@ all deliberate:
     `uploads/`. Read-only matters at `/work` as well: a hard link shares the
     pool file's inode, so a write through a writable `/work/uploads` would
     change the file every other chat sees under that name.
-  - **Agent memory.** `.claude/agent-memory.md` is written into a private copy
+  - **Agent memory.** `.claude/rules/agent_memory.md` is written into a private copy
     of the session's `.claude`, never through the link into the shared
     workspace, so one agent's notebook never reaches another chat (an
     earlier write-through copy is removed when a session is prepared).
@@ -1329,7 +1340,7 @@ docstring):
 - **Agent profiles and memories DO reach the engine; co-drive workspaces do
   not.** A session bound to an agent gets the agent overlay in its workspace
   tarball — the persona `CLAUDE.md` (data-access rails appended), the
-  identity skill, and the active memories at `.claude/agent-memory.md` —
+  identity skill, and the active memories at `.claude/rules/agent_memory.md` —
   exactly what the native workdir seam materializes
   (`app/api/kai.py::_agent_workspace_members`). A **chat profile** (Discuss
   in Agnes, the agent and data-package builders, the Studio authors) outranks

@@ -861,7 +861,8 @@ def test_destroy_swallows_errors():
         client = _fake_client()
         client.rm = AsyncMock(side_effect=SandboxRunnerUnavailable("down"))
         prov = _provider(client)
-        await prov.destroy(sandbox_id="agnes-chatsbx-dead")
+        assert await prov.destroy(sandbox_id="agnes-chatsbx-dead") is None
+        client.rm.assert_awaited_once_with("agnes-chatsbx-dead")
 
     asyncio.run(_run())
 

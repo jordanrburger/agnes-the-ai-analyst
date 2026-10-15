@@ -114,7 +114,11 @@ A finished PR goes **ready** (`gh pr ready <N>`), never draft: Devin reviews
 ready PRs and ignores drafts, and the approval that lets a PR enter the queue
 comes from Devin's verdict. Arm the CI monitor's autofix (Claude Code desktop's
 CI popover, or `ccd_pr set_monitor` with `auto_fix` + `address_comments`) so
-review comments and CI failures wake the session, and arm auto-merge. Draft is
+review comments and CI failures wake the session, and arm auto-merge. The
+monitor does not see the merge queue: an ejection (CI failing on the
+merge-group branch, a conflict with a PR queued ahead) leaves the PR head green
+and auto-merge off, and nobody is told. Babysit your own queued PRs with the
+`merge-queue-babysit` skill (`scripts/ci/mq_triage.py`). Draft is
 for work that is actually unfinished or that you deliberately do not want
 merged. **The release-cut PR is the exception:** `daily-cut.yml` does not arm
 auto-merge; `release-cut-approve.yml` approves the cut once its content

@@ -134,9 +134,9 @@
 
   {% if total_pages > 1 %}
   <nav class="wn-pager" aria-label="Release pages">
-    <span>{% if page_no > 1 %}<a href="/whats-new?page={{ page_no - 1 }}">← Newer</a>{% endif %}</span>
+    <span>{% if page_no > 1 %}<a href="{{ pager_path }}?page={{ page_no - 1 }}">← Newer</a>{% endif %}</span>
     <span>Page {{ page_no }} of {{ total_pages }}</span>
-    <span>{% if page_no < total_pages %}<a href="/whats-new?page={{ page_no + 1 }}">Older →</a>{% endif %}</span>
+    <span>{% if page_no < total_pages %}<a href="{{ pager_path }}?page={{ page_no + 1 }}">Older →</a>{% endif %}</span>
   </nav>
   {% endif %}
 </div>

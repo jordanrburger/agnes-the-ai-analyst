@@ -193,6 +193,7 @@
   .cfg-banner.is-visible { display: block; }
   .cfg-banner.success { background: var(--ds-accent-success-bg); border-color: var(--ds-accent-success-line); color: var(--ds-accent-success-ink); }
   .cfg-banner.error { background: var(--ds-accent-danger-bg); border-color: var(--ds-accent-danger-line); color: var(--ds-accent-danger-ink); }
+  .cfg-banner.warn { background: var(--ds-accent-warn-bg); border-color: var(--ds-accent-warn-line); color: var(--ds-accent-warn-ink); }
 
   /* Admin-triggered process restarts (spec 2026-09-29): the "Restart … now"
      offer after a save whose effect is `restart`, and the Processes card. */
@@ -522,10 +523,8 @@
       <div>
         <h3>Slack bot secrets</h3>
         <div class="section-help">
-          Tokens for the Slack bot, stored encrypted in the server vault.
-          Environment variables (e.g. set via Terraform) always take
-          precedence — a token shown as <code>env</code> can't be changed
-          here. Storing a token requires <code>AGNES_VAULT_KEY</code> on the
+          Tokens for the Slack bot, stored encrypted in the server vault and
+          read only from there. Storing a token requires <code>AGNES_VAULT_KEY</code> on the
           server.
           <br>
           Create the Slack app from the manifest below (api.slack.com/apps →
@@ -1196,11 +1195,13 @@ function isSecretField(key, kind) {
 
 // Section copy — kept short; the issue's Scope section explains the rest.
 const SECTION_META = {
+  session_telemetry: { title: "Session telemetry", help: "Groups whose members must send their Claude Code and Codex sessions: agnes onboard turns it on for them and agnes update turns it back on when it was switched off. Read on every call." },
   instance: { title: "Instance", help: "Branding shown in the header and emails." },
   upload: { title: "Uploads", help: "Size limits for personal notes uploaded by analysts. Changes apply without a restart." },
   data_source: { title: "Data source", help: "Switch source type or update connection details. Optional BQ + Keboola knobs render below as structured fields with hints; expand each to edit." },
   email: { title: "Email (SMTP)", help: "SMTP relay for magic-link login. Leave blank to disable." },
   telegram: { title: "Telegram", help: "Bot credentials for notifications." },
+  personal_agent: { title: "Personal artifact agent", help: "Limits for each person's artifact agent: model, monthly budget, wakes and messages per day. Read on every call." },
   theme: { title: "Theme", help: "Brand colors and typography." },
   server: {
     title: "Server",
@@ -1243,6 +1244,10 @@ const SECTION_META = {
   corporate_memory_v2: {
     title: "Corporate memory (rebuilt)",
     help: "The rebuilt corporate memory. When on, session analysis records what users teach, correct or find missing as memory signals, listed at GET /api/memory/signals. Costs one LLM call per lesson found, not per conversation. Needs session_analysis on. Postgres-only. Read on every call, so a save needs no restart. Turning it on runs session analysis over existing history once more (facet prompt version 2), which is how signals are captured from past conversations; turning it off again triggers no new analysis. approval_policy: review (default) or auto; auto applies only a proposal its memory checks verified. check_daily_budget_usd, check_runs_per_arm and check_margin set the memory checks' daily spend, runs per arm and required pass-rate lift; a budget of 0 runs no checks. trust_upstream_approval (off by default): a note a Keboola Kai project already approved is applied without a person when it is a verified create or update naming exactly one domain with no conflict, and its memory checks verified it.",
+  },
+  company_decisions: {
+    title: "Company decisions",
+    help: "The company decision log: binding decisions recorded by people with decision rights on a memory domain and delivered to agents as authority. Read on every call, so a save needs no restart. Postgres-only. While off, the decision API answers 404 and its MCP tools are hidden.",
   },
   semantic_layer: {
     title: "Semantic layer",
@@ -1366,7 +1371,7 @@ function showBanner(msg, kind) {
   // Auto-dismiss success (and neutral) banners after 4 s; leave errors
   // visible until the next action so the operator can read them.
   clearTimeout(_bannerTimer);
-  if (kind !== "error") {
+  if (kind !== "error" && kind !== "warn") {
     _bannerTimer = setTimeout(hideBanner, 4000);
   }
 }
@@ -1927,7 +1932,7 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features", "query"] },
-  { label: "Integrations", sections: ["telegram", "ai", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "corporate_memory_v2", "upload", "semantic_layer", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "certified_queries", "retention", "observability", "data_apps", "agent_runtime", "knowledge"], bespoke: [
+  { label: "Integrations", sections: ["telegram", "ai", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "corporate_memory_v2", "company_decisions", "upload", "semantic_layer", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "certified_queries", "retention", "observability", "session_telemetry", "data_apps", "agent_runtime", "knowledge"], bespoke: [
     { id: "otlp-export-section", title: "Trace export — headers, test & policy" },
   ]},
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually
@@ -1935,7 +1940,7 @@ const SECTION_GROUPS = [
   // access" is a real registry section (SECTION_META above) that belongs in
   // the same group as "Cloud chat", just not the same card: it toggles the
   // feature, the bespoke card holds the provider keys the feature needs.
-  { label: "Services",     sections: ["chat", "agents", "voice", "support", "jira", "artifacts", "group_sources"], bespoke: [
+  { label: "Services",     sections: ["chat", "agents", "voice", "support", "jira", "artifacts", "personal_agent", "group_sources"], bespoke: [
     { id: "chat-section",          title: "Cloud chat" },
     { id: "kai-e2b-section",        title: "Chat sandbox E2B key" },
     { id: "slack-secrets-section", title: "Slack bot secrets" },
@@ -2837,7 +2842,8 @@ async function postPatch(section, patch, confirmDanger) {
       showBanner(`Save failed: ${window.apiDetailText(data.detail) || status}`, "error");
       return;
     }
-    showBanner(saveResultMessage(section, data), "success");
+    const warnings = data.warnings || [];
+    showBanner([saveResultMessage(section, data), ...warnings].join(" "), warnings.length ? "warn" : "success");
     showRestartOffer(data.restart_targets);
     // Re-fetch so the form reflects the new (still-redacted) state.
     await loadConfig();

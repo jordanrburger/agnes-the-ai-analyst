@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Optional
+from typing import Any, Optional
 
 import duckdb
 from fastapi import Depends, HTTPException, Request, status
@@ -740,6 +740,53 @@ def require_graph_enabled() -> None:
 
     if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="facts_disabled")
+
+
+def caller_agent_id(caller: Any, token_payload: dict | None) -> str | None:
+    from app.auth.session_principal import AgentPrincipal
+
+    if isinstance(caller, AgentPrincipal):
+        return caller.agent_id or None
+    payload = token_payload or {}
+    if payload.get("typ") == "agent_pat":
+        return payload.get("agent_id") or None
+    session_id = payload.get("chat_session_id")
+    if not session_id:
+        return None
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().get_session(str(session_id))
+    return getattr(session, "agent_id", None) or None
+
+
+def request_agent_id(request: Request, user: Any) -> str | None:
+    return caller_agent_id(user, getattr(request.state, "token_payload", None))
+
+
+def agent_graph_disabled(agent_id: str | None) -> bool:
+    if not agent_id:
+        return False
+    from src.repositories import agents_repo
+
+    return (agents_repo().get_by_id(agent_id) or {}).get("graph_mode") == "none"
+
+
+def refuse_graph_for_agent(agent_id: str | None) -> None:
+    if agent_graph_disabled(agent_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error": "graph_disabled_for_agent", "message": "this agent runs without the knowledge graph"},
+        )
+
+
+def require_graph_for_agent(request: Request, user: Any = Depends(get_current_user)) -> None:
+    refuse_graph_for_agent(request_agent_id(request, user))
+
+
+def token_graph_disabled(token: str) -> bool:
+    from app.auth.jwt import verify_token
+
+    return agent_graph_disabled(caller_agent_id(None, verify_token(token)))
 
 
 def require_wallet_spending_enabled() -> None:

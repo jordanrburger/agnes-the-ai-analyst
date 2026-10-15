@@ -345,3 +345,16 @@ def test_an_unknown_token_never_proves_ownership(home):
     rotated = ts.apply_codex(SERVER, "new", force=False, previous=row["grant"], previous_token=None)
     assert rotated["status"] == "changed_by_you"
     assert "Bearer t0k" in codex_config(home).read_text()
+
+
+def test_claude_helper_is_quoted_for_the_windows_shell(monkeypatch):
+    import shutil
+    import sys
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(shutil, "which", lambda name: r"C:\Users\u\.local\bin\agnes.EXE")
+    _, helper = ts.claude_values(SERVER)
+    assert helper == r"C:\Users\u\.local\bin\agnes.EXE --profile default telemetry headers"
+    monkeypatch.setattr(shutil, "which", lambda name: r"C:\Program Files\Agnes\agnes.exe")
+    _, helper = ts.claude_values(SERVER)
+    assert helper == r'"C:\Program Files\Agnes\agnes.exe" --profile default telemetry headers'

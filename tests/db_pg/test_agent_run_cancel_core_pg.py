@@ -10,8 +10,6 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LEGACY = "agent_response"
 DURABLE = "agent_run"
@@ -19,14 +17,8 @@ WEBHOOK = {"destination_type": "webhook", "destination_id": "wh_a", "payload": {
 
 
 @pytest.fixture
-def env(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    monkeypatch.setenv("DATABASE_URL", str(pg_engine.url))
+def env(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -36,11 +28,11 @@ def env(pg_engine, monkeypatch):
     from src.repositories.jobs_pg import JobsPgRepository
 
     yield SimpleNamespace(
-        engine=pg_engine,
-        runs=AgentRunsPgRepository(pg_engine),
-        protocol=AgentJobProtocolPgRepository(pg_engine),
-        jobs=JobsPgRepository(pg_engine),
-        chats=ChatSessionPgRepository(pg_engine),
+        engine=pg_engine_at_head,
+        runs=AgentRunsPgRepository(pg_engine_at_head),
+        protocol=AgentJobProtocolPgRepository(pg_engine_at_head),
+        jobs=JobsPgRepository(pg_engine_at_head),
+        chats=ChatSessionPgRepository(pg_engine_at_head),
     )
     db_pg.dispose()
 
@@ -793,7 +785,7 @@ def test_a_held_unresolved_cancel_matches_only_its_identity_and_blocks_a_confirm
     confirmed: list[bool] = []
     worker = threading.Thread(target=lambda: confirmed.append(env.runs.confirm_cancel("run_1")))
     worker.start()
-    time.sleep(0.3)
+    _wait_for_lock_waiter(env.engine)
     assert confirmed == []
     claim.release()
     worker.join(timeout=10)

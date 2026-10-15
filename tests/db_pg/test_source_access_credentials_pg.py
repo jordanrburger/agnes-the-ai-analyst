@@ -4,6 +4,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
@@ -11,7 +12,7 @@ import sqlalchemy as sa
 from connectors.mcp.oauth_client import OAuthTokenError, OAuthTransportError, TokenSet
 from src.source_access import credentials
 from src.source_access.refusals import SourceAccessRefusal
-from tests.db_pg._schema_replay import migrate_to_head
+from tests._wait import wait_until
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONN = "bigquery"
@@ -34,17 +35,12 @@ class FakeGoogle:
 
 
 @pytest.fixture
-def env(pg_engine, monkeypatch):
+def env(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_VAULT_KEY", "TWMxHbnAmXbo9lHXNfLC8_ItqIYWatKQ_rOx1Vgg1yA=")
     monkeypatch.setenv("AGNES_COORDINATION_BACKEND", "memory")
     monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         for uid in ("u1", "u2"):
             conn.execute(
                 sa.text("INSERT INTO users (id, email, name) VALUES (:id, :e, :e)"),
@@ -56,7 +52,7 @@ def env(pg_engine, monkeypatch):
 
     reset_coordination_for_tests()
     credentials.reset_for_tests()
-    repo = SourceUserCredentialsPgRepository(pg_engine)
+    repo = SourceUserCredentialsPgRepository(pg_engine_at_head)
     monkeypatch.setattr(credentials, "_repo", lambda: repo)
     audits: list[dict] = []
     monkeypatch.setattr(credentials, "log_safe", lambda **kw: audits.append(kw))
@@ -424,19 +420,27 @@ def test_each_user_only_ever_gets_their_own_token(env):
 def test_lock_wait_is_bounded_and_refuses_source_unavailable(env, monkeypatch):
     repo, google, _ = env
     _save(repo, expires_in=-1)
-    google.delay = 1.0
+    refreshing = threading.Event()
+    release = threading.Event()
+
+    def held_refresh(rt):
+        refreshing.set()
+        release.wait(10)
+        return TokenSet(f"new-for-{rt}", None, 3599, None)
+
+    google.behaviour = held_refresh
     monkeypatch.setattr(credentials, "_lock_wait_s", lambda: 0.2)
     first: list = []
     t = threading.Thread(target=lambda: first.append(credentials.get_valid_access_token("u1", CONN)))
     t.start()
-    time.sleep(0.1)
-    started = time.monotonic()
-    r = _refusal()
-    waited = time.monotonic() - started
-    t.join(timeout=10)
+    assert refreshing.wait(10)
+    try:
+        r = _refusal()
+    finally:
+        release.set()
+        t.join(timeout=10)
     assert r.reason == "source_unavailable"
     assert r.user_id == "u1"
-    assert waited < 0.8
     assert first == [("new-for-rt-1", 1)]
     assert google.calls == 1
 
@@ -523,23 +527,24 @@ def test_a_waiter_keeps_waiting_for_a_refresh_that_takes_longer_than_two_seconds
     monkeypatch.setattr(credentials, "_lease_wait_budget_s", lambda: 15.0, raising=False)
     lease = f"source_cred_refresh:{CONN}:u1"
     assert coordination().lease_acquire(lease, "another-replica", ttl_s=60)
+    clock = {"now": 0.0}
+    finished_at: list[float] = []
 
-    def other_replica_finishes():
-        time.sleep(2.5)
-        repo.update_tokens(
-            CONN,
-            "u1",
-            access_token="at-from-other-replica",
-            expires_at=datetime.now(UTC) + timedelta(hours=1),
-            expected_generation=generation,
-        )
+    def virtual_sleep(seconds):
+        clock["now"] += seconds
+        if clock["now"] >= 2.5 and not finished_at:
+            finished_at.append(clock["now"])
+            repo.update_tokens(
+                CONN,
+                "u1",
+                access_token="at-from-other-replica",
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+                expected_generation=generation,
+            )
 
-    t = threading.Thread(target=other_replica_finishes)
-    t.start()
-    try:
-        assert credentials.get_valid_access_token("u1", CONN)[0] == "at-from-other-replica"
-    finally:
-        t.join(timeout=10)
+    monkeypatch.setattr(credentials, "time", SimpleNamespace(monotonic=lambda: clock["now"], sleep=virtual_sleep))
+    assert credentials.get_valid_access_token("u1", CONN)[0] == "at-from-other-replica"
+    assert finished_at and finished_at[0] >= 2.5
     assert google.calls == 0
 
 
@@ -561,19 +566,32 @@ def test_the_holder_renews_its_lease_while_google_is_slow(env, monkeypatch):
     repo, google, _ = env
     _save(repo, expires_in=-5)
     monkeypatch.setattr(credentials, "_lease_ttl_s", lambda: 1)
-    google.delay = 2.5
     lease = f"source_cred_refresh:{CONN}:u1"
+    coord = coordination()
+    clock = {"now": 0.0}
+    monkeypatch.setattr(coord, "_now", lambda: clock["now"])
+    real_renew = coord.lease_renew
+    renewals: list[bool] = []
+
+    def counting_renew(*args, **kwargs):
+        renewed = real_renew(*args, **kwargs)
+        renewals.append(renewed)
+        return renewed
+
+    monkeypatch.setattr(coord, "lease_renew", counting_renew)
     stolen: list[bool] = []
 
-    def another_replica_tries():
-        time.sleep(1.6)
+    def slow_google(rt):
+        clock["now"] = 0.9
+        wait_until(lambda: renewals, timeout=10)
+        clock["now"] = 1.5
         stolen.append(coordination().lease_acquire(lease, "another-replica", ttl_s=60))
+        return TokenSet(f"new-for-{rt}", None, 3599, None)
 
-    t = threading.Thread(target=another_replica_tries)
-    t.start()
+    google.behaviour = slow_google
     assert credentials.get_valid_access_token("u1", CONN)[0] == "new-for-rt-1"
-    t.join(timeout=10)
     assert stolen == [False]
+    assert all(renewals)
 
 
 def _reconnect_over_the_existing_row(repo):

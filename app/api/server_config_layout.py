@@ -423,7 +423,14 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Document permissions",
         "tier": "advanced",
-        "help": "Hours between permission refreshes. Must be shorter than the staleness limit.",
+        "help": "Hours between permission refreshes. With its jitter it must stay shorter than the staleness limit.",
+    },
+    "sharepoint.access.reconcile_interval_hours": {
+        "label": "How often SharePoint permissions are fully reconciled",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Hours between full reconciliations of stored document permissions against SharePoint.",
     },
     "sharepoint.access.max_age_hours": {
         "label": "When SharePoint permissions count as stale",
@@ -598,6 +605,22 @@ FIELDS: dict[str, _Field] = {
         "help": "Web address of the collector that receives traces from Agnes. Must "
         "be a public https address. Leave empty to send no traces.",
     },
+    "data_apps.credential_refresh_days": {
+        "label": "App credential renewal window",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Renew internal non-draft app credentials by redeploy this many days before expiry, 1 to 364 days.",
+    },
+    "data_apps.credential_expiry_warning_days": {
+        "label": "App credential expiry audit window",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Record an audit event for credentials that were not renewed this many days before expiry, 1 to 364 days.",
+    },
     "data_apps.deploy_wait_seconds": {
         "label": "Wait for app health check",
         "area": "server",
@@ -676,6 +699,44 @@ FIELDS: dict[str, _Field] = {
             "badge": ["Small badge", "A Draft badge that expands on click"],
             "full": ["Full bar", "Always open across the top"],
         },
+    },
+    "artifacts.follows.max_per_user": {
+        "label": "Most artifacts one person follows",
+        "area": "integrations",
+        "group": "Artifact follows",
+        "tier": "advanced",
+        "help": "Above this many, new automatic follows are recorded as skipped; existing ones are never removed.",
+    },
+    "artifacts.follows.open_expiry_days": {
+        "label": "Forget a follow from opening after",
+        "area": "integrations",
+        "group": "Artifact follows",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "A follow created only by opening an artifact ends after this many days without another interaction.",
+    },
+    "artifacts.follows.backfill_days": {
+        "label": "Follow past interactions from the last",
+        "area": "integrations",
+        "group": "Artifact follows",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "When a person is first followed for, their comments, replies, mentions and shares from this many days back are followed too.",
+    },
+    "artifacts.follows.events_retention_days": {
+        "label": "Keep artifact events for",
+        "area": "integrations",
+        "group": "Artifact follows",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Older artifact events are deleted; a reader further behind sees a gap.",
+    },
+    "artifacts.follows.feed_scan_limit": {
+        "label": "Events scanned per feed request",
+        "area": "integrations",
+        "group": "Artifact follows",
+        "tier": "advanced",
+        "help": "Upper bound on candidate events one feed request looks at before it returns.",
     },
     "artifacts.expiry_reminders.default_days": {
         "label": "Remind owners before expiry",
@@ -856,6 +917,16 @@ FIELDS: dict[str, _Field] = {
         "control": "model",
         "essential": 26,
     },
+    "session_telemetry.required_for_groups": {
+        "label": "Groups that must send session telemetry",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "basic",
+        "help": "Members of these groups send their Claude Code and Codex sessions: agnes onboard "
+        "turns it on for them and agnes update turns it back on when it was switched off. Group "
+        "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
+        "under the organisation's device management.",
+    },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
         "area": "knowledge",
@@ -905,9 +976,18 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "Groups analysed conversations into topics. Off by default. "
+        "help": "Groups analysed conversations into topics. On by default. "
         "It needs the embeddings add-on installed, or the page just "
         "says so.",
+    },
+    "session_analysis.clustering.cold_refit_interval_days": {
+        "label": "Days between full topic refits",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Topics are normally refitted from the current ones, so they "
+        "stay stable. Every this many days they are refitted from scratch "
+        "instead. 1 to 3650.",
     },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
@@ -1168,13 +1248,22 @@ FIELDS: dict[str, _Field] = {
         "group": "Document permissions",
         "tier": "advanced",
         "help": "Under the collection model SharePoint content is shown to the readers of the collection it "
-        "sits in. The document model will judge each document by its own SharePoint permissions; until "
-        "those checks ship it hides SharePoint content from everyone except an admin with full access. "
+        "sits in. The document model judges each document by its own SharePoint permissions, on top of the "
+        "collection grant; a library whose permissions were not read recently is hidden. "
+        "Agnes does not enforce SharePoint's restricted site access or restricted content discovery: a file "
+        "on such a site is readable in Agnes by everyone its own permissions name. Confirm with the tenant's "
+        "IT that neither policy is used before you switch to document. "
+        "A site that defines a custom permission level without Open Items is not hidden: SharePoint may report "
+        "that level as read, and Agnes may then let its holders read the content. The connection panel lists "
+        "such sites; discuss how the level is used with the tenant's IT before you switch. "
         "Switching to the document model is refused until every document's origin has been classified.",
         "control": "radio",
         "option_labels": {
             "collection": ["Collection model", "The current behavior. Keep it until the document model is complete"],
-            "document": ["Document model", "Not complete yet: hides SharePoint content from everyone except full-access admins"],
+            "document": [
+                "Document model",
+                "Each SharePoint document is shown to the people its SharePoint permissions name",
+            ],
         },
     },
     "acl_sync.guarantee_mode": {
@@ -2125,6 +2214,14 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 28,
     },
+    "company_decisions.enabled": {
+        "label": "Company decision log",
+        "area": "knowledge",
+        "group": "Company decisions",
+        "tier": "basic",
+        "help": "Lets people with decision rights record binding company decisions that every agent follows.",
+        "control": "toggle",
+    },
     "semantic_layer.annotations_enabled": {
         "label": "Turn on semantic annotations",
         "area": "knowledge",
@@ -2733,6 +2830,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "How long a server keeps its claim on a chat before another server may take it over.",
     },
+    "chat.slack_recheck_seconds": {
+        "label": "Check the Slack tokens every",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How often the server re-reads the saved Slack tokens. A saved token is picked up at "
+        "once; this check catches a change the server missed.",
+    },
     "chat.durable_turn_retention_days": {
         "label": "Keep records of finished answers",
         "area": "server",
@@ -2814,6 +2920,108 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Whoever started a run, the agent's owner and admins can stop it. Turn on only "
         "after every server process runs a release that supports it.",
+    },
+    "features.personal_artifact_agent_enabled": {
+        "label": "Follow artifacts and record their events",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Agnes follows the artifacts each person interacts with and records every change, for the person's artifact feed and personal agent. Off by default.",
+    },
+    "personal_agent.model": {
+        "label": "Personal agent model",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Model a newly created personal agent is pinned to. Existing agents keep the model they were created with.",
+    },
+    "personal_agent.autonomous_budget_usd": {
+        "label": "Personal agent monthly budget",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "unit": "USD",
+        "help": "Most one person's personal agent may spend per calendar month on its own wakes. Spend is reserved before each model call.",
+    },
+    "personal_agent.max_wakes_per_day": {
+        "label": "Personal agent wakes per day",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Most wakes one person's personal agent starts in a UTC day, including retries.",
+    },
+    "personal_agent.batch_window_minutes": {
+        "label": "Collect events for",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Changes within this window reach the personal agent together in one wake.",
+    },
+    "personal_agent.max_model_calls": {
+        "label": "Model calls per wake",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Most model calls in one wake.",
+    },
+    "personal_agent.max_tool_calls": {
+        "label": "Tool calls per wake",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Most tool calls in one wake.",
+    },
+    "personal_agent.max_input_tokens": {
+        "label": "Input tokens per call",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Upper bound on one model call's input; a larger request is not sent.",
+    },
+    "personal_agent.max_output_tokens": {
+        "label": "Output tokens per call",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Upper bound on one model call's output.",
+    },
+    "personal_agent.wake_deadline_seconds": {
+        "label": "Wake time limit",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "A wake still running after this long stops and leaves its remaining events for later.",
+    },
+    "personal_agent.instance_concurrency": {
+        "label": "Wakes running at once",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Most personal agent wakes running at the same time on this instance.",
+    },
+    "personal_agent.max_messages_per_day": {
+        "label": "Messages per person per day",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Most messages a personal agent sends its owner in a day; the daily digest does not count.",
+    },
+    "personal_agent.rules_max_chars": {
+        "label": "Standing rules size",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "unit": "characters",
+        "help": "Most characters of standing rules one person's personal agent keeps.",
+    },
+    "features.personal_agent_digest_enabled": {
+        "label": "Send the daily personal agent digest",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Once a day, at each person's digest time, their personal agent sends one summary of what it parked and what it judged unimportant. Applies only while the personal artifact agent is on.",
     },
     "features.report_actions_enabled": {
         "label": "Let reports start an agent action",

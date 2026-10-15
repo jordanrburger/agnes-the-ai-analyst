@@ -568,6 +568,7 @@ async function extTick() {
     renderTable(body);
   } catch (e) {
     document.getElementById("ext-fresh").textContent = "Refresh failed: " + e.message;
+    if (!extLastBody) document.getElementById("ext-tbody").innerHTML = "";
   } finally {
     extInFlight = false;
   }

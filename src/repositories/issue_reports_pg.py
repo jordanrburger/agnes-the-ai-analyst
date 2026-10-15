@@ -371,11 +371,7 @@ class IssueReportsPgRepository:
         FROM the tracker reaches the reader through the comment's own body —
         the sender rewrites it to a minted URL that ``issue_markdown.js``
         renders — so surfacing those rows as well would draw every synced
-        picture twice. The exception is ``removed_attachments``: the ones
-        support has since REMOVED, as ``{id, filename}``. The body still
-        carries their URL, and the page needs the id to find that picture and
-        the name to say what it was. The same thread-wide list rides on every
-        comment, since any body may link any of them.
+        picture twice.
 
         Each upload carries ``sent`` and ``removed``. A file the uploader
         deleted themselves is left out altogether: the person who wrote the
@@ -412,14 +408,22 @@ class IssueReportsPgRepository:
             # Thread-wide, not per comment: a body may draw a file whose row
             # belongs to ANOTHER comment (an agent quoting their own earlier
             # screenshot), and the page matches on the URL in the body.
-            removed = (
+            files = (
                 conn.execute(
                     sa.text(
                         """
-                        SELECT DISTINCT ON (external_attachment_id) external_attachment_id AS id, filename
+                        SELECT external_attachment_id AS id,
+                               (array_agg(filename ORDER BY created_at))[1] AS filename,
+                               CASE
+                                   WHEN bool_or(removed_at IS NOT NULL) THEN 'removed'
+                                   WHEN bool_or(stored_path IS NOT NULL) THEN NULL
+                                   WHEN bool_and(fetch_error IS NOT NULL) THEN 'unavailable'
+                                   ELSE 'pending'
+                               END AS state
                           FROM issue_comment_attachments
-                         WHERE issue_id = :id AND removed_at IS NOT NULL
-                         ORDER BY external_attachment_id, created_at
+                         WHERE issue_id = :id
+                         GROUP BY external_attachment_id
+                         ORDER BY external_attachment_id
                         """
                     ),
                     {"id": issue_id},
@@ -430,8 +434,20 @@ class IssueReportsPgRepository:
         by_comment: dict[str, list[dict[str, Any]]] = {}
         for upload in uploads:
             by_comment.setdefault(str(upload["comment_id"]), []).append(dict(upload))
-        gone = [dict(ref) for ref in removed]
-        return [{**dict(r), "uploads": by_comment.get(str(r["id"]), []), "removed_attachments": gone} for r in rows]
+        by_state: dict[str, list[dict[str, Any]]] = {"removed": [], "unavailable": [], "pending": []}
+        for file in files:
+            if file["state"]:
+                by_state[file["state"]].append({"id": file["id"], "filename": file["filename"]})
+        return [
+            {
+                **dict(r),
+                "uploads": by_comment.get(str(r["id"]), []),
+                "removed_attachments": by_state["removed"],
+                "unavailable_attachments": by_state["unavailable"],
+                "pending_attachments": by_state["pending"],
+            }
+            for r in rows
+        ]
 
     # -- writes --------------------------------------------------------
     def create(
@@ -659,14 +675,40 @@ class IssueReportsPgRepository:
         column's note in ``src/models/issue_reports.py``.
         """
         with self._engine.begin() as conn:
-            # The ticket the report points at BEFORE this snapshot, which the
-            # UPDATE below may overwrite: what a removal is checked against.
             # Locked, so no unlink or refile can land between this read and
             # the removals; the report first, the order every writer of these
             # rows takes (`clear_external_link`, `mark_upload_external`).
-            prior_key = conn.execute(
-                sa.text("SELECT external_key FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
-            ).scalar()
+            prior = (
+                conn.execute(
+                    sa.text(
+                        "SELECT external_key, status, external_replies_closed, resolved_by FROM issue_reports "
+                        "WHERE id = :id FOR UPDATE"
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            prior_key = prior["external_key"] if prior else None
+            if prior and prior_key is None and prior["status"] == "resolved" and prior["resolved_by"] is not None:
+                logger.warning(
+                    "support change for %s (ticket %s) ignored: the report was resolved here while it had no key",
+                    issue_id,
+                    external_key or "unnamed",
+                )
+                return self._not_applied("stale")
+            if prior_key is not None and external_key is not None and external_key != prior_key:
+                logger.warning(
+                    "support change for %s from %s ignored: the report is linked to %s",
+                    issue_id,
+                    external_key,
+                    prior_key,
+                )
+                return self._not_applied("stale")
+            previous = (
+                {"status": prior["status"], "replies_closed": prior["external_replies_closed"]} if prior else None
+            )
+            current = {"status": status, "replies_closed": external_replies_closed, "changed_at": external_updated_at}
             applied = conn.execute(
                 sa.text(
                     """
@@ -733,23 +775,29 @@ class IssueReportsPgRepository:
                 },
             ).rowcount
             if not applied:
-                exists = conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id"), {"id": issue_id}).scalar()
-                outcome = {
-                    "applied": False,
-                    "reason": "stale" if exists else "unknown_issue",
-                    "comments_added": 0,
-                    "attachments_added": 0,
-                    "last_new_support_comment_id": None,
-                }
+                outcome: dict[str, Any] = self._not_applied("stale" if prior else "unknown_issue")
             else:
-                outcome = self._apply_snapshot_comments(conn, issue_id, comments)
-            outcome["attachments_removed"], files = self._apply_removals(
-                conn, issue_id, removed_attachments, external_key, prior_key
-            )
+                outcome = {
+                    **self._apply_snapshot_comments(conn, issue_id, comments),
+                    "previous": previous,
+                    "current": current,
+                }
+            outcome["attachments_removed"], files = self._apply_removals(conn, issue_id, removed_attachments)
         # After the commit, never inside it: a rollback would otherwise leave
         # a row that still says the bytes are here with the bytes gone.
         unlink_removed_files(issue_id, files)
         return outcome
+
+    @staticmethod
+    def _not_applied(reason: str) -> dict[str, Any]:
+        return {
+            "applied": False,
+            "reason": reason,
+            "comments_added": 0,
+            "attachments_added": 0,
+            "last_new_support_comment_id": None,
+            "attachments_removed": 0,
+        }
 
     @staticmethod
     def _apply_snapshot_comments(conn: Any, issue_id: str, comments: list[dict[str, Any]]) -> dict[str, Any]:
@@ -877,9 +925,7 @@ class IssueReportsPgRepository:
         }
 
     @staticmethod
-    def _apply_removals(
-        conn: Any, issue_id: str, external_ids: Sequence[str], external_key: str | None, current_key: str | None
-    ) -> tuple[int, list[tuple[str, str]]]:
+    def _apply_removals(conn: Any, issue_id: str, external_ids: Sequence[str]) -> tuple[int, list[tuple[str, str]]]:
         """Tombstone every file support removed, on THIS report only.
 
         Returns how many rows were newly removed, and EVERY removed row the
@@ -899,12 +945,6 @@ class IssueReportsPgRepository:
         file, and must not lose it to this push.
         """
         if not external_ids:
-            return 0, []
-        # **Only from the ticket the report points at now.** A tracker id is
-        # that ticket's; after an unlink and a refile, a late push from the
-        # old ticket must not tombstone (or teach the report) ids the new one
-        # may reuse. A push naming no key is taken as the current ticket's.
-        if external_key is not None and current_key is not None and external_key != current_key:
             return 0, []
         params = {"issue": issue_id, "ids": list(external_ids)}
         # Remembered on the report, for an upload whose tracker id is not
@@ -1038,14 +1078,16 @@ class IssueReportsPgRepository:
                 conn.execute(
                     sa.text(
                         "UPDATE issue_comment_attachments "
-                        "SET stored_path = :path, attempts = 0, fetch_error = NULL "
+                        "SET stored_path = :path, attempts = 0, fetch_faults = 0, fetch_error = NULL "
                         "WHERE id = :id AND removed_at IS NULL"
                     ),
                     {"id": attachment_id, "path": stored_path},
                 ).rowcount
             )
 
-    def record_failed_attachment_fetch(self, attachment_id: str, *, base_seconds: int, max_seconds: int) -> int:
+    def record_failed_attachment_fetch(
+        self, attachment_id: str, *, base_seconds: int, max_seconds: int, file_fault: bool = False
+    ) -> tuple[int, int]:
         """A transient fetch failure: back off, and leave the row fetchable.
 
         The same exponential shape as :meth:`record_failed_comment_send`, for
@@ -1055,43 +1097,40 @@ class IssueReportsPgRepository:
         never be attempted.
         """
         with self._engine.begin() as conn:
-            return int(
+            row = conn.execute(
+                sa.text(
+                    """
+                    UPDATE issue_comment_attachments
+                       SET attempts = attempts + 1,
+                           fetch_faults = fetch_faults + CASE WHEN :file_fault THEN 1 ELSE 0 END,
+                           next_attempt_at = current_timestamp + make_interval(
+                               secs => LEAST(
+                                   :max_seconds,
+                                   :base_seconds * (2 ^ LEAST(attempts, 12))
+                               )
+                           )
+                     WHERE id = :id
+                    RETURNING attempts, fetch_faults
+                    """
+                ),
+                {
+                    "id": attachment_id,
+                    "base_seconds": max(1, int(base_seconds)),
+                    "max_seconds": max(1, int(max_seconds)),
+                    "file_fault": bool(file_fault),
+                },
+            ).first()
+        return (int(row[0]), int(row[1])) if row else (0, 0)
+
+    def mark_attachment_error(self, attachment_id: str, *, error: str | None) -> bool:
+        with self._engine.begin() as conn:
+            return bool(
                 conn.execute(
                     sa.text(
-                        """
-                        UPDATE issue_comment_attachments
-                           SET attempts = attempts + 1,
-                               next_attempt_at = current_timestamp + make_interval(
-                                   secs => LEAST(
-                                       :max_seconds,
-                                       :base_seconds * (2 ^ LEAST(attempts, 12))
-                                   )
-                               )
-                         WHERE id = :id
-                        RETURNING attempts
-                        """
+                        "UPDATE issue_comment_attachments SET fetch_error = :err WHERE id = :id AND stored_path IS NULL"
                     ),
-                    {
-                        "id": attachment_id,
-                        "base_seconds": max(1, int(base_seconds)),
-                        "max_seconds": max(1, int(max_seconds)),
-                    },
-                ).scalar()
-                or 0
-            )
-
-    def mark_attachment_error(self, attachment_id: str, *, error: str | None) -> None:
-        """Stamp a NON-retryable fetch failure, and stay clearable.
-
-        For a file the tracker will never hand over: one past its response
-        ceiling, or one deleted over there. Everything else backs off
-        instead — stamp a blip here and that file is stranded for ever, which
-        is the contract ``external_error`` already carries one level up.
-        """
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE issue_comment_attachments SET fetch_error = :err WHERE id = :id"),
-                {"id": attachment_id, "err": error},
+                    {"id": attachment_id, "err": error},
+                ).rowcount
             )
 
     # -- uploads: the files a reporter attached to their OWN comment ----
@@ -1723,8 +1762,9 @@ class IssueReportsPgRepository:
                         "UPDATE issue_reports "
                         "   SET external_key = :key, external_filed_at = current_timestamp, "
                         "       updated_at = current_timestamp "
-                        " WHERE id = :id AND status <> 'resolved' "
-                        "   AND external_key IS NULL AND external_error IS NULL"
+                        " WHERE id = :id AND external_error IS NULL "
+                        "   AND ((external_key IS NULL AND status <> 'resolved') "
+                        "        OR (external_key = :key AND external_filed_at IS NULL))"
                     ),
                     {"id": issue_id, "key": key},
                 ).rowcount

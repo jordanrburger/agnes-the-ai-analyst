@@ -37,6 +37,7 @@ from app.instance_config import (
     FEATURE_FLAGS,
     feature_enabled,
     get_agent_profiles_enabled,
+    get_company_decisions_enabled,
     get_contribute_skill_enabled,
     get_custom_scripts,
     get_data_apps_config,
@@ -94,6 +95,7 @@ from app.services.package_overview import (
 )
 from app.services.semantic_layer_list import build_semantic_layer_context
 from app.services.semantic_layer_list import can_author_semantic_model as _can_author_semantic_model
+from app.services.user_shares import shares_owned_by
 from app.web import vocabulary
 from app.web.studio import get_domain as get_studio_domain
 from src.corporate_memory.delivery import delivery_enabled
@@ -515,6 +517,13 @@ def _data_apps_nav_enabled() -> bool:
         return False
 
 
+def _personal_agent_nav_enabled() -> bool:
+    from src.artifacts.follows import feature_enabled
+    from src.repositories import use_pg
+
+    return _artifacts_nav_enabled() and use_pg() and feature_enabled()
+
+
 def _artifacts_nav_enabled() -> bool:
     """Whether the "Artifacts" rail entry should render (plan Task 11).
 
@@ -560,6 +569,16 @@ def _issue_reporting_available() -> bool:
     except Exception:
         pg = False
     return bool(switch_value("issue_reports")) and pg
+
+
+def _company_decisions_available() -> bool:
+    from src.repositories import use_pg
+
+    try:
+        pg = bool(use_pg())
+    except Exception:
+        pg = False
+    return get_company_decisions_enabled() and pg
 
 
 def _artifacts_enabled() -> bool:
@@ -680,9 +699,9 @@ def _admin_setup_rail() -> object:
     chain claiming zero progress.
     """
     try:
-        from app.services.admin_dashboard import resolve_setup_rail
+        from app.services.admin_dashboard import setup_rail_without_waiting
 
-        return resolve_setup_rail()
+        return setup_rail_without_waiting()
     except Exception:
         logger.warning("rail: admin setup chain unavailable", exc_info=True)
         return None
@@ -1928,6 +1947,14 @@ def how_it_works_page(
     ]
 
     from app.web.agent_registry import connect_agents
+    from cli.profile import profile_name_from_server
+    from src.repositories import RequiresPostgresBackend, client_sessions_repo
+
+    try:
+        client_sessions_repo()
+        session_telemetry_available = True
+    except RequiresPostgresBackend:
+        session_telemetry_available = False
 
     server_url = str(request.base_url).rstrip("/")
     ctx = _build_context(
@@ -1940,6 +1967,8 @@ def how_it_works_page(
         skills=skills,
         server_url=server_url,
         connect_agents=connect_agents(),
+        session_telemetry_available=session_telemetry_available,
+        cli_profile_name=profile_name_from_server(server_url) or "<name>",
     )
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 
@@ -2088,8 +2117,9 @@ async def news_page(
     return templates.TemplateResponse(request, "news.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/whats-new", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/whats-new", response_class=HTMLResponse)
-async def whats_new_page(
+def whats_new_page(
     request: Request,
     page: int = 1,
     user: dict = Depends(get_current_user),
@@ -2117,12 +2147,14 @@ async def whats_new_page(
         running_build=running.partition("+")[2],
         has_build=bool(versions) and versions[0].is_build,
         preview=whats_new.PREVIEW_ENTRIES,
+        pager_path=request.url.path,
     )
     return templates.TemplateResponse(request, "whats_new.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/news", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/news", response_class=HTMLResponse)
-async def admin_news_editor(
+def admin_news_editor(
     request: Request,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -3729,8 +3761,9 @@ async def semantic_layer_list(
 #: is not swallowed by the model-detail route — the same ordering
 #: ``/admin/studio/suggestions`` needs above, and
 #: ``tests/test_web_semantic_model_builder.py`` is what notices a reorder.
+@router.get(f"{LEGACY_MIRROR_PREFIX}/semantic-layer/new", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/semantic-layer/new", response_class=HTMLResponse)
-async def semantic_model_builder_page(
+def semantic_model_builder_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -4211,7 +4244,9 @@ def library_folder_peek_rows(
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     files = corpus_files_repo().list_for_corpus(col["id"], limit=_LIBRARY_FOLDER_PEEK, scope=scope)
@@ -4261,7 +4296,9 @@ async def library_matching_file_rows(
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     files = corpus_files_repo().list_for_corpus(
@@ -4299,7 +4336,9 @@ def library_detail(
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
     # Owner-aware: the creator can open their private upload without a grant.
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     cf_repo = corpus_files_repo()
@@ -4538,7 +4577,9 @@ def library_graph_section(
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     facts_repo_ = _facts_repo_if_available()
@@ -4907,6 +4948,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # each `/artifacts*` page route's own redirect-to-`/` when the
         # switch is off.
         "can_artifacts": _artifacts_nav_enabled(),
+        "can_personal_agent": _personal_agent_nav_enabled(),
         "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
@@ -4934,6 +4976,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # every _chrome_ctx page too.
         "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
         "can_metric_governance": get_metric_governance_enabled(),
+        "can_company_decisions": _company_decisions_available(),
         # Marketplace / Data Packages / Memory rail rows — off by default:
         # the three sections are Library bands, not separate destinations,
         # and were rendering unconditionally for every signed-in caller.
@@ -5264,6 +5307,7 @@ async def setup_page(
     """
     from jinja2 import TemplateError
 
+    from cli.profile import profile_name_from_server
     from src.prompt_render import make_prompt_env
     from src.welcome_template import _sanitize_banner_html, compute_default_agent_prompt
 
@@ -5324,6 +5368,7 @@ async def setup_page(
         # Override both variables so the partial and the JS array stay in sync.
         setup_instructions_lines=setup_instructions_lines,
         setup_script_text=setup_script_text,
+        cli_profile_name=profile_name_from_server(base_url) or "<name>",
     )
     return templates.TemplateResponse(request, "install.html", ctx)
 
@@ -6348,6 +6393,7 @@ async def marketplace_flea_agent_detail(
     )
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/documentation/api", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/documentation/api", response_class=HTMLResponse)
 async def documentation_api(
     request: Request,
@@ -6387,6 +6433,7 @@ async def documentation_api(
     )
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin", response_class=HTMLResponse)
 async def admin_hub(
     request: Request,
@@ -6504,6 +6551,7 @@ def _pkg_builder_return(from_: str | None, edit_pkg_id: str | None) -> tuple[str
     return ("/library", "Library")
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/data-packages/new", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/data-packages/new", response_class=HTMLResponse)
 async def admin_package_builder(
     request: Request,
@@ -6532,9 +6580,14 @@ async def admin_package_builder(
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
-@router.get("/admin/data-packages/{pkg_id}/edit", response_class=HTMLResponse)
-async def admin_package_builder_edit(
-    pkg_id: str,
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/data-packages/{{package_id}}/edit",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+@router.get("/admin/data-packages/{package_id}/edit", response_class=HTMLResponse)
+def admin_package_builder_edit(
+    package_id: str,
     request: Request,
     user: dict = Depends(require_admin),
     from_: str | None = Query(None, alias="from"),
@@ -6550,11 +6603,11 @@ async def admin_package_builder_edit(
     """
     from src.repositories import data_packages_repo
 
-    if data_packages_repo().get(pkg_id) is None:
+    if data_packages_repo().get(package_id) is None:
         raise HTTPException(status_code=404, detail="data_package_not_found")
     ctx = _build_context(request, user=user)
-    ctx["edit_pkg_id"] = pkg_id
-    ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, pkg_id)
+    ctx["edit_pkg_id"] = package_id
+    ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, package_id)
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
@@ -6939,6 +6992,7 @@ def _sync_cycle_minutes_for_display(default_seconds: int = 15 * 60) -> int:
     return max(1, seconds // 60)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/extraction", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/extraction", response_class=HTMLResponse)
 async def admin_extraction_fleet_page(
     request: Request,
@@ -8354,19 +8408,8 @@ _SEMANTIC_LAYER_ADMIN_TAB_LABELS = {
     "feedback": "Feedback",
 }
 
-# Column headers for the cross-domain grid, in the report's own order
-# (src.semantic.coverage.DOMAINS). The keys travel to the client as-is; only
-# the labels differ.
-_COVERAGE_DOMAIN_LABELS = {
-    "semantic": "Semantic",
-    "metrics": "Metrics",
-    "glossary": "Glossary",
-    "skill": "Skill",
-    "agent": "Agent",
-    "knowledge_base": "Knowledge base",
-}
 
-
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/semantic-layer", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/semantic-layer", response_class=HTMLResponse)
 async def admin_semantic_layer_page(
     request: Request,
@@ -8415,11 +8458,7 @@ async def admin_semantic_layer_page(
     connected sources, so a scope the picker offers is always a scope something
     is actually scored on.
     """
-    from app.api.semantic_sources_refresh import get_sync_status_summary
-    from app.resource_types import RESOURCE_TYPES, ResourceType
-    from src.models.semantic_feedback import FEEDBACK_STATUSES
-    from src.repositories import source_connections_repo
-    from src.semantic.coverage import DOMAINS, LOCAL_BUCKET_ID, LOCAL_BUCKET_NAME, TAG_RESOURCE_TYPE_BY_DOMAIN
+    from app.api.semantic_layer_coverage import semantic_layer_page_context
 
     ctx = _build_context(request, user=user)
 
@@ -8436,71 +8475,20 @@ async def admin_semantic_layer_page(
         for tab in _SEMANTIC_LAYER_ADMIN_TABS
     ]
     ctx["active_tab"] = active_tab
-    ctx["coverage_domains"] = [{"key": key, "label": _COVERAGE_DOMAIN_LABELS[key]} for key in DOMAINS]
-    # The Feedback tab's filter reads the API's own vocabulary rather than a
-    # hand-typed copy: a status the select offers but the endpoint rejects
-    # would 400 on click, and one it drops would hide reports.
-    ctx["feedback_statuses"] = list(FEEDBACK_STATUSES)
-
-    # The tagging form: one option group per taggable resource type, each
-    # projected by the SAME `list_blocks` delegate the RBAC grant form uses.
-    # Ordered as the report's columns are, so the picker and the grid read in
-    # the same direction.
-    tag_types = []
-    for domain in ("skill", "agent", "knowledge_base"):
-        resource_type = TAG_RESOURCE_TYPE_BY_DOMAIN[domain]
-        spec = RESOURCE_TYPES[ResourceType(resource_type)]
-        items = []
-        for block in spec.list_blocks():
-            for item in block.get("items") or []:
-                items.append(
-                    {
-                        "resource_id": item.get("resource_id"),
-                        "label": f"{block.get('name')} · {item.get('name')}" if block.get("name") else item.get("name"),
-                    }
-                )
-        tag_types.append(
-            {
-                "key": resource_type,
-                "label": spec.display_name,
-                "id_format": spec.id_format,
-                # NOT "items": Jinja resolves `tag_type.items` on a dict to
-                # dict.items (the METHOD), so the template would iterate a
-                # bound builtin and blow up at render time.
-                "resources": items,
-            }
-        )
-    ctx["tag_types"] = tag_types
-    ctx["tag_sources"] = [
-        {"id": c["id"], "name": c.get("name") or c["id"], "source_type": c.get("source_type") or ""}
-        for c in source_connections_repo().list()
-    ]
+    page = semantic_layer_page_context()
+    ctx["coverage_domains"] = page["domains"]
+    ctx["feedback_statuses"] = page["feedback_statuses"]
+    ctx["tag_types"] = page["tag_types"]
+    ctx["tag_sources"] = page["sources"]
     ctx["prefill_tag_source"] = request.query_params.get("tag_source") or ""
     ctx["prefill_tag_type"] = request.query_params.get("tag_type") or ""
-
-    # The Mute tab's scope picker. Two selects — source and domain, each with
-    # an "any" option — compose all three scope forms (`domain:<d>`,
-    # `source:<s>`, `source:<s>:domain:<d>`) without asking the admin to learn
-    # the string grammar. The domain list is the report's own, so the picker
-    # cannot offer a domain nothing is scored on; the source list adds the
-    # synthetic local bucket, which IS a row in the report even though it is
-    # not a connection.
-    ctx["mute_domains"] = [{"key": key, "label": _COVERAGE_DOMAIN_LABELS[key]} for key in DOMAINS]
-    ctx["mute_sources"] = [{"id": LOCAL_BUCKET_ID, "label": LOCAL_BUCKET_NAME}] + [
-        {"id": source["id"], "label": source["name"] + (f" ({source['source_type']})" if source["source_type"] else "")}
-        for source in ctx["tag_sources"]
-    ]
-
-    # The whole-sweep status the strip renders, and what its "Sync now"
-    # button triggers: since #1707 Block 3 step 4 there is ONE scheduled
-    # semantic refresh over every registered source, not a per-connector one.
-    # Composed, not raw: the sweep summary is in-memory and therefore empty
-    # after every redeploy, so this carries a durable fallback derived from
-    # the sources' own `last_sync_at` for the strip to label as what it is.
-    ctx["semantic_refresh_summary"] = get_sync_status_summary()
+    ctx["mute_domains"] = page["domains"]
+    ctx["mute_sources"] = page["mute_sources"]
+    ctx["semantic_refresh_summary"] = page["sync"]
     return templates.TemplateResponse(request, "admin_semantic_layer.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/ontology", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/ontology", response_class=HTMLResponse)
 async def admin_ontology_page(
     request: Request,
@@ -8574,8 +8562,13 @@ async def admin_users_page(
     return templates.TemplateResponse(request, "admin_users.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/users/{{user_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/users/{user_id}", response_class=HTMLResponse)
-async def admin_user_detail_page(
+def admin_user_detail_page(
     user_id: str,
     request: Request,
     user: dict = Depends(require_admin),
@@ -8595,103 +8588,8 @@ async def admin_user_detail_page(
     target = repo.get_by_id(user_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
-    ctx = _build_context(request, user=user, target_user=target, shares=_shares_owned_by(str(target["id"])))
+    ctx = _build_context(request, user=user, target_user=target, shares=shares_owned_by(str(target["id"])))
     return templates.TemplateResponse(request, "admin_user_detail.html", ctx)
-
-
-def _shares_owned_by(owner_id: str) -> dict:
-    """Everything this person owns that is shared, and with whom.
-
-    /admin/access shows a shared row from the GROUP's side ("Finance has
-    Ada's agent"); nothing showed it from the person's side, so an admin
-    following the owner's name off that row landed on a page that said
-    nothing about sharing (audit U7). This is the other side of the same
-    fact, rendered server-side from the same repositories — no new endpoint.
-
-    Agents and collections only, for now: they are the two owner-shared kinds
-    whose projections carry an owner. Data apps and skills do not yet, and
-    are named as absent rather than silently left out. Reads only; every call
-    exists on both app-state backends.
-    """
-    from src.repositories import (
-        agents_repo,
-        file_corpora_repo,
-        resource_grants_repo,
-        user_groups_repo,
-        users_repo,
-    )
-
-    groups = {g["id"]: g.get("name") or g["id"] for g in user_groups_repo().list_all()}
-    grants = resource_grants_repo()
-    items: list[dict] = []
-    for a in agents_repo().list_for_user(owner_id) or []:
-        # `/admin/agents#agent-<id>` — the admin inventory, which lands on
-        # this one row. Was `None` while no admin page for an agent existed.
-        items.append(
-            {"kind": "agent", "id": a["id"], "name": a.get("name") or a["id"], "href": f"/admin/agents#agent-{a['id']}"}
-        )
-    for c in file_corpora_repo().list_all() or []:
-        if str(c.get("created_by") or "") == owner_id:
-            # `/library/{slug}` — the route resolves by SLUG, and there is
-            # no `/library/d/…` path. This built one anyway, so every
-            # collection link in a person's Shares section 404'd. A
-            # collection without a slug gets no link rather than a broken
-            # one (the template renders the name plain when href is None).
-            items.append(
-                {
-                    "kind": "collection",
-                    "id": c["id"],
-                    "name": c.get("name") or c["id"],
-                    "href": f"/library/{c['slug']}" if c.get("slug") else None,
-                }
-            )
-
-    by_kind = {k: grants.list_all(resource_type=k) for k in ("agent", "collection")}
-    # Resolve who granted, once: ids to names (the Library records the sharer's
-    # id), emails pass through.
-    ids = sorted(
-        {
-            str(g.get("assigned_by"))
-            for rows in by_kind.values()
-            for g in rows
-            if g.get("assigned_by") and "@" not in str(g.get("assigned_by"))
-        }
-    )
-    who: dict[str, str] = {}
-    if ids:
-        try:
-            for uid_, info_ in (users_repo().get_info_by_ids(ids) or {}).items():
-                who[uid_] = (info_ or {}).get("name") or (info_ or {}).get("email") or uid_
-        except Exception:  # a users-table read failure must not take the page down
-            logger.exception("share names unresolved on /admin/users; falling back to raw ids")
-
-    for it in items:
-        it["grants"] = []
-        for g in by_kind[it["kind"]]:
-            if g.get("resource_id") != it["id"]:
-                continue
-            by = str(g.get("assigned_by") or "")
-            it["grants"].append(
-                {
-                    "group_id": g.get("group_id"),
-                    "group": groups.get(g.get("group_id"), g.get("group_id")),
-                    "by_owner": by == owner_id,
-                    "by": who.get(by, by.split("@")[0] if "@" in by else by),
-                    "requirement": g.get("requirement") or "available",
-                }
-            )
-        it["grants"].sort(key=lambda x: str(x["group"]).lower())
-    items.sort(key=lambda x: (x["kind"], str(x["name"]).lower()))
-    # Keyed `owned`, not `items`: in a Jinja template `shares.items` resolves
-    # to the DICT's .items method before any key of that name, and `|length`
-    # on a bound method is a TypeError at render time — which Jinja's compile
-    # step cannot see. Found by rendering the page, not by compiling it.
-    return {
-        "owned": items,
-        "shared": sum(1 for it in items if it["grants"]),
-        "kinds_covered": ["agents", "collections"],
-        "kinds_missing": ["data apps", "skills"],
-    }
 
 
 @router.get(
@@ -8739,6 +8637,7 @@ async def admin_usage_redirect(_user: dict = Depends(require_admin)):
     return RedirectResponse(url="/admin/telemetry", status_code=308)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/telemetry", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/telemetry", response_class=HTMLResponse)
 async def admin_telemetry_page(
     request: Request,
@@ -8754,6 +8653,7 @@ async def admin_telemetry_page(
     return templates.TemplateResponse(request, "admin_usage.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/sessions", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/sessions", response_class=HTMLResponse)
 async def admin_sessions_page(
     request: Request,
@@ -8766,6 +8666,7 @@ async def admin_sessions_page(
     return templates.TemplateResponse(request, "admin_sessions.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/session-analysis", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/session-analysis", response_class=HTMLResponse)
 async def admin_session_analysis_page(
     request: Request,
@@ -8796,7 +8697,7 @@ async def admin_adoption_page(
     f"{LEGACY_MIRROR_PREFIX}/admin/adoption/users/{{user_id}}", response_class=HTMLResponse, include_in_schema=False
 )
 @router.get("/admin/adoption/users/{user_id}", response_class=HTMLResponse)
-async def admin_adoption_user_page(
+def admin_adoption_user_page(
     user_id: str,
     request: Request,
     user: dict = Depends(require_admin),
@@ -8817,6 +8718,11 @@ async def admin_adoption_user_page(
     return templates.TemplateResponse(request, "admin_adoption_user.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/sessions/{{username}}/{{session_file}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/sessions/{username}/{session_file}", response_class=HTMLResponse)
 async def admin_session_detail(
     request: Request,
@@ -9591,8 +9497,9 @@ async def admin_workspace_prompt_page(request: Request):
     return RedirectResponse(url="/admin/prompts", status_code=308)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/me/profile", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/me/profile", response_class=HTMLResponse)
-async def profile_page(
+def profile_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

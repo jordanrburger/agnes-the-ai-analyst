@@ -67,7 +67,7 @@ def test_news_page_empty_state(fresh_db):
     finally:
         conn.close()
         close_system_db()
-    r = c.get("/news")
+    r = c.get("/_legacy/news")
     assert r.status_code == 200
     assert "No news yet" in r.text
 
@@ -156,7 +156,7 @@ def test_news_page_body_class_is_server_rendered(fresh_db):
     finally:
         conn.close()
         close_system_db()
-    r = c.get("/news")
+    r = c.get("/_legacy/news")
     assert r.status_code == 200
     assert 'class="news-page"' in r.text, "/news must carry its body class in the markup"
     assert "classList.add('news-page')" not in r.text, (
@@ -173,7 +173,7 @@ def test_admin_news_body_class_is_server_rendered(fresh_db):
     finally:
         conn.close()
         close_system_db()
-    r = c.get("/admin/news")
+    r = c.get("/_legacy/admin/news")
     assert r.status_code == 200
     assert 'class="news-admin"' in r.text, "/admin/news must carry its body class in the markup"
     assert "classList.add('news-admin')" not in r.text, (

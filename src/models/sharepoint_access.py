@@ -39,11 +39,11 @@ class SpContentDependency(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "subject_kind IN ('digest_version', 'memory_revision', 'agent_memory', 'chat_turn')",
+            "subject_kind IN ('digest_version', 'memory_revision', 'agent_memory', 'chat_turn', 'chat_delivery')",
             name="ck_sp_content_dependencies_subject_kind",
         ),
         CheckConstraint(
-            "record_kind IN ('legacy', 'none', 'file')",
+            "record_kind IN ('legacy', 'none', 'file', 'unknown')",
             name="ck_sp_content_dependencies_record_kind",
         ),
         Index(
@@ -119,9 +119,35 @@ class SpDrive(Base):
     walk_finished_at: Mapped[datetime | None] = _ts()
     walk_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     walk_stats: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    walk_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    content_lease_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    content_completed_gen: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    content_read_at: Mapped[datetime | None] = _ts()
+    acl_read_at: Mapped[datetime | None] = _ts()
+    acl_gap_since: Mapped[datetime | None] = _ts()
+    reconciled_at: Mapped[datetime | None] = _ts()
     walk_checkpoint: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     __table_args__ = (_enum_check("delta_status", DELTA_STATUSES, "ck_sp_drives_delta_status"),)
+
+
+class SpDriveFolder(Base):
+    __tablename__ = "sp_drive_folders"
+
+    connection_id: Mapped[str] = mapped_column(String, primary_key=True)
+    drive_id: Mapped[str] = mapped_column(String, primary_key=True)
+    item_id: Mapped[str] = mapped_column(String, primary_key=True)
+    parent_item_id: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["connection_id", "drive_id"],
+            ["sp_drives.connection_id", "sp_drives.drive_id"],
+            ondelete="CASCADE",
+            name="fk_sp_drive_folders_drive",
+        ),
+        Index("ix_sp_drive_folders_parent", "connection_id", "drive_id", "parent_item_id"),
+    )
 
 
 class SpAclSet(Base):
@@ -194,11 +220,13 @@ class SpFileBinding(Base):
     site_id: Mapped[str] = mapped_column(String, nullable=False)
     drive_id: Mapped[str] = mapped_column(String, nullable=False)
     item_id: Mapped[str] = mapped_column(String, nullable=False)
+    corpus_id: Mapped[str] = mapped_column(String, nullable=False)
     acl_set_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("sp_acl_sets.id", ondelete="SET NULL"), nullable=True
     )
     binding_state: Mapped[str] = mapped_column(String, nullable=False)
     binding_version: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    parent_item_id: Mapped[str | None] = mapped_column(String, nullable=True)
     bound_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )
@@ -210,6 +238,13 @@ class SpFileBinding(Base):
             ondelete="CASCADE",
             name="fk_sp_file_bindings_drive",
         ),
+        ForeignKeyConstraint(
+            ["corpus_file_id", "corpus_id"],
+            ["corpus_files.id", "corpus_files.corpus_id"],
+            onupdate="CASCADE",
+            ondelete="CASCADE",
+            name="fk_sp_file_bindings_file_corpus",
+        ),
         _enum_check("binding_state", BINDING_STATES, "ck_sp_file_bindings_state"),
         Index(
             "ix_sp_file_bindings_verified_set",
@@ -218,6 +253,13 @@ class SpFileBinding(Base):
             postgresql_where=text("binding_state = 'verified'"),
         ),
         Index("ix_sp_file_bindings_item", "connection_id", "drive_id", "item_id"),
+        Index(
+            "ix_sp_file_bindings_corpus_set",
+            "corpus_id",
+            "acl_set_id",
+            postgresql_where=text("binding_state = 'verified'"),
+        ),
+        Index("ix_sp_file_bindings_parent", "connection_id", "drive_id", "parent_item_id"),
     )
 
 

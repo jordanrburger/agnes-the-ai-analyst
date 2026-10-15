@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import duckdb
 
 from src.repositories.agents_pg import scope_without_caller
+from src.repository_errors import RequiresPostgresBackend
 
 _DEFAULT_SEED_LOCK = threading.Lock()
 
@@ -25,6 +26,7 @@ _UPDATABLE = frozenset(
         "tables_mode",
         "memory_mode",
         "memory_write_mode",
+        "graph_mode",
         # v110 paper-theme agent-builder superset (knowledge/plugins/surfaces
         # are JSON text the caller encodes).
         "role",
@@ -47,6 +49,11 @@ _UPDATABLE = frozenset(
         "slug",
     }
 )
+
+
+def _refuse_graph_mode(graph_mode: str) -> None:
+    if graph_mode != "all":
+        raise RequiresPostgresBackend("agents.graph_mode")
 
 
 class AgentsRepository:
@@ -81,6 +88,7 @@ class AgentsRepository:
         memory_mode: str = "all",
         memory_write_mode: str = "propose",
         is_default: bool = False,
+        graph_mode: str = "all",
         # v110 paper-theme agent-builder superset. knowledge/plugins/surfaces
         # are opaque JSON text the caller encodes; None falls back to the
         # column DEFAULT.
@@ -92,6 +100,7 @@ class AgentsRepository:
         surfaces: Optional[str] = None,
         status: Optional[str] = None,
     ) -> None:
+        _refuse_graph_mode(graph_mode)
         now = datetime.now(timezone.utc)
         self.conn.execute(
             """INSERT INTO agents
@@ -255,6 +264,8 @@ class AgentsRepository:
         return self._rows_to_dicts(rows)
 
     def update(self, agent_id: str, **fields: Any) -> None:
+        if "graph_mode" in fields:
+            _refuse_graph_mode(fields.pop("graph_mode"))
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
@@ -275,6 +286,9 @@ class AgentsRepository:
             "UPDATE agents SET deleted_at = ? WHERE id = ?",
             [datetime.now(timezone.utc), agent_id],
         )
+
+    def clear_memory_auto_notice(self, agent_id: str) -> None:
+        return None
 
     def _free_default_slug(self, owner_user_id: str) -> str:
         """First unused slug in ``default``, ``default-2``, ``default-3``, …
@@ -390,7 +404,7 @@ class AgentsRepository:
             connections_mode="all",
             tables_mode="all",
             memory_mode="all",
-            memory_write_mode="propose",
+            memory_write_mode="auto",
             is_default=True,
             status="ready",
         )

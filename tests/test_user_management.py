@@ -466,14 +466,24 @@ class TestPeopleOutcomeColumns:
     """
 
     def test_response_carries_both_outcome_fields(self, app_client, fresh_db):
-        _admin_id, token = _seed_admin(fresh_db)
+        from datetime import UTC, datetime
+
+        from src.repositories import users_repo
+
+        admin_id, token = _seed_admin(fresh_db)
+        other = app_client.post(
+            "/api/users",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"email": "never-pulled@test", "name": "Never"},
+        )
+        assert other.status_code == 201, other.text
+        users_repo().update(id=admin_id, last_pull_at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC))
         resp = app_client.get("/api/users", cookies={"access_token": token})
         assert resp.status_code == 200
-        rows = resp.json()
-        assert rows, "seeded instance should have at least the admin"
-        for row in rows:
-            assert "data_package_count" in row
-            assert "last_pull_at" in row
+        rows = {row["email"]: row for row in resp.json()}
+        assert rows["admin@test"]["last_pull_at"].startswith("2026-01-02")
+        assert rows["never-pulled@test"]["last_pull_at"] is None
+        assert rows["never-pulled@test"]["data_package_count"] == 0
 
     def test_package_count_follows_the_grant_graph(self, app_client, fresh_db):
         """A grant to a group the person is in raises their count; removing it

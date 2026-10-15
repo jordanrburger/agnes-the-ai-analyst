@@ -167,12 +167,6 @@ RUN uv build --wheel --out-dir /app/dist
 # deployments simply never enable it; the import stays lazy + fail-closed).
 # See [project.optional-dependencies] in pyproject.toml.
 #
-# EXTRA_EXTRAS appends optional extras to the SAME install, for image variants
-# that need them. It is empty by default on purpose: `[docling]` and
-# `[embeddings]` each pull torch, which adds gigabytes to every VM's disk and
-# image pull — a cost the whole fleet would carry for a capability only some
-# instances use. Build the rich variant explicitly instead:
-#
 #   docker build --build-arg EXTRA_EXTRAS=",docling,embeddings" .
 #
 # `.github/workflows/image-rich.yml` does exactly that and publishes it under
@@ -196,7 +190,9 @@ ARG EXTRA_EXTRAS=""
 # `session-analysis` carries only langdetect — pure Python, no torch — so the
 # conversation_language facet works on the shipped image instead of being
 # permanently "und".
-RUN scripts/ci/install-from-lock.sh --no-dev server slack-socket telegram extraction session-analysis $(printf '%s' "$EXTRA_EXTRAS" | tr ',' ' ')
+RUN scripts/ci/install-from-lock.sh --no-dev server slack-socket telegram extraction session-analysis embeddings $(printf '%s' "$EXTRA_EXTRAS" | tr ',' ' ')
+
+ENV HF_HOME=/opt/agnes-models/huggingface
 
 # Run as non-root user for container hardening (C13).
 # uid/gid pinned to 999 so host-side chown in startup-script.sh.tpl can match
@@ -204,8 +200,11 @@ RUN scripts/ci/install-from-lock.sh --no-dev server slack-socket telegram extrac
 # every existing PD-backed deploy until the operator re-chowns /data.
 RUN useradd --system --uid 999 --create-home --shell /usr/sbin/nologin agnes && \
     mkdir -p /data && chown -R agnes:agnes /data && \
-    chown -R agnes:agnes /app
+    chown -R agnes:agnes /app && \
+    mkdir -p "$HF_HOME" && chown -R agnes:agnes /opt/agnes-models
 USER agnes
+
+RUN python -c "from src.ingest.embeddings import embedding_model_name; from sentence_transformers import SentenceTransformer; SentenceTransformer(embedding_model_name())"
 
 # Pre-stage the ADBC Snowflake driver in DuckDB's extension directory so the
 # ``snowflake`` community extension can load without a runtime network fetch.

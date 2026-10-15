@@ -504,10 +504,10 @@ def _seed_both(state_backend, tmp_path, monkeypatch) -> dict:
 
     if state_backend == "duckdb":
         # DuckDB side: ensure system DB is created + system groups seeded
-        from src.db import close_system_db, get_system_db
+        from src.db import _seed_system_groups, close_system_db, get_system_db
 
         close_system_db()
-        get_system_db()  # triggers _ensure_schema + _seed_system_groups
+        _seed_system_groups(get_system_db())
 
     u = users_repo()
     u.create(id="admin1", email="admin@test.com", name="Admin")
@@ -631,11 +631,6 @@ def cli_client_both(seeded_app_both, monkeypatch):
     monkeypatch.setattr(_cli_client, "get_client", _patched_get_client)
     monkeypatch.setattr(_cli_client, "_get_shared_client", lambda: _make_client())
     _cli_client._SHARED_CLIENT = None
-    monkeypatch.setenv("AGNES_SERVER_URL", "http://testserver")
-    # `cli.config.get_server_url` reads AGNES_SERVER (no _URL suffix); set it
-    # too so any HTTP path this fixture fails to patch resolves to the
-    # unroutable in-process host instead of a developer's real `agnes` config
-    # or a stray localhost server.
     monkeypatch.setenv("AGNES_SERVER", "http://testserver")
 
     # v2_client uses httpx.get/post/etc. directly — patch each helper to

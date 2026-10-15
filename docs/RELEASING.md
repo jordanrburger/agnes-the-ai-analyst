@@ -316,7 +316,12 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   monitor's autofix (Claude Code desktop's CI popover, or `ccd_pr set_monitor`
   with `auto_fix` + `address_comments`) so the session is woken on CI failures,
   merge conflicts and review comments, and arm auto-merge. The only manual step
-  left is addressing what the review finds. Exception: on a PR that already
+  left is addressing what the review finds. The monitor does not see the merge
+  queue: CI there runs on `gh-readonly-queue/main/pr-<N>-<sha>` branches, so an
+  ejection (`failed_checks`, or a conflict with a PR queued ahead) leaves the
+  PR head green and turns auto-merge off without telling anyone. Use the
+  `merge-queue-babysit` skill (`python3 scripts/ci/mq_triage.py own`, then
+  `triage <N>`) to notice an ejection of your own PR and learn why. Exception: on a PR that already
   carries an approval from an earlier head (back to draft and out again, or
   commits pushed after the bridge approved), arm auto-merge only once Devin's
   status is on the current head — approvals survive a push here
@@ -893,6 +898,37 @@ instance follows (it equals `image_tag`, because a deployment's `.env` sets
 `sha-<commit>-<suffix>` for a rich image), and `channel` is the BUILD
 channel baked in at build time (`stable`/`dev`) — the same on both delivery
 channels.
+
+### Config hash — which host config an instance runs
+
+`GET /api/version` also returns `config_hash`: a sha256 over the host config
+files of the release the instance's stack was last recreated from — the compose
+files, `Caddyfile`, `static/maintenance.html` and
+`scripts/ops/agnes-compose-file.sh` (the list is
+`agnes_release_config_files` in that script). It is what the migration gate
+([#4400](https://github.com/keboola/agnes-the-ai-analyst/issues/4400), D1)
+compares: an instance whose `config_hash` equals the hash of release N's files
+runs N's compose, not an older refresh that failed best-effort. `unknown` means
+the instance never recorded one (not run by the boot or auto-upgrade scripts,
+or booted before this existed). The hash is taken over the pristine files the
+image ships, before per-instance edits (the data-app subdomain wiring of the
+`Caddyfile`), and excludes `docker-compose.gcp-logging.yml`, so two instances
+on one release report the same value.
+
+Compute the expected value for a release from its image (needs only `docker`,
+a registry login and bash):
+
+```bash
+docker run --rm --entrypoint bash "$IMAGE_REPO:$TAG" -c \
+  '. /opt/agnes-host/scripts/ops/agnes-compose-file.sh && agnes_config_hash /opt/agnes-host'
+```
+
+The host side records it with the same function: the boot startup script writes
+`/data/state/config-hash` and `agnes-auto-upgrade.sh` rewrites it on the tick
+that recreates the stack (or finds no config drift). The app reads that file on
+every request, so a refresh shows without a restart. It is a file in the state
+directory, not an `.env` variable, because the startup script rewrites `.env` on
+every boot and an `env_file` value is only read when a container is created.
 
 ### `prune-dev-tags.yml` — weekly CalVer + GHCR housekeeping
 

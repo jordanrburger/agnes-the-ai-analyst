@@ -272,7 +272,6 @@
 .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 500; }
 .badge-pending   { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
 .badge-processed { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }
-.badge-extracted { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
 .dl-link {
     display: inline-block; padding: 4px 10px; border: 1px solid var(--ds-border); border-radius: 6px;
     color: inherit; text-decoration: none; font-size: 12px; font-weight: 500; background: var(--ds-surface);
@@ -662,14 +661,14 @@
                 <th>Started</th><th>Model</th>
                 <th class="num">Prompts</th><th class="num">Tools</th>
                 <th class="num">Tokens</th>
-                <th title="Whether the session has been read for facts worth remembering">Processing</th><th class="num" title="Facts the processor kept from this session">Facts kept</th>
+                <th title="Whether the server has counted this session's usage yet">Processing</th>
                 <th></th>
               </tr></thead>
               <tbody data-rows></tbody>
             </table>
           </div>
           <p class="act-download-error" data-download-error role="alert" hidden></p>
-          <p class="act-legend"><strong>Waiting</strong> means the session is on the server but has not been read yet (it runs every 15 minutes). <strong>0 facts</strong> after processing is normal for sessions that were mostly tool calls or coding.</p>
+          <p class="act-legend"><strong>Waiting</strong> means the session is on the server but its usage has not been counted yet. That happens within a few minutes, and its tokens fill in then.</p>
           <div class="stats-paginate">
             {{ ds.button('‹ Newer', variant='secondary', size='sm', type='button', attrs='data-action="prev"') }}
             {{ ds.button('Older ›', variant='secondary', size='sm', type='button', attrs='data-action="next"') }}
@@ -897,9 +896,8 @@
 
     // Plain words for the processing state: "waiting" is the honest name for
     // a file the processor has not read yet.
-    function pipelineBadge(status) {
-        if (status === 'extracted') return '<span class="badge badge-extracted">processed</span>';
-        if (status === 'processed') return '<span class="badge badge-processed">processed</span>';
+    function pipelineBadge(processed) {
+        if (processed) return '<span class="badge badge-processed">processed</span>';
         return '<span class="badge badge-pending">waiting</span>';
     }
 
@@ -913,7 +911,7 @@
             const tbody = panel.querySelector('[data-rows]');
             tbody.innerHTML = '';
             if (data.rows.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="8" class="stats-empty">No sessions in this period — open Claude Code in your workspace and they appear here.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="7" class="stats-empty">No sessions in this period — open Claude Code in your workspace and they appear here.</td></tr>';
             }
             for (const r of data.rows) {
                 const tr = document.createElement('tr');
@@ -926,8 +924,7 @@
                     <td class="num">${fmtNum(r.user_messages)}</td>
                     <td class="num" title="${(r.tool_calls || 0)} native · ${(r.mcp_calls || 0)} MCP · ${(r.subagent_dispatches || 0)} subagent">${fmtNum((r.tool_calls || 0) + (r.mcp_calls || 0) + (r.subagent_dispatches || 0))}</td>
                     <td class="num">${fmtNum(r.tokens_total)}</td>
-                    <td>${pipelineBadge(r.pipeline_status)}</td>
-                    <td class="num">${r.items_extracted != null ? r.items_extracted : 0}</td>
+                    <td>${pipelineBadge(r.processed)}</td>
                     <td>${dlCell}</td>
                 `;
                 tbody.appendChild(tr);

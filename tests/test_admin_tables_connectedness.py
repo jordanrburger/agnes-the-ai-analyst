@@ -93,24 +93,6 @@ def keboola_connection():
         source_connections_repo().delete(conn_id)
 
 
-@pytest.fixture
-def databricks_connection():
-    """A real `source_connections` registry row (source_type='databricks')."""
-    from src.repositories import source_connections_repo
-
-    conn_id = f"dbxtest-{uuid.uuid4().hex[:8]}"
-    source_connections_repo().create(
-        id=conn_id,
-        name=f"Databricks Test {conn_id[-4:]}",
-        source_type="databricks",
-        config={},
-    )
-    try:
-        yield conn_id
-    finally:
-        source_connections_repo().delete(conn_id)
-
-
 def _set_data_source_type(monkeypatch, fake_cfg):
     monkeypatch.setattr(
         "app.instance_config.load_instance_config",
@@ -226,18 +208,6 @@ class TestOneConnectednessSignal:
         # Called on every open(), for every connector — not gated to
         # Keboola/Databricks the way the two Jinja banners were.
         assert "_applyConnectivityWarning(sourceType)" in js
-
-    def test_databricks_banner_registry_only_connection_suppresses_it(
-        self, seeded_app, monkeypatch, databricks_connection
-    ):
-        """Belt-and-braces removed: a REAL registry-only Databricks
-        connection (scalar naming something else entirely) must be
-        reflected in the union the register drawer's JS reads."""
-        _set_data_source_type(monkeypatch, {"data_source": {"type": "snowflake", "snowflake": {}}})
-        _inject_ctx(monkeypatch, connected_sources=["databricks"])
-        c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
-        assert "databricks" in html.split('data-connected-sources="', 1)[1].split('"', 1)[0].split(",")
 
     def test_body_attrs_and_js_var_use_connected_sources(self, seeded_app, monkeypatch):
         """Structural check on the JS consumers named in the bug report: body

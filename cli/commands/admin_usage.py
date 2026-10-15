@@ -783,6 +783,35 @@ def ingest_status(
     typer.echo(f"identities: {data['identities']['total']} ({data['identities']['unassigned']} unassigned)")
 
 
+@app.command("required")
+def required(
+    stale_after_days: int = typer.Option(
+        7, "--stale-after-days", min=1, max=365, help="A member whose last session is older than this is stale."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of summary."),
+):
+    """Who must send session telemetry (session_telemetry.required_for_groups) and whose last session is stale."""
+    resp = api_get("/api/admin/telemetry/required", params={"stale_after_days": stale_after_days})
+    _handle_error(resp, "telemetry required")
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    if not data["groups"]:
+        typer.echo("no group is required to send session telemetry (session_telemetry.required_for_groups is empty)")
+        return
+    for group in data["groups"]:
+        state = f"{group['members']} member(s)" if group["found"] else "not found on this instance"
+        typer.echo(f"group {group['name']}: {state}")
+    typer.echo(
+        f"members: {len(data['members'])}, stale (no session in {data['stale_after_days']} days): {data['stale_members']}"
+    )
+    for member in data["members"]:
+        mark = "!" if member["stale"] else " "
+        token = "token" if member["telemetry_token"] else "no token"
+        typer.echo(f"{mark} {member['email']:<40} last session {member['last_telemetry_at'] or 'never'}  {token}")
+
+
 @app.command("identities")
 def identities(
     unassigned: bool = typer.Option(False, "--unassigned", help="Only identities without an account."),

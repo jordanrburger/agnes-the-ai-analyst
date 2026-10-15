@@ -40,7 +40,8 @@ def kmeans_fit(
     k: int,
     *,
     seed: int,
-    n_init: int = 3,
+    n_init: int = 10,
+    init: list[list[float]] | None = None,
 ) -> KMeansResult:
     """Cluster ``vectors`` into ``k`` groups; returns labels, centroids, distances.
 
@@ -53,15 +54,17 @@ def kmeans_fit(
         raise ValueError("kmeans_fit needs at least one vector")
     if k > len(vectors):
         raise ValueError(f"k={k} exceeds n={len(vectors)}")
+    if init is not None and len(init) != k:
+        raise ValueError(f"init has {len(init)} centres, k={k}")
 
     import numpy as np
-    from sklearn.cluster import MiniBatchKMeans  # type: ignore
+    from sklearn.cluster import KMeans  # type: ignore
 
     matrix = np.asarray(vectors, dtype=np.float32)
-    model = MiniBatchKMeans(
+    model = KMeans(
         n_clusters=k,
-        init="k-means++",
-        n_init=n_init,
+        init="k-means++" if init is None else np.asarray(init, dtype=np.float32),
+        n_init=n_init if init is None else 1,
         random_state=seed,
     ).fit(matrix)
 
@@ -74,6 +77,32 @@ def kmeans_fit(
         centroids=[[float(x) for x in row] for row in centroids],
         distances=[float(x) for x in distances],
     )
+
+
+def warm_start_centres(
+    previous: list[list[float]],
+    vectors: list[list[float]],
+    k: int,
+) -> list[list[float]]:
+    if k <= 0:
+        raise ValueError(f"warm_start_centres needs k >= 1, got k={k}")
+    if k <= len(previous):
+        return [list(c) for c in previous[:k]]
+    if not vectors:
+        raise ValueError("warm_start_centres needs vectors to seed extra centres")
+
+    import numpy as np
+
+    matrix = np.asarray(vectors, dtype=np.float32)
+    centres = [np.asarray(c, dtype=np.float32) for c in previous]
+    nearest = np.full(len(matrix), np.inf, dtype=np.float32)
+    for centre in centres:
+        nearest = np.minimum(nearest, np.linalg.norm(matrix - centre, axis=1))
+    while len(centres) < k:
+        index = int(np.argmax(nearest))
+        centres.append(matrix[index])
+        nearest = np.minimum(nearest, np.linalg.norm(matrix - matrix[index], axis=1))
+    return [[float(x) for x in c] for c in centres]
 
 
 def nearest_centroid(vector: list[float], centroids: list[list[float]]) -> tuple[int, float]:

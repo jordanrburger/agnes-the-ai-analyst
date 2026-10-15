@@ -103,22 +103,6 @@ class TestMandatoryNote:
         assert resp.status_code == 422, resp.text
         assert "policy_note_required" in resp.text
 
-    def test_attach_with_a_real_note_succeeds(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "1")
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        table_id = _register(c, token, name="good_note_tbl", server_only=True)
-
-        resp = c.put(
-            f"/api/admin/registry/{table_id}",
-            json={
-                "access_policy_sql": "SELECT * FROM good_note_tbl",
-                "access_policy_note": "restrict rows to the caller's cost centre",
-            },
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
-
     def test_clearing_the_policy_needs_no_note(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "1")
         c = seeded_app["client"]

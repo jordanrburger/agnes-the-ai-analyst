@@ -368,6 +368,9 @@ def _collections_for_user(conn: duckdb.DuckDBPyConnection | None, *, user: dict[
     except Exception:
         logger.exception("_collections_for_user: collection read failed")
         return empty
+    count_scope = file_count_scope(user, conn, allowed)
+    if count_scope is not None:
+        allowed = count_scope.accessible_collection_ids
     if allowed is not None:
         allowed_set = set(allowed)
         rows = [r for r in rows if r.get("id") in allowed_set]
@@ -375,7 +378,7 @@ def _collections_for_user(conn: duckdb.DuckDBPyConnection | None, *, user: dict[
         return empty
     sources = collection_sources()
     try:
-        counts = corpus_files_repo().count_by_corpus(file_count_scope(user, conn, allowed))
+        counts = corpus_files_repo().count_by_corpus(count_scope)
     except Exception:  # noqa: BLE001 — a count is decoration here, never a reason to fail
         counts = {}
     items = [
@@ -410,6 +413,7 @@ def build_claude_md_context(
     has_cli: bool = True,
     data_overview: bool = False,
     now: datetime | None = None,
+    graph_enabled: bool = True,
 ) -> dict[str, Any]:
     """Compose the Jinja2 render context for the CLAUDE.md template. Pure, no side effects.
 
@@ -465,7 +469,7 @@ def build_claude_md_context(
             # prose here can never drift from what the CLI actually writes.
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
-        "graph": {"enabled": _graph_enabled()},
+        "graph": {"enabled": graph_enabled and _graph_enabled()},
         "collections": _collections_for_user(conn, user=user),
         "marketplaces": _marketplaces_for_user(conn, user),
         "user": {
@@ -613,6 +617,7 @@ def render_claude_md(
     has_cli: bool = True,
     data_overview: bool = False,
     now: datetime | None = None,
+    graph_enabled: bool = True,
 ) -> str:
     """Resolve the active template (override or default) and render it for the given user.
 
@@ -655,6 +660,7 @@ def render_claude_md(
             has_cli=has_cli,
             data_overview=data_overview,
             now=now,
+            graph_enabled=graph_enabled,
         )
     )
     # An override replaced the shipped template, and with it the spelling

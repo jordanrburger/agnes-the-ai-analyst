@@ -12,7 +12,6 @@ import duckdb
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
 from tests.helpers.read_scope import collection_scope
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -40,15 +39,8 @@ def _make_duckdb_repo(tmp_path):
     return CorpusChunksRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    with pg_engine.begin() as conn:
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, :by)"),
             {"id": "col_cc", "slug": "cc", "name": "CC", "by": "u"},
@@ -68,7 +60,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
             },
         )
 
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -80,7 +72,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     """Yields a corpus_chunks repo bound to either DuckDB or PG."""
     backend = request.param
     if backend == "duckdb":
@@ -89,16 +81,17 @@ def repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo
 
 
 @pytest.fixture
-def pg_repo(pg_engine, monkeypatch):
+def pg_repo(pg_engine_at_head, monkeypatch):
     """PG-only variant of ``repo`` — for ``search_candidates`` behavior that
     is Postgres-specific (``ts_rank_cd`` ranking; the DuckDB sibling doesn't
     rank at all, see its docstring), like the ranking-cap tests below."""
-    repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
     return repo
 
 
@@ -290,6 +283,32 @@ def test_embedding_round_trips(repo):
     assert stored is not None
     assert len(stored) == 384
     assert abs(stored[1] - 0.01) < 1e-6
+
+
+def test_missing_embeddings_are_listed_in_id_order_and_filled_once(repo):
+    vec = [0.01 * i for i in range(384)]
+    repo.add_many(
+        [
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "has a vector", "embedding": vec},
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "first without"},
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 2, "text": "second without"},
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 3, "text": ""},
+        ]
+    )
+
+    missing = repo.list_missing_embeddings(after_id=None, limit=10)
+    assert sorted(r["text"] for r in missing) == ["first without", "second without"]
+    assert [r["id"] for r in missing] == sorted(r["id"] for r in missing)
+    assert repo.list_missing_embeddings(after_id=missing[0]["id"], limit=10) == missing[1:]
+    assert repo.list_missing_embeddings(after_id=None, limit=1) == missing[:1]
+
+    with_vector = next(r["id"] for r in repo.list_for_file(FILE_ID) if r["text"] == "has a vector")
+    other = [0.5] * 384
+    assert repo.set_missing_embeddings({missing[0]["id"]: other, with_vector: other}) == 1
+    assert [r["id"] for r in repo.list_missing_embeddings(after_id=None, limit=10)] == [missing[1]["id"]]
+    stored = {r["id"]: r["embedding"] for r in repo.list_for_file(FILE_ID)}
+    assert abs(stored[with_vector][1] - 0.01) < 1e-6
+    assert abs(stored[missing[0]["id"]][1] - 0.5) < 1e-6
 
 
 def test_wrong_dim_embedding_rejected(repo):
@@ -752,7 +771,7 @@ def test_search_candidates_still_matches_rows_without_a_stored_tsvector(pg_repo)
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo_and_files(request, tmp_path, pg_engine, monkeypatch):
+def repo_and_files(request, tmp_path, monkeypatch):
     """Both backends plus an ``add_file(file_id, filename, path)`` helper.
 
     The path-prefix tests need real ``corpus_files.path`` values, which the
@@ -772,7 +791,8 @@ def repo_and_files(request, tmp_path, pg_engine, monkeypatch):
         yield repo, add_file
         conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         from src import db_pg
 
         engine = db_pg.get_engine()
@@ -1077,11 +1097,11 @@ def test_search_candidates_fills_the_window_when_the_all_terms_pass_already_retu
     assert len(set(ids)) == 6, f"the all-terms hit came back twice: {ids}"
 
 
-def test_document_mode_scope_hides_sharepoint_origin_files_from_every_chunk_and_file_read(pg_repo, pg_engine):
+def test_document_mode_scope_hides_sharepoint_origin_files_from_every_chunk_and_file_read(pg_repo, pg_engine_at_head):
     from src import db_pg
     from src.repositories.corpus_files_pg import CorpusFilesPgRepository
 
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('col_up', 'up', 'UP', 'u')")
         )

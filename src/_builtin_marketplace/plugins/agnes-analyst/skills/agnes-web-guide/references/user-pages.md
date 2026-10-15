@@ -187,6 +187,7 @@ user sees there, and when to send them.
   active days with per-team participation; it never shows anyone's prompt
   text.
 - `/me/memories` — see, add, edit, remove and restore the notes Agnes remembers about them, and turn memory on or off.
+- `/me/personal-agent` — Your artifact agent (account menu, when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
 - `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
 - `/me/issues` — the reports they've filed with "Report a problem" (rail foot
   button or account menu): status, replies and age at a glance, and a detail

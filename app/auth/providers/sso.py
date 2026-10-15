@@ -274,6 +274,44 @@ async def _metadata_problem(client: Any, cfg: dict) -> str | None:
     return problem
 
 
+async def _claims_with_userinfo(client: Any, cfg: dict, token: dict) -> tuple[dict, bool]:
+    import httpx
+
+    from src.net.ssrf_safe_client import SSRFRejected
+
+    claims = dict(token.get("userinfo") or {})
+    if not sso_presets.uses_issuer(sso_presets.preset_of(cfg)) or "email_verified" in claims:
+        return claims, False
+    metadata = await client.load_server_metadata()
+    if not metadata.get("userinfo_endpoint"):
+        return claims, False
+    problem = sso_presets.endpoint_error(metadata, cfg, "userinfo_endpoint")
+    if problem:
+        logger.error("SSO userinfo endpoint refused: %s", problem)
+        return claims, True
+    try:
+        fetched = dict(await client.userinfo(token=token))
+    except httpx.HTTPStatusError as exc:
+        logger.error("SSO userinfo request failed: HTTP %s", exc.response.status_code)
+        return claims, True
+    except (httpx.HTTPError, SSRFRejected, ValueError, TypeError) as exc:
+        logger.error("SSO userinfo request failed: %s", type(exc).__name__)
+        return claims, True
+    subject = str(claims.get("sub") or "")
+    same_subject = bool(subject) and str(fetched.get("sub") or "") == subject
+    same_email = str(fetched.get("email") or "").strip().lower() == str(claims.get("email") or "").strip().lower()
+    if same_subject and same_email and "email_verified" in fetched:
+        claims["email_verified"] = fetched["email_verified"]
+    else:
+        logger.warning(
+            "SSO userinfo ignored: subject match %s, email match %s, email_verified present %s",
+            same_subject,
+            same_email,
+            "email_verified" in fetched,
+        )
+    return claims, False
+
+
 # ---------------------------------------------------------------------------
 # claim evaluation + binding (the callback's testable pieces)
 # ---------------------------------------------------------------------------
@@ -659,7 +697,9 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         except Exception as exc:
             logger.error("SSO OAuth token exchange failed: %s", type(exc).__name__)
             return RedirectResponse(url="/login?error=sso_oauth_failed")
-        user_info = token.get("userinfo", {}) or {}
+        user_info, userinfo_failed = await _claims_with_userinfo(client, cfg, token)
+        if userinfo_failed:
+            return RedirectResponse(url="/login?error=sso_oauth_failed")
 
         error, email, subject, realm = evaluate_claims(user_info, cfg)
         provider_type = str(cfg["provider_type"])

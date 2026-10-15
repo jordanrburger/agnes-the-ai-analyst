@@ -8,6 +8,7 @@ is the part that must be testable without a model.
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from dataclasses import dataclass
 
@@ -29,7 +30,8 @@ def choose_k(n: int, *, target_topic_size: int, max_topics: int) -> int:
     """
     if n <= 0:
         raise ValueError(f"choose_k needs a non-empty corpus, got n={n}")
-    return max(min(2, n), min(max_topics, n, round(n / target_topic_size)))
+    topic_size = max(target_topic_size, round(math.sqrt(n)))
+    return max(min(2, n), min(max_topics, n, round(n / topic_size)))
 
 
 def collapse_small_topics(labels: list[int], *, min_topic_size: int) -> list[int]:
@@ -45,6 +47,20 @@ def collapse_small_topics(labels: list[int], *, min_topic_size: int) -> list[int
     counts = Counter(labels)
     survivors = sorted(label for label, count in counts.items() if count >= min_topic_size)
     remap = {label: index + 1 for index, label in enumerate(survivors)}
+    return [remap.get(label, MISC_TOPIC_ID) for label in labels]
+
+
+def carry_topic_ids(labels: list[int], previous_ids: list[int], *, min_topic_size: int) -> list[int]:
+    counts = Counter(labels)
+    survivors = sorted(label for label, count in counts.items() if count >= min_topic_size)
+    next_id = max(previous_ids, default=MISC_TOPIC_ID) + 1
+    remap: dict[int, int] = {}
+    for label in survivors:
+        if label < len(previous_ids):
+            remap[label] = previous_ids[label]
+        else:
+            remap[label] = next_id
+            next_id += 1
     return [remap.get(label, MISC_TOPIC_ID) for label in labels]
 
 

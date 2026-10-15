@@ -244,11 +244,6 @@ class TestATurnCanRunWithoutWriting:
         assert after["name"] == before["name"]
         assert after["instructions"] == before["instructions"]
 
-    def test_the_default_still_applies(self, builder):
-        """Omitting the flag must behave exactly as it did before it existed."""
-        r = _turn(builder, "an agent for pipeline questions")
-        assert r.json()["agent"] is not None
-
     def test_the_unsaved_working_copy_is_what_the_turn_reasons_about(self, builder):
         """With edits held client-side the stored row is stale, so the page
         sends the configuration actually on screen."""

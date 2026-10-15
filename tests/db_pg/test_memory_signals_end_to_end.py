@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+from src.session_analysis.record import PROMPT_VERSION, SIGNALS_PROMPT_VERSION
 
 pytestmark = pytest.mark.pg
 
@@ -22,7 +22,6 @@ FACETS_REPLY = {
     "user_acknowledgment": True,
     "follow_up_question": False,
     "task_completed": True,
-    "estimated_satisfaction": 4,
     "user_sentiment": "positive",
     "task_success_confidence": 0.8,
     "explicit_feedback": "",
@@ -130,7 +129,7 @@ def test_with_memory_off_the_facet_path_is_unchanged(pg_engine_with_schema, tmp_
     assert memory_signals_repo().list_signals(limit=10) == []
     rows = session_facets_repo().list_facets(source="analyst", category=None, succeeded=None, limit=10, offset=0)
     assert len(rows) == 1
-    assert rows[0]["prompt_version"] == 1
+    assert rows[0]["prompt_version"] == PROMPT_VERSION
     assert rows[0]["knowledge_signals"] == []
 
 

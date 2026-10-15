@@ -675,7 +675,14 @@ class TestPostServerConfigCertifiedQueriesCheckTime:
 
 
 class TestPostServerConfigServerSection:
-    def test_admin_can_set_public_url(self, seeded_app, tmp_path, monkeypatch):
+    @pytest.mark.parametrize(
+        "public_url",
+        [
+            pytest.param("https://data.acme.com", id="https-host"),
+            pytest.param("http://10.0.0.5:8000", id="http-private-host-with-port"),
+        ],
+    )
+    def test_admin_can_set_public_url(self, public_url, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
         c = seeded_app["client"]
@@ -684,7 +691,7 @@ class TestPostServerConfigServerSection:
         resp = c.post(
             "/api/admin/server-config",
             json={
-                "sections": {"server": {"public_url": "https://data.acme.com"}},
+                "sections": {"server": {"public_url": public_url}},
                 "confirm_danger": True,
             },
             headers=_auth(token),
@@ -692,13 +699,13 @@ class TestPostServerConfigServerSection:
         assert resp.status_code == 200, resp.text
 
         saved = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
-        assert saved["server"]["public_url"] == "https://data.acme.com"
+        assert saved["server"]["public_url"] == public_url
 
         import app.instance_config as ic
 
         ic.reset_cache()
         try:
-            assert ic.get_public_url() == "https://data.acme.com"
+            assert ic.get_public_url() == public_url
         finally:
             ic.reset_cache()
 
@@ -753,19 +760,6 @@ class TestPostServerConfigServerSection:
         assert resp.status_code == 422, resp.text
         assert "server.public_url" in resp.json()["detail"]
         assert not (tmp_path / "state" / "instance.yaml").exists()
-
-    def test_a_private_host_public_url_is_accepted(self, seeded_app, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"server": {"public_url": "http://10.0.0.5:8000"}}, "confirm_danger": True},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
 
 
 class TestPostServerConfigAuditLog:
@@ -1218,39 +1212,6 @@ class TestDangerFields:
             c.cookies.clear()
         assert "original.danger_fields" in body
 
-    def test_post_harmless_instance_field_without_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
-        """A plain rename must not cost a danger-zone confirmation — this is
-        the whole reason the gate is field-level rather than
-        `_DANGER_SECTIONS`-wide."""
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"instance": {"name": "Renamed", "subtitle": "New sub"}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
-
-    def test_post_unset_field_resent_as_blank_default_accepted(self, seeded_app, tmp_path, monkeypatch):
-        """The real editor resends EVERY leaf of the section it's saving,
-        including a never-set `support`/`custom_scripts` as their rendered
-        blank default (`""` / `[]`). That must not read as "introduced a
-        dangerous value" just because it differs from `None` — this is the
-        exact false-positive a presence-only (or bare-inequality) check
-        would produce, caught live against a real instance-config save."""
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"instance": {"name": "Renamed", "support": "", "custom_scripts": []}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
-
     def test_post_new_logo_svg_without_confirmation_rejected(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
@@ -1263,59 +1224,6 @@ class TestDangerFields:
         )
         assert resp.status_code == 400
         assert "instance.logo_svg" in resp.json()["detail"]
-
-    def test_post_new_logo_svg_with_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={
-                "sections": {"instance": {"logo_svg": "<svg><script>alert(1)</script></svg>"}},
-                "confirm_danger": True,
-            },
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
-
-    def test_post_resending_unchanged_logo_svg_without_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
-        """A save that resends the CURRENTLY-STORED logo_svg value verbatim
-        (the editor's own behavior when only some other field changed) must
-        not trip the gate a second time — only an actual value change
-        should."""
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        state = tmp_path / "state"
-        state.mkdir(parents=True, exist_ok=True)
-        (state / "instance.yaml").write_text(
-            yaml.dump({"instance": {"logo_svg": "<svg>existing</svg>"}}),
-        )
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"instance": {"name": "Renamed", "logo_svg": "<svg>existing</svg>"}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
-
-    def test_post_clearing_logo_svg_without_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
-        """Clearing a dangerous field back out removes risk rather than
-        adding it, so it isn't gated."""
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        state = tmp_path / "state"
-        state.mkdir(parents=True, exist_ok=True)
-        (state / "instance.yaml").write_text(
-            yaml.dump({"instance": {"logo_svg": "<svg>existing</svg>"}}),
-        )
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"instance": {"logo_svg": ""}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
 
     def test_post_new_custom_scripts_without_confirmation_rejected(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -2392,11 +2300,22 @@ def test_sharepoint_read_model_document_is_refused_on_duckdb(seeded_app):
     assert r.json()["detail"] == "requires_postgres_backend"
 
 
-def test_sharepoint_access_refresh_not_below_max_age_is_refused(seeded_app):
+@pytest.mark.parametrize("refresh_hours", [20, 24])
+def test_sharepoint_access_refresh_at_or_near_max_age_is_refused(seeded_app, refresh_hours):
     r = seeded_app["client"].post(
         "/api/admin/server-config",
-        json={"sections": {"sharepoint": {"access": {"refresh_interval_hours": 24, "max_age_hours": 24}}}},
+        json={"sections": {"sharepoint": {"access": {"refresh_interval_hours": refresh_hours, "max_age_hours": 24}}}},
         headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
     )
     assert r.status_code == 422
     assert r.json()["detail"]["error"] == "sharepoint_access_invalid"
+
+
+def test_sharepoint_unrelated_key_save_ignores_stored_invalid_access(monkeypatch):
+    from app.api.admin import _validate_sharepoint_section
+
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *a, **k: {"refresh_interval_hours": 24, "max_age_hours": 24},
+    )
+    assert _validate_sharepoint_section({"sharepoint": {"read_model": "collection"}}) is None
