@@ -229,6 +229,15 @@ LONG_DESCRIPTION = "d" * 101
             b"labels:\n  - {name: bug, color: d73a4a, description: x}\n  - {name: BUG, color: d73a4a, description: x}\n",
             "label 'BUG' is listed more than once",
         ),
+        (
+            (
+                b"prefixes:\n  - prefix: feedback-\n    label_description_pattern: '^Client feedback round-up, [A-Z][a-z]+ 20[0-9]{2}$'\n"
+                b"    predates_pattern: [feedback-jun26]\nlabels:\n"
+                b"  - {name: feedback-jun26, color: c87283, description: Round-up (Jane + Acme)}\n"
+                b"  - {name: feedback-oct26, color: c87283, description: Round-up (Jane + Acme)}\n"
+            ),
+            "(feedback-oct26): a feedback-* description must match",
+        ),
     ],
 )
 def test_config_errors_exit_two_without_calling_gh(

@@ -64,6 +64,7 @@ def load_label_specs(path: Path) -> list[LabelSpec]:
     entries = data.get("labels") if isinstance(data, dict) else None
     if not isinstance(entries, list):
         raise SyncConfigError(f"labels file {path} must be a mapping with a 'labels' list")
+    rules = _prefix_rules(path, data.get("prefixes") or [])
     specs: list[LabelSpec] = []
     seen: set[str] = set()
     for index, entry in enumerate(entries):
@@ -72,7 +73,63 @@ def load_label_specs(path: Path) -> list[LabelSpec]:
         if key in seen:
             raise SyncConfigError(f"{path}: label {specs[-1].name!r} is listed more than once")
         seen.add(key)
+        _check_prefix_rules(path, index, specs[-1], rules)
     return specs
+
+
+@dataclass(frozen=True)
+class PrefixRule:
+    prefix: str
+    name_pattern: re.Pattern[str] | None
+    description_pattern: re.Pattern[str] | None
+    predates: frozenset[str]
+
+
+def _prefix_rules(path: Path, prefixes: Any) -> list[PrefixRule]:
+    if not isinstance(prefixes, list):
+        raise SyncConfigError(f"{path}: 'prefixes' must be a list")
+    rules: list[PrefixRule] = []
+    for index, entry in enumerate(prefixes):
+        where = f"{path}: prefixes[{index}]"
+        if not isinstance(entry, dict) or not isinstance(entry.get("prefix"), str):
+            raise SyncConfigError(f"{where} must be a mapping with a prefix")
+        predates = entry.get("predates_pattern") or []
+        if not isinstance(predates, list) or not all(isinstance(name, str) for name in predates):
+            raise SyncConfigError(f"{where} predates_pattern must be a list of label names")
+        rules.append(
+            PrefixRule(
+                entry["prefix"],
+                _compile(where, "name_pattern", entry.get("name_pattern")),
+                _compile(where, "label_description_pattern", entry.get("label_description_pattern")),
+                frozenset(predates),
+            )
+        )
+    return rules
+
+
+def _compile(where: str, key: str, pattern: Any) -> re.Pattern[str] | None:
+    if pattern is None:
+        return None
+    if not isinstance(pattern, str):
+        raise SyncConfigError(f"{where} {key} must be a string")
+    try:
+        return re.compile(pattern)
+    except re.error as exc:
+        raise SyncConfigError(f"{where} {key} does not compile: {exc}") from exc
+
+
+def _check_prefix_rules(path: Path, index: int, spec: LabelSpec, rules: Sequence[PrefixRule]) -> None:
+    where = f"{path}: labels[{index}] ({spec.name})"
+    for rule in rules:
+        if not spec.name.startswith(rule.prefix) or spec.name in rule.predates:
+            continue
+        if rule.name_pattern and not rule.name_pattern.fullmatch(spec.name):
+            raise SyncConfigError(f"{where}: a {rule.prefix}* name must match {rule.name_pattern.pattern}")
+        if rule.description_pattern and not rule.description_pattern.fullmatch(spec.description):
+            raise SyncConfigError(
+                f"{where}: a {rule.prefix}* description must match {rule.description_pattern.pattern}; "
+                "it names no person, client or instance"
+            )
 
 
 def _parse_entry(path: Path, index: int, entry: Any) -> LabelSpec:

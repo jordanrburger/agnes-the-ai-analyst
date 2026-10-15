@@ -6,11 +6,14 @@ from pathlib import Path
 
 import yaml
 
+from scripts.backlog.sync_labels import load_label_specs
+
 BACKLOG = Path(__file__).resolve().parent.parent / ".github" / "backlog"
 
 SEVERITIES = {"error", "warning"}
 CHECKS = {"lint", "review"}
 COLOR = re.compile(r"[0-9a-fA-F]{6}")
+LABELS_PREDATING_PATTERNS = {"feedback-jun26", "feedback-jul24", "feedback-sep26"}
 
 
 def _load(name: str) -> dict:
@@ -122,4 +125,12 @@ def test_every_label_family_the_rules_require_is_allowed() -> None:
     assert not blocked, (
         f"rules require these open label families but no prefix covers them: {blocked}; "
         "add a prefix, or list the family under closed_families if every member is listed"
+    )
+
+
+def test_listed_labels_pass_the_prefix_patterns_and_exemptions_only_shrink() -> None:
+    load_label_specs(BACKLOG / "labels.yml")
+    exempt = {name for entry in _load("labels.yml")["prefixes"] for name in entry.get("predates_pattern", [])}
+    assert exempt <= LABELS_PREDATING_PATTERNS, (
+        f"new exemptions from a prefix pattern: {sorted(exempt - LABELS_PREDATING_PATTERNS)}"
     )
