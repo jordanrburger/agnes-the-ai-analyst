@@ -20,11 +20,12 @@ from typing import Any
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMError
 from src.observability.llm_context import llm_context
-from src.session_analysis.deterministic import DeterministicFacets, compute_deterministic
+from src.session_analysis.deterministic import DeterministicFacets, compute_deterministic, is_probe
 from src.session_analysis.prompt import build_prompt, facet_schema, system_prompt
 from src.session_analysis.reconcile import LlmFacets, Reconciled, reconcile
 from src.session_analysis.record import (
     FAILURE_TYPES,
+    NO_REACTION,
     OUTCOME_TYPES,
     PROMPT_VERSION,
     SENTIMENTS,
@@ -32,10 +33,8 @@ from src.session_analysis.record import (
     ConversationRecord,
     facets_prompt_version,
 )
-from src.session_analysis.signals import KnowledgeSignalRef, parse_knowledge_signals
+from src.session_analysis.signals import PERSONAL_KIND, KnowledgeSignalRef, parse_knowledge_signals
 
-#: Response budget. The schema has 16 short fields; 800 is comfortable and
-#: caps the cost of a model that decides to be verbose.
 MAX_RESPONSE_TOKENS = 800
 SIGNALS_MAX_RESPONSE_TOKENS = 1200
 
@@ -65,13 +64,6 @@ def _enum(value: Any, allowed: tuple[str, ...], default: str) -> str:
     return value if isinstance(value, str) and value in allowed else default
 
 
-def _clamp_int(value: Any, lo: int, hi: int, default: int) -> int:
-    try:
-        return max(lo, min(hi, int(value)))
-    except (TypeError, ValueError):
-        return default
-
-
 def _clamp_float(value: Any, lo: float, hi: float, default: float) -> float:
     try:
         return max(lo, min(hi, float(value)))
@@ -95,8 +87,7 @@ def _parse_llm(payload: dict) -> LlmFacets:
         user_acknowledgment=_bool(payload.get("user_acknowledgment")),
         follow_up_question=_bool(payload.get("follow_up_question")),
         task_completed=_bool(payload.get("task_completed")),
-        estimated_satisfaction=_clamp_int(payload.get("estimated_satisfaction"), 1, 5, 3),
-        user_sentiment=_enum(payload.get("user_sentiment"), SENTIMENTS, "neutral"),
+        user_sentiment=_enum(payload.get("user_sentiment"), SENTIMENTS, NO_REACTION),
         task_success_confidence=_clamp_float(payload.get("task_success_confidence"), 0.0, 1.0, 0.0),
         explicit_feedback=_str(payload.get("explicit_feedback")),
     )
@@ -114,6 +105,7 @@ class Facets:
     extracted_at: datetime
     prompt_version: int = PROMPT_VERSION
     knowledge_signals: tuple[KnowledgeSignalRef, ...] = ()
+    is_probe: bool = False
 
     def to_row(self) -> dict[str, Any]:
         """The flat storage shape. The single definition of the columns.
@@ -133,7 +125,9 @@ class Facets:
             "extracted_at": self.extracted_at,
             "model": self.model,
             "prompt_version": self.prompt_version,
-            "knowledge_signals": [signal.to_dict() for signal in self.knowledge_signals],
+            "knowledge_signals": [
+                signal.to_dict() for signal in self.knowledge_signals if signal.kind != PERSONAL_KIND
+            ],
             # deterministic
             "conversation_language": det.conversation_language,
             "contains_code": det.contains_code,
@@ -146,17 +140,18 @@ class Facets:
             "is_very_short_conversation": det.is_very_short_conversation,
             "is_very_long_conversation": det.is_very_long_conversation,
             "abandonment_risk_score": det.abandonment_risk_score,
+            "is_probe": self.is_probe,
             # llm
             "task_summary": llm.task_summary,
             "task_label": llm.task_label,
-            "task_category": llm.task_category,
+            "task_category": None if self.is_probe else llm.task_category,
             "outcome_type": llm.outcome_type,
             "improvement_suggestion": llm.improvement_suggestion,
             "conversation_completed": llm.conversation_completed,
             "user_acknowledgment": llm.user_acknowledgment,
             "follow_up_question": llm.follow_up_question,
             "task_completed": llm.task_completed,
-            "estimated_satisfaction": llm.estimated_satisfaction,
+            "estimated_satisfaction": None,
             "user_sentiment": llm.user_sentiment,
             "task_success_confidence": llm.task_success_confidence,
             "explicit_feedback": llm.explicit_feedback,
@@ -202,6 +197,8 @@ def extract_facets(
     decision about the budget itself, only relays what the driver computed.
     """
     deterministic = compute_deterministic(record)
+    if is_probe(record):
+        return _probe_facets(record, deterministic, knowledge_signals=knowledge_signals)
     prompt = build_prompt(record, deterministic, knowledge_signals=knowledge_signals)
 
     # Tag the ledger row this call will produce. `llm_context` is a
@@ -245,4 +242,47 @@ def extract_facets(
             if knowledge_signals
             else ()
         ),
+    )
+
+
+PROBE_MODEL = "deterministic"
+
+_PROBE_LLM = LlmFacets(
+    task_summary="",
+    task_label="",
+    task_category="",
+    outcome_type="other",
+    task_succeeded=None,
+    failure_type="",
+    failure_detail="",
+    improvement_suggestion="",
+    conversation_completed=False,
+    user_acknowledgment=False,
+    follow_up_question=False,
+    task_completed=False,
+    user_sentiment=NO_REACTION,
+    task_success_confidence=0.0,
+    explicit_feedback="",
+)
+
+_PROBE_RECONCILED = Reconciled(
+    task_succeeded=False,
+    failure_category=None,
+    is_technical_failure=False,
+    failure_type="",
+    failure_detail="",
+    success_signal_source="probe",
+)
+
+
+def _probe_facets(record: ConversationRecord, deterministic: DeterministicFacets, *, knowledge_signals: bool) -> Facets:
+    return Facets(
+        record=record,
+        deterministic=deterministic,
+        llm=_PROBE_LLM,
+        reconciled=_PROBE_RECONCILED,
+        model=PROBE_MODEL,
+        extracted_at=datetime.now(UTC),
+        prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals),
+        is_probe=True,
     )

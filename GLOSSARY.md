@@ -693,6 +693,10 @@ _Avoid_: Conversation analytics, observability (alone), session telemetry (that 
 One structured fact Session Analysis records about one conversation, such as what the person wanted, whether it succeeded, why it failed, or how the person reacted. It holds no names or literal data values.
 _Avoid_: Tag, label, annotation (a Semantic Annotation), metadata
 
+**User Sentiment**:
+The Conversation Facet for how the person reacted to the answers, judged only from what they wrote after their first request: no reaction, positive, neutral, negative or frustrated. **No reaction** means they wrote nothing after the request, or nothing that shows how they took it; it is the default and is never counted as neutral. Sentiment is reported over conversations with more than one turn, and no reaction is one of the levels counted there.
+_Avoid_: Satisfaction, mood, tone
+
 **Conversation Topic** _(not built yet)_:
 A recurring kind of request on one instance, found by grouping similar conversations, with a short name and description. It keeps its identity and name from one regrouping to the next unless the conversations behind it really change. Each conversation keeps its own short label beneath its Topic.
 _Avoid_: Topic (alone; an Artifact Topic is a different thing), cluster, intent, task category
@@ -876,6 +880,14 @@ _Avoid_: Cancel, kill, abort (those name the engine action, not the person's ask
 **Run Transcript**:
 The record of what one agent run said and did: its messages in order, each tool call with the result it got, and the purchases it made. Only the person the run ran as, the agent's owner when the run ran as the owner, and admins may read it; credential-like header values in it are hidden.
 _Avoid_: Run log, run history (that is the list of runs), conversation export (that is a whole chat)
+
+**Chat Channel** _(not built yet)_:
+A conversation that belongs to a group of people rather than to one person: its members, the agents added to it and its threads. An agent in it uses only data every member may read, and never data that differs per person, so its answers are meant for all of them; a member who cannot read what one thread used does not see that thread.
+_Avoid_: Channel (on its own: a Slack channel, a delivery channel and a release channel are other things), room, group chat, shared chat, co-session (that is a temporary co-driven fork of one person's chat)
+
+**Channel Scope** _(not built yet)_:
+The data a Chat Channel's agents may use, declared on the channel. A person joins only if they can already read all of it, and an item is added only if every member can.
+_Avoid_: Channel grant, channel access, channel permissions
 
 ## Voice
 

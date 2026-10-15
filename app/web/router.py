@@ -37,6 +37,7 @@ from app.instance_config import (
     FEATURE_FLAGS,
     feature_enabled,
     get_agent_profiles_enabled,
+    get_company_decisions_enabled,
     get_contribute_skill_enabled,
     get_custom_scripts,
     get_data_apps_config,
@@ -561,6 +562,16 @@ def _issue_reporting_available() -> bool:
     except Exception:
         pg = False
     return bool(switch_value("issue_reports")) and pg
+
+
+def _company_decisions_available() -> bool:
+    from src.repositories import use_pg
+
+    try:
+        pg = bool(use_pg())
+    except Exception:
+        pg = False
+    return get_company_decisions_enabled() and pg
 
 
 def _artifacts_enabled() -> bool:
@@ -4955,6 +4966,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # every _chrome_ctx page too.
         "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
         "can_metric_governance": get_metric_governance_enabled(),
+        "can_company_decisions": _company_decisions_available(),
         # Marketplace / Data Packages / Memory rail rows — off by default:
         # the three sections are Library bands, not separate destinations,
         # and were rendering unconditionally for every signed-in caller.
@@ -6527,6 +6539,7 @@ def _pkg_builder_return(from_: str | None, edit_pkg_id: str | None) -> tuple[str
     return ("/library", "Library")
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/data-packages/new", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/data-packages/new", response_class=HTMLResponse)
 async def admin_package_builder(
     request: Request,
@@ -6555,9 +6568,14 @@ async def admin_package_builder(
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
-@router.get("/admin/data-packages/{pkg_id}/edit", response_class=HTMLResponse)
-async def admin_package_builder_edit(
-    pkg_id: str,
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/data-packages/{{package_id}}/edit",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+@router.get("/admin/data-packages/{package_id}/edit", response_class=HTMLResponse)
+def admin_package_builder_edit(
+    package_id: str,
     request: Request,
     user: dict = Depends(require_admin),
     from_: str | None = Query(None, alias="from"),
@@ -6573,11 +6591,11 @@ async def admin_package_builder_edit(
     """
     from src.repositories import data_packages_repo
 
-    if data_packages_repo().get(pkg_id) is None:
+    if data_packages_repo().get(package_id) is None:
         raise HTTPException(status_code=404, detail="data_package_not_found")
     ctx = _build_context(request, user=user)
-    ctx["edit_pkg_id"] = pkg_id
-    ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, pkg_id)
+    ctx["edit_pkg_id"] = package_id
+    ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, package_id)
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
@@ -8458,6 +8476,7 @@ async def admin_semantic_layer_page(
     return templates.TemplateResponse(request, "admin_semantic_layer.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/ontology", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/ontology", response_class=HTMLResponse)
 async def admin_ontology_page(
     request: Request,

@@ -58,6 +58,7 @@ class SessionFacet(Base):
     is_very_short_conversation: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     is_very_long_conversation: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     abandonment_risk_score: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    is_probe: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
 
     # -- LLM-extracted --------------------------------------------------
     task_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
