@@ -60,6 +60,12 @@ EXPECTED_SERVICE_ACCOUNTS = {
     }
 }
 EXPECTED_MODULE_CALLS = {}
+EXPECTED_COMPUTE_INSTANCES = {
+    ("main.tf", "resource", "google_compute_instance", "vm"): {
+        "count": None,
+        "for_each": "${{for inst in local.all_instances : inst.name => inst}}",
+    },
+}
 IDENTITY_ATTRIBUTES = {
     "google_storage_bucket": {"name", "project"},
     "google_secret_manager_secret": {"secret_id", "project"},
@@ -530,10 +536,12 @@ def _check_module(
     expected_definitions=None,
     expected_module_calls=EXPECTED_MODULE_CALLS,
     expected_service_accounts=EXPECTED_SERVICE_ACCOUNTS,
+    expected_compute_instances=EXPECTED_COMPUTE_INSTANCES,
 ):
     errors = []
     inventory = {}
     service_accounts = {}
+    compute_instances = {}
     module_calls = {}
     for path, document in sorted(documents.items()):
         if document.get("import"):
@@ -555,6 +563,7 @@ def _check_module(
                 errors.append(f"{key}: duplicate service account")
             service_accounts[key] = _normalize({attr: body[attr] for attr in REACH_ATTRIBUTES if attr in body})
         if kind == "resource" and block_type == "google_compute_instance":
+            compute_instances[key] = _normalize({attr: body.get(attr) for attr in ("count", "for_each")})
             expected_account = [{"email": "${google_service_account.vm.email}", "scopes": ["cloud-platform"]}]
             account = _normalize(body.get("service_account"))
             dynamic_accounts = [
@@ -568,6 +577,7 @@ def _check_module(
     expected = _normalize(expected)
     errors.extend(_inventory_errors("IAM", inventory, expected))
     errors.extend(_inventory_errors("service account", service_accounts, expected_service_accounts))
+    errors.extend(_inventory_errors("compute instance", compute_instances, expected_compute_instances))
     errors.extend(_inventory_errors("module call", module_calls, expected_module_calls))
     definitions, definition_errors = _definitions(documents)
     errors.extend(definition_errors)
@@ -912,6 +922,19 @@ def test_vm_service_account_iam_is_explicitly_allowlisted():
             id="resource-derived-identity",
         ),
         pytest.param(
+            {
+                "main.tf": """resource "google_compute_instance" "second" {
+                service_account {
+                    email = google_service_account.vm.email
+                    scopes = ["cloud-platform"]
+                }
+            }"""
+            },
+            "second",
+            "extra compute instance entry",
+            id="second-instance-with-vm-identity",
+        ),
+        pytest.param(
             {"main.tf": 'resource "google_service_account" "other" { account_id = "other" }'},
             "other",
             "extra service account entry",
@@ -1083,6 +1106,7 @@ def test_checker_freezes_referenced_definitions_and_indirect_grants(overrides, d
             expected,
             expected_definitions=expected_definitions,
             expected_service_accounts=expected_service_accounts,
+            expected_compute_instances={},
         )
         if accepted:
             assert errors == []
@@ -1227,6 +1251,7 @@ def test_checker_freezes_target_identities_and_object_type_defaults(source, befo
             expected=expected,
             expected_definitions=expected_definitions,
             expected_service_accounts={},
+            expected_compute_instances={},
         )
         if accepted:
             assert errors == []
