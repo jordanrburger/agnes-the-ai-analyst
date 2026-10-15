@@ -1,8 +1,9 @@
 # Chat Channels: one conversation for several people and several agents — design
 
-Status: for review, 2026-10-14. No code until Jordan approves this spec. Four
-choices are put to him in §2; everything else uses the conservative default
-written here and can be changed in review.
+Status: approved 2026-10-15. Jordan accepted all four rulings in §2 as
+recommended (R1 declared shared floor, R2 no per-person data and Ask Privately,
+R3 `chat_channel` memory scopes as the M10 amendment, R4 outside-readers mode).
+Building waits until after the 26 Oct Company Brain evidence review.
 
 Part of the Company Brain effort: Blueprint v5 §09 item 10 ("Channels"), from
 Jordan's 14 Oct whiteboard box "Multi-Agents + User(s) = 'Channel' → same
@@ -91,10 +92,13 @@ channel) shows each person's data to everyone else.
 
 ## 2. Rulings for Jordan
 
-Four choices change what people can see. Each has a recommendation. Everything
-else in this spec is a reversible default.
+Four choices change what people can see. Each had a recommendation, and on
+2026-10-15 Jordan accepted all four as recommended. Everything else in this
+spec is a reversible default.
 
 ### R1. Whose access does an agent use in a channel?
+
+**Decided 2026-10-15: the recommendation.**
 
 | Option | What the agent may read | What leaks | Other costs |
 |---|---|---|---|
@@ -110,6 +114,8 @@ per thread safe, because everything in it may be read by everyone in the
 channel.
 
 ### R2. What happens to data that differs per person?
+
+**Decided 2026-10-15: the recommendation.**
 
 Some data gives each person a different view of the same table or document: a
 table access policy that filters rows by `$user_email`, a SharePoint collection
@@ -128,6 +134,8 @@ No single "everyone may read this" answer exists for these.
   option A for this data, and it is the leak #4063 is tracking.
 
 ### R3. What may the improvement loop learn from a channel?
+
+**Decided 2026-10-15: the recommendation.**
 
 A channel's content is readable only by its members. Today, a lesson an agent
 learns in any session can become company memory after review, and an agent's
@@ -154,6 +162,8 @@ as an **amendment to M10** (scopes on memory items), not as schema of this
 spec's own. §7.5 lists what the amendment carries.
 
 ### R4. Slack channels with people who are not Agnes users
+
+**Decided 2026-10-15: the recommendation.**
 
 A linked Slack channel's readers are its Slack members. Some may not be linked
 to an Agnes account (guests, Slack Connect partners, people who never ran
@@ -619,7 +629,7 @@ The detailed implementation plan is written after this spec is approved.
 
 | Stage | What ships | Depends on |
 |---|---|---|
-| **0** | This spec, rulings R1–R4, glossary entries | — |
+| **0** | This spec, rulings R1–R4 (decided 2026-10-15), glossary entries | — |
 | **1. Core** | Tables; `ChannelPrincipal` and the site sweep; membership and scope rules; threads with one agent per thread via @mention; Thread Footprint and visibility; per-person refusals; REST and CLI; the live conversation pattern, then `/channels` pages; user docs. Delegation refused; channels excluded from session analysis. | R1, R2 |
 | **2. Several agents** | Seats per agent; turn queue; Agent Handoff with limits; delegation under the channel principal | 1 |
 | **3. Ask Privately** | Private continuation with summary seed; Share to channel | 1 |
