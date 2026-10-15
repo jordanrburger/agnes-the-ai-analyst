@@ -2,21 +2,26 @@
 set -euo pipefail
 
 readonly TEMP_PREFIX="agnes-capacity-guard-"
+created=()
+reserved=0
 
 usage() {
   cat >&2 <<'USAGE'
 Usage:
   capacity-guard.sh targets <plan.json>
-      Print one -target= argument per reservation the plan creates. Apply those
-      targets on their own before the full apply, then plan again.
+      Print one -target= argument per reservation the plan creates. Plan those
+      targets on their own, check that plan with `only-reservations`, apply
+      it, then plan the full change again.
+  capacity-guard.sh only-reservations <plan.json>
+      Exit non-zero when the plan changes anything but reservations.
   capacity-guard.sh reserve <plan.json>
       For every VM the plan creates, replaces or resizes, confirm its specific
       reservation exists with the planned machine type, or hold capacity for
       it in a temporary reservation. Exits non-zero, with nothing held, when
       GCE refuses; do not apply then.
   capacity-guard.sh release <plan.json>
-      Delete the temporary reservations in every project and zone the plan's
-      VMs live in. Run it after the apply, also when the apply failed.
+      Delete the temporary reservations `reserve` created for this plan. Run it
+      after the apply, also when the apply failed.
 
 <plan.json> is the output of `terraform show -json <planfile>`.
 USAGE
@@ -31,14 +36,23 @@ vms_needing_capacity() {
         (.change.actions | index("create"))
         or (.change.actions == ["update"] and .change.before.machine_type != .change.after.machine_type)
       )
+    | ((.change.after.reservation_affinity // [])[0] // null) as $affinity
+    | (.change.after_unknown.reservation_affinity // false) as $unknown
     | {
         address,
         project: .change.after.project,
         zone: .change.after.zone,
         machine_type: (.change.after.machine_type | split("/") | last),
+        affinity: (
+          if $unknown == true and $affinity == null then "ANY_RESERVATION"
+          elif ([$unknown | .. | select(. == true)] | length) > 0 then "UNKNOWN"
+          elif $affinity == null then "ANY_RESERVATION"
+          else $affinity.type end
+        ),
         reservation: (
-          (.change.after.reservation_affinity // [])[0] // {}
-          | if .type == "SPECIFIC_RESERVATION" then .specific_reservation[0].values[0] else null end
+          if $affinity != null and $affinity.type == "SPECIFIC_RESERVATION"
+          then ($affinity.specific_reservation[0].values // [])[0]
+          else null end
         )
       }
   ' "$1"
@@ -64,7 +78,27 @@ print_targets() {
   ' "$1"
 }
 
-created=()
+only_reservations() {
+  local others
+  others=$(jq -r '
+    .resource_changes[]?
+    | select(.mode == "managed" and .type != "google_compute_reservation")
+    | select(.change.actions != ["no-op"] and .change.actions != ["read"])
+    | .address
+  ' "$1")
+  if [[ -n "$others" ]]; then
+    echo "capacity-guard: the targeted plan changes more than reservations: ${others//$'\n'/, }. Do not apply it." >&2
+    return 1
+  fi
+}
+
+run_id() {
+  if command -v sha256sum >/dev/null; then
+    sha256sum "$1" | cut -c1-12
+  else
+    shasum -a 256 "$1" | cut -c1-12
+  fi
+}
 
 delete_reservation() {
   gcloud compute reservations delete "$1" --project="$2" --zone="$3" --quiet
@@ -94,8 +128,7 @@ check_specific_reservation() {
 }
 
 hold_capacity() {
-  local address=$1 project=$2 zone=$3 machine_type=$4 index=$5 name
-  name="${TEMP_PREFIX}$(date -u +%Y%m%d%H%M%S)-${index}"
+  local address=$1 project=$2 zone=$3 machine_type=$4 name=$5
   if ! gcloud compute reservations create "$name" --project="$project" --zone="$zone" \
     --machine-type="$machine_type" --vm-count=1 \
     --description="Temporary capacity for $address during a Terraform apply" >&2; then
@@ -106,33 +139,54 @@ hold_capacity() {
   echo "capacity-guard: holding $machine_type in $zone for $address as $name." >&2
 }
 
+roll_back_unless_reserved() {
+  [[ "$reserved" -eq 1 ]] || roll_back
+}
+
 reserve() {
-  local plan=$1 vms vm address project zone machine_type reservation index=0
+  local plan=$1 id vms vm address project zone machine_type affinity reservation index=0
+  id=$(run_id "$plan")
   vms=$(vms_needing_capacity "$plan")
+  trap roll_back_unless_reserved EXIT
+  trap 'exit 130' INT TERM
   while IFS= read -r vm; do
     [[ -n "$vm" ]] || continue
     address=$(jq -r .address <<<"$vm")
     project=$(jq -r .project <<<"$vm")
     zone=$(jq -r .zone <<<"$vm")
     machine_type=$(jq -r .machine_type <<<"$vm")
+    affinity=$(jq -r .affinity <<<"$vm")
     reservation=$(jq -r '.reservation // ""' <<<"$vm")
-    if [[ -n "$reservation" ]]; then
-      check_specific_reservation "$address" "$project" "$zone" "$machine_type" "$reservation" || { roll_back; return 1; }
-    else
-      index=$((index + 1))
-      hold_capacity "$address" "$project" "$zone" "$machine_type" "$index" || { roll_back; return 1; }
-    fi
+    case "$affinity" in
+      SPECIFIC_RESERVATION)
+        if [[ -z "$reservation" ]]; then
+          echo "capacity-guard: $address targets a specific reservation whose name is not known at plan time." >&2
+          return 1
+        fi
+        check_specific_reservation "$address" "$project" "$zone" "$machine_type" "$reservation" || return 1
+        ;;
+      ANY_RESERVATION)
+        index=$((index + 1))
+        hold_capacity "$address" "$project" "$zone" "$machine_type" "${TEMP_PREFIX}${id}-${index}" || return 1
+        ;;
+      *)
+        echo "capacity-guard: $address has reservation affinity $affinity, which no reservation can cover." >&2
+        return 1
+        ;;
+    esac
   done <<<"$vms"
+  reserved=1
 }
 
 release() {
-  local plan=$1 locations project zone names name failed=0
+  local plan=$1 prefix locations project zone names name failed=0
+  prefix="${TEMP_PREFIX}$(run_id "$plan")-"
   locations=$(vm_locations "$plan")
   while read -r project zone; do
     [[ -n "$project" ]] || continue
     if ! names=$(gcloud compute reservations list --project="$project" --zones="$zone" \
-      --filter="name ~ ^${TEMP_PREFIX}" --format='value(name)'); then
-      echo "capacity-guard: could not list reservations in $project/$zone; check for ${TEMP_PREFIX}* by hand, they are billed as running VMs" >&2
+      --filter="name ~ ^${prefix}" --format='value(name)'); then
+      echo "capacity-guard: could not list reservations in $project/$zone; check for ${prefix}* by hand, they are billed as running VMs" >&2
       failed=1
       continue
     fi
@@ -153,6 +207,7 @@ release() {
 
 case "$1" in
   targets) print_targets "$2" ;;
+  only-reservations) only_reservations "$2" ;;
   reserve) reserve "$2" ;;
   release) release "$2" ;;
   *) usage ;;

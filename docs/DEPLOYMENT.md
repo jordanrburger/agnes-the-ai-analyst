@@ -285,40 +285,63 @@ plan creates, replaces or resizes. Consumers get it with `terraform init`
 under `.terraform/modules/<module name>/infra/modules/customer-instance/scripts/`.
 It needs `jq` and an authenticated `gcloud` with `compute.reservations.*` on
 the project (both are on GitHub-hosted Ubuntu runners). Run it around every
-apply:
+apply. In GitHub Actions, set the path once for the whole job, so the release
+step finds it too:
+
+```yaml
+env:
+  CAPACITY_GUARD: .terraform/modules/agnes/infra/modules/customer-instance/scripts/capacity-guard.sh
+```
+
+The apply step (`args` holds the job's `-var-file`/`-var`/`-replace`
+arguments):
 
 ```bash
-guard=.terraform/modules/agnes/infra/modules/customer-instance/scripts/capacity-guard.sh
-terraform plan -out=plan.bin "${args[@]}"
+set -euo pipefail
+terraform plan -input=false -out=plan.bin "${args[@]}"
 terraform show -json plan.bin > plan.json
-mapfile -t targets < <("$guard" targets plan.json)
-if ((${#targets[@]})); then
-  terraform apply -auto-approve "${args[@]}" "${targets[@]}"
-  terraform plan -out=plan.bin "${args[@]}"
+targets=$("$CAPACITY_GUARD" targets plan.json)
+if [[ -n "$targets" ]]; then
+  mapfile -t target_args <<<"$targets"
+  terraform plan -input=false -out=reservations.bin "${args[@]}" "${target_args[@]}"
+  terraform show -json reservations.bin > reservations.json
+  "$CAPACITY_GUARD" only-reservations reservations.json
+  terraform apply -input=false reservations.bin
+  terraform plan -input=false -out=plan.bin "${args[@]}"
   terraform show -json plan.bin > plan.json
 fi
-"$guard" reserve plan.json
-terraform apply plan.bin
+"$CAPACITY_GUARD" reserve plan.json
+terraform apply -input=false plan.bin
 ```
 
-and, in a step that runs whatever happened before it (`if: always()`):
+and a step that runs whatever happened before it (`if: always()`):
 
 ```bash
-"$guard" release plan.json
+set -euo pipefail
+if [[ -f plan.json ]]; then "$CAPACITY_GUARD" release plan.json; fi
 ```
 
-- `targets` lists the reservations the plan creates. Applying them alone,
-  before the VM is touched, is what makes a new shape's capacity ours first:
-  in one apply Terraform starts creating the reservation and destroying the
-  VM in parallel. If GCE refuses, the targeted apply fails and the VM stays.
-- `reserve` checks that every VM pointing at a reservation finds it with the
-  planned machine type. For a VM without one it creates a temporary
-  reservation `agnes-capacity-guard-*` of the VM's shape, which the new VM
-  consumes. If any creation fails it deletes what it created and exits
-  non-zero: do not apply.
-- `release` deletes every `agnes-capacity-guard-*` reservation in the
-  projects and zones of the plan's VMs. A temporary reservation left behind is
-  billed as a running VM, so a failed `release` fails the job.
+- `targets` lists the reservations the plan creates. Applying them on their
+  own, before the VM is touched, makes the new shape's capacity ours first. In
+  a single apply, Terraform starts creating the reservation and destroying the
+  VM in parallel. `only-reservations` refuses the targeted plan if it would
+  change anything else. If GCE refuses the reservation, the targeted apply
+  fails and the VM stays.
+- `reserve` checks every VM the plan creates, replaces or resizes. A VM
+  pointing at a reservation must find it with the planned machine type. For
+  a VM without one, `reserve` creates a temporary reservation
+  `agnes-capacity-guard-<plan id>-<n>` of the VM's shape, which the new VM
+  consumes. It refuses a VM whose reservation affinity is unknown at plan
+  time or is `NO_RESERVATION`. On any failure, and on SIGINT or SIGTERM, it
+  deletes what it created and exits non-zero: do not apply.
+- `release` deletes the temporary reservations of this plan, which it finds
+  by the plan id, a hash of `plan.json`. That way it never touches another
+  run's reservations in the same project, and it also catches a reservation
+  whose creation finished after `reserve` was interrupted. A temporary
+  reservation left behind is billed as a running VM, so a failed `release`
+  fails the job. If the runner is lost before `release` runs, list the
+  leftovers with
+  `gcloud compute reservations list --filter="name ~ ^agnes-capacity-guard-"`.
 
 A temporary reservation is consumed automatically, so another running VM of
 the same shape in the same project and zone that holds no reservation can take
