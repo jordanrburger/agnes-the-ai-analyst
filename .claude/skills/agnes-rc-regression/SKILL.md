@@ -312,7 +312,7 @@ that points at the file:
 | C2 | RBAC across surfaces (REST, UI, CLI, MCP; grants, packages, sharing) |
 | C3 | Auth and tokens (session-only routes, PAT lifetime, redirects, forced password change) |
 | C4 | Chat and agents (streaming, uploads, approvals, per-user caps, agent API) |
-| C5 | Concurrency (formal-model invariants: one winner + 409s, leases, dedup) |
+| C5 | Concurrency (formal-model invariants: one winner + 409s where the contract is unique, leases, dedup) |
 | C6 | Query, catalog, CLI (guards, metadata disclosure, refresh modes, CLI parity) |
 | C7 | Admin, flags, observability (migrations, switch registry, server-config safety, retention) |
 | C8 | Medium-risk breadth (new features, marketplace, memory, semantic layer, notifications) |

@@ -101,7 +101,7 @@ Budget: at most 25 LLM turns for the whole charter; prefer short prompts. Model 
 
 **C5 Concurrency**
 ```
-Charter focus C5: for every create/update action in your slice whose handler you have read, fire 5-10 parallel identical requests on your own objects: exactly one winner, others 409 or idempotent, no duplicates, no 500.
+Charter focus C5: for every create/update action in your slice whose handler you have read, fire 5-10 parallel identical requests on your own objects and judge them against the endpoint's contract: where it has a uniqueness constraint (slug, name), an idempotency key, a lease or a version precondition, exactly one winner and the others 409 or idempotent; where identical requests legitimately create independent objects (each gets its own id), every one succeeds and nothing is half-written. In both cases no 500.
 Leases and locks (agent runs, syncs, jobs): two runners cannot hold the same lease; a cancelled job stops.
 Dedup of notifications and memory items. Keep load small; this is not a load test.
 ```
