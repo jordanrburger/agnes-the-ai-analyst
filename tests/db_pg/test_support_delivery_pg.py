@@ -522,6 +522,40 @@ def test_a_resolve_that_wins_the_race_is_not_reopened_by_the_orphan_tickets_push
     assert _repo().list_comments(row["id"]) == []
 
 
+def test_a_filing_answered_after_the_trackers_push_linked_it_is_recorded_once(
+    state_backend, seeded_app_both, configured, monkeypatch
+):
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    secret = "p" * 40
+    monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", secret)
+    change = {
+        "issue_id": row["id"],
+        "issue_key": "SUP-42",
+        "status": "open",
+        "category": None,
+        "updated_at": datetime.now(UTC).isoformat(),
+        "comments": [],
+    }
+
+    def _pushed_before_the_answer(_row):
+        pushed = c.post(
+            "/api/support/changes", json={"contract_version": 1, "changes": [change]}, headers=_auth(secret)
+        )
+        assert pushed.json()["applied"] == 1, pushed.text
+        return sender.SendResult(external_id="SUP-42")
+
+    monkeypatch.setattr(sender, "post_file", _pushed_before_the_answer)
+    assert sender.deliver_report(row["id"]) is True
+    assert sender.deliver_report(row["id"]) is True
+
+    stored = _repo().get(row["id"])
+    assert stored["external_key"] == "SUP-42" and stored["external_filed_at"] is not None
+
+
 def test_an_unconfigured_instance_records_no_attempt(state_backend, seeded_app_both, monkeypatch):
     """Declining to send is not a failed send.
 

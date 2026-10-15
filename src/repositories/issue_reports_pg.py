@@ -1763,8 +1763,9 @@ class IssueReportsPgRepository:
                         "UPDATE issue_reports "
                         "   SET external_key = :key, external_filed_at = current_timestamp, "
                         "       updated_at = current_timestamp "
-                        " WHERE id = :id AND status <> 'resolved' "
-                        "   AND external_key IS NULL AND external_error IS NULL"
+                        " WHERE id = :id AND external_error IS NULL "
+                        "   AND ((external_key IS NULL AND status <> 'resolved') "
+                        "        OR (external_key = :key AND external_filed_at IS NULL))"
                     ),
                     {"id": issue_id, "key": key},
                 ).rowcount
