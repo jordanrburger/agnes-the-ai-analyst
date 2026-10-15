@@ -53,7 +53,7 @@ def test_verify_is_clean_when_nothing_changed():
     assert guard.drift(BEFORE, dict(BEFORE)) == []
 
 
-def test_leakcheck_finds_either_token_in_nested_evidence_and_skips_credential_stores(tmp_path):
+def test_leakcheck_finds_either_token_in_nested_evidence_and_in_header_files(tmp_path):
     rc_token, baseline_token = "agnes_pat_" + "x" * 32, "agnes_pat_" + "y" * 32
     output = tmp_path / "agent.output"
     output.write_text(f'curl -H "Authorization: Bearer {rc_token}" https://rc.example.com/api/me\n')
@@ -69,7 +69,7 @@ def test_leakcheck_finds_either_token_in_nested_evidence_and_skips_credential_st
 
     counts = guard.leak_counts([output, tmp_path / "C1"], [rc_token, baseline_token])
 
-    assert counts == {str(output): 1, str(nested): 1, str(disguised): 1}
+    assert counts == {str(output): 1, str(nested): 1, str(disguised): 1, str(store): 1}
 
 
 def test_leakcheck_follows_symlinks_and_fails_on_an_unreadable_directory(tmp_path):
@@ -98,12 +98,7 @@ def test_leakcheck_follows_symlinks_and_fails_on_an_unreadable_directory(tmp_pat
 def test_leakcheck_refuses_a_missing_path_or_a_token_too_short_to_search_for(tmp_path):
     with pytest.raises(FileNotFoundError):
         guard.leak_counts([tmp_path / "missing"], ["agnes_pat_" + "x" * 32])
-    exposed = tmp_path / "C2" / "analyst.auth"
-    exposed.parent.mkdir()
-    exposed.write_text("Authorization: Bearer " + "x" * 32 + "\n")
-    exposed.chmod(0o644)
-    with pytest.raises(PermissionError):
-        guard.leak_counts([tmp_path / "C2"], ["agnes_pat_" + "x" * 32])
+
     with pytest.raises(ValueError):
         guard.leak_counts([], ["short"])
 

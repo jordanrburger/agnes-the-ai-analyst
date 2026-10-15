@@ -346,11 +346,9 @@ python -I $S/rc_guard.py leakcheck --token-file $RUN/rc.token.json --token-file 
 ```
 
 `leakcheck` counts occurrences of both operator tokens in the agent's
-transcript and, recursively, its directory (skipping the credential stores
-themselves: only a persona header file `$RUN/<id>/*.auth` of mode 0600 whose
-every line is a bearer header, each named in the output; one readable by
-others is an error) and prints counts
-only; a missing path is an error, never a clean result. Any hit stops the run: stop
+transcript and, recursively, its whole directory with no file exempt (a
+persona header file holds a persona token, so it never matches) and prints
+counts only; a missing path is an error, never a clean result. Any hit stops the run: stop
 every agent, tell the operator which token leaked and where, and have it
 revoked before anything else. `verify` reports drift from the snapshot: the
 operator account no longer admin, an Admin member removed or added (the run's

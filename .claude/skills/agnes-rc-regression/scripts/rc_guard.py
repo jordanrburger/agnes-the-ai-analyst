@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import json
 import os
-import re
 import sys
 import urllib.error
 import urllib.parse
@@ -33,16 +32,14 @@ Reads AGNES_RC_URL and AGNES_RC_TOKEN from the environment and never prints eith
       that token to the server recorded next to it). Prints the status only.
   rc_guard.py leakcheck [--token-file <CLI profile token.json>]... <file or directory>...
       Count occurrences of the operator tokens (access_token from each --token-file, or
-      AGNES_RC_TOKEN from the environment) in agent outputs and evidence, directories recursively. Only a persona header file
-      (*.auth directly inside a scanned directory, mode 0600, every line a bearer header) is
-      skipped and named; a store readable by others is an error. Prints counts only and exits
-      1 on any hit, an unsafe store, a missing path or nothing to scan.
+      AGNES_RC_TOKEN from the environment) in agent outputs and evidence, directories recursively and through symbolic links, with
+      no file exempt (a persona header file holds a persona token, so it never matches).
+      Prints counts only and exits 1 on any hit, an unreadable directory, a dangling link,
+      a missing path or nothing to scan.
 """
 
 ADMIN_GROUP = "Admin"
-CREDENTIAL_STORE_SUFFIXES = (".auth",)
 SCAN_CHUNK_BYTES = 1 << 20
-CREDENTIAL_STORE_LINE = re.compile(r"^Authorization: Bearer \S+$")
 LIST_KEYS = ("items", "sessions", "groups", "members", "users")
 
 
@@ -111,20 +108,6 @@ def chats_in_window(sessions: list[dict], since: str, until: str) -> list[dict]:
     return picked
 
 
-def is_approved_location(path: Path, roots: list[Path]) -> bool:
-    resolved = path.resolve()
-    return resolved.suffix == ".auth" and any(resolved.parent == root.resolve() for root in roots if root.is_dir())
-
-
-def is_credential_store(path: Path, roots: list[Path]) -> bool:
-    if path.suffix not in CREDENTIAL_STORE_SUFFIXES or not is_approved_location(path, roots):
-        return False
-    if path.stat().st_mode & 0o077:
-        raise PermissionError(f"credential store readable by others: {path}")
-    lines = [line for line in path.read_text(errors="replace").splitlines() if line.strip()]
-    return bool(lines) and all(CREDENTIAL_STORE_LINE.match(line) for line in lines)
-
-
 def raise_walk_error(err: OSError) -> None:
     raise err
 
@@ -151,7 +134,7 @@ def walk_files(root: Path, seen: set[Path]) -> list[Path]:
     return files
 
 
-def scan_files(paths: list[Path], skipped: list[Path]) -> list[Path]:
+def scan_files(paths: list[Path]) -> list[Path]:
     missing = [str(p) for p in paths if not p.exists()]
     if missing:
         raise FileNotFoundError(f"not found: {', '.join(missing)}")
@@ -159,13 +142,9 @@ def scan_files(paths: list[Path], skipped: list[Path]) -> list[Path]:
     files: list[Path] = []
     for path in paths:
         candidates = walk_files(path, seen) if path.is_dir() else [path]
-        for candidate in candidates:
-            if is_credential_store(candidate, paths):
-                skipped.append(candidate)
-                continue
-            files.append(candidate)
+        files += candidates
     if not files:
-        raise FileNotFoundError("nothing to scan: no file outside the credential stores")
+        raise FileNotFoundError("nothing to scan")
     return files
 
 
@@ -176,12 +155,12 @@ def redact(text: str, secrets: list[str]) -> str:
     return text
 
 
-def leak_counts(paths: list[Path], secrets: list[str], skipped: list[Path] | None = None) -> dict[str, int]:
+def leak_counts(paths: list[Path], secrets: list[str]) -> dict[str, int]:
     if not secrets or any(len(secret) < 16 for secret in secrets):
         raise ValueError("a token is missing or too short to search for safely")
     counts: dict[str, int] = {}
     needles = [secret.encode() for secret in secrets]
-    for path in scan_files(paths, skipped if skipped is not None else []):
+    for path in scan_files(paths):
         hits = count_in_file(path, needles)
         if hits:
             counts[str(path)] = hits
@@ -345,14 +324,11 @@ def main(argv: list[str]) -> int:
         except (OSError, ValueError):
             print("leakcheck could not run: a --token-file could not be read")
             return 1
-        skipped: list[Path] = []
         try:
-            counts = leak_counts([Path(a) for a in args], secrets, skipped)
+            counts = leak_counts([Path(a) for a in args], secrets)
         except (OSError, ValueError) as err:
             print(redact(f"leakcheck could not run: {err}", secrets))
             return 1
-        for path in skipped:
-            print(redact(f"skipped credential store: {path}", secrets))
         for path, hits in counts.items():
             print(redact(f"TOKEN FOUND {hits}x in {path}", secrets))
         print("no token found" if not counts else f"token found in {len(counts)} file(s): stop and rotate it")
