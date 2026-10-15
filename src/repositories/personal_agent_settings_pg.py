@@ -111,13 +111,21 @@ class PersonalAgentSettingsPgRepository:
                     "WHERE j.idempotency_key = 'artifact-follow-backfill:' || s.user_id "
                     "AND j.status IN ('queued', 'running')) "
                     f"AND {clause} "
-                    "ORDER BY (SELECT MAX(j.created_at) FROM jobs j "
-                    "WHERE j.idempotency_key = 'artifact-follow-backfill:' || s.user_id) ASC NULLS FIRST, "
-                    "s.user_id LIMIT :limit"
+                    "ORDER BY s.updated_at ASC NULLS FIRST, s.user_id LIMIT :limit"
                 ),
                 {"limit": int(limit), **params},
             )
             return [str(row[0]) for row in rows]
+
+    def touch(self, user_ids: Iterable[str]) -> None:
+        ids = list(dict.fromkeys(str(user_id) for user_id in user_ids))
+        if not ids:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE personal_agent_settings SET updated_at = CURRENT_TIMESTAMP WHERE user_id = ANY(:ids)"),
+                {"ids": ids},
+            )
 
     def _ensure_row(self, conn: Connection, user_id: str) -> None:
         conn.execute(

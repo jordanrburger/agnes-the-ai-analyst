@@ -410,5 +410,6 @@ def run_maintenance_job(payload: dict) -> dict:
         include_wins=rule.include_wins,
     )
     requeue = list(dict.fromkeys([*stale, *waiting]))
+    settings.touch(waiting)
     _enqueue_backfill(requeue)
     return {"purged": purged, "requeued": len(requeue)}
