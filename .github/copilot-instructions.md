@@ -18,8 +18,9 @@ comments and one clean confirming review.
   "out of scope because it did not change since last time".
 - Post every comment you have. Do not cap the number of comments, do not keep
   a lower-severity comment for a later review, do not stop after the first
-  serious problem. When you are unsure, post the comment and say what you
-  are unsure about instead of dropping it.
+  serious problem. Check a suspicion against its callers, guards and
+  contracts before posting it; post it when you can name a concrete failure
+  scenario, stating whatever uncertainty remains, rather than dropping it.
 - One comment per root cause, listing every occurrence. Before commenting,
   search the whole diff for the same mistake: the other branch of the
   condition, the other call sites, error and cancellation paths, the DuckDB
@@ -38,5 +39,6 @@ comments and one clean confirming review.
   paths; authorization on every new route; both app-state backends; every
   user-facing surface; docs and config that claim something the code no
   longer does.
-- Do not repeat a comment the author answered with a reasoned reply unless
-  the code changed since or you have evidence the reply missed.
+- Do not repeat a comment the author answered with a reasoned reply unless a
+  later change to the code that reply is about invalidates it, or you have
+  new evidence the reply missed.

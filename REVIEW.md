@@ -45,7 +45,8 @@ findings and one clean confirming run, not a finding per run.
   every user-facing surface of the feature; docs, changelog and config that
   claim something the code no longer does.
 - **Do not re-raise a finding the author answered with a reasoned verdict**
-  unless the code has changed since or you bring evidence the answer missed.
+  unless a later change to the code that answer is about invalidates it, or
+  you bring new evidence the answer missed.
 
 ## 1. No comments in code
 
