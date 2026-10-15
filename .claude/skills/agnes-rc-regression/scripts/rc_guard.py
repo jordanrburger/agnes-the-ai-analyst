@@ -23,10 +23,11 @@ Reads AGNES_RC_URL and AGNES_RC_TOKEN from the environment and never prints eith
       Exit 1 when the lead account lost admin, the Admin group changed or a flag differs
       from the snapshot. During the run, --allow rcqa-<run_id>-uiadmin@example.com
       tolerates exactly the run's local admin; the final check after cleanup runs without it.
-  rc_guard.py chats <since_iso> <until_iso> [--yes]
-      List (and with --yes archive and permanently delete) the lead account's chats started
-      inside the run window. Prints ids and start times only, never titles. Agent-builder
-      conversations are not listed by the chat API; the agent that opens one deletes it.
+  rc_guard.py chats <since_iso> <until_iso> [--delete <id,id,...>]
+      List the lead account's chats started inside the run window (ids and start times only,
+      never titles). With --delete, archive and permanently delete exactly the listed ids that
+      are also in the window; an id outside it is refused. Agent-builder conversations are not
+      listed by the chat API; the agent that opens one deletes it.
   rc_guard.py leakcheck [--env-file <file>]... <file or directory>...
       Count occurrences of the operator tokens (AGNES_RC_TOKEN from each --env-file, or from
       the environment) in agent outputs and evidence, directories recursively. Only a persona header file
@@ -38,6 +39,7 @@ Reads AGNES_RC_URL and AGNES_RC_TOKEN from the environment and never prints eith
 ADMIN_GROUP = "Admin"
 CREDENTIAL_STORE_SUFFIXES = (".auth",)
 SCAN_CHUNK_BYTES = 1 << 20
+ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 CREDENTIAL_STORE_LINE = re.compile(r"^Authorization: Bearer \S+$")
 LIST_KEYS = ("items", "sessions", "groups", "members", "users")
 
@@ -209,11 +211,18 @@ def tokens_from(env_files: list[Path]) -> list[str]:
         return [os.environ.get("AGNES_RC_TOKEN", "")]
     tokens = []
     for env_file in env_files:
-        found = [
-            shlex.split(line, posix=True)[0].split("=", 1)[1]
-            for line in env_file.read_text().splitlines()
-            if line.strip().startswith("AGNES_RC_TOKEN=")
-        ]
+        found = []
+        for line in env_file.read_text().splitlines():
+            words = shlex.split(line, comments=True, posix=True)
+            if words[:1] == ["export"]:
+                words = words[1:]
+            if not words:
+                continue
+            if len(words) != 1 or not ENV_ASSIGNMENT.match(words[0]):
+                raise ValueError("an --env-file may hold only NAME=value assignments, one per line")
+            name, value = words[0].split("=", 1)
+            if name == "AGNES_RC_TOKEN":
+                found.append(value)
         if len(found) != 1:
             raise ValueError("an --env-file must assign AGNES_RC_TOKEN exactly once")
         tokens.append(found[0])
@@ -295,7 +304,12 @@ def main(argv: list[str]) -> int:
     if len(argv) < 3:
         print(USAGE)
         return 2
-    cmd, args = argv[1], [a for a in argv[2:] if a != "--yes"]
+    cmd, args = argv[1], list(argv[2:])
+    delete_ids: set[str] = set()
+    if "--delete" in args:
+        at = args.index("--delete")
+        delete_ids = {i for i in args[at + 1].split(",") if i}
+        args = args[:at] + args[at + 2 :]
     allowed: set[str] = set()
     while "--allow" in args:
         at = args.index("--allow")
@@ -348,8 +362,13 @@ def main(argv: list[str]) -> int:
         for s in hits:
             print(f"chat {s['id']} {str(s.get('started_at'))[:19]}")
         failed = 0
-        if "--yes" in argv:
-            for s in hits:
+        if delete_ids:
+            in_window = {s["id"] for s in hits}
+            refused = sorted(delete_ids - in_window)
+            if refused:
+                print(f"refusing ids outside the run window: {', '.join(refused)}")
+                return 1
+            for s in [h for h in hits if h["id"] in delete_ids]:
                 archived, _ = client.call("DELETE", f"/api/chat/sessions/{s['id']}")
                 if archived != 204:
                     print(f"chat {s['id']}: archive {archived}, not deleted")

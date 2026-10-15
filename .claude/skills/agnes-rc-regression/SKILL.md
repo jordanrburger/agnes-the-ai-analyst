@@ -584,13 +584,15 @@ metric and semantic-model names. Issue reports cannot be deleted; the tests
 resolve them. It lists the prefix again and exits 1 when anything is left.
 
 The purge does not cover the operator's own chats, which carry no run prefix.
-The lead lists the chats the operator account started inside the run window
-and deletes them after reviewing the list:
+The lead lists the chats the operator account started inside the run window,
+picks the ones the run created (the lead's own chats with agents; a chat the
+operator opened for something else during the run stays), and deletes exactly
+those ids; an id outside the window is refused:
 
 ```bash
 S=.claude/skills/agnes-rc-regression/scripts
 (set -a; . <env-file>; set +a; python -I $S/rc_guard.py chats <run start, UTC ISO> <run end, UTC ISO>)
-(set -a; . <env-file>; set +a; python -I $S/rc_guard.py chats <run start, UTC ISO> <run end, UTC ISO> --yes)
+(set -a; . <env-file>; set +a; python -I $S/rc_guard.py chats <run start, UTC ISO> <run end, UTC ISO> --delete <reviewed ids>)
 ```
 
 Then the final check on each instance, against that instance's own snapshot and without `--allow`, must report no drift: the
