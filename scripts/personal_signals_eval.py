@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from typing import Any
 
 DSN_ENV = "AGNES_EVAL_DSN"
+PASSWORD_ENV = "AGNES_EVAL_PG_PASSWORD"
 KEY_ENV = "ANTHROPIC_API_KEY"
 MIN_MESSAGES = 4
 POOL_FACTOR = 5
@@ -296,6 +297,18 @@ def _report(passes: list[PassResult], extractor: Budgeted, args, sampled: int, s
     }
 
 
+def _dsn(args) -> str:
+    from urllib.parse import quote
+
+    dsn = os.environ.get(DSN_ENV)
+    if dsn:
+        return dsn
+    password = os.environ.get(PASSWORD_ENV)
+    if not password:
+        sys.exit(f"set {DSN_ENV} to a Postgres URL, or {PASSWORD_ENV} to the database password (never printed)")
+    return f"postgresql+psycopg://{quote(args.pg_user, safe='')}:{quote(password, safe='')}@{args.pg_host}:{args.pg_port}/{args.pg_db}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -318,11 +331,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-cost-usd", type=float, default=5.0)
     parser.add_argument("--max-fire-rate", type=float, default=0.15)
     parser.add_argument("--dry-run", action="store_true", help="sample and count only; no model calls")
+    parser.add_argument("--pg-host", default="127.0.0.1")
+    parser.add_argument("--pg-port", type=int, default=15432)
+    parser.add_argument("--pg-user", default="agnes")
+    parser.add_argument("--pg-db", default="agnes")
     args = parser.parse_args(argv)
 
-    dsn = os.environ.get(DSN_ENV)
-    if not dsn:
-        sys.exit(f"set {DSN_ENV} to a Postgres URL for the instance (it is opened read-only and never printed)")
+    dsn = _dsn(args)
     if args.provider == "vertex" and not args.vertex_project and not args.dry_run:
         sys.exit("--vertex-project is required with --provider vertex")
 
