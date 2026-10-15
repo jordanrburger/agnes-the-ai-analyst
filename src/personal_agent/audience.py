@@ -9,6 +9,7 @@ log = logging.getLogger(__name__)
 
 SWITCH_OFF = "switch_off"
 AUDIENCE = "audience"
+SERVICE_ACCOUNT = "service_account"
 DISABLED_CODE = "personal_artifact_agent_disabled"
 NOT_AVAILABLE_CODE = "personal_artifact_agent_not_available"
 
@@ -55,9 +56,20 @@ def audience_filter() -> AudienceFilter:
     )
 
 
+def _service_account(user_id: str) -> bool:
+    if not user_id:
+        return False
+    from src.repositories import users_repo
+    from src.service_accounts import is_service_account
+
+    return is_service_account(users_repo().get_by_id(str(user_id)))
+
+
 def audience_decision(user_id: str) -> tuple[bool, str | None]:
     if not feature_enabled():
         return False, SWITCH_OFF
+    if _service_account(user_id):
+        return False, SERVICE_ACCOUNT
     rule = audience_filter()
     if rule.everyone:
         return True, None

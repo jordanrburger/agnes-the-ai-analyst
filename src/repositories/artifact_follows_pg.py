@@ -27,7 +27,8 @@ def audience_clause(
     include = sorted({name.lower() for name in include_groups})
     exclude = sorted({name.lower() for name in exclude_groups})
     clause = (
-        f"(NOT :audience_has_include OR {included}) AND (NOT {excluded} OR (:audience_include_wins AND {included}))"
+        f"NOT EXISTS (SELECT 1 FROM users su WHERE su.id = {user_column} AND su.kind = 'service') "
+        f"AND (NOT :audience_has_include OR {included}) AND (NOT {excluded} OR (:audience_include_wins AND {included}))"
     )
     return clause, {
         "audience_include": include,

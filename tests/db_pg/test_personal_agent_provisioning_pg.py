@@ -187,3 +187,17 @@ def test_person_outside_the_audience_is_never_provisioned(tmp_path, monkeypatch,
     with pg_engine.connect() as conn:
         queued = conn.execute(sa.text("SELECT COUNT(*) FROM jobs WHERE kind = 'personal-agent-provision'")).scalar()
     assert queued == 0
+
+
+def test_service_account_never_gets_a_personal_agent(tmp_path, monkeypatch, pg_engine):
+    _pg_client(tmp_path, monkeypatch, pg_engine)
+    from src.personal_agent.audience import audience_decision
+    from src.personal_agent.provisioning import PersonalAgentUnavailable, ensure_personal_agent
+    from src.repositories import personal_agents_repo, users_repo
+
+    users_repo().create_service_account(id="svc1", email="svc1@service.local", name="Bot")
+
+    assert audience_decision("svc1") == (False, "service_account")
+    with pytest.raises(PersonalAgentUnavailable):
+        ensure_personal_agent("svc1")
+    assert personal_agents_repo().get("svc1") is None
