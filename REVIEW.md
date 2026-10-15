@@ -15,7 +15,10 @@ changes — never flag code the diff does not touch.
 
 Every review run costs the author a push and a wait for the next run, so one
 run reports everything it can find. A pull request should need one run with
-findings and one clean confirming run, not a finding per run.
+findings and one clean confirming run, not a finding per run. This section is
+for the automated PR reviewers (Devin Review, Copilot); the local
+`/agnes-review` team keeps its own 15-finding report cap and counts what it
+drops.
 
 - **Read the whole pull request on every run**, against its base branch, not
   only the commits pushed since the previous run. A defect that was already
