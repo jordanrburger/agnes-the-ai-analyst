@@ -2109,6 +2109,11 @@ _EXEMPT: dict[str, str] = {
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
     ),
+    "/api/auth/login-options": (
+        "web-page-only read backing the signed-out /login* SPA pages (#3132) — "
+        "which sign-in providers the instance offers and its branding; a CLI "
+        "or MCP caller is already signed in, so it has no other surface"
+    ),
     "/api/setup-advanced": (
         "web-page-only read backing the /setup-advanced SPA migration (#3132) — "
         "shipped reference text with the instance brand and workspace folder "

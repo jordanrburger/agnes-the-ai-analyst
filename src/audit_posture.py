@@ -1717,6 +1717,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/documentation/api-reference": "exempt:static",
     "GET /api/documentation/{slug}": "exempt:static",
     "GET /api/setup-advanced": "exempt:static",
+    "GET /api/auth/login-options": "exempt:static",
     "GET /api/mcp-connect": "exempt:ui_support",
     # -- app.api.glossary --
     "GET /api/glossary": "exempt:ui_support",
@@ -2252,6 +2253,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/news": "exempt:ui_support",
     "GET /privacy": "exempt:ui_support",
     "GET /_legacy/privacy": "exempt:ui_support",
+    "GET /_legacy/login": "exempt:ui_support",
+    "GET /_legacy/login/email": "exempt:ui_support",
+    "GET /_legacy/login/password": "exempt:ui_support",
+    "GET /_legacy/auth/logout": "exempt:ui_support",
     "GET /profile/sessions": "exempt:ui_support",
     "GET /profile/sessions/{filename}": "session_download",
     "GET /semantic-layer": "exempt:ui_support",

@@ -1503,6 +1503,7 @@ async def privacy_page(request: Request):
     return templates.TemplateResponse(request, "privacy.html", _build_context(request))
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/login", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
     from app.auth.dependencies import _get_local_dev_user, is_local_dev_mode
@@ -1649,6 +1650,7 @@ async def login_page(request: Request):
     return templates.TemplateResponse(request, "login.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/login/password", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/login/password", response_class=HTMLResponse)
 async def login_password_page(request: Request):
     """Password login form (email + password)."""
@@ -1670,6 +1672,7 @@ async def login_password_page(request: Request):
     return templates.TemplateResponse(request, "login_email.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/login/email", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/login/email", response_class=HTMLResponse)
 async def login_email_page(request: Request):
     """Email magic link login form.
@@ -5429,6 +5432,7 @@ def _web_csrf_ok(request: Request, supplied: str) -> bool:
     )
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/auth/logout", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/auth/logout", response_class=HTMLResponse)
 async def logout_page(request: Request, user: dict | None = Depends(get_optional_user)):
     """Logout CONFIRMATION page (no state change) — issue #1675.

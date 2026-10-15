@@ -37575,6 +37575,109 @@
         "title": "LockedGroupOut",
         "type": "object"
       },
+      "LoginOptions": {
+        "properties": {
+          "allowed_domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Domains",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "google_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Google Url"
+          },
+          "hidden_features": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hidden Features",
+            "type": "array"
+          },
+          "logo_svg": {
+            "title": "Logo Svg",
+            "type": "string"
+          },
+          "next": {
+            "title": "Next",
+            "type": "string"
+          },
+          "operator": {
+            "title": "Operator",
+            "type": "string"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/LoginProvider"
+            },
+            "title": "Providers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "operator",
+          "logo_svg",
+          "hidden_features",
+          "providers",
+          "error",
+          "next",
+          "google_url",
+          "allowed_domains"
+        ],
+        "title": "LoginOptions",
+        "type": "object"
+      },
+      "LoginProvider": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "variant": {
+            "enum": [
+              "primary",
+              "secondary"
+            ],
+            "title": "Variant",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "url",
+          "variant"
+        ],
+        "title": "LoginProvider",
+        "type": "object"
+      },
       "MCPCatalogEntryResponse": {
         "description": "One catalog entry (``src/mcp_catalog_data.json``) merged with live\nconnection state \u2014 the shape ``GET /mcp-catalog`` returns per entry.",
         "properties": {
@@ -118625,6 +118728,68 @@
           }
         },
         "summary": "Import Discovered Projects",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/login-options": {
+      "get": {
+        "description": "What the signed-out sign-in pages show: the offered providers, the\ninstance branding and the message for an OAuth callback error. Public and\nfree of anything sensitive; `next` is kept only when it is a same-site path.",
+        "operationId": "login_options_api_auth_login_options_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "next",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 2048,
+              "title": "Next",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 64,
+              "title": "Error",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginOptions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Login Options",
         "tags": [
           "auth"
         ]
