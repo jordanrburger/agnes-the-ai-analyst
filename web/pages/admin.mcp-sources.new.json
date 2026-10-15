@@ -15,7 +15,10 @@
     "heads": {
       "jinja": [
         "app/web/templates/admin_mcp_builder.html",
-        "app/web/static/js/components/mcp_builder.js"
+        "app/web/static/js/components/mcp_builder.js",
+        "app/web/static/css/builder.css",
+        "app/web/static/css/catalog_card.css",
+        "app/web/static/css/markdown.css"
       ],
       "react": [
         "web/src/routes/admin/mcp-sources_.new.tsx",
