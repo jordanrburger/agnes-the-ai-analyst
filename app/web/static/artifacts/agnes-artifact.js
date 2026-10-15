@@ -689,18 +689,26 @@
     }
   }
 
+  function originalTarget(e) {
+    var path = typeof e.composedPath === "function" ? e.composedPath() : null;
+    var node = path && path.length ? path[0] : e.target;
+    if (node && node.nodeType !== 1) { node = node.parentElement; }
+    return node || null;
+  }
+
   function bridgeFormSubmission() {
     window.addEventListener("keydown", function (e) {
       if (e.key !== "Enter" || e.isComposing) { return; }
-      var field = e.target;
+      var field = originalTarget(e);
       if (field && field.form && field.tagName === "INPUT" && ENTER_SUBMITS_TYPES.test(field.type)) {
         e.preventDefault();
       }
     }, true);
 
     window.addEventListener("click", function (e) {
-      if (!e.target || typeof e.target.closest !== "function") { return; }
-      var control = e.target.closest("button, input");
+      var target = originalTarget(e);
+      if (!target || typeof target.closest !== "function") { return; }
+      var control = target.closest("button, input");
       if (!isSubmitControl(control) || submitting.indexOf(control.form) !== -1) { return; }
       window.setTimeout(function () {
         if (e.defaultPrevented || !control.isConnected || !isSubmitControl(control)) { return; }

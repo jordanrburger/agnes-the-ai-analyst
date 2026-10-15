@@ -2443,7 +2443,9 @@ sees whether the reader pressed Save.
 `allow-forms`, and a browser refuses a sandboxed form submission *before* it
 fires the `submit` event, so on its own a `submit` listener would never run.
 With the switch on, the helper bridges it. It notes every click on an
-enabled submit control inside a form in the capture phase, so a handler that
+enabled submit control inside a form in the capture phase (resolving the
+original target through `composedPath()`, so a form inside an open shadow
+root counts too), so a handler that
 stops propagation does not hide the click, and leaves the click itself alone:
 the document's click handlers run as usual, and the browser still tries its
 own submission, which the sandbox refuses with the console message `Blocked
