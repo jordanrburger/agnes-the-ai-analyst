@@ -14,6 +14,7 @@ export interface SaveInput {
   secret: string
   tools: BuilderTool[]
   groupIds: string[]
+  groups: Group[]
   savedId: string | null
 }
 
@@ -100,7 +101,8 @@ export async function saveSource(client: McpSourceBuilderApi, input: SaveInput):
   await step('Registered, but granting access failed: ', savedId, async () => {
     if (oauth) {
       if (!input.savedId) return
-      if (groupIds.length) await client.setMemberAccess(savedId, groupIds)
+      const members = memberAccessGroups(groupIds, input.groups)
+      if (members.length) await client.setMemberAccess(savedId, members)
       else await client.clearMemberAccess(savedId)
       return
     }
@@ -114,6 +116,12 @@ export async function saveSource(client: McpSourceBuilderApi, input: SaveInput):
     return sourcePath(savedId)
   }
   return authorizePath(savedId)
+}
+
+function memberAccessGroups(groupIds: string[], groups: Group[]): string[] {
+  if (groupIds.length) return groupIds
+  const everyone = groups.find((group) => group.is_system && group.name === 'Everyone')
+  return everyone ? [everyone.id] : []
 }
 
 function updatePayload(draft: McpDraft) {

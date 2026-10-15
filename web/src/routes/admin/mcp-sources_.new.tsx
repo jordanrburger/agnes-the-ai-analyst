@@ -109,7 +109,7 @@ function McpSourceBuilderRoute() {
   const save = () => {
     setSaving(true)
     setMessage(null)
-    saveSource(client, { draft, secret, tools, groupIds, savedId })
+    saveSource(client, { draft, secret, tools, groupIds, groups: groups.data ?? [], savedId })
       .then((url) => {
         window.location.href = url
       })
