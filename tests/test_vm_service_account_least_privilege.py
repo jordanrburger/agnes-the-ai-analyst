@@ -357,10 +357,14 @@ def _normalize(value):
 
 
 def _load_module(directory):
-    unsupported = sorted(path.relative_to(directory).as_posix() for path in directory.rglob("*.tf.json"))
+    unsupported = sorted(
+        path.relative_to(directory).as_posix()
+        for path in directory.rglob("*.tf.json")
+        if ".terraform" not in path.parts
+    )
     assert not unsupported, f"unsupported Terraform JSON files: {unsupported}; {REVIEW_MESSAGE}"
     documents = {}
-    for path in sorted(directory.rglob("*.tf")):
+    for path in sorted(path for path in directory.rglob("*.tf") if ".terraform" not in path.parts):
         with path.open(encoding="utf-8") as stream:
             documents[path.relative_to(directory).as_posix()] = hcl2.load(stream, serialization_options=HCL_OPTIONS)
     return documents
@@ -382,6 +386,7 @@ def _iam_relevant(kind, block_type, body):
         return "access" in body or any("access" in block for block in body.get("dynamic", []))
     return fnmatchcase(block_type, "google_*_iam_*") or block_type in {
         "google_bigquery_dataset_access",
+        "google_cloud_identity_group_membership",
         "google_service_account_key",
         "google_storage_hmac_key",
         "google_storage_bucket_access_control",
@@ -831,6 +836,22 @@ def test_vm_service_account_iam_is_explicitly_allowlisted():
             "vm_jwt",
             "condition: expected '<absent>'",
             id="changed-condition",
+        ),
+        pytest.param(
+            {
+                "main.tf": """resource "google_cloud_identity_group_membership" "privileged" {
+                group = "groups/privileged"
+                preferred_member_key {
+                    id = google_service_account.vm.email
+                }
+                roles {
+                    name = "MEMBER"
+                }
+            }"""
+            },
+            "privileged",
+            "extra IAM entry",
+            id="group-membership",
         ),
         pytest.param(
             {"main.tf": 'resource "google_service_account" "other" { account_id = "other" }'},
