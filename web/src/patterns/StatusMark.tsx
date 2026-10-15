@@ -52,7 +52,7 @@ export function StatusMark({
       </span>
     )
   }
-  if (compact && (mark || tone === 'nothing-new')) {
+  if (compact) {
     return (
       <span className={boxed} data-tone={tone} data-colour={colour} title={word}>
         <span className="status-mark__box">{mark}</span>
