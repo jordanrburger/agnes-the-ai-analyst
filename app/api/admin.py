@@ -3011,6 +3011,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "certified_queries": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
+    "company_decisions": "live",
     "semantic_layer": "live",
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
@@ -4407,6 +4408,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("semantic_layer", "annotations_enabled", False),
             "hint": "Merge approved semantic annotations into every reader of a source-owned semantic model.",
+        },
+    },
+    "company_decisions": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("company_decisions", "enabled", False),
+            "hint": "Turn on the company decision log. Postgres-only.",
         },
     },
     "corporate_memory_v2": {

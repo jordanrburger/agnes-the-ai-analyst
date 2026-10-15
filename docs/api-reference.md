@@ -535,7 +535,10 @@ Response (`200`):
   "blocked_by": "people_outside_group",
   "people_outside_group": 3,
   "non_people_inside_group": 0,
-  "withheld_types": ["memory_domain", "memory_domain_curation", "memory_item", "slack_channel", "table"],
+  "withheld_types": [
+    "decision_domain", "memory_domain", "memory_domain_curation",
+    "memory_item", "slack_channel", "table"
+  ],
   "dry_run": false
 }
 ```
@@ -5803,6 +5806,28 @@ Audited as `certified_query.create`, `.update`, `.delete`, `.certify`, `.revoke`
 results. The CLI is `agnes certified-query`; agents read through the MCP tools
 `certified_queries_list` and `certified_query_get` (the reference result is not returned).
 
+### `/api/decisions` — Company decisions
+
+- /api/decisions
+- /api/decisions/{decision_id}
+- /api/decisions/{decision_id}/supersession
+- /api/decisions/{decision_id}/retirement
+- /api/decisions/{decision_id}/reaffirmation
+- /api/decisions/{decision_id}/confirmation
+- /api/decisions/{decision_id}/rejection
+
+The company decision log: binding decisions recorded by people with decision rights (a `decision_domain` grant on a memory domain, or admin). Behind the `company_decisions` switch (404 `feature_disabled` while off). Postgres app-state only: on the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
+
+- `GET /api/decisions?status=&domain_id=&q=&limit=&offset=` returns `{items, has_more}`. Readers see active decisions in domains they receive; owners and admins see every status in their domains; the recorder and decider of a pending or rejected decision see it.
+- `GET /api/decisions/{decision_id}` returns one decision, or 404 when you cannot see it.
+- `POST /api/decisions` (person credential, decision rights) records a decision. With `decided_by_user_id` naming someone else it is `pending` and binds nothing until that person confirms it.
+- `PATCH /api/decisions/{decision_id}` edits `title`, `rationale` or `review_by` only.
+- `POST /api/decisions/{decision_id}/supersession` records a replacement. It is active at once when you decided it, or pending until the named decider confirms it. When the body omits `domain_id`, the replacement keeps the predecessor's domain; an explicit `null` makes it organization-wide (admins only).
+- `POST /api/decisions/{decision_id}/retirement` ends a decision with a `reason` and rejects any pending replacement of it.
+- `POST /api/decisions/{decision_id}/reaffirmation` confirms a decision still holds and sets `review_by`.
+- `POST /api/decisions/{decision_id}/confirmation` lets the named decider, and only them, confirm a pending decision. It answers `409 predecessor_not_active` when the decision it would replace has since been retired or superseded.
+- `POST /api/decisions/{decision_id}/rejection` lets the named decider reject, or the recorder withdraw, a pending decision, with a `note`.
+
 ### `/api/certification-requests` — Certification requests
 
 - /api/certification-requests
@@ -6658,8 +6683,13 @@ caller's breakdown cannot be expressed by a per-collection total.
 `{"corpus_ids": [...]}` scopes the rebuild to those collections, an absent/
 `null` body rebuilds every collection that currently carries a claim (the
 one-time backfill an operator runs once after this feature's migration,
-which creates the tables but does not backfill them). Response:
-`{"collections_rebuilt": n}`. CLI: `agnes admin graph stats rebuild
+which creates the tables but does not backfill them). The same call also
+recomputes `node_collection_acl_membership`, the per-SharePoint-ACL-set
+fact counts that Library facets and the facet typeahead read in SharePoint
+`document` mode. Database triggers keep that table current in the same
+transaction as every claim, binding and file change, and its migration
+backfills it, so this recompute is only a repair. Response:
+`{"collections_rebuilt": n, "acl_membership_collections_rebuilt": m}`. CLI: `agnes admin graph stats rebuild
 [--corpus-id ...]`; deliberately not MCP-exposed — an unscoped call
 recomputes the whole graph, an operator decision no analyst query needs.
 

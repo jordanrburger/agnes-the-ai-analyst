@@ -68,6 +68,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
     "read_tables": {
         "prefixes": (
             "src/sharepoint_access/scope.py",
+            "src/sharepoint_access/acl_facets.py",
             "src/repositories/sp_origin_pg.py",
             "src/repositories/graph_alias_provenance_pg.py",
             "src/models/",
@@ -171,6 +172,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "src/repositories/sharepoint_drive_sync_pg.py",
             "src/repositories/sharepoint_fence_pg.py",
             "src/repositories/sharepoint_memberships_pg.py",
+            "src/repositories/sp_content_dependencies_pg.py",
             "migrations/",
             "scripts/migrate_duckdb_to_pg/__init__.py",
             "src/models/",
@@ -201,6 +203,7 @@ READ_TABLES = (
     "node_alias_sources",
     "node_alias_file_sources",
     "node_collection_membership",
+    "node_collection_acl_membership",
     "edge_collection_membership",
     "graph_collection_stats",
     "node_collection_type_counts",
@@ -216,6 +219,7 @@ READ_MODELS = (
     "NodeAliasSource",
     "NodeAliasFileSource",
     "NodeCollectionMembership",
+    "NodeCollectionAclMembership",
     "EdgeCollectionMembership",
     "GraphCollectionStats",
     "NodeCollectionTypeCounts",

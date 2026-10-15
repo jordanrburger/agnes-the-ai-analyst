@@ -1,15 +1,13 @@
 # tests/test_v2_scan_estimate.py
-import importlib
 from unittest.mock import MagicMock
 import pytest
 from fastapi import HTTPException
 
 
 @pytest.fixture
-def reload_db(tmp_path, monkeypatch):
+def db_at_tmp(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.db as db_module
-    importlib.reload(db_module)
     yield db_module
 
 
@@ -47,7 +45,7 @@ def _bq(billing="billing-proj", data="data-proj"):
 
 
 class TestScanEstimate:
-    def test_returns_scan_bytes_for_bq(self, reload_db, monkeypatch):
+    def test_returns_scan_bytes_for_bq(self, db_at_tmp, monkeypatch):
         from app.api import v2_scan
         monkeypatch.setattr(
             v2_scan, "_bq_dry_run_bytes",
@@ -59,7 +57,7 @@ class TestScanEstimate:
             lambda *a, **kw: {"event_date": "DATE", "country_code": "STRING"},
         )
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -86,7 +84,7 @@ class TestBqAccessErrors:
     of `_bq_dry_run_bytes` whole would skip the translation logic and only
     test the outer wrap (which has been removed in Phase 2)."""
 
-    def test_scan_estimate_returns_502_on_bq_forbidden_serviceusage(self, reload_db, bq_access):
+    def test_scan_estimate_returns_502_on_bq_forbidden_serviceusage(self, db_at_tmp, bq_access):
         """When the BQ client raises Forbidden mentioning serviceusage, the
         endpoint must translate to HTTP 502 with `cross_project_forbidden`
         and a hint that mentions billing_project."""
@@ -99,7 +97,7 @@ class TestBqAccessErrors:
         )
         bq = bq_access(client=mock_client, billing="billing-proj", data="data-proj")
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -129,7 +127,7 @@ class TestBqAccessErrors:
         assert "hint" in detail["details"]
         assert "billing_project" in detail["details"]["hint"].lower()
 
-    def test_scan_estimate_returns_502_on_bq_forbidden_non_serviceusage(self, reload_db, bq_access):
+    def test_scan_estimate_returns_502_on_bq_forbidden_non_serviceusage(self, db_at_tmp, bq_access):
         """A Forbidden that is NOT about serviceusage (e.g. dataset-level ACL)
         still becomes a 502, but with `bq_forbidden`."""
         from app.api import v2_scan
@@ -141,7 +139,7 @@ class TestBqAccessErrors:
         )
         bq = bq_access(client=mock_client, billing="billing-proj", data="data-proj")
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -164,7 +162,7 @@ class TestBqAccessErrors:
         assert exc_info.value.status_code == 502
         assert exc_info.value.detail["error"] == "bq_forbidden"
 
-    def test_scan_estimate_returns_400_on_bq_bad_request(self, reload_db, bq_access):
+    def test_scan_estimate_returns_400_on_bq_bad_request(self, db_at_tmp, bq_access):
         """`/scan/estimate` SQL is user-derived (built from req.select/where/order_by),
         so a BQ BadRequest must surface as HTTP 400 with `bq_bad_request`."""
         from app.api import v2_scan
@@ -176,7 +174,7 @@ class TestBqAccessErrors:
         )
         bq = bq_access(client=mock_client, billing="billing-proj", data="data-proj")
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -204,7 +202,7 @@ class TestBqAccessErrors:
 
 
 class TestMaterializedEstimate:
-    def test_materialized_estimate_zero_cost_without_bq_dry_run(self, reload_db, monkeypatch):
+    def test_materialized_estimate_zero_cost_without_bq_dry_run(self, db_at_tmp, monkeypatch):
         """A `query_mode='materialized'` BQ row is served from the server-side
         parquet, so /scan/estimate must report zero scan cost and never run a
         BQ dry-run (the raising patch proves it). Mirrors the run_scan routing."""
@@ -219,7 +217,7 @@ class TestMaterializedEstimate:
             "_resolve_schema",
             lambda *a, **kw: {"v": "INT64", "d": "DATE"},
         )
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             from src.repositories.table_registry import TableRegistryRepository
