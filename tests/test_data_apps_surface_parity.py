@@ -117,6 +117,7 @@ EXEMPT_ROUTES: dict[str, str] = {
     "POST /api/data-apps/reap-idle": "scheduler-triggered idle reaper, not an operator action",
     "POST /api/data-apps/runner-events": "apps-runner sidecar report channel, authenticated by a shared runner token",
     "POST /api/data-apps/compact-tables": "scheduler-triggered app-owned-tables compaction sweep",
+    "POST /api/data-apps/rotate-credentials": "scheduler-triggered credential renewal sweep",
 }
 
 HTTP_ONLY_TOOLS: frozenset[str] = frozenset({"data_app_link", "agnes_data_app_preview"})
