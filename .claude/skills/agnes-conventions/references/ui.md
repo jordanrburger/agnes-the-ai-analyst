@@ -1,0 +1,70 @@
+# Playbook: UI work
+
+Applies to any change under `web/src/`, `app/web/templates/` or
+`app/web/static/`, on top of `web-page.md`. The aim is that a page built by an
+agent looks and behaves like every other Agnes page without the person having
+to correct it. `agnes-reviewer-ui` walks the same list at review time.
+
+## Procedure
+
+1. **Read the catalogue first.** `web/src/patterns/README.md`, then
+   `.claude/rules/frontend-patterns.md`, `.claude/rules/frontend-decisions.md`
+   and `.claude/rules/ux-principles.md` (plus the principle entries it links
+   that your change touches). They are the current truth: newer patterns appear
+   there before any playbook is updated, so never work from a list remembered
+   from an earlier session or copied into a prompt.
+2. **Pick the archetype.** One page type per page, from the catalogue's page
+   types table. The route file is data hooks plus that one archetype.
+3. **Fill every slot from a pattern.** Look each need up in the catalogue
+   before writing markup: header actions, view tabs, search, Filter menu,
+   Display menu, rows, cards, facts, sections, dialogs, side panels, notices,
+   empty, loading and failed states, status, time. Page-specific parts
+   (columns, API calls, small composites) live in `web/src/features/<page>/`
+   and are composed from patterns and `@keboola/design` components.
+4. **Nothing fits? Propose a pattern change.** Do not build a one-off next to
+   the route. Stop and say what is missing; the change is its own PR with the
+   pattern in `web/src/patterns/`, a story, a catalogue row, a line in the rules
+   where a rule applies, and a guard where the rule can be checked. If the
+   problem is one that will recur on other pages, register a principle
+   (`agnes-ux-principles` skill).
+5. **Status.** Show a status only through the shared status mark pattern and
+   its vocabulary, as the catalogue and decisions define it. Never invent a
+   word, a colour or an icon for a state; if the state you need has no name
+   yet, that is a pattern change (step 4). One meaning, one word, one mark.
+6. **Time.** Show every point in time through the shared moment formatter or
+   `Timestamp` pattern the catalogue names. Never `toLocaleString`,
+   `Intl.DateTimeFormat` or a hand-written "N days ago".
+7. **Rows are rows.** A clickable row uses the row pattern (or the card-link
+   pattern for cards), never a `Button` or a hand-styled anchor. Settled rows
+   stay quiet; only exceptions carry a mark.
+8. **Design-system components as shipped.** `@keboola/design` components are
+   used for the job they were made for, with their own variants, and are never
+   restyled locally (no className or `tw:` overrides on their look). A needed
+   look change is a design-system or pattern change.
+9. **Tinted surfaces have no border.** A background-tinted surface (callout,
+   chip, tinted card) is drawn without a border.
+10. **Tokens, not literals.** Colours, hover, selected, focus, disabled and
+    radii come from `app/web/static/css/design-tokens.css` (`--ds-*`, D21).
+    Grep a variable there before using it: an undefined variable renders
+    nothing and no check fails. No raw hex, no new global CSS or JS file, no
+    new Jinja page, no page CSS.
+11. **Every state.** Each list, panel or section handles pending, empty and
+    failed: skeleton through the archetype or the state view, an empty state
+    that says why and what to do next, a failed message that names the next
+    step.
+12. **Words.** Plain words, one word per meaning across the app (check
+    `GLOSSARY.md` and neighbouring screens), labels that say what a control
+    does. Never invent a status word.
+13. **Check it in the browser before calling it done.** Run the page and look
+    at it at desktop width, at phone width and in the dark theme, with realistic
+    data and the empty, loading and failed states. Passing tests do not show a
+    page that looks wrong. Say in the PR description what you checked.
+
+## Before you finish
+
+- Walk your own diff against the reviewer's list in
+  `.claude/agents/agnes-reviewer-ui.md`.
+- Run the guards that cover UI: `pnpm --dir web test` for the files under
+  `web/src/patterns/*guard*.test.ts`, and the smoke lane from the builder's
+  rules.
+- Add a `changelog.d/<slug>.md` fragment for user-visible behaviour.

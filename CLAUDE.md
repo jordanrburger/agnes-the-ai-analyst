@@ -686,7 +686,7 @@ the right tool:
 | Decide whether a change needs a test, write the few that do, or fix a bug | `agnes-test-writing` | is the feature covered, is the change a named exception; basic coverage for a new feature (a handful of tests); extend the owning test; the kinds never written and the speed rules (`wait_until`, `shared_app`). |
 | Delete or merge a test, or clean up after a change that made one meaningless | `agnes-test-pruning` | the reasons a test goes, the evidence each needs, what stays protected. |
 | Cut down the tests of one area | `agnes-test-review` | measure the area, map tests to features, delete, merge and speed up, then one PR with a before/after report. Explicit invocation only. |
-| Review a change before merge | `/agnes-review` | scope-gated review **team** (rules always fires; adversarial is opt-in via `--adversarial`; architecture / rbac / parity fire only in-scope) + `agnes-review-consolidator` → one advisory report (`file:line` + severity, ≤15 findings). Read-only working tree; optional comment-only PR post. |
+| Review a change before merge | `/agnes-review` | scope-gated review **team** (rules always fires; adversarial is opt-in via `--adversarial`; architecture / rbac / parity / ui fire only in-scope) + `agnes-review-consolidator` → one advisory report (`file:line` + severity, ≤15 findings). Read-only working tree; optional comment-only PR post. |
 | Implement a whole plan in parallel | `/agnes-build` | decomposes a plan into independent tasks (sync-map coupling), builds each in its own git worktree via `agnes-builder`, integrates (migration serialized last), then runs `/agnes-review`. |
 | Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (no new test outside the named exceptions, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
 | Cut a release / tag | `agnes-releaser` | per the release process. |
@@ -698,8 +698,9 @@ the right tool:
 | Deep knowledge while editing a subsystem | `agnes-*` knowledge skills | auto-loaded by description. |
 
 **Agents** (`.claude/agents/`): `agnes-reviewer-rules`, `agnes-reviewer-adversarial`,
-`agnes-reviewer-architecture`, `agnes-reviewer-rbac`, `agnes-reviewer-parity`
-+ `agnes-review-consolidator` (the review team), `agnes-builder` (implementer),
+`agnes-reviewer-architecture`, `agnes-reviewer-rbac`, `agnes-reviewer-parity`,
+`agnes-reviewer-ui` (UI consistency, fires on `web/src/`, `app/web/templates/`,
+`app/web/static/`) + `agnes-review-consolidator` (the review team), `agnes-builder` (implementer),
 `agnes-decomposer` + `agnes-integrator` (the build team),
 `agnes-releaser` (release), `agnes-e2e-tester` (E2E/smoke verification).
 
@@ -707,7 +708,7 @@ the right tool:
 
 **Skills** (`.claude/skills/`): knowledge — `agnes-orchestrator`, `agnes-rbac`,
 `agnes-connectors`, `agnes-release-process`; implementation playbooks —
-`agnes-conventions` (`SKILL.md` + `references/{connector,repo-parity,migration,endpoint-rbac,web-page}.md`);
+`agnes-conventions` (`SKILL.md` + `references/{connector,repo-parity,migration,endpoint-rbac,web-page,ui}.md`);
 verification — `verify-agnes-change` (the pre-merge loop); testing —
 `agnes-test-writing` (whether a change needs a test, and the few that do),
 `agnes-test-pruning` (deleting with evidence) and `agnes-test-review` (cutting

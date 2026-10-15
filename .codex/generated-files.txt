@@ -29,3 +29,4 @@ c4f6e0ba5d3b4e2f91dc686b4628965ecaf8c8d9bd0bface20b0d149a8d69b33  .codex/agents/
 8e43105600bdada00dfb96c1c575830548408e2ef48c8acc15c29964bcc8599b  .codex/agents/agnes-reviewer-parity.toml
 46e810867f8c25770d514fe7a691951680c7ae6a3e981b439abfbc4abd377f64  .codex/agents/agnes-reviewer-rbac.toml
 149597738983aeba4f579452b5582843cf5f05595dcabcc61fd0005ee0bfe76a  .codex/agents/agnes-reviewer-rules.toml
+ade3f918ee4f4d0ce7a056f84292053639bad2ed8665a6a7752d800cbb28c89a  .codex/agents/agnes-reviewer-ui.toml

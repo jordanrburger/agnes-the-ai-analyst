@@ -2,7 +2,7 @@
 
 A new page is React. Jinja is only for changing a page that has no React head
 yet. Read `web/src/patterns/README.md` (the pattern catalogue) before planning
-either.
+either. For any UI change also follow `ui.md` (the UI work procedure).
 
 ## New page (React, web/)
 
