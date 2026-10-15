@@ -490,6 +490,52 @@ def test_a_resolve_that_wins_the_race_is_not_overwritten(state_backend, seeded_a
     assert stored["resolution_note"] == "fixed while it was being filed"
 
 
+@pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="the orphan ticket's push reopens a locally resolved report"
+)
+def test_a_resolve_that_wins_the_race_is_not_reopened_by_the_orphan_tickets_push(
+    state_backend, seeded_app_both, configured, monkeypatch
+):
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+
+    def _resolve_mid_flight(_row):
+        done = c.post(
+            f"/api/admin/issues/{row['id']}/resolve",
+            json={"resolution_note": "fixed while it was being filed"},
+            headers=_auth(seeded_app_both["admin_token"]),
+        )
+        assert done.status_code == 200, done.text
+        return sender.SendResult(external_id="SUP-42")
+
+    monkeypatch.setattr(sender, "post_file", _resolve_mid_flight)
+    assert sender.deliver_report(row["id"]) is False
+    before = _repo().get(row["id"])
+    assert before["status"] == "resolved" and before["external_key"] is None
+
+    secret = "p" * 40
+    monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", secret)
+    change = {
+        "issue_id": row["id"],
+        "issue_key": "SUP-42",
+        "status": "open",
+        "category": None,
+        "updated_at": datetime.now(UTC).isoformat(),
+        "comments": [{"id": "10001", "author_kind": "admin", "body": "on it", "created_at": "2026-09-10T12:00:00Z"}],
+    }
+    pushed = c.post("/api/support/changes", json={"contract_version": 1, "changes": [change]}, headers=_auth(secret))
+
+    assert pushed.status_code == 200, pushed.text
+    assert (pushed.json()["applied"], pushed.json()["stale"]) == (0, 1)
+    stored = _repo().get(row["id"])
+    assert (stored["status"], stored["external_key"]) == ("resolved", None)
+    assert stored["resolution_note"] == "fixed while it was being filed"
+    assert _repo().list_comments(row["id"]) == []
+
+
 def test_an_unconfigured_instance_records_no_attempt(state_backend, seeded_app_both, monkeypatch):
     """Declining to send is not a failed send.
 
