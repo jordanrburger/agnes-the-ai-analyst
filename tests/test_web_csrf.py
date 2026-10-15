@@ -30,14 +30,14 @@ def test_logout_page_issues_cookie_and_embeds_matching_token(seeded_app):
     assert r.status_code == 200
     token = r.cookies.get("web_csrf")
     assert token, "GET /auth/logout must set the web_csrf cookie"
-    assert f'name="csrf_token" value="{token}"' in r.text
+    assert f'"csrf_token":"{token}"' in r.text
 
 
 def test_logout_page_reuses_existing_cookie_token(seeded_app):
     c = seeded_app["client"]
     r = c.get("/auth/logout", cookies=_admin_cookies(seeded_app, web_csrf=_CSRF))
     assert r.status_code == 200
-    assert f'name="csrf_token" value="{_CSRF}"' in r.text
+    assert f'"csrf_token":"{_CSRF}"' in r.text
 
 
 def test_profile_page_issues_cookie(seeded_app):

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
 from app.auth._common import safe_next_path
-from app.auth.login_options import email_offered, google_offered, login_buttons, login_error_message
+from app.auth.login_options import email_offered, login_buttons, login_error_message
 from app.instance_config import (
     get_allowed_domains,
     get_hidden_login_features,
@@ -36,17 +36,22 @@ class LoginOptions(BaseModel):
     allowed_domains: list[str]
 
 
+def provider_url(providers: list[LoginProvider], name: str) -> str | None:
+    urls = [provider.url for provider in providers if provider.name == name]
+    return urls[0] if urls else None
+
+
 @router.get("/login-options", response_model=LoginOptions)
 def login_options(
-    next: str = Query(default="", max_length=2048),
-    error: str = Query(default="", max_length=64),
+    next: str = Query(default=""),
+    error: str = Query(default=""),
 ) -> LoginOptions:
     """What the signed-out sign-in pages show: the offered providers, the
     instance branding and the message for an OAuth callback error. Public and
     free of anything sensitive; `next` is kept only when it is a same-site path."""
     from app.web.router import _svg_scope
 
-    next_path = safe_next_path(next, default="")
+    next_path = safe_next_path(next, default="") if len(next) <= 2048 else ""
     providers = [LoginProvider(**button) for button in login_buttons(next_path)]
     return LoginOptions(
         operator=get_instance_copyright() or "",
@@ -55,6 +60,6 @@ def login_options(
         providers=providers,
         error=login_error_message(error, get_instance_brand()) if error else None,
         next=next_path,
-        google_url="/auth/google/login" if google_offered() else None,
+        google_url=provider_url(providers, "google"),
         allowed_domains=list(get_allowed_domains()) if email_offered() else [],
     )

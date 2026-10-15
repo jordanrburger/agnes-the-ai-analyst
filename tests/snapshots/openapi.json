@@ -118744,7 +118744,6 @@
             "required": false,
             "schema": {
               "default": "",
-              "maxLength": 2048,
               "title": "Next",
               "type": "string"
             }
@@ -118755,7 +118754,6 @@
             "required": false,
             "schema": {
               "default": "",
-              "maxLength": 64,
               "title": "Error",
               "type": "string"
             }
