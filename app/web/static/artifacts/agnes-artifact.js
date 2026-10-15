@@ -696,6 +696,16 @@
     return node || null;
   }
 
+  function clickedControl(e) {
+    var path = typeof e.composedPath === "function" ? e.composedPath() : [];
+    for (var i = 0; i < path.length; i++) {
+      var tag = path[i] && path[i].nodeType === 1 ? path[i].tagName : "";
+      if (tag === "BUTTON" || tag === "INPUT") { return path[i]; }
+    }
+    var target = originalTarget(e);
+    return target && typeof target.closest === "function" ? target.closest("button, input") : null;
+  }
+
   function bridgeFormSubmission() {
     window.addEventListener("keydown", function (e) {
       if (e.key !== "Enter" || e.isComposing) { return; }
@@ -706,9 +716,7 @@
     }, true);
 
     window.addEventListener("click", function (e) {
-      var target = originalTarget(e);
-      if (!target || typeof target.closest !== "function") { return; }
-      var control = target.closest("button, input");
+      var control = clickedControl(e);
       if (!isSubmitControl(control) || submitting.indexOf(control.form) !== -1) { return; }
       window.setTimeout(function () {
         if (e.defaultPrevented || !control.isConnected || !isSubmitControl(control)) { return; }
