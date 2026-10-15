@@ -546,8 +546,15 @@ svg[class~='tw:text-warning'] {
   color: var(--ds-accent-warn-icon);
 }
 
+.note--danger {
+  border-color: transparent;
+  background: var(--ds-accent-danger-bg);
+  color: var(--ds-accent-danger-ink);
+}
+
 .note--neutral {
-  background: var(--ds-surface);
+  border-color: transparent;
+  background: var(--ds-surface-sunken);
   color: var(--ds-text-secondary);
 }
 
@@ -3600,15 +3607,6 @@ p.connection__result {
   border-top: 1px solid var(--ds-border-light);
 }
 
-.related-chips__more {
-  cursor: pointer;
-  background: none;
-  color: var(--ds-text-muted);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 500;
-}
-
 .detail-page[data-variant='showcase'] .ds-table :is(th, td).num {
   font-family: inherit;
   font-variant-numeric: tabular-nums;
@@ -3745,46 +3743,6 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
 .related-chips > li {
   min-width: 0;
   max-width: 100%;
-}
-
-.related-chips__chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--ds-border);
-  border-radius: 6px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ds-text-primary);
-  text-decoration: none;
-}
-
-.related-chips__chip:hover {
-  background: var(--ds-state-hover);
-}
-
-.related-chips__label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.related-chips__icon {
-  display: inline-flex;
-  flex-shrink: 0;
-  width: 14px;
-  height: 14px;
-}
-
-.related-chips__icon:is([data-kind='data'], [data-kind='table']) {
-  color: var(--ds-kind-data);
-}
-
-.related-chips__icon[data-kind='recipe'] {
-  color: var(--ds-kind-recipe);
 }
 
 .resource-chip {
@@ -4142,19 +4100,15 @@ button.resource-chip:active {
   color: var(--ds-accent-success-ink);
 }
 
-.note--headed {
-  align-items: flex-start;
+.note--stacked {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 10px;
   padding: 14px 16px;
+  border-radius: var(--ds-radius-card, 12px);
   font-size: 14px;
   line-height: 1.5;
-}
-
-.note__heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 6px;
-  font-weight: 600;
 }
 
 .note__icon {
@@ -4163,8 +4117,167 @@ button.resource-chip:active {
   height: 16px;
 }
 
-.note__content {
-  padding-left: 24px;
+.note--stacked .note__icon {
+  margin-top: 3px;
+}
+
+.note--warn .note__icon {
+  color: var(--ds-accent-warn-icon);
+}
+
+.note--danger .note__icon {
+  color: var(--ds-accent-danger-ink);
+}
+
+.note--neutral .note__icon {
+  color: var(--ds-text-muted);
+}
+
+.note__heading {
+  margin: 0 0 2px;
+  color: var(--ds-text-primary);
+  font-weight: 600;
+}
+
+.note--stacked .note__content {
+  color: var(--ds-text-primary);
+}
+
+.note--headed .note__content {
+  color: var(--ds-text-secondary);
+}
+
+.note__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 12px;
+}
+
+@layer base {
+  .note__fix,
+  .note__fix:hover,
+  .note__fix:active,
+  .note__fix:focus-visible {
+    border-color: transparent !important;
+  }
+
+  .note__fix:focus-visible {
+    outline: var(--ds-focus-outline) !important;
+    outline-offset: var(--ds-focus-outline-offset) !important;
+    box-shadow: none !important;
+  }
+}
+
+.note__text-action {
+  color: var(--ds-text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.note--warn .note__text-action {
+  color: var(--ds-warn-ink);
+}
+
+.note--danger .note__text-action {
+  color: var(--ds-accent-danger-ink);
+}
+
+@container (max-width: 560px) {
+  .note__item {
+    grid-template-columns: 16px minmax(0, 1fr);
+    row-gap: 8px;
+  }
+
+  .note__item-end {
+    grid-column: 2;
+  }
+}
+
+.note--list {
+  display: block;
+  padding: 2px 12px 2px 14px;
+  border-radius: var(--ds-radius-card, 12px);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.note__list-heading {
+  margin: 8px 0 2px;
+}
+
+.note__items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.note__item {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+}
+
+.note__item + .note__item {
+  border-top: 1px solid color-mix(in srgb, var(--ds-text-primary) 8%, transparent);
+}
+
+.note__item--warn .note__icon {
+  color: var(--ds-accent-warn-icon);
+}
+
+.note__item--danger .note__icon {
+  color: var(--ds-accent-danger-ink);
+}
+
+.note__item-title {
+  margin: 0;
+  color: var(--ds-text-primary);
+}
+
+.note__item-text {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+}
+
+.note__item-detail {
+  margin: 0;
+  color: var(--ds-text-secondary);
+  font-size: 13px;
+}
+
+.note__item-end {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.note__dismiss {
+  margin: -4px -6px 0 4px;
+  color: var(--ds-text-muted);
+}
+
+.note--list .note__dismiss {
+  margin: 0 -4px 0 0;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.note--list .note__item:hover .note__dismiss,
+.note--list .note__item:focus-within .note__dismiss {
+  opacity: 1;
+}
+
+@media (any-hover: none), (pointer: coarse) {
+  .note--list .note__dismiss {
+    opacity: 1;
+  }
 }
 
 .note .collapsible-list__item {
