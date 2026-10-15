@@ -25,7 +25,7 @@ import yaml
 from cryptography.fernet import Fernet
 from starlette.websockets import WebSocketDisconnect
 
-from src.data_apps.runner_client import RunnerUnavailable
+from src.data_apps.runner_client import RunnerError, RunnerUnavailable
 
 
 @pytest.fixture(autouse=True)
@@ -2040,3 +2040,38 @@ def test_due_pause_wake_rotates_only_pinned_internal_apps(proxy_env, client_gran
         assert fake_runner.up_calls == []
         assert fake_runner.resume_calls == ["due"]
         assert repo.get(app_id)["service_token_id"] == token_id
+
+
+def test_failed_renewal_on_pause_wake_resumes_the_paused_app(proxy_env, client_granted, fake_runner, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from app.api.data_apps import _mint_container_git_token, _mint_service_token
+    from src.repositories import data_apps_repo
+
+    repo = data_apps_repo()
+    app_id = repo.create(slug="due", name="Due", owner_user_id="owner1", sleep_mode="pause")
+    monkeypatch.setattr("app.api.data_apps.resolve_ref", lambda slug, ref="HEAD": "live-sha")
+    repo.record_deploy(app_id, "live-sha")
+    owner = {"id": "owner1", "email": "owner@test.local"}
+    token_id, _ = _mint_service_token("due", owner)
+    _mint_container_git_token("due", "due", owner)
+    repo.update(app_id, service_token_id=token_id)
+    repo.set_state(app_id, "sleeping")
+    future = datetime.now(UTC) + timedelta(days=363)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return future if tz is None else future.astimezone(tz)
+
+    monkeypatch.setattr("app.api.data_apps.datetime", _Clock)
+
+    def refuse(slug, spec, config_json):
+        raise RunnerError(400, "image_not_allowed")
+
+    monkeypatch.setattr(fake_runner, "up", refuse)
+    client_granted.get("/apps/due/", headers={"accept": "application/json"})
+    assert fake_runner.resume_calls == ["due"]
+    row = repo.get(app_id)
+    assert row["state"] == "running"
+    assert row["service_token_id"] == token_id

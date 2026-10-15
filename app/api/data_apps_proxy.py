@@ -458,7 +458,19 @@ async def _trigger_wake(app_row: dict) -> None:
         return
 
     repo.set_state(app_row["id"], "deploying", "waking")
-    await _spawn_wake(redeploy_current, app_row, slug, holder)
+    await _spawn_wake(_renew_or_resume if renew_on_wake else redeploy_current, app_row, slug, holder)
+
+
+def _renew_or_resume(row: dict) -> None:
+    try:
+        redeploy_current(row)
+    except (RunnerUnavailable, RunnerError, ValueError, OwnerNotFoundError) as renewal_error:
+        logger.warning("credential renewal on wake failed for data app %s; resuming it", row["slug"], exc_info=True)
+        try:
+            _runner().resume(row["slug"])
+        except (RunnerUnavailable, RunnerError):
+            raise renewal_error from None
+        data_apps_repo().set_state(row["id"], "running", "credential renewal failed")
 
 
 _STOPPED_HTML = """<!doctype html>

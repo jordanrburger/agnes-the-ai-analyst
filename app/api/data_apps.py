@@ -841,11 +841,7 @@ def _mint_service_token(slug: str, owner: dict) -> tuple[str, str]:
     The `scope: "data-app:<slug>"` claim is ENFORCED: `app/auth/pat_resolver.py`
     admits it only on the data surface an app actually uses (see
     `_DATA_APP_ALLOWED_EXACT` / `_DATA_APP_ALLOWED_SUBTREES` there) and
-    fail-closed refuses it everywhere else. Before that gate existed, code
-    running in the container — including an externally-cloned, less-trusted
-    repo — reached `/api/admin/*` whenever the owner was an Admin, and could
-    call `POST /cli/auth/rescope-surface` to trade this token for a fresh
-    90-day full-surface PAT.
+    fail-closed refuses it everywhere else.
 
     What the gate does NOT change: within that surface the app still reads
     with the OWNER's grants, evaluated live per request. That is the
@@ -3233,7 +3229,7 @@ async def record_runner_event(
 
 @router.post("/rotate-credentials")
 def rotate_data_app_credentials(user: dict = Depends(require_admin)) -> dict[str, int]:
-    """Renew expiring credentials by redeploying pinned internal apps; audit unrotated credentials near expiry."""
+    """Renew expiring credentials by redeploying internal apps whose live branch is the deployed commit; audit unrotated credentials near expiry."""
     _feature_gate()
     repo = data_apps_repo()
     counts = {"rotated": 0, "skipped_ineligible": 0, "skipped_busy": 0, "failed": 0, "warned": 0}

@@ -17087,7 +17087,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate Data App Credentials
-         * @description Renew expiring credentials by redeploying pinned internal apps; audit unrotated credentials near expiry.
+         * @description Renew expiring credentials by redeploying internal apps whose live branch is the deployed commit; audit unrotated credentials near expiry.
          */
         post: operations["rotate_data_app_credentials_api_data_apps_rotate_credentials_post"];
         delete?: never;
