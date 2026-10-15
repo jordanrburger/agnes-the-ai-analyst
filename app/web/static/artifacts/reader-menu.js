@@ -579,7 +579,7 @@ html.agnes-presenting .pubmenu { display: none; }
     if (info.truncated) { notes.push("A result hit its row limit and is truncated."); }
     freshNote.hidden = notes.length === 0;
     freshNote.textContent = notes.join(" ");
-    var waitUntil = !info.can_refresh && !viewAs ? info.next_allowed_at : null;
+    var waitUntil = !info.can_refresh ? info.next_allowed_at : null;
     setRefreshControl(info.can_refresh, waitUntil ? formatRefreshTime(waitUntil) : "");
   }
 
@@ -804,9 +804,6 @@ html.agnes-presenting .pubmenu { display: none; }
 
   function focusable() {
     var nodes = panel.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled])');
-    /* Only what is actually rendered: a control kept in the DOM with
-       `hidden` (the copy fallbacks) has no client rects, and treating it as the first/last
-       stop would let Tab leave the dialog. */
     return Array.prototype.slice.call(nodes).filter(function (node) {
       return node.getClientRects().length > 0;
     });
