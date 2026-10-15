@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import ntpath
 import os
 import re
 import shutil
@@ -367,7 +368,42 @@ def _python_is_uv_tool_install() -> bool:
         uv_tool_root = Path(out.stdout.strip())
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return _path_is_within(Path(sys.prefix), uv_tool_root)
+    if _path_is_within(Path(sys.prefix), uv_tool_root):
+        return True
+    if sys.platform != "win32":
+        return False
+    unredirected = _msix_unredirected_path(
+        sys.prefix,
+        local_appdata=os.environ.get("LOCALAPPDATA", ""),
+        appdata=os.environ.get("APPDATA", ""),
+    )
+    return unredirected is not None and _windows_path_is_within(unredirected, str(uv_tool_root))
+
+
+def _windows_path_is_within(child: str, parent: str) -> bool:
+    c = ntpath.normcase(ntpath.normpath(child))
+    p = ntpath.normcase(ntpath.normpath(parent))
+    try:
+        return ntpath.commonpath([c, p]) == p
+    except ValueError:
+        return False
+
+
+def _msix_unredirected_path(path: str, *, local_appdata: str, appdata: str) -> Optional[str]:
+    if not local_appdata or not appdata:
+        return None
+    packages = ntpath.join(local_appdata, "Packages")
+    if not _windows_path_is_within(path, packages):
+        return None
+    rel = ntpath.relpath(ntpath.normpath(path), ntpath.normpath(packages))
+    parts = [part for part in rel.split("\\") if part]
+    if len(parts) < 3 or parts[1].lower() != "localcache":
+        return None
+    redirected_roots = {"roaming": appdata, "local": local_appdata}
+    target_root = redirected_roots.get(parts[2].lower())
+    if target_root is None:
+        return None
+    return ntpath.join(target_root, *parts[3:])
 
 
 def _is_editable_install() -> bool:

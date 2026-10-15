@@ -1,0 +1,2 @@
+### Fixed
+- `agnes update` and `agnes self-upgrade` on Windows now recognise a CLI installed with `uv tool install` from inside a packaged (MSIX) desktop app. Windows redirects such an app's `AppData\Roaming` writes into `AppData\Local\Packages\<app>\LocalCache\Roaming`, so the running CLI's path no longer matched `uv tool dir` and every self-upgrade was routed to the pip path, which fails in a uv tool environment. These installs now upgrade through the Windows deferred-install path.
