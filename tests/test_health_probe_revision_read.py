@@ -25,9 +25,12 @@ tests/db_pg/test_startup_revision_check.py.
 from __future__ import annotations
 
 import logging
+import threading
 
 import pytest
 import sqlalchemy as sa
+
+from tests._wait import wait_until
 
 
 class _FakeResult:
@@ -186,23 +189,37 @@ def test_pg_revisions_builds_script_directory_once(monkeypatch):
     assert len(reads) == 3
 
 
-def test_concurrent_cold_calls_build_script_directory_once(monkeypatch):
-    import threading
-    import time
+class _AttemptCountingLock:
+    def __init__(self, lock) -> None:
+        self._lock = lock
+        self._count_lock = threading.Lock()
+        self.attempts = 0
 
+    def __enter__(self):
+        with self._count_lock:
+            self.attempts += 1
+        return self._lock.__enter__()
+
+    def __exit__(self, *exc):
+        return self._lock.__exit__(*exc)
+
+
+def test_concurrent_cold_calls_build_script_directory_once(monkeypatch):
     from alembic.script import ScriptDirectory
 
     from src import db_pg
 
     builds = []
     original = ScriptDirectory.from_config
+    lock = _AttemptCountingLock(db_pg._SCRIPT_DIRECTORY_LOCK)
 
     def slow_counting(*args, **kwargs):
         builds.append(1)
-        time.sleep(0.05)
+        wait_until(lambda: lock.attempts >= 6 or len(builds) > 1)
         return original(*args, **kwargs)
 
     db_pg._build_script_directory.cache_clear()
+    monkeypatch.setattr(db_pg, "_SCRIPT_DIRECTORY_LOCK", lock)
     monkeypatch.setattr(ScriptDirectory, "from_config", staticmethod(slow_counting))
     start = threading.Barrier(6)
     results = []
@@ -221,4 +238,5 @@ def test_concurrent_cold_calls_build_script_directory_once(monkeypatch):
         db_pg._build_script_directory.cache_clear()
 
     assert len(builds) == 1
+    assert len(results) == 6
     assert len({id(r) for r in results}) == 1

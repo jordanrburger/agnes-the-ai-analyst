@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import re
-import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+
+from tests._wait import wait_until
 
 pytestmark = pytest.mark.pg_only
 
@@ -117,7 +119,7 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(memory_wor
     members = kai_mod._user_memory_members(conversation(), agent)
     assert b"hectolitres" not in members[".claude/rules/agnes_memory.md"], "a pending note is not loaded"
 
-    time.sleep(0.01)
+    wait_until(lambda: datetime.now(UTC) > first.started_at, timeout=1)
     agent_memories_repo().approve(proposed["id"])
     assert b"hectolitres" not in kai_mod._user_memory_members(first, agent)[".claude/rules/agnes_memory.md"], (
         "a note activated after the conversation started is not loaded into it"

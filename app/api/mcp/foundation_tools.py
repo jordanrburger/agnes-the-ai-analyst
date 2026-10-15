@@ -1227,6 +1227,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "personal_agent_settings",
     "personal_agent_status",
     "personal_agent_rules",
+    "personal_agent_digests",
+    "personal_agent_report_missed",
     "personal_agent_rule_set",
     "personal_agent_rule_remove",
     "remember",
@@ -8468,6 +8470,16 @@ def register_foundation_tools(
         after the user picks "Publish". Deploying an empty repo fails with
         `deploy_empty_repo`.
 
+        The `git_url` returned here never carries a credential. To push from
+        outside the chat sandbox, ask `data_app_git_credential`: a PAT client
+        (agnes CLI, or a local agnes MCP server signed in with a PAT) or the
+        browser gets a URL with a push credential valid for 24 hours, limited
+        to this app's repository; one minted by a PAT is revoked with that PAT. An MCP client
+        connected through OAuth (a connector) gets a URL without a credential;
+        git asks for credentials: any username and the user's Agnes personal
+        access token as the password, or the git credential helper. Never ask
+        the user to paste the token into chat.
+
         Args:
             slug:        URL-safe id, unique per instance (`[a-z0-9-]`).
             name:        Human-readable title shown in the UI.
@@ -8503,9 +8515,20 @@ def register_foundation_tools(
         Returns ``{"id", "slug", "branch", "git_clone_url"}`` — the draft's
         slug and the clone URL. From a chat sandbox the URL is the credential-free
         relay (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and no push credential
-        is minted; from any other client it embeds a 24-hour push credential.
+        is minted.
         Mirrors ``POST /api/data-apps/{slug}/drafts`` and
         ``agnes app draft create``.
+
+        From a PAT client (agnes CLI, or a local agnes MCP server signed in with a PAT) or the browser,
+        the URL embeds a push credential valid for 24 hours, limited to this app's
+        repository. A credential minted by a PAT is revoked with that PAT.
+
+        From an MCP client connected through OAuth (a connector), the URL
+        has no embedded credential and no push credential is minted. Git asks for
+        credentials: use any username and your Agnes personal access token as the
+        password, or store it in your git credential helper. Alternatively, run
+        `agnes app git-credential <slug>` in a terminal. Never ask the user to paste
+        the token into chat.
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
@@ -8546,7 +8569,7 @@ def register_foundation_tools(
 
     @tool(read_only=False)
     async def data_app_git_credential(slug: str) -> dict:
-        """Mint a fresh git push credential for a data app — app owner or Admin only.
+        """Get the git clone URL for a data app — app owner or Admin only.
 
         From a chat sandbox this mints nothing and returns the credential-free
         relay URL (`$AGNES_SERVER_BASE/data-apps.git/<slug>`), so a push token
@@ -8556,14 +8579,20 @@ def register_foundation_tools(
             slug: The app's slug (a prod app; drafts push through the same
                   parent-repo credential minted here or at draft-create time).
 
-        Returns ``{"git_clone_url": "..."}`` with an embedded, time-scoped
-        push credential. Mirrors ``POST /api/data-apps/{slug}/git-credential``
-        and ``agnes app git-credential``.
+        Returns ``{"git_clone_url": "..."}``. Mirrors
+        ``POST /api/data-apps/{slug}/git-credential`` and
+        ``agnes app git-credential``.
 
-        For clients outside the chat sandbox (an analyst's own machine, an
-        external MCP client) the URL embeds a live 24-hour push credential,
-        pinned to the app's slug, usable for git only, and dead with the token
-        that minted it. Revoke the parent PAT if a transcript leaks.
+        From a PAT client (agnes CLI, or a local agnes MCP server signed in with a PAT) or the browser,
+        the URL embeds a push credential valid for 24 hours, limited to this app's
+        repository. A credential minted by a PAT is revoked with that PAT.
+
+        From an MCP client connected through OAuth (a connector), the URL
+        has no embedded credential and no push credential is minted. Git asks for
+        credentials: use any username and your Agnes personal access token as the
+        password, or store it in your git credential helper. Alternatively, run
+        `agnes app git-credential <slug>` in a terminal. Never ask the user to paste
+        the token into chat.
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
@@ -10944,6 +10973,63 @@ def register_foundation_tools(
             r = await c.get(f"{base_url}/api/me/personal-agent/rules", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return {"rules": r.json()}
+
+    @tool(read_only=True, title="List Personal Agent Digests")
+    async def personal_agent_digests(digest_id: str | None = None, limit: int = 7) -> dict:
+        """Read your personal artifact agent's daily digests: what it parked for you and the changes it judged unimportant.
+
+        Args:
+            digest_id: One digest's id; omit for the latest ones.
+            limit:     How many of the latest digests, 1 to 30 (default 7).
+
+        Returns ``{"digests": [{"id", "local_date", "timezone", "state", "items":
+        [{"summary", "artifact_title", "artifact_url", "event_id"}], "skipped":
+        [{"event_id", "kind", "artifact_title", "reported"}], "unavailable_count"}]}``.
+        Access is rechecked on every read; an entry you can no longer see is
+        only counted. Pass a ``skipped`` entry's ``event_id`` to
+        ``personal_agent_report_missed`` when the person says it mattered.
+        Mirrors ``GET /api/me/personal-agent/digests[/{id}]`` and
+        ``agnes personal-agent digests``.
+        """
+        async with httpx.AsyncClient() as c:
+            if digest_id:
+                r = await c.get(
+                    f"{base_url}/api/me/personal-agent/digests/{_path_segment(digest_id)}",
+                    headers=headers_fn(),
+                    timeout=30,
+                )
+                _raise_for_status_with_detail(r)
+                return {"digests": [r.json()]}
+            r = await c.get(
+                f"{base_url}/api/me/personal-agent/digests",
+                params={"limit": limit},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"digests": r.json()}
+
+    @tool(read_only=False, title="Report A Missed Change")
+    async def personal_agent_report_missed(event_id: str) -> dict:
+        """Tell your personal artifact agent that a change it judged unimportant was one the person wanted to hear about.
+
+        Use only when the person says so, naming a change from a digest.
+        Only an ``event_id`` from the person's own digest is accepted.
+
+        Args:
+            event_id: The ``event_id`` of a ``skipped`` entry from ``personal_agent_digests``.
+
+        Mirrors ``POST /api/me/personal-agent/missed`` and ``agnes personal-agent missed``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/me/personal-agent/missed",
+                json={"event_id": event_id},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=False, title="Set Personal Agent Rule")
     async def personal_agent_rule_set(text: str, replaces: str | None = None) -> dict:

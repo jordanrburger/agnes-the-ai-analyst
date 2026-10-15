@@ -13,6 +13,7 @@ import pytest
 import cli.commands.chat as chat_mod
 import cli.commands.chat_jsonl as j
 from cli.client import AgnesTransportError, RedirectHardStop
+from tests._wait import wait_until
 
 
 class _IdleStdin:
@@ -2056,15 +2057,17 @@ class TestUploadLane:
         pool = j._Pool()
         blocking = threading.Event()
         released = threading.Event()
+        upload_started = threading.Event()
 
         def slow_upload():
+            upload_started.set()
             blocking.wait(timeout=5)
 
         def quick_history():
             released.set()
 
         assert pool.submit_upload(slow_upload) is True
-        time.sleep(0.05)  # let the dedicated upload thread pick the job up and block
+        assert upload_started.wait(timeout=2) is True
         assert pool.submit(quick_history) is True
         assert released.wait(timeout=2) is True  # history finished without waiting on the blocked upload
         blocking.set()
@@ -2095,9 +2098,7 @@ class TestPoolAndControlWorkerRobustness:
             raise RuntimeError("bug")
 
         assert pool.submit(boom) is True
-        deadline = time.monotonic() + 2
-        while not exits and time.monotonic() < deadline:
-            time.sleep(0.01)
+        wait_until(lambda: exits, timeout=2)
         recs = _records(out)
         assert recs[-2]["type"] == "FATAL" and recs[-2]["code"] == "internal"
         assert recs[-1]["type"] == "CLI_EXIT" and recs[-1]["reason"] == "fatal"
@@ -2117,9 +2118,7 @@ class TestPoolAndControlWorkerRobustness:
             raise RuntimeError("bug")
 
         worker.submit(boom)
-        deadline = time.monotonic() + 2
-        while not calls and time.monotonic() < deadline:
-            time.sleep(0.01)
+        wait_until(lambda: calls, timeout=2)
         assert len(calls) == 1 and isinstance(calls[0], RuntimeError)
 
     def test_upload_null_byte_path_is_upload_failed_without_network(self, monkeypatch, tmp_path):

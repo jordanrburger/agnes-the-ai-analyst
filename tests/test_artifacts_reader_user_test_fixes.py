@@ -76,7 +76,6 @@ def test_an_admins_own_session_is_stale_after_they_start_view_as(reader, reader_
     reader_state["artifact"].update(visibility="instance", owner_user_id=ADMIN)
     client = _session(reader, ADMIN)
     assert client.get(f"/p/{SHARE}", headers=HTML).status_code == 200
-    time.sleep(0.002)
     note_view_as_change(ADMIN)
     stale = client.get(f"/p/{SHARE}", headers=HTML)
     # Signed in again through the handoff, never read as the admin.
@@ -89,7 +88,6 @@ def test_a_view_as_session_is_stale_once_the_admin_leaves_or_switches(reader, re
     reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST)
     client = _session(reader, ANALYST, view_as=True, viewer=ADMIN)
     assert client.get(f"/p/{SHARE}", headers=HTML).status_code == 200
-    time.sleep(0.002)
     note_view_as_change(ADMIN)
     assert client.get(f"/p/{SHARE}", headers=JSON).status_code == 401
 
@@ -97,15 +95,14 @@ def test_a_view_as_session_is_stale_once_the_admin_leaves_or_switches(reader, re
 def test_a_session_minted_after_the_change_is_current(reader, reader_state):
     reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST)
     note_view_as_change(ADMIN)
-    time.sleep(0.002)
-    client = _session(reader, ANALYST, view_as=True, viewer=ADMIN)
-    assert client.get(f"/p/{SHARE}", headers=HTML).status_code == 200
+    cookie = mint_viewer_cookie(ANALYST, HOST, view_as=True, viewer_user_id=ADMIN, issued_ms=_epoch(ADMIN) + 1)
+    reader.cookies.set(VIEWER_COOKIE, cookie, domain=HOST)
+    assert reader.get(f"/p/{SHARE}", headers=HTML).status_code == 200
 
 
 def test_another_persons_session_is_untouched_by_an_admins_view_as(reader, reader_state):
     reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST)
     client = _session(reader, ANALYST)
-    time.sleep(0.002)
     note_view_as_change(ADMIN)
     assert client.get(f"/p/{SHARE}", headers=HTML).status_code == 200
 
@@ -114,7 +111,6 @@ def test_a_stale_session_on_a_public_link_signs_in_again_rather_than_reading_ano
     reader_state["artifact"].update(visibility="public", owner_user_id=ANALYST)
     assert reader.get(f"/p/{SHARE}", headers=HTML).status_code == 200  # anonymous, no session
     client = _session(reader, ADMIN)
-    time.sleep(0.002)
     note_view_as_change(ADMIN)
     assert client.get(f"/p/{SHARE}", headers=HTML).status_code == 401
 
@@ -146,7 +142,9 @@ def _epoch(user_id: str) -> int:
     return _view_as_epoch_ms(user_id)
 
 
-def test_entering_and_leaving_view_as_both_record_the_change(shared_app, seeded_app, artifacts_on, coordination_reset):
+def test_entering_and_leaving_view_as_both_record_the_change(
+    shared_app, seeded_app, artifacts_on, coordination_reset, monkeypatch
+):
     main = TestClient(
         shared_app, base_url=MAIN_URL, cookies={"access_token": seeded_app["admin_token"], "web_csrf": "tok"}
     )
@@ -157,7 +155,8 @@ def test_entering_and_leaving_view_as_both_record_the_change(shared_app, seeded_
     assert entered.status_code == 303, entered.text
     first = _epoch(ADMIN)
     assert first > 0
-    time.sleep(0.002)
+    real_time = time.time
+    monkeypatch.setattr(time, "time", lambda: real_time() + 0.002)
     left = main.post("/admin/view-as/exit", data={"csrf_token": "tok"}, follow_redirects=False)
     assert left.status_code == 303
     assert _epoch(ADMIN) > first
@@ -290,7 +289,6 @@ def test_a_final_artifact_stays_open_to_comments_on_first_paint(reader, reader_s
     page = client.get(f"/p/{SHARE}/review", headers=HTML).text
     assert '<p class="rv-hint" id="rv-closed">' not in page
     assert client.get(f"/p/{SHARE}/comments", headers=JSON).json()["may_comment"] is True
-
 
 
 def test_review_js_opens_the_composer_only_for_a_reader_who_may_comment():

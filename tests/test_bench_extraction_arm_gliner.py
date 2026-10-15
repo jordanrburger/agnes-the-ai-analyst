@@ -603,7 +603,8 @@ def test_device_is_a_no_op_for_a_model_without_to():
     schema = render_for_gliner(load_model(_YAML))
     docs, _ = load_corpus(_ROOT)
     doc = docs[0]
-    GlinerArm(schema=schema, model=_FakeModel(doc.chunk_texts[0]), device="cuda")
+    arm = GlinerArm(schema=schema, model=_FakeModel(doc.chunk_texts[0]), device="cuda")
+    assert arm.run(doc).nodes
 
 
 @pytest.mark.slow

@@ -10,7 +10,9 @@ This is the test that proves the dual-write window in the parent plan
 
 from __future__ import annotations
 
+import itertools
 import json
+import sys
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -49,6 +51,19 @@ def _make_pg_repo(pg_engine_at_head, monkeypatch):
     from src.repositories.audit_pg import AuditPgRepository
 
     return AuditPgRepository(db_pg.get_engine()), None
+
+
+def _stepping_clock(monkeypatch, repo) -> datetime:
+    start = datetime.now(timezone.utc) - timedelta(hours=1)
+    ticks = itertools.count(1)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return start + timedelta(seconds=next(ticks))
+
+    monkeypatch.setattr(sys.modules[type(repo).__module__], "datetime", _Clock)
+    return start
 
 
 @pytest.fixture(params=["duckdb", "pg"])
@@ -221,21 +236,15 @@ def test_query_full_text_q(audit_repo):
     assert len(rows) == 1
 
 
-def test_query_ordering_newest_first(audit_repo):
-    """Both impls must order by (timestamp DESC, id DESC)."""
+def test_query_ordering_newest_first(audit_repo, monkeypatch):
     repo, _, _ = audit_repo
-    import time
+    _stepping_clock(monkeypatch, repo)
 
     repo.log(action="first")
-    time.sleep(0.01)
     repo.log(action="second")
-    time.sleep(0.01)
     repo.log(action="third")
     rows, _ = repo.query()
-    actions_seen = [r["action"] for r in rows]
-    # Most recent first
-    assert actions_seen[0] == "third"
-    assert actions_seen[-1] == "first"
+    assert [r["action"] for r in rows] == ["third", "second", "first"]
 
 
 def test_query_actions_helper(audit_repo):
@@ -257,13 +266,12 @@ def test_query_for_resources_helper(audit_repo):
     assert len(rows) == 2
 
 
-def test_query_cursor_pagination(audit_repo):
+def test_query_cursor_pagination(audit_repo, monkeypatch):
     repo, _, _ = audit_repo
-    import time
+    _stepping_clock(monkeypatch, repo)
 
     for i in range(5):
         repo.log(action=f"a.{i}")
-        time.sleep(0.005)
     page1, c1 = repo.query(limit=2)
     assert len(page1) == 2
     assert c1 is not None
@@ -312,13 +320,12 @@ def test_query_governance_action_filter(audit_repo):
     assert actions == {"corporate_memory.write", "km_write"}
 
 
-def test_query_governance_offset_paging(audit_repo):
+def test_query_governance_offset_paging(audit_repo, monkeypatch):
     repo, _, _ = audit_repo
-    import time
+    _stepping_clock(monkeypatch, repo)
 
     for i in range(5):
         repo.log(action=f"corporate_memory.evt_{i}")
-        time.sleep(0.005)
     page1 = repo.query_governance(limit=2, offset=0)
     page2 = repo.query_governance(limit=2, offset=2)
     page3 = repo.query_governance(limit=2, offset=4)
@@ -966,12 +973,22 @@ def test_query_unified_folds_in_all_trails(audit_repo):
 
 def test_query_unified_snapshot_without_a_readable_caller_has_no_user(audit_repo):
     repo, _, _ = audit_repo
-    for id_, scope in (("ss-legacy", '{"tables":"all"}'), ("ss-array", "[1]"), ("ss-bad", "not json"), ("ss-empty", "")):
+    for id_, scope in (
+        ("ss-legacy", '{"tables":"all"}'),
+        ("ss-array", "[1]"),
+        ("ss-bad", "not json"),
+        ("ss-empty", ""),
+    ):
         _insert_agent_scope_snapshot(audit_repo, id_=id_, session_id="s", agent_id="a1", effective_scope=scope)
 
     rows, _ = repo.query_unified(since=datetime(2000, 1, 1, tzinfo=timezone.utc), limit=50, trail="agent_scope")
 
-    assert {r["id"]: r["user_id"] for r in rows} == {"ss-legacy": None, "ss-array": None, "ss-bad": None, "ss-empty": None}
+    assert {r["id"]: r["user_id"] for r in rows} == {
+        "ss-legacy": None,
+        "ss-array": None,
+        "ss-bad": None,
+        "ss-empty": None,
+    }
 
 
 def test_query_unified_orders_across_trails_newest_first(audit_repo):
@@ -1023,19 +1040,30 @@ def test_query_unified_invalid_trail_raises(audit_repo):
         repo.query_unified(trail="not-a-real-trail")
 
 
-def test_query_unified_cursor_pagination_across_trails(audit_repo):
+def test_query_unified_cursor_pagination_across_trails(audit_repo, monkeypatch):
     repo, _, _ = audit_repo
-    import time
+    start = _stepping_clock(monkeypatch, repo)
 
     repo.log(action="a.1")
-    time.sleep(0.005)
     repo.log(action="a.2")
-    time.sleep(0.005)
-    _insert_sync_history(audit_repo, id_="sh1", table_id="t1", synced_at=datetime.now(timezone.utc), status="ok")
-    time.sleep(0.005)
-    _insert_llm_usage(audit_repo, id_="lu1", agent_id="a1", user_id="u1", session_id="s1", model="m")
-    time.sleep(0.005)
-    _insert_agent_scope_snapshot(audit_repo, id_="ss1", session_id="s1", agent_id="a1", effective_scope="{}")
+    _insert_sync_history(audit_repo, id_="sh1", table_id="t1", synced_at=start + timedelta(seconds=3), status="ok")
+    _insert_llm_usage(
+        audit_repo,
+        id_="lu1",
+        agent_id="a1",
+        user_id="u1",
+        session_id="s1",
+        model="m",
+        created_at=start + timedelta(seconds=4),
+    )
+    _insert_agent_scope_snapshot(
+        audit_repo,
+        id_="ss1",
+        session_id="s1",
+        agent_id="a1",
+        effective_scope="{}",
+        created_at=start + timedelta(seconds=5),
+    )
 
     page1, c1 = repo.query_unified(since=datetime(2000, 1, 1, tzinfo=timezone.utc), limit=2)
     assert len(page1) == 2

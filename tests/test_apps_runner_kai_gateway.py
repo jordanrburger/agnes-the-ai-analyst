@@ -28,6 +28,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from services.apps_runner import kai_sandbox_gateway as gw
+from tests._wait import wait_until
 
 KEY = "e2b_" + "a" * 40
 IMAGE = "registry.example/kai-sandbox:1.0.0"
@@ -837,9 +838,7 @@ def test_sidecar_lifespan_runs_the_gateway_loop_only_when_enabled(monkeypatch, t
     monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", KEY)
     with TestClient(api.app) as client:
         assert client.get("/e2b/healthz").status_code == 200
-        deadline = time.time() + 5
-        while not listed and time.time() < deadline:
-            time.sleep(0.05)
+        wait_until(lambda: listed)
     assert listed and "agnes.kai-sandbox=1" in listed[0]["filters"]["label"]  # reconcile ran once enabled
 
 
@@ -896,12 +895,20 @@ def test_connect_racing_the_deadline_reaper_ends_running(gateway, monkeypatch):
 
     _client, fake, _envd, _state_dir = gateway
     real_pause = gw._pause_container
+    pausing = threading.Event()
+    finish_pause = threading.Event()
 
     def slow_pause(rec):
-        time.sleep(0.3)  # the daemon takes its time
+        pausing.set()
+        assert finish_pause.wait(5)
         return real_pause(rec)
 
     monkeypatch.setattr(gw, "_pause_container", slow_pause)
+
+    async def _until(predicate):
+        async with asyncio.timeout(5):
+            while not predicate():
+                await asyncio.sleep(0)
 
     async def scenario():
         transport = httpx.ASGITransport(app=api.app)
@@ -910,8 +917,14 @@ def test_connect_racing_the_deadline_reaper_ends_running(gateway, monkeypatch):
             assert created.status_code == 201, created.text
             sid = created.json()["sandboxID"]
             reap = asyncio.create_task(gw.reap_once(time.time() + 5))
-            await asyncio.sleep(0.05)  # the reaper is inside the (slow) pause now
-            connect = await c.post(f"/e2b/sandboxes/{sid}/connect", json={"timeout": 3600}, headers=AUTH)
+            assert await asyncio.to_thread(pausing.wait, 5)
+            lock = gw._registry[sid].lock
+            connect_task = asyncio.create_task(
+                c.post(f"/e2b/sandboxes/{sid}/connect", json={"timeout": 3600}, headers=AUTH)
+            )
+            await _until(lambda: lock._waiters)
+            finish_pause.set()
+            connect = await connect_task
             await reap
             return sid, connect
 
@@ -971,10 +984,21 @@ def test_background_loop_retries_reconcile_until_it_succeeds(gateway, monkeypatc
         return result
 
     monkeypatch.setattr(gw, "reconcile", flaky_reconcile)
+    passes: list[int] = []
+    real_reap = gw.reap_once
+    two_passes_after_success = asyncio.Event()
+
+    async def counting_reap(*args, **kwargs):
+        passes.append(len(calls))
+        if passes.count(3) >= 2:
+            two_passes_after_success.set()
+        return await real_reap(*args, **kwargs)
+
+    monkeypatch.setattr(gw, "reap_once", counting_reap)
 
     async def scenario():
         task = asyncio.create_task(gw.background_loop(interval_s=0.01))
-        await asyncio.sleep(0.2)
+        await asyncio.wait_for(two_passes_after_success.wait(), timeout=5)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

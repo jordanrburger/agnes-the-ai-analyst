@@ -21,6 +21,7 @@ TOOL_RESULT_MAX_CHARS = 12000
 MESSAGE_MAX_CHARS = 500
 NOTE_MAX_CHARS = 800
 SUMMARY_MAX_CHARS = 300
+SUGGEST_CHAT_MAX_CHARS = 500
 NOTES_IN_PROMPT = 20
 LIVE_STOP_CODES = frozenset({"feature_off", "paused", "account_inactive"})
 
@@ -96,6 +97,9 @@ def _message_owner(ctx: _Context, args: dict[str, Any]) -> str:
         "importance": "high" if args.get("importance") == "high" else "normal",
         "url": chosen[0].get("artifact_url"),
     }
+    suggestion = _clip(args.get("suggest_chat"), SUGGEST_CHAT_MAX_CHARS)
+    if suggestion:
+        payload["suggest_chat"] = suggestion
     return _stage(ctx, "message", f"{artifact_id}:{','.join(event_ids)}", payload, artifact_id)
 
 

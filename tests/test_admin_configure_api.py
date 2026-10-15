@@ -692,7 +692,8 @@ class TestServerConfigAuthProvidersValidation:
 
         monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: default)
         # Must not raise.
-        admin._validate_auth_providers_in_patch({"auth": {"allowed_domain": "example.com"}})
+        assert admin._validate_auth_providers_in_patch({"auth": {"allowed_domain": "example.com"}}) is None
+        assert admin._validate_auth_providers_in_patch({"auth": {"keboola": {"client_id": ""}}}) is None
 
     def test_unrelated_auth_save_not_blocked_for_env_provider_allowlist(self, monkeypatch):
         """An env-configured provider's availability (google/email) can't be
@@ -701,7 +702,9 @@ class TestServerConfigAuthProvidersValidation:
         re-validated — only a patch that touches auth.keboola re-checks, since
         that is the only availability a config save can break (Devin #1288).
         Otherwise the admin would be dead-ended with no config field to fix it."""
-        import app.api.admin as admin
+        from fastapi import HTTPException
+
+        from app.api import admin
 
         def fake_get_value(*keys, default=None):
             if keys == ("auth", "providers"):
@@ -712,7 +715,10 @@ class TestServerConfigAuthProvidersValidation:
         monkeypatch.setattr("app.instance_config.get_value", fake_get_value)
         # Patch does NOT touch auth.keboola → must not raise despite google
         # being unavailable.
-        admin._validate_auth_providers_in_patch({"auth": {"allowed_domain": "example.com"}})
+        assert admin._validate_auth_providers_in_patch({"auth": {"allowed_domain": "example.com"}}) is None
+        with pytest.raises(HTTPException) as exc:
+            admin._validate_auth_providers_in_patch({"auth": {"keboola": {"client_id": ""}}})
+        assert exc.value.status_code == 422
 
     def test_null_providers_accepted_as_clear_override(self, seeded_app):
         """``providers: null`` is NOT rejected — the validator early-returns
@@ -1534,18 +1540,25 @@ class TestWalletAuthorizationCeilingSetting:
 
 
 class TestDataAppsSection:
-    def test_deploy_wait_is_editable_and_the_rest_is_refused(self):
+    def test_deploy_wait_and_credential_windows_are_editable_and_the_rest_is_refused(self):
         from fastapi import HTTPException
 
         from app.api.admin import _EDITABLE_SECTIONS, _validate_data_apps_section
 
         assert "data_apps" in _EDITABLE_SECTIONS
         _validate_data_apps_section({"data_apps": {"deploy_wait_seconds": 45}})
+        _validate_data_apps_section(
+            {"data_apps": {"credential_refresh_days": 30, "credential_expiry_warning_days": 14}}
+        )
         for bad in (
             {"enabled": True},
             {"allow_same_origin": True},
             {"deploy_wait_seconds": 500},
             {"deploy_wait_seconds": "x"},
+            {"credential_refresh_days": 0},
+            {"credential_expiry_warning_days": 400},
+            {"credential_refresh_days": 1.5},
+            {"credential_expiry_warning_days": True},
         ):
             with pytest.raises(HTTPException) as exc:
                 _validate_data_apps_section({"data_apps": bad})

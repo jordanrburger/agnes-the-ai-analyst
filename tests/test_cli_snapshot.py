@@ -28,7 +28,7 @@ def cli_env(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def test_app():
+def snapshot_cli_app():
     """Local Typer app with snapshot sub-commands (no cli.main dependency)."""
     from cli.commands.snapshot import snapshot_app
 
@@ -66,23 +66,23 @@ def _seed_meta(tmp_path, name="cz_recent", rows=100):
 
 
 class TestSnapshotList:
-    def test_list_empty(self, cli_env, test_app):
+    def test_list_empty(self, cli_env, snapshot_cli_app):
         runner = CliRunner()
-        result = runner.invoke(test_app, ["snapshot", "list"])
+        result = runner.invoke(snapshot_cli_app, ["snapshot", "list"])
         assert result.exit_code == 0
         assert "no snapshots" in result.output
 
-    def test_list_shows_snapshot(self, cli_env, test_app):
+    def test_list_shows_snapshot(self, cli_env, snapshot_cli_app):
         _seed_meta(cli_env, "cz_recent", rows=42)
         runner = CliRunner()
-        result = runner.invoke(test_app, ["snapshot", "list"])
+        result = runner.invoke(snapshot_cli_app, ["snapshot", "list"])
         assert result.exit_code == 0
         assert "cz_recent" in result.output
 
-    def test_list_json(self, cli_env, test_app):
+    def test_list_json(self, cli_env, snapshot_cli_app):
         _seed_meta(cli_env, "cz_recent", rows=42)
         runner = CliRunner()
-        result = runner.invoke(test_app, ["snapshot", "list", "--json"])
+        result = runner.invoke(snapshot_cli_app, ["snapshot", "list", "--json"])
         assert result.exit_code == 0
         data = json.loads(result.output)
         assert isinstance(data, list)
@@ -95,26 +95,26 @@ class TestSnapshotList:
 
 
 class TestSnapshotDrop:
-    def test_drop_removes_files(self, cli_env, test_app):
+    def test_drop_removes_files(self, cli_env, snapshot_cli_app):
         _seed_meta(cli_env, "cz_recent")
         snap_dir = cli_env / "user" / "snapshots"
         assert (snap_dir / "cz_recent.parquet").exists()
 
         runner = CliRunner()
-        result = runner.invoke(test_app, ["snapshot", "drop", "cz_recent"])
+        result = runner.invoke(snapshot_cli_app, ["snapshot", "drop", "cz_recent"])
         assert result.exit_code == 0
         assert not (snap_dir / "cz_recent.parquet").exists()
         assert not (snap_dir / "cz_recent.meta.json").exists()
 
-    def test_drop_missing_returns_2(self, cli_env, test_app):
+    def test_drop_missing_returns_2(self, cli_env, snapshot_cli_app):
         runner = CliRunner()
-        result = runner.invoke(test_app, ["snapshot", "drop", "nonexistent"])
+        result = runner.invoke(snapshot_cli_app, ["snapshot", "drop", "nonexistent"])
         assert result.exit_code == 2
 
-    def test_drop_message(self, cli_env, test_app):
+    def test_drop_message(self, cli_env, snapshot_cli_app):
         _seed_meta(cli_env, "my_snap")
         runner = CliRunner()
-        result = runner.invoke(test_app, ["snapshot", "drop", "my_snap"])
+        result = runner.invoke(snapshot_cli_app, ["snapshot", "drop", "my_snap"])
         assert result.exit_code == 0
         assert "my_snap" in result.output
 
@@ -125,12 +125,12 @@ class TestSnapshotDrop:
 
 
 class TestSnapshotRefresh:
-    def test_refresh_missing_returns_2(self, cli_env, test_app):
+    def test_refresh_missing_returns_2(self, cli_env, snapshot_cli_app):
         runner = CliRunner()
-        result = runner.invoke(test_app, ["snapshot", "refresh", "nosuchsnap"])
+        result = runner.invoke(snapshot_cli_app, ["snapshot", "refresh", "nosuchsnap"])
         assert result.exit_code == 2
 
-    def test_refresh_success(self, cli_env, test_app):
+    def test_refresh_success(self, cli_env, snapshot_cli_app):
         _seed_meta(cli_env, "cz_recent", rows=100)
         snap_dir = cli_env / "user" / "snapshots"
 
@@ -139,7 +139,7 @@ class TestSnapshotRefresh:
 
         with patch("cli.commands.snapshot.api_post_arrow_with_headers", return_value=(arrow_table, {})):
             runner = CliRunner()
-            result = runner.invoke(test_app, ["snapshot", "refresh", "cz_recent"])
+            result = runner.invoke(snapshot_cli_app, ["snapshot", "refresh", "cz_recent"])
 
         assert result.exit_code == 0, result.output
         assert "Refreshed" in result.output
@@ -150,7 +150,7 @@ class TestSnapshotRefresh:
         assert new_meta is not None
         assert new_meta.rows == 3
 
-    def test_refresh_server_error_returns_5(self, cli_env, test_app):
+    def test_refresh_server_error_returns_5(self, cli_env, snapshot_cli_app):
         _seed_meta(cli_env, "cz_recent")
         from cli.v2_client import V2ClientError
 
@@ -159,10 +159,10 @@ class TestSnapshotRefresh:
             side_effect=V2ClientError(status_code=500, body="internal error"),
         ):
             runner = CliRunner()
-            result = runner.invoke(test_app, ["snapshot", "refresh", "cz_recent"])
+            result = runner.invoke(snapshot_cli_app, ["snapshot", "refresh", "cz_recent"])
         assert result.exit_code == 5
 
-    def test_refresh_with_where_override(self, cli_env, test_app):
+    def test_refresh_with_where_override(self, cli_env, snapshot_cli_app):
         _seed_meta(cli_env, "cz_recent")
         arrow_table = pa.table({"col": [1]})
         captured = {}
@@ -173,7 +173,7 @@ class TestSnapshotRefresh:
 
         with patch("cli.commands.snapshot.api_post_arrow_with_headers", side_effect=fake_post):
             runner = CliRunner()
-            result = runner.invoke(test_app, ["snapshot", "refresh", "cz_recent", "--where", "country = 'US'"])
+            result = runner.invoke(snapshot_cli_app, ["snapshot", "refresh", "cz_recent", "--where", "country = 'US'"])
         assert result.exit_code == 0, result.output
         assert captured["where"] == "country = 'US'"
 
@@ -184,42 +184,42 @@ class TestSnapshotRefresh:
 
 
 class TestSnapshotPrune:
-    def test_prune_empty(self, cli_env, test_app):
+    def test_prune_empty(self, cli_env, snapshot_cli_app):
         runner = CliRunner()
-        result = runner.invoke(test_app, ["snapshot", "prune", "--older-than", "7d"])
+        result = runner.invoke(snapshot_cli_app, ["snapshot", "prune", "--older-than", "7d"])
         assert result.exit_code == 0
         assert "no matches" in result.output
 
-    def test_prune_dry_run(self, cli_env, test_app):
+    def test_prune_dry_run(self, cli_env, snapshot_cli_app):
         _seed_meta(cli_env, "old_snap", rows=10)
         runner = CliRunner()
         snap_dir = cli_env / "user" / "snapshots"
         # With --older-than 0d everything qualifies (age is > 0)
-        result = runner.invoke(test_app, ["snapshot", "prune", "--older-than", "0d", "--dry-run"])
+        result = runner.invoke(snapshot_cli_app, ["snapshot", "prune", "--older-than", "0d", "--dry-run"])
         assert result.exit_code == 0
         assert "would drop" in result.output
         # Dry run must NOT delete files
         assert (snap_dir / "old_snap.parquet").exists()
 
-    def test_prune_deletes_matching(self, cli_env, test_app):
+    def test_prune_deletes_matching(self, cli_env, snapshot_cli_app):
         _seed_meta(cli_env, "old_snap")
         snap_dir = cli_env / "user" / "snapshots"
-        result = CliRunner().invoke(test_app, ["snapshot", "prune", "--older-than", "0d"])
+        result = CliRunner().invoke(snapshot_cli_app, ["snapshot", "prune", "--older-than", "0d"])
         assert result.exit_code == 0
         assert "dropped" in result.output
         assert not (snap_dir / "old_snap.parquet").exists()
 
-    def test_prune_larger_than(self, cli_env, test_app):
+    def test_prune_larger_than(self, cli_env, snapshot_cli_app):
         # Seed a tiny snapshot (~8 bytes); --larger-than 1m should not match
         _seed_meta(cli_env, "tiny_snap")
-        result = CliRunner().invoke(test_app, ["snapshot", "prune", "--larger-than", "1m"])
+        result = CliRunner().invoke(snapshot_cli_app, ["snapshot", "prune", "--larger-than", "1m"])
         assert result.exit_code == 0
         assert "no matches" in result.output
 
-    def test_prune_no_flags_drops_all(self, cli_env, test_app):
+    def test_prune_no_flags_drops_all(self, cli_env, snapshot_cli_app):
         _seed_meta(cli_env, "snap1")
         snap_dir = cli_env / "user" / "snapshots"
-        result = CliRunner().invoke(test_app, ["snapshot", "prune"])
+        result = CliRunner().invoke(snapshot_cli_app, ["snapshot", "prune"])
         assert result.exit_code == 0
         # No predicates → all snapshots match → all are dropped
         assert "dropped" in result.output

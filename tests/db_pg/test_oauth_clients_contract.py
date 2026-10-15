@@ -149,7 +149,19 @@ def test_delete_auth_code(repo):
 
 
 def test_delete_auth_code_idempotent(repo):
-    repo.delete_auth_code("never-existed")  # must not raise
+    repo.upsert_client(client_id="c1", redirect_uris=["https://x.example/cb"])
+    repo.save_auth_code(
+        code="keep-me",
+        client_id="c1",
+        scopes=[],
+        code_challenge="ch",
+        redirect_uri="https://x.example/cb",
+        redirect_uri_provided_explicitly=False,
+        expires_at=time.time() + 300,
+        subject="u1",
+    )
+    assert repo.delete_auth_code("never-existed") is None
+    assert repo.get_auth_code("keep-me")["subject"] == "u1"
 
 
 def test_save_and_get_access_token(repo):

@@ -64,13 +64,19 @@ def test_reader_host_async_handlers_are_only_the_body_readers():
 
 
 def test_a_slow_publish_does_not_stall_the_event_loop(monkeypatch):
+    import threading
+
     from app.api import artifacts
 
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    publishing = threading.Event()
+    loop_turned = threading.Event()
+    seen: dict[str, bool] = {}
 
     class _SlowService:
         def create(self, **kw):
-            time.sleep(0.3)  # a slow object-store upload
+            publishing.set()
+            seen["loop_turned"] = loop_turned.wait(5)
             return {"id": "p1", "visibility": "instance", "source_type": "markdown"}
 
     monkeypatch.setattr(artifacts, "log_safe", lambda **kw: None)
@@ -79,23 +85,18 @@ def test_a_slow_publish_does_not_stall_the_event_loop(monkeypatch):
     app.dependency_overrides[artifacts._service] = lambda: _SlowService()
     app.dependency_overrides[get_current_user] = lambda: {"id": "u1"}
 
-    lag = 0.0
-
-    async def ticker():
-        nonlocal lag
-        for _ in range(20):
-            start = time.monotonic()
-            await asyncio.sleep(0.01)
-            lag = max(lag, time.monotonic() - start - 0.01)
+    async def probe():
+        await asyncio.to_thread(publishing.wait, 5)
+        loop_turned.set()
 
     async def scenario():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            response, _ = await asyncio.gather(client.post("/api/artifacts", json={"markdown": "# x"}), ticker())
+            response, _ = await asyncio.gather(client.post("/api/artifacts", json={"markdown": "# x"}), probe())
         return response
 
     response = asyncio.run(scenario())
     assert response.status_code == 201, response.text
-    assert lag < 0.15, f"event loop stalled for {lag:.3f}s"
+    assert seen == {"loop_turned": True}, "the publish ran on the event loop"
 
 
 # ---------------------------------------------------------------------------
