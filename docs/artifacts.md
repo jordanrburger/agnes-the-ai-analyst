@@ -2441,25 +2441,32 @@ sees whether the reader pressed Save.
 **A `<form>` with a submit button works too.** The sandbox has no
 `allow-forms`, and a browser refuses a sandboxed form submission *before* it
 fires the `submit` event, so on its own a `submit` listener would never run.
-With the switch on, the helper bridges it. It watches clicks in the capture
-phase; a click on an enabled submit control inside a form has the browser's
-own submission cancelled at once, so no blocked-submission error appears.
-The document's click handlers then run as usual and see only their own
-cancellation (`preventDefault()`, `returnValue = false`, `defaultPrevented`),
-and stopping propagation does not hide the click from the helper. Once every
-click handler has run, in a zero-delay timer, the helper checks the control
-again (still connected, still an enabled submit control of a form), runs the
-form's constraint validation (unless `novalidate`/`formnovalidate`) and
-dispatches a synthetic, cancelable `SubmitEvent` with that `submitter` on the
-form, unless a click handler cancelled the click. The timer runs within the
-click's transient user activation (a few seconds in Chromium and Firefox; a
-timer of up to one second keeps it in Safari), so `respond` called directly
-from the `submit` listener may still open its window. Only the button sends:
-Enter in a form field submits nothing (the helper cancels it), because a
-questionnaire with several fields must not be sent half filled by a reader
-pressing Enter in the first one. A synthetic event has no default action, so
-the bridge never makes a real submission, navigation or POST possible. A
-`type="button"` with a `click` listener needs no bridge and behaves the same.
+With the switch on, the helper bridges it. It notes every click on an
+enabled submit control inside a form in the capture phase. When the click
+reaches the window, the browser's own cancellation state says whether the
+document's click handlers cancelled it (`preventDefault()`, `returnValue =
+false`, an inline handler returning `false`); if they did not, the helper
+cancels the browser's own submission there, so no blocked-submission error
+appears, and from then on counts only cancellations made by later window
+listeners. A handler that stops propagation does not hide the click: the
+helper still sends it, and only then does the browser log its refused
+submission. Once every click handler has run, in a zero-delay timer, the
+helper checks the control again (still connected, still an enabled submit
+control of a form), runs the form's constraint validation (unless
+`novalidate`/`formnovalidate`) and dispatches a synthetic, cancelable
+`SubmitEvent` with that `submitter` on the form, unless the click was
+cancelled. A submit control clicked from inside that form's own `submit`
+listener sends nothing, as in a normal form. `respond` called directly from
+the `submit` listener opens its window only while the click's transient user
+activation still holds: browsers keep it for timers this short (Chromium and
+Firefox for a few seconds, Safari for timers up to one second), but
+`respond` after an `await` or a slow request may be blocked as a pop-up.
+Only the button sends: Enter in a form field submits nothing (the helper
+cancels it), because a questionnaire with several fields must not be sent
+half filled by a reader pressing Enter in the first one. A synthetic event
+has no default action, so the bridge never makes a real submission,
+navigation or POST possible. A `type="button"` with a `click` listener needs
+no bridge and behaves the same.
 
 With the switch on, `window.Agnes` exists even in a document without live
 data, so a document must never test `window.Agnes` to detect live data: it

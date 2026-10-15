@@ -145,7 +145,7 @@ def chrome(artifacts_e2e: tuple[str, str]):
     try:
         pw = _sync_playwright().start()
         try:
-            browser = pw.chromium.launch()
+            browser = pw.chromium.launch(ignore_default_args=["--disable-popup-blocking"])
         except _PlaywrightError as exc:
             pw.stop()
             pytest.skip(f"chromium not installed — run `playwright install chromium --with-deps` ({exc})")
