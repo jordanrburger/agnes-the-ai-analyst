@@ -1,7 +1,28 @@
 {
   "path": "/admin/mcp-sources/new",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "New MCP source",
+    "chrome": "admin",
+    "admin": true
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/admin/mcp-sources/new",
+    "flipped": "2026-10-15",
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_mcp_builder.html",
+        "app/web/static/js/components/mcp_builder.js"
+      ],
+      "react": [
+        "web/src/routes/admin/mcp-sources_.new.tsx",
+        "web/src/features/mcp-source-builder/"
+      ]
+    },
+    "shared": []
   },
   "gate": {
     "maxDiffRatio": 0.001,

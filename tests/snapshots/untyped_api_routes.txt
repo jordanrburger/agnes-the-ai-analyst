@@ -173,8 +173,6 @@ POST /api/admin/graph/stats/rebuild
 POST /api/admin/initial-workspace/sync-if-configured
 POST /api/admin/issues/{issue_id}/resolve
 POST /api/admin/issues/{issue_id}/unlink-external
-POST /api/admin/mcp-sources/builder/turn
-POST /api/admin/mcp-sources/preview-introspect
 POST /api/admin/memory-domain-suggestions/{sid}/approve
 POST /api/admin/memory-domain-suggestions/{sid}/reject
 POST /api/admin/memory-domains

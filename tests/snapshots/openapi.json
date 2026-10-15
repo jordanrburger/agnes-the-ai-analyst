@@ -39734,6 +39734,103 @@
         "title": "McpEntry",
         "type": "object"
       },
+      "McpPatch": {
+        "properties": {
+          "args": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Args"
+          },
+          "auth_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Method"
+          },
+          "auth_secret_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Secret Env"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "transport": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transport"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "McpPatch",
+        "type": "object"
+      },
       "McpTurnRequest": {
         "properties": {
           "draft": {
@@ -39761,6 +39858,44 @@
           }
         },
         "title": "McpTurnRequest",
+        "type": "object"
+      },
+      "McpTurnResponse": {
+        "properties": {
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "patch": {
+            "$ref": "#/components/schemas/McpPatch"
+          },
+          "reply": {
+            "title": "Reply",
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/BuilderSlotOut"
+            },
+            "title": "Slots",
+            "type": "array"
+          },
+          "suggestions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reply",
+          "patch",
+          "suggestions",
+          "engine",
+          "slots"
+        ],
+        "title": "McpTurnResponse",
         "type": "object"
       },
       "MemberAccess": {
@@ -76516,56 +76651,6 @@
         ]
       }
     },
-    "/admin/mcp-sources/new": {
-      "get": {
-        "description": "Connect a tool server, in the same builder shell the other four use.\n\n/admin/mcp-sources stays the LIST. What moved here is the create path,\nwhich was the least builder-shaped surface in the product: a modal with\neleven fields, then a second page to introspect, curate the tools and grant\nthem \u2014 an order the admin was expected to know, with no way to find out\nwhether the server was even reachable until step three.\n\nIt suits the shell better than it looks. The procedure is fixed, so the\nconversation sequences work and reports what the server said rather than\ninventing anything; the exact values still arrive by paste, into fields,\nbecause a URL and an env var name are values from another system.",
-        "operationId": "admin_mcp_builder_admin_mcp_sources_new_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Mcp Builder",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/mcp-sources/{source_id}": {
       "get": {
         "description": "Detail page for a single MCP source \u2014 config, introspect, curation.",
@@ -87867,7 +87952,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/McpTurnResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -87931,7 +88018,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceIntrospection"
+                }
               }
             },
             "description": "Successful Response"

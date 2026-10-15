@@ -6454,7 +6454,11 @@ async def admin_linked_apps_builder(
     return RedirectResponse("/admin/linked-apps", status_code=302)
 
 
-@router.get("/admin/mcp-sources/new", response_class=HTMLResponse)
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/mcp-sources/new",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 async def admin_mcp_builder(
     request: Request,
     user: dict = Depends(require_admin),

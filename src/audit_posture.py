@@ -2101,6 +2101,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/store/lint": "exempt:ui_support",
     "GET /admin/store/submissions": "exempt:ui_support",
     "GET /_legacy/admin/store/submissions": "exempt:ui_support",
+    "GET /_legacy/admin/mcp-sources/new": "exempt:ui_support",
     "GET /_legacy/admin/mcp-sources/{source_id}": "exempt:ui_support",
     "GET /_legacy/admin/users": "exempt:ui_support",
     "GET /_legacy/admin/users/{user_id}": "exempt:ui_support",
