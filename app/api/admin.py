@@ -4512,6 +4512,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "job does any work. Turn it off to keep facets without topics."
                     ),
                 },
+                "cold_refit_interval_days": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "Days between cold refits. Routine refits start from the current "
+                        "topics so they stay stable; a cold refit starts from scratch so early "
+                        "topics cannot lock in. Clamped 1-3650. Read on every fit, no restart."
+                    ),
+                },
             },
         },
     },

@@ -1709,7 +1709,13 @@ missing, or a DuckDB app-state backend). `GET topics/{topic_id}` lists one
 topic's member conversations, nearest-centroid first. `POST topics/refit`
 enqueues a whole-corpus refit under the same idempotency key the automatic
 assign job uses, so clicking it during an in-flight fit joins that run
-rather than racing a second one. `GET status` carries the same read-side
+rather than racing a second one. A refit is warm (it starts from the active
+run's topics and keeps their ids) unless a cold one is due; `?cold=true`
+asks for a cold refit from scratch and answers `{"status": "busy"}` when a
+fit that is not cold is already queued or running. The run in `GET topics`
+carries `fit_mode` (`warm` or `cold`). `GET summary` counts
+probe and test conversations separately as `probes` and leaves them out of
+every other total. `GET status` carries the same read-side
 answer as `clustering: {available, reason}`, so a switched-on instance with
 no topics says why.
 
@@ -4809,8 +4815,9 @@ removed from that ticket (1 to 128 ASCII digits each, strings, at most 500).
 Absent or empty means none; an id this instance does not hold is a no-op,
 never a refusal, because the sender repeats a ticket's whole removal history
 on every push. A malformed id refuses the batch (or that change) like any
-other bad field. Removals apply even when the change itself is stale: a tracker never gives a
-deleted id back, so there is no ordering to protect. What a removal does to
+other bad field. Removals apply even when the change itself is out of date
+(but not to a change ignored for its key or its resolution, below): a tracker
+never gives a deleted id back, so there is no ordering to protect. What a removal does to
 the thread is described under `/api/issues` above.
 
 A comment `body` may hold up to 65,536 characters, and a longer one refuses
@@ -4896,6 +4903,17 @@ and the `issue_resolve` MCP tool answer `409 externally_managed`, because a
 local resolution is reverted by the tracker's next snapshot. Reports with no
 `external_key` resolve exactly as before.
 
+The first key a report is linked to stays its key. A change whose `issue_key`
+differs from the report's `external_key` applies nothing, removals included,
+and is counted `stale`, so a second ticket raised for the same report (a
+duplicate filing) cannot take it over while replies keep going to the first.
+Each such change is logged with the issue id and both keys. A change without
+`issue_key`, or for a report with no key, behaves as before, and an unlink
+clears the key so that the next filing or push links the report again. The
+same applies when the tracker changes a ticket's key (a project key rename,
+or a ticket moved to another project): its pushes are ignored until the
+report is unlinked, and the next push then links the new key.
+
 A change for a report resolved here while it had no `external_key` applies
 nothing, removals included, and is counted `stale`: the report is not linked,
 reopened or stripped of its note, and the ticket's later replies do not
@@ -4906,10 +4924,10 @@ is still open is linked by the change as before.
 
 The way back is `POST /api/admin/issues/{id}/unlink-external` (`agnes admin
 issue unlink <id> --reason "<why>"`, MCP `issue_unlink_external`), documented
-with the issue routes above. It exists because this endpoint alone can set
-`external_key` — an inbound `issue_key` is enough — so a sender pushing the
-wrong `issue_id`, or a tracker that is decommissioned, would otherwise leave
-a report unresolvable for ever.
+with the issue routes above. It exists because this endpoint can set
+`external_key` on a report that has none (an inbound `issue_key` is enough),
+so a sender pushing the wrong `issue_id`, or a tracker that is decommissioned,
+would otherwise leave a report unresolvable for ever.
 
 **Postgres-only**, like the issue routes above: `501
 requires_postgres_backend` on a DuckDB-backed instance, though only once a
@@ -8974,7 +8992,7 @@ Owner-facing inspect/approve/archive/delete over an agent's private memory noteb
 
 `GET /api/v1/agents/{agent_id}/memories?status=` — `200 {data: [{id, agent_id, content, status, source_session_id, created_at, activated_at, archived_at, written_by_user_id, shared_at, flags, in_budget?}], has_more, next_cursor}`. `status` (optional) filters to one value (`pending`/`active`/`archived`); omitted returns all statuses, newest-first.
 
-`PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` — `{action: "approve" | "archive" | "revert" | "suggest", content?: string}` → `200` (the updated memory, same shape as a `GET` row). `approve` flips a `pending` row to `active` (no-op if it isn't currently `pending` — mirrors `agent_memories_repo().approve`'s semantics); `archive` moves any row to `archived`. An unrecognized `action` is `400 {"code": "invalid_action"}`. `content` is accepted only with `approve` and `suggest`. With `approve` the note is stored with that text (as sent, not trimmed) in the same write that activates it and retires a note it replaces. With `suggest` the text is stored on the note, the note moves to `suggested` and the signal is written from that text, whitespace-normalised and with contact details masked; it neither activates the note nor replaces another. `content` with any other action is `400 content_not_allowed`; `approve` with `content` on a note that is not `pending` is `409 memory_not_pending`; blank text is `400 empty_content`; text over the instance's note size limit is `413 memory_too_large`. The audit row of an edited approval carries `edited` and `content_length`, never the text. `revert` takes an `active` note back to `pending` (clearing `activated_at`) and, in the same write, makes the note it replaced `active` again only when that note is still archived, belongs to the same agent, and was retired by this note's approval; `revert` of a note that is not `active` is `409 memory_not_active`. `suggest` (optionally with `content`, stored as the suggested text) turns a `pending` note into a confirmed corporate-memory signal (`user_taught`, queued for the improvement agent) and moves the note to `suggested`, so it leaves the owner's notebook; `409 memory_not_pending`, `400 invalid_organization_note` for an `observed` note or one that replaces another, `501 organization_scope_unavailable` with corporate memory or session analysis off or on DuckDB, `429 memory_rate_limited` past the hourly per-user cap; an interactive session only. Every action on a `suggested` note is `409 memory_suggested`, since it is no longer in the owner's notebook; `DELETE` still removes it.
+`PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` — `{action: "approve" | "archive" | "revert" | "undo" | "edit" | "restore" | "suggest" | "share" | "unshare", content?: string}` → `200` (the updated memory, same shape as a `GET` row). `approve` flips a `pending` row to `active` (no-op if it isn't currently `pending` — mirrors `agent_memories_repo().approve`'s semantics); `archive` moves any row to `archived`. An unrecognized `action` is `400 {"code": "invalid_action"}`. `content` is accepted only with `approve`, `edit` and `suggest`; `edit` requires it and replaces the text of an `active` note (`409 memory_not_active` otherwise). With `approve` the note is stored with that text (as sent, not trimmed) in the same write that activates it and retires a note it replaces. With `suggest` the text is stored on the note, the note moves to `suggested` and the signal is written from that text, whitespace-normalised and with contact details masked; it neither activates the note nor replaces another. `content` with any other action is `400 content_not_allowed`; `approve` with `content` on a note that is not `pending` is `409 memory_not_pending`; blank text is `400 empty_content`; text over the instance's note size limit is `413 memory_too_large`. The audit row of an edited approval carries `edited` and `content_length`, never the text. `revert` takes an `active` note back to `pending` (clearing `activated_at`) and, in the same write, makes the note it replaced `active` again only when that note is still archived, belongs to the same agent, and was retired by this note's approval; `revert` of a note that is not `active` is `409 memory_not_active`. `undo` removes an `active` note (it moves to `archived`) and, in the same write, makes the note it replaced `active` again under the same conditions as `revert`; it is what the chat's **Undo** sends for a note saved automatically, and `undo` of a note that is not `active` is `409 memory_not_active`. `suggest` (optionally with `content`, stored as the suggested text) turns a `pending` note into a confirmed corporate-memory signal (`user_taught`, queued for the improvement agent) and moves the note to `suggested`, so it leaves the owner's notebook; `409 memory_not_pending`, `400 invalid_organization_note` for an `observed` note or one that replaces another, `501 organization_scope_unavailable` with corporate memory or session analysis off or on DuckDB, `429 memory_rate_limited` past the hourly per-user cap; an interactive session only. Every action on a `suggested` note is `409 memory_suggested`, since it is no longer in the owner's notebook; `DELETE` still removes it.
 
 `POST /api/v1/agents/{agent_id}/memories` — `{content: string}` → `201` (the new memory, same shape as a `GET` row). The owner adds a note that is `active` at once, with `origin: "stated"`. The same size limit and `flags` apply as for any note: blank text is `400 empty_content`, text over the limit is `413 memory_too_large`. Audited as `agent.memory.create` (with `content_length`, never the text).
 

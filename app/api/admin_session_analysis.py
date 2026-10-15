@@ -118,6 +118,7 @@ class SessionAnalysisSummary(BaseModel):
     succeeded: int
     technical_failures: int
     behavioral_failures: int
+    probes: int
     by_category: list[CategoryRow]
     by_failure_type: list[FailureTypeRow]
     by_sentiment: list[SentimentRow]
@@ -147,6 +148,7 @@ class FacetRow(BaseModel):
     is_very_short_conversation: bool = False
     is_very_long_conversation: bool = False
     abandonment_risk_score: float = 0.0
+    is_probe: bool = False
     task_summary: str | None = None
     task_label: str | None = None
     task_category: str | None = None
@@ -291,6 +293,7 @@ class TopicRun(BaseModel):
     embedding_version: int | None = None
     mean_distance: float | None = None
     error: str | None = None
+    fit_mode: Literal["warm", "cold"] | None = None
 
 
 class Topic(BaseModel):
@@ -340,7 +343,7 @@ class TopicConversations(BaseModel):
 
 
 class RefitResult(BaseModel):
-    status: Literal["enqueued", "skipped"]
+    status: Literal["enqueued", "skipped", "busy"]
     reason: str | None
 
 #: Per-conversation token shape, used only for the backfill estimate: a
@@ -1275,8 +1278,16 @@ def get_topic_conversations(
 
 
 @router.post("/topics/refit", response_model=RefitResult)
-def refit_topics(_user: dict = Depends(require_admin)) -> dict:
+def refit_topics(
+    cold: bool = Query(default=False),
+    _user: dict = Depends(require_admin),
+) -> dict:
     """Enqueue a fit under the SAME fixed key the assign job uses.
+
+    A fit normally starts from the active run's topics (a warm refit), so they
+    stay stable. ``cold=true`` asks for a cold refit instead, from scratch. A
+    cold request that lands while another fit is already queued or running
+    answers ``busy`` rather than joining it, since that fit may be warm.
 
     Sharing the key means clicking this during an automatic fit joins that
     run rather than racing a second KMeans over the same corpus — the jobs
@@ -1293,5 +1304,8 @@ def refit_topics(_user: dict = Depends(require_admin)) -> dict:
     if reason is not None:
         return {"status": "skipped", "reason": reason}
 
-    jobs_repo().enqueue("session-topics-fit", {"reason": "admin_requested"}, idempotency_key=FIT_IDEMPOTENCY_KEY)
+    payload = {"reason": "admin_requested", "mode": "cold"} if cold else {"reason": "admin_requested"}
+    job = jobs_repo().enqueue("session-topics-fit", payload, idempotency_key=FIT_IDEMPOTENCY_KEY)
+    if cold and job is not None and job.get("deduped") and (job.get("payload_json") or {}).get("mode") != "cold":
+        return {"status": "busy", "reason": "a fit is already queued or running; ask for a cold refit when it finishes"}
     return {"status": "enqueued", "reason": None}

@@ -1,7 +1,8 @@
 {
   "apply": [
     "0317_node_acl_membership",
-    "0318_private_client_sessions"
+    "0318_private_client_sessions",
+    "0319_session_probe_and_fit_mode"
   ],
-  "stamp": "0319_data_app_files_deployments"
+  "stamp": "0320_data_app_files_deployments"
 }

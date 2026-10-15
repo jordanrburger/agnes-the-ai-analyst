@@ -964,6 +964,15 @@ FIELDS: dict[str, _Field] = {
         "It needs the embeddings add-on installed, or the page just "
         "says so.",
     },
+    "session_analysis.clustering.cold_refit_interval_days": {
+        "label": "Days between full topic refits",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Topics are normally refitted from the current ones, so they "
+        "stay stable. Every this many days they are refitted from scratch "
+        "instead. 1 to 3650.",
+    },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
         "area": "costs",

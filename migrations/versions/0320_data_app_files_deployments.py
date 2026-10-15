@@ -6,8 +6,8 @@ NULL = never sized) with a CHECK constraint. No DuckDB ladder step: a
 DuckDB-backed row lacks the column and ``src.data_apps.sizes.resolve`` reads
 that as the default class.
 
-Revision ID: 0319_data_app_files_deployments
-Revises: 0318_private_client_sessions
+Revision ID: 0320_data_app_files_deployments
+Revises: 0319_session_probe_and_fit_mode
 Create Date: 2026-10-05
 """
 
@@ -19,8 +19,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0319_data_app_files_deployments"
-down_revision: str | None = "0318_private_client_sessions"
+revision: str = "0320_data_app_files_deployments"
+down_revision: str | None = "0319_session_probe_and_fit_mode"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
