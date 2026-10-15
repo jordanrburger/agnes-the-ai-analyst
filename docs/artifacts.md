@@ -811,7 +811,8 @@ on a `shared`-mode artifact behind a `public` link with no password (and
 external access allowed), an anonymous reader's document gets the
 helper with no token, and `GET /p/{s}/data` and `GET /p/{s}/data/{name}`
 answer it — without an `Authorization` header — with the stored snapshot,
-read-only (`can_refresh: false`; refresh and job status still need a
+read-only (`can_refresh: false` and `next_allowed_at: null`, since
+this reader can never refresh; refresh and job status still need a
 token), subject to the same audience rule and trash/rotation cut-offs. A
 request that carries a bad token is refused, never downgraded to this path.
 
