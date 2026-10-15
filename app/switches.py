@@ -538,9 +538,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Leaf-topic clustering over the facets above (the Topics section of "
             "/admin/session-analysis). On by default whenever `session_analysis` is on. "
-            "Requires the `agnes[embeddings]` extra for the embedding model and "
-            "scikit-learn; without it every job skips and the page says so. It makes "
-            "no LLM calls of its own."
+            "Requires the `agnes[embeddings]` extra, which the standard image ships, for the "
+            "embedding model and scikit-learn; without it every job skips and the page says so. "
+            "It makes no LLM calls of its own."
         ),
     ),
     Switch(
