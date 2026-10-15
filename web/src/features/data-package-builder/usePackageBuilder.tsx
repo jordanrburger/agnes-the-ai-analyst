@@ -111,7 +111,18 @@ export function usePackageBuilder(
     () => (stored.data?.grants ?? []).filter((grant) => grant.scope !== EVERYONE_SCOPE),
     [stored.data],
   )
-  const everyone = (stored.data?.grants ?? []).length > groupGrants.length
+  const carriers = useMemo(
+    () =>
+      (stored.data?.grants ?? [])
+        .filter((grant) => grant.scope === EVERYONE_SCOPE)
+        .map((grant) => grant.group_id),
+    [stored.data],
+  )
+  const everyone = carriers.length > 0
+  const groupChoices = useMemo(
+    () => (groups.data ?? []).filter((group) => !carriers.includes(group.id)),
+    [groups.data, carriers],
+  )
 
   useEffect(() => {
     if (!stored.data) return
@@ -188,7 +199,7 @@ export function usePackageBuilder(
     }
     const questions = questionList(draft.questions)
     const questionCount = questions.length
-    const tooLong = questions.find((question) => question.length > MAX_QUESTION_LENGTH)
+    const tooLong = questions.find((question) => Array.from(question).length > MAX_QUESTION_LENGTH)
     if (tooLong) {
       setMessage({
         tone: 'warn',
@@ -251,7 +262,7 @@ export function usePackageBuilder(
         draft={draft}
         onChange={setDraft}
         tables={tables.data}
-        groups={groups.data}
+        groups={groupChoices}
         editing={editing}
         disabled={saving}
       />
