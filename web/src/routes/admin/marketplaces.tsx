@@ -89,6 +89,7 @@ function MarketplacesRoute() {
   })
 
   const create = useMutation({
+    meta: { errorShownInline: true },
     mutationFn: (payload: CreateMarketplaceRequest) => client.create(payload),
     onSuccess: () => {
       toast('Marketplace registered', 'success')
@@ -98,6 +99,7 @@ function MarketplacesRoute() {
   })
 
   const update = useMutation({
+    meta: { errorShownInline: true },
     mutationFn: (payload: UpdateMarketplaceRequest) => client.update(editing!.id, payload),
     onSuccess: () => {
       toast('Marketplace updated', 'success')
