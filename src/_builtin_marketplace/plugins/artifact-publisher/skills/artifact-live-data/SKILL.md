@@ -360,8 +360,9 @@ document.addEventListener("DOMContentLoaded", () => {
 - Put `data-live-loading` on each "Loading…" placeholder (not on a panel
   holding static content) so only those get the fallback message.
 - Always show a "Data as of …" line and a Refresh control disabled while
-  `can_refresh` is false, with a visible line next to it saying when the
-  next refresh is available (`next_allowed_at`, in the reader's local time):
+  `can_refresh` is false, with a visible line next to it (`#refresh-hint`
+  in the example; the page needs that element) saying when the next
+  refresh is available (`next_allowed_at`, in the reader's local time):
   a greyed-out button with no reason reads as broken. The helper re-reads
   the manifest when `next_allowed_at` passes and calls `onData` again, so
   the control re-enables on its own. To pick up refreshes made by others,

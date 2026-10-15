@@ -8,3 +8,6 @@
   rendered by the document's own script re-enables without a page reload,
   and the live-data authoring recipe now shows the next-refresh time next to
   its Refresh button.
+  A reader who can never refresh (an anonymous reader of a public
+  snapshot, a view-as session on shared data) now gets `next_allowed_at:
+  null` in the data manifest, so no page promises them a refresh time.
