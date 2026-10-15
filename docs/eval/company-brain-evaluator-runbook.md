@@ -257,7 +257,7 @@ arm_config:
 - `admin_token_env` is required whenever the lock's arms include A4 or A4g-.
 - `A4g-` is needed only when the lock's arms include it (Test B). It inherits every other key from `A4`, so it names
   only the second agent: the same owner, scope and model as `eval-agent`, with `graph_mode: none`. Before the round
-  starts, the run reads both agents as the first persona in `personas` and refuses to start unless `eval-agent` has
+  starts, the run reads both agents as the lock's verdict persona and refuses to start unless `eval-agent` has
   `graph_mode: all`, the second agent has `none`, and both pin the lock's `answer_model`.
 - A3r needs no stanza. It answers with the lock's `answer_model`, reads `ANTHROPIC_API_KEY` (set `api_key_env` under
   `A3r` to use another variable), and runs after every A4 run of the round, from the tool results each A4 record kept.

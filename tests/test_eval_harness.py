@@ -1546,7 +1546,7 @@ def test_run_stops_before_a_call_that_would_pass_max_usd(tmp_path, capsys, monke
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     calls = _patch_anthropic(monkeypatch, usage=_usage())
     lock = _protocol(tmp_path)
-    lock = write_lock(dict(lock.raw) | {"arms": ["A0"]}, lock.path)
+    lock = write_lock(dict(lock.raw) | {"arms": ["A0"], "repo_commit": run_eval._repo_head()}, lock.path)
     config = tmp_path / "run.yaml"
     config.write_text(f"round: R1\narms: [A0]\noutput_dir: {tmp_path / 'runs'}\n")
     rc = run_eval.main(["run", "--config", str(config), "--lock", str(lock.path), "--max-usd", "0.01"])
