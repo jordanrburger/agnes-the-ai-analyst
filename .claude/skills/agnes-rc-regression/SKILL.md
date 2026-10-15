@@ -282,7 +282,7 @@ operator's installed CLI (it may be another release):
 S=$PWD/.claude/skills/agnes-rc-regression/scripts
 (
   set -euo pipefail
-  rm -f "${RUN:?}"/coverage/live/*.json
+  find "${RUN:?}/coverage/live" -maxdepth 1 -name '*.json' -delete
   (set -a; . "$RUN/rc.env"; set +a; python -I "$S/fetch_live.py" --out "$RUN/coverage/live" --state "$RUN/state.json")
   (cd "$RUN/src" && PYTHONPATH="$RUN/src" python "$S/cli_commands.py" --out "$RUN/coverage/live/cli_commands.json")
   (cd "$RUN/src" && PYTHONPATH="$RUN/src" python "$S/app_routes.py" --out "$RUN/coverage/live/app_routes.json" --mcp-out "$RUN/coverage/live/mcp_registered.json")
@@ -590,10 +590,13 @@ a kind whose feature is off, so a flag left off would hide leftovers. Then it
 removes everything under the run's prefix on both instances, reviewing the
 dry run before the real one. The purge sees nothing of a kind whose feature
 is off, and its dry run does not say so. So C7 and C7b delete what they
-create in a flag window before turning the flag off again, and for every flag
-`$RUN/C7*/flag_log.md` lists, the lead turns it on, runs the purge, turns it
-off (restoring its source too: a default or preset source means removing the
-overlay key, not writing the default) and re-runs `verify`:
+create in a flag window before turning the flag off again, and for every
+boolean surface gate `$RUN/C7*/flag_log.md` lists, the lead turns it on, runs
+the purge, and restores it; for a select switch the lead sets the logged mode
+under which objects were created, purges, and restores the snapshot's exact
+`value_label`. Either way the source is restored too (a default or preset
+source means removing the overlay key, not writing the default), and the lead
+re-runs `verify`:
 
 ```bash
 set -a; . <env-file>; set +a
