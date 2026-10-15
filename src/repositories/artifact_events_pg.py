@@ -133,8 +133,9 @@ class ArtifactEventsPgRepository:
             result = conn.execute(
                 sa.text(
                     "DELETE FROM artifact_events WHERE created_at < :cutoff AND position IS NOT NULL "
-                    "AND position <= COALESCE((SELECT MIN(checkpoint_position) FROM personal_agents "
-                    "WHERE state IN ('active', 'paused')), position)"
+                    "AND position <= COALESCE((SELECT MIN(pa.checkpoint_position) FROM personal_agents pa "
+                    "JOIN users u ON u.id = pa.user_id "
+                    "WHERE pa.state IN ('active', 'paused') AND u.active), position)"
                 ),
                 {"cutoff": cutoff},
             )
