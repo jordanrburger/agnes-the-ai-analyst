@@ -245,9 +245,11 @@ tr.is-checked:hover,
 }
 
 .index-page .page-header--plain .page-header__subtitle {
+  display: -webkit-box;
+  min-height: 2lh;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .index-page .page-header--plain.page-header--with-actions {
@@ -256,16 +258,6 @@ tr.is-checked:hover,
 
 .index-page .page-header--plain.page-header--with-actions .page-header__main {
   flex: 1 1 auto;
-}
-
-@media (max-width: 640px) {
-  .index-page .page-header--plain .page-header__subtitle {
-    display: -webkit-box;
-    min-height: 2lh;
-    white-space: normal;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-  }
 }
 
 .detail-page > .page-header--plain {
