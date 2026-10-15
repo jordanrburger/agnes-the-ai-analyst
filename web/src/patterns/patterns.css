@@ -4980,3 +4980,195 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
 .load-more > :only-child {
   margin-left: auto;
 }
+
+.actor-header__meta .status-mark {
+  display: inline-flex;
+  vertical-align: top;
+  color: var(--ds-text-primary);
+  font-weight: 500;
+}
+
+@media (pointer: coarse) {
+  button[data-variant],
+  a[data-variant],
+  .pattern-hit,
+  .fbar-grouptoggle,
+  .fbar-chip__x,
+  .fbar-chips__clear,
+  .fbar-menu__foot button {
+    position: relative;
+  }
+
+  button[data-variant]::after,
+  a[data-variant]::after,
+  .pattern-hit::after,
+  .fbar-grouptoggle::after,
+  .fbar-chip__x::after,
+  .fbar-chips__clear::after,
+  .fbar-menu__foot button::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, min(44px, calc(100% + 6px)));
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+
+  :is(.fbar, .index-toolbar, .index-toolbar__end) button[data-variant]::after,
+  .fbar-chip__x::after,
+  .pattern-hit::after {
+    width: max(100%, 44px);
+  }
+
+  .fbar,
+  .index-toolbar,
+  .index-toolbar__end {
+    gap: 12px;
+  }
+
+  .fbar-chip {
+    gap: 14px;
+  }
+
+  .fbar-menu__opt,
+  .fbar-cat__btn {
+    min-height: 44px;
+  }
+}
+
+.status-mark {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.status-mark[data-size='md'] {
+  gap: 8px;
+}
+
+.status-mark[data-colour='info'] .status-mark__label {
+  color: var(--ds-accent-info-ink);
+}
+
+.status-mark[data-colour='success'] .status-mark__label {
+  color: var(--ds-accent-success-ink);
+}
+
+.status-mark[data-colour='neutral'] .status-mark__label {
+  color: var(--ds-text-secondary);
+}
+
+.status-mark__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-mark--compact {
+  flex: none;
+  gap: 4px;
+}
+
+.status-mark__box {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.status-mark__dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ds-text-secondary);
+}
+
+.status-mark[data-colour='info'] .status-mark__shape {
+  color: var(--ds-accent-info-ink);
+}
+
+.status-mark[data-tone='found'] .status-mark__label {
+  color: var(--ds-text-primary);
+}
+
+.status-mark__spin {
+  animation: status-mark-spin 1s linear infinite;
+}
+
+@keyframes status-mark-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-mark__spin {
+    animation: none;
+  }
+}
+
+.status-mark__shape {
+  flex: none;
+}
+
+.status-mark[data-colour='warning'] .status-mark__shape {
+  color: var(--ds-accent-warn-icon);
+}
+
+.status-mark[data-colour='destructive'] .status-mark__shape {
+  color: var(--ds-accent-danger-ink);
+}
+
+.status-mark__word {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:is(a, button):focus-visible .status-mark--compact .status-mark__word {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+}
+
+.modal-card label:has([role='checkbox'], [role='radio'], [role='switch']) {
+  display: revert-layer;
+  margin: revert-layer;
+  font-size: revert-layer;
+  font-weight: revert-layer;
+  color: revert-layer;
+}
+
+[role='group'] > button[aria-pressed='true'][data-state='on'] {
+  background: var(--ds-state-selected-bg);
+  border-color: var(--ds-primary);
+  color: var(--ds-state-selected-ink);
+  box-shadow: inset 0 0 0 1px var(--ds-primary);
+}
+
+[role='group'] > button[aria-pressed='true'][data-state='on']::before {
+  content: '\2713';
+  margin-right: 0.35em;
+  font-weight: 700;
+}
+
+.kpi-spark {
+  margin: 8px 0 -24px;
+}
+
+.kpi-spark .recharts-xAxis,
+.kpi-spark .recharts-xAxis-tick-labels {
+  display: none;
+}
