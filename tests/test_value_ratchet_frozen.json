@@ -293,7 +293,6 @@
     "tests/test_marketplace_server_zip.py": 1,
     "tests/test_marketplace_v32_endpoints.py": 1,
     "tests/test_mcp_agent_tool_descriptions.py": 1,
-    "tests/test_mcp_data_app_files_stdio.py": 1,
     "tests/test_mcp_foundation_error_detail.py": 1,
     "tests/test_mcp_oauth_client.py": 1,
     "tests/test_mcp_source_health_chokepoint.py": 1,
