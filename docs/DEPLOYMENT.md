@@ -734,7 +734,8 @@ including the full rule:
 empty, the block sits on an inert loopback address, like `DOMAIN_ALIAS`. The
 block adds no framing or content headers — the app sets the reader host's
 own. The `customer-instance` Terraform module writes the variable for you
-(`artifacts_enabled` + `artifacts_host`). Setting only `artifacts.host` in
+(`artifacts_enabled`, with the prod host `artifacts.<domain>` unless
+`artifacts_host` names another). Setting only `artifacts.host` in
 `instance.yaml` does not reach Caddy.
 
 #### Reverse-proxy access logs — outbound MCP OAuth callback
@@ -1915,8 +1916,9 @@ and its own dedicated hostname. The store is one of three backends
 or any S3-compatible endpoint) or `gcs`; only `gcs` requires Google Cloud.
 On GCP the Terraform module provisions a bucket, an HMAC key pair, and the
 two Secret Manager secrets that reach the VM through the existing
-`runtime_secret_env` mechanism (`artifacts_enabled = true`,
-`artifacts_host = "hub.<your-domain>"` on `module.customer`); with
+`runtime_secret_env` mechanism (`artifacts_enabled = true` on
+`module.customer`, reader host `artifacts.<your-domain>` unless
+`artifacts_host` names another); with
 `artifacts_store_backend = "gcs"` it creates no key and no secret and the
 VM's service account reaches the bucket directly. Off Google
 Cloud, follow the on-prem runbook:
