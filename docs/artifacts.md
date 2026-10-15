@@ -2482,9 +2482,10 @@ whether the form can send.
 the shared sanitizer (`AgnesMarkdown.render`), in a page the author does not
 control, showing the reader who they are signed in as and the exact text.
 Nothing is stored until the reader presses Save, which `POST`s to
-`/p/{share_id}/responses` from that same page with the reader's own session;
-the write is accepted only from the reader host's own origin
-(`require_own_origin`). An anonymous reader of an instance-shared artifact is
+`/p/{share_id}/responses` from that same page with the reader's own session.
+A cookie-authenticated write must carry the reader host's own `Origin`
+(`require_own_origin`); a PAT caller without a reader cookie may omit
+`Origin`, but one it sends must still be the reader host's. An anonymous reader of an instance-shared artifact is
 sent to sign in first; the fragment does not survive the redirect, so they press
 Save again from the document afterwards. Answers: `201` with the comment
 thread; `403 sign_in_required`; `403 view_as_read_only` (an Editor previewing
