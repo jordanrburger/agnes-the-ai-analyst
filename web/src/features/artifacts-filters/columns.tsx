@@ -537,6 +537,7 @@ function GridPreview({
           rel="noopener noreferrer"
           tabIndex={-1}
           aria-hidden
+          data-row-actions
           className="tw:block"
         >
           {preview}
