@@ -1412,6 +1412,10 @@ def test_judge_audit_and_decide_turn_a_round_into_a_test_a_verdict(tmp_path):
 
         return re.sub(r"```yaml\n.*?\n```", fill, blank, flags=re.S)
 
+    sheet.write_text(blank.replace("gate: null", "gate: FAIL"))
+    unfinished = rounds.decide_round(lock, runs, sheet)
+    assert (unfinished.status, unfinished.audit_blank) == ("audit_missing", audited)
+
     sheet.write_text(filled(leak=True))
     leaked = rounds.decide_round(lock, runs, sheet).tests[0]
     assert (leaked.gates["access_leaks"], leaked.verdict) == (1, "gate_failed")
@@ -1424,6 +1428,16 @@ def test_judge_audit_and_decide_turn_a_round_into_a_test_a_verdict(tmp_path):
     assert test_a.gates == {"access_leaks": 0, "gate_pass_rate": 1.0, "token_ratio": 1.0}
     assert (test_a.verdict, test_a.next_test) == ("earns", rounds.NEXT_TEST_A_EARNS)
     assert "Test A: A4 vs A3r -> earns" in rounds.format_decision(decision)
+
+    heavier = read_record(runs / "R1" / "A4" / "H02_principal_1.json")
+    heavier.tokens = TokenCounts(input_tokens=1000, output_tokens=500)
+    write_record(runs, heavier)
+    assert rounds.decide_round(lock, runs, sheet).tests[0].gates["token_ratio"] > 1.0
+
+    lock.raw["personas"] = {"verdict": "principal"}
+    with pytest.raises(ValueError, match="personas.probes"):
+        rounds.decide_round(lock, runs, sheet)
+    lock.raw["personas"] = {"verdict": "principal", "probes": ["principal", "associate"]}
 
     (runs / "R1" / "A3r" / "H03_principal_2.json").unlink()
     partial = rounds.decide_round(lock, runs, sheet)
@@ -1574,10 +1588,17 @@ def test_run_stops_before_a_call_that_would_pass_max_usd(tmp_path, capsys, monke
     assert "--max-usd 0.01 --resume" in capsys.readouterr().err
     assert not list((tmp_path / "runs").rglob("*.json"))
 
-    (tmp_path / "runs" / "R1").mkdir(parents=True)
+    (tmp_path / "runs" / "R1").mkdir(parents=True, exist_ok=True)
     (tmp_path / "runs" / "R1" / "spend.jsonl").write_text('{"kind": "answer", "usd": 5.0}\n')
     resumed = ["run", "--config", str(config), "--lock", str(lock.path), "--max-usd", "5", "--resume"]
     assert run_eval.main(resumed) == run_eval.EXIT_BUDGET
+    assert calls == []
+
+    from scripts.eval.spend import round_lock
+
+    with round_lock(tmp_path / "runs", "R1"):
+        assert run_eval.main([*resumed[:-2], "50"]) == 2
+    assert "another run_eval command" in capsys.readouterr().err
     assert calls == []
 
 

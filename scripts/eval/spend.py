@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import fcntl
 import json
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -18,6 +20,7 @@ SPEND_KIND = {"A4": "relay", "A4g-": "relay", "A3r": "answer", "A0": "answer", "
 RUN_KINDS = ("relay", "answer")
 JUDGE_KINDS = ("judge",)
 SPEND_FILE = "spend.jsonl"
+ROUND_LOCK_FILE = ".run_eval.lock"
 
 
 @dataclass(frozen=True)
@@ -39,6 +42,25 @@ class SpendLog:
 
 def spend_log(runs_dir: Path, round_id: str) -> SpendLog:
     return SpendLog(runs_dir / round_id / SPEND_FILE)
+
+
+class RoundBusy(RuntimeError):
+    pass
+
+
+@contextmanager
+def round_lock(runs_dir: Path, round_id: str) -> Iterator[None]:
+    path = runs_dir / round_id / ROUND_LOCK_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RoundBusy(f"another run_eval command holds {path}; wait for it to finish") from exc
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 def anthropic_cost_usd(record: RunRecord, model: str) -> float:

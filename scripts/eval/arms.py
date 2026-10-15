@@ -252,7 +252,9 @@ class AgentSurface(abc.ABC):
 def finished_tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for message in messages:
-        parts = message.get("parts") if isinstance(message, dict) else None
+        if not isinstance(message, dict):
+            raise MalformedTranscript(f"transcript row is {type(message).__name__}, not an object")
+        parts = message.get("parts")
         if parts is not None and not isinstance(parts, list):
             raise MalformedTranscript(f"`parts` is {type(parts).__name__}, not a list")
         for part in parts or []:

@@ -276,7 +276,10 @@ The brain coordinator approves the first two commands, with their estimates and 
 
 - **`--max-usd` is the round's total, not one invocation's.** Every settled cost is appended to
   `runs/<round>/spend.jsonl`. `run` counts the relay and answer entries already there, and `judge` the judge entries,
-  so a resumed command never gets a fresh cap.
+  so a resumed command never gets a fresh cap. Only one `run` or `judge` works on a round at a time. A second one exits with status 2 while
+  the first holds `runs/<round>/.run_eval.lock`.
+- **`decide` needs the lock's personas.** It refuses a lock without `personas.verdict`, and without `personas.probes`
+  when the questions include access probes, because those two lists define the runs the round must have.
 - **`run`** stops before any call that would take the spend past `--max-usd`, exits with status 3 and prints the
   command that resumes it. The resume command adds `--resume`, which skips every run whose record is already on disk
   without errors. A4 runs are checked against the answer model after the ledger's flush window (about 35 seconds after

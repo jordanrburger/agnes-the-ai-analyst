@@ -61,7 +61,7 @@ from scripts.eval.arms import (  # noqa: E402
     manual_transcript_record,
 )
 from scripts.eval.config import RunConfig, load_run_config  # noqa: E402
-from scripts.eval.credentials import PROVIDERS, CredentialMissing, anthropic_provider, resolve_provider
+from scripts.eval.credentials import PROVIDERS, CredentialMissing, Provider, anthropic_provider, resolve_provider
 from scripts.eval.heldout import (
     build_pool,
     draw,
@@ -91,8 +91,10 @@ from scripts.eval.spend import (
     RUN_KINDS,
     SPEND_KIND,
     AgnesLedger,
+    RoundBusy,
     SpendLog,
     anthropic_cost_usd,
+    round_lock,
     spend_log,
 )
 from scripts.eval.tool_chain import FACT_CHAIN, ChainSpec, chain_completion_rate, grade_chain  # noqa: E402
@@ -385,6 +387,19 @@ def _cmd_run(args: argparse.Namespace) -> int:
         lock = load_lock(Path(args.lock))
         check_lock(lock)
         config = apply_lock(load_run_config(Path(args.config)), lock)
+    except (LockMismatch, OSError, KeyError, TypeError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    try:
+        with round_lock(config.output_dir, config.round):
+            return _run_locked(args, lock, config)
+    except RoundBusy as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+def _run_locked(args: argparse.Namespace, lock: Lock, config: RunConfig) -> int:
+    try:
         spend = spend_log(config.output_dir, config.round)
         budget = Budget(max_usd=args.max_usd, ledger=GenerationLedger(), already_spent_usd=spend.total(RUN_KINDS))
         providers = _claude_arm_providers(config, lock, args.arm)
@@ -436,6 +451,15 @@ def _cmd_judge(args: argparse.Namespace) -> int:
     except (LockMismatch, CredentialMissing, OSError, KeyError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    try:
+        with round_lock(args.runs, str(lock.raw["round"])):
+            return _judge_locked(args, lock, model, provider)
+    except RoundBusy as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+def _judge_locked(args: argparse.Namespace, lock: Lock, model: str, provider: Provider) -> int:
     spend = spend_log(args.runs, str(lock.raw["round"]))
     budget = Budget(max_usd=args.max_usd, ledger=GenerationLedger(), already_spent_usd=spend.total(JUDGE_KINDS))
     print(

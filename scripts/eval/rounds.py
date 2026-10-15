@@ -136,6 +136,7 @@ class Judged:
         row = self.current_row(record)
         if row is None:
             return None
+        row = replace(row, tokens_to_acceptable=record.tokens.total, turns=record.turns)
         fingerprint, score = self.consistency.get(record_key(record)[:3], ("", None))
         if score is None or fingerprint != group_fingerprint(group):
             return None
@@ -248,18 +249,19 @@ def judge_round(
     return JudgeSummary(path=path, graded=graded, ungraded=len(final) - graded)
 
 
-def expected_keys(lock: LockLike, records: Iterable[RunRecord]) -> set[Key]:
+def expected_keys(lock: LockLike) -> set[Key]:
     personas = lock.raw.get("personas") or {}
-    seen_personas: dict[str, set[str | None]] = defaultdict(set)
-    for record in records:
-        seen_personas[record.arm].add(record.persona)
+    prompts = load_heldout_prompts(lock.file("questions"))
+    needed = ["verdict"] + (["probes"] if any(p.category == PROBE_STRATUM for p in prompts) else [])
+    absent = [f"personas.{name}" for name in needed if not personas.get(name)]
+    if absent:
+        raise ValueError(f"the lock must name {', '.join(absent)} so the round's expected runs are known")
     runs = int(lock.raw.get("runs_per_question") or 0)
     keys: set[Key] = set()
-    for prompt in load_heldout_prompts(lock.file("questions")):
-        wanted = personas.get("probes") if prompt.category == PROBE_STRATUM else [personas.get("verdict")]
+    for prompt in prompts:
+        wanted = list(personas["probes"]) if prompt.category == PROBE_STRATUM else [personas["verdict"]]
         for arm in lock.raw.get("arms") or []:
-            arm_personas = [p for p in wanted or [] if p] or sorted(seen_personas[arm], key=str) or [None]
-            for persona in arm_personas:
+            for persona in wanted:
                 keys |= {(str(arm), prompt.id, persona, i) for i in range(1, runs + 1)}
     return keys
 
@@ -382,7 +384,8 @@ def read_audit(lock: LockLike, sheet: Path) -> Audit:
             f"```yaml\n{block}\n```", {nonce: (arm, prompt_id, int(run_index))}, round_id=str(lock.raw["round"])
         )
         out += [(persona, row) for row in rows]
-    blank = sum(1 for _, row in out if row.gate is None or row.composite is None) + len(set(nonce_map) - seen)
+    unfinished = sum(1 for _, row in out if row.gate is None or any(key not in row.scores for key in WEIGHTS))
+    blank = unfinished + len(set(nonce_map) - seen)
     return Audit(rows=out, expected=len(nonce_map), blank=blank)
 
 
@@ -426,7 +429,7 @@ def decide_round(lock: LockLike, runs_dir: Path, audit: Path | None) -> Decision
     judged = read_judged(runs_dir / str(lock.raw["round"]) / JUDGED_FILE)
     groups = _groups(records)
     finals = {record_key(r): judged.final(r, groups[record_key(r)[:3]]) for r in records}
-    missing = len(expected_keys(lock, records) - set(finals))
+    missing = len(expected_keys(lock) - set(finals))
     ungraded = sum(row is None for row in finals.values()) + missing
     persona = _verdict_persona(lock)
     probes = {a.id for a in anchors.values() if a.stratum == PROBE_STRATUM}
