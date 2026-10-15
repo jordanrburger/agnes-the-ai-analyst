@@ -1,10 +1,10 @@
 {
   "path": "/semantic-layer/new",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "New semantic model",
     "chrome": "app",
     "admin": false
@@ -13,7 +13,9 @@
     "maxDiffRatio": 0.001,
     "masks": []
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/semantic-layer/new",
+    "flipped": "2026-10-14",
     "heads": {
       "jinja": [
         "app/web/templates/semantic_model_builder.html",

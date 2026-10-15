@@ -19,7 +19,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
 from src.audit_helpers import identity_for_audit, log_safe
+from src.db_pg import get_engine
 from src.repositories import graph_alias_provenance_repo, graph_repo
+from src.sharepoint_access import acl_facets
 
 router = APIRouter(prefix="/api/admin/graph", tags=["admin"])
 
@@ -42,20 +44,24 @@ def facts_stats_rebuild(
     """Recompute the collection-stats summary from `claims` — bounded PER
     COLLECTION (see `GraphPgRepository.rebuild_collection_stats`'s
     docstring), so this is safe to run on a live, multi-million-claim
-    instance. Response: ``{"collections_rebuilt": n}``.
+    instance. Also recomputes the per-ACL-set membership that SharePoint
+    document mode reads for Library facets. Response:
+    ``{"collections_rebuilt": n, "acl_membership_collections_rebuilt": m}``.
     """
     corpus_ids = body.corpus_ids if body else None
     result = graph_repo().rebuild_collection_stats(corpus_ids=corpus_ids)
+    acl = acl_facets.rebuild(get_engine(), corpus_ids)
     user_id, _email = identity_for_audit(user)
     log_safe(
         user_id=user_id,
         action="graph.stats.rebuild",
         params={
             "collections_rebuilt": result["collections_rebuilt"],
+            "acl_membership_collections_rebuilt": acl["collections_rebuilt"],
             "scoped": corpus_ids is not None,
         },
     )
-    return result
+    return {**result, "acl_membership_collections_rebuilt": acl["collections_rebuilt"]}
 
 
 # Retired `/api/admin/facts/*` path — one release of grace, same rationale as

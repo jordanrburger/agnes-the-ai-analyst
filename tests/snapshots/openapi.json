@@ -85604,7 +85604,7 @@
     },
     "/api/admin/graph/stats/rebuild": {
       "post": {
-        "description": "Recompute the collection-stats summary from `claims` \u2014 bounded PER\nCOLLECTION (see `GraphPgRepository.rebuild_collection_stats`'s\ndocstring), so this is safe to run on a live, multi-million-claim\ninstance. Response: ``{\"collections_rebuilt\": n}``.",
+        "description": "Recompute the collection-stats summary from `claims` \u2014 bounded PER\nCOLLECTION (see `GraphPgRepository.rebuild_collection_stats`'s\ndocstring), so this is safe to run on a live, multi-million-claim\ninstance. Also recomputes the per-ACL-set membership that SharePoint\ndocument mode reads for Library facets. Response:\n``{\"collections_rebuilt\": n, \"acl_membership_collections_rebuilt\": m}``.",
         "operationId": "facts_stats_rebuild_api_admin_graph_stats_rebuild_post",
         "parameters": [
           {

@@ -1,7 +1,35 @@
 {
   "path": "/documentation/api",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "API Documentation",
+    "chrome": "app",
+    "admin": false
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/documentation/api",
+    "flipped": "2026-10-15",
+    "heads": {
+      "jinja": [
+        "app/web/templates/documentation_api.html"
+      ],
+      "react": [
+        "web/src/routes/documentation/api.tsx"
+      ]
+    },
+    "shared": [
+      {
+        "path": "docs/api-reference.md",
+        "note": "the one Markdown source both heads render — the Jinja twin server-side through markdown-it, the React head from GET /api/documentation/api-reference"
+      },
+      {
+        "path": "web/src/features/documentation/",
+        "note": "the documentation API client and types the /documentation pages and this page share"
+      }
+    ]
   },
   "gate": {
     "maxDiffRatio": 0.001,

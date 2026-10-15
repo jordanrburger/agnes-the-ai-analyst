@@ -6352,6 +6352,7 @@ async def marketplace_flea_agent_detail(
     )
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/documentation/api", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/documentation/api", response_class=HTMLResponse)
 async def documentation_api(
     request: Request,
