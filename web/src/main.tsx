@@ -1,5 +1,6 @@
 import { TooltipProvider } from '@keboola/design'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { createQueryClient } from './api/queryClient'
 import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -11,7 +12,7 @@ import './styles.css'
 
 const bootstrap = readBootstrap()
 const api = createApiClient(bootstrap.csrf_token)
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5_000 } } })
+const queryClient = createQueryClient()
 const router = createAppRouter(bootstrap, api)
 
 const mount = document.getElementById('agnes-spa')

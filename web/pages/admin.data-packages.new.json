@@ -1,10 +1,45 @@
 {
   "path": "/admin/data-packages/new",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "New data package",
+    "chrome": "admin",
+    "admin": true
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": []
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_package_builder.html",
+        "app/web/static/css/builder.css",
+        "app/web/static/css/catalog_card.css",
+        "app/web/static/css/drawer.css",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/css/ds_page.css",
+        "app/web/static/css/filter_toolbar.css",
+        "app/web/static/css/markdown.css",
+        "app/web/static/css/package_drawer.css",
+        "app/web/static/css/stack_card.css",
+        "app/web/static/js/admin/data_sources_anon_preview.js",
+        "app/web/static/js/admin/data_sources_extraction_observability.js",
+        "app/web/static/js/admin/data_sources_page.js",
+        "app/web/static/js/admin/data_sources_sharepoint_wizard.js",
+        "app/web/static/js/components/builder_shell.js",
+        "app/web/static/js/components/package_drawer.js",
+        "app/web/static/js/ds_helpers.js",
+        "app/web/static/js/filter_toolbar.js"
+      ],
+      "react": [
+        "web/src/routes/admin/data-packages/new.tsx",
+        "web/src/features/data-package-builder/"
+      ]
+    },
+    "shared": []
   }
 }

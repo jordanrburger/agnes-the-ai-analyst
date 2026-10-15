@@ -551,7 +551,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/data-packages/{pkg_id}/edit": {
+    "/admin/data-packages/{package_id}/edit": {
         parameters: {
             query?: never;
             header?: never;
@@ -569,7 +569,7 @@ export interface paths {
          *     /admin/tables, assigning a table to a package that does not exist yet);
          *     editing on purpose gets the page.
          */
-        get: operations["admin_package_builder_edit_admin_data_packages__pkg_id__edit_get"];
+        get: operations["admin_package_builder_edit_admin_data_packages__package_id__edit_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -36366,6 +36366,70 @@ export interface components {
             /** Version */
             version?: number | null;
         };
+        /** CollectionFileListOut */
+        CollectionFileListOut: {
+            /** Files */
+            files: components["schemas"]["CollectionFileOut"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+        };
+        /** CollectionFileOut */
+        CollectionFileOut: {
+            /** Corpus Id */
+            corpus_id: string;
+            /** Created At */
+            created_at?: string | null;
+            /** File Id */
+            file_id: string;
+            /** File Type */
+            file_type?: string | null;
+            /** Filename */
+            filename: string;
+            /** Parent File Id */
+            parent_file_id?: string | null;
+            /** Path */
+            path?: string | null;
+            /** Processing Detail */
+            processing_detail?: {
+                [key: string]: unknown;
+            } | null;
+            /** Processing Status */
+            processing_status: string;
+            /** Sha256 */
+            sha256?: string | null;
+            /** Size Bytes */
+            size_bytes?: number | null;
+        };
+        /** CollectionListOut */
+        CollectionListOut: {
+            /** Items */
+            items: components["schemas"]["CollectionOut"][];
+        };
+        /** CollectionOut */
+        CollectionOut: {
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** Source */
+            source?: {
+                [key: string]: unknown;
+            } | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
         /** ColumnMetadataItem */
         ColumnMetadataItem: {
             /** Basetype */
@@ -41128,6 +41192,22 @@ export interface components {
             /** Type */
             type?: string | null;
         };
+        /** GraphTypeCount */
+        GraphTypeCount: {
+            /** Count */
+            count: number;
+            /** Type */
+            type: string;
+        };
+        /** GraphTypeMapOut */
+        GraphTypeMapOut: {
+            /** Edge Types */
+            edge_types: components["schemas"]["GraphTypeCount"][];
+            /** Total */
+            total: number;
+            /** Types */
+            types: components["schemas"]["GraphTypeCount"][];
+        };
         /** GroupBrief */
         GroupBrief: {
             /** Display Name */
@@ -45690,6 +45770,35 @@ export interface components {
              */
             name: string;
         };
+        /** OntologyDraftOut */
+        OntologyDraftOut: {
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Document Sample */
+            document_sample?: unknown[];
+            /** Dry Run Results */
+            dry_run_results?: unknown | null;
+            /** Edge Types */
+            edge_types?: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: string;
+            /** Leftover Report */
+            leftover_report?: string | null;
+            /** Name */
+            name: string;
+            /** Node Types */
+            node_types?: {
+                [key: string]: unknown;
+            };
+            /** Saved Model Slug */
+            saved_model_slug?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
         /** OntologyDraftUpdate */
         OntologyDraftUpdate: {
             /** Document Sample */
@@ -45704,6 +45813,44 @@ export interface components {
             node_types?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** OntologyDryRunEdge */
+        OntologyDryRunEdge: {
+            /** Dst Type */
+            dst_type?: string | null;
+            /** Quote */
+            quote?: string | null;
+            /** Src Type */
+            src_type?: string | null;
+            /** Type */
+            type: string;
+        };
+        /** OntologyDryRunFact */
+        OntologyDryRunFact: {
+            /** Attrs */
+            attrs?: {
+                [key: string]: unknown;
+            } | null;
+            /** Quote */
+            quote?: string | null;
+            /** Type */
+            type: string;
+        };
+        /** OntologyDryRunMiss */
+        OntologyDryRunMiss: {
+            /** Reason */
+            reason?: string | null;
+            /** Sentence */
+            sentence: string;
+        };
+        /** OntologyDryRunOut */
+        OntologyDryRunOut: {
+            /** Edges */
+            edges: components["schemas"]["OntologyDryRunEdge"][];
+            /** Facts */
+            facts: components["schemas"]["OntologyDryRunFact"][];
+            /** Not Captured */
+            not_captured: components["schemas"]["OntologyDryRunMiss"][];
         };
         /** OntologyDryRunRequest */
         OntologyDryRunRequest: {
@@ -45720,10 +45867,25 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** OntologyImportOut */
+        OntologyImportOut: {
+            draft: components["schemas"]["OntologyDraftOut"];
+            /** Report */
+            report: string;
+        };
         /** OntologyImportRequest */
         OntologyImportRequest: {
             /** Text */
             text: string;
+        };
+        /** OntologySaveOut */
+        OntologySaveOut: {
+            /** Model */
+            model: {
+                [key: string]: unknown;
+            };
+            /** Report */
+            report: string;
         };
         /**
          * OpenInFullChatResponse
@@ -55898,7 +56060,7 @@ export interface operations {
             };
         };
     };
-    admin_package_builder_edit_admin_data_packages__pkg_id__edit_get: {
+    admin_package_builder_edit_admin_data_packages__package_id__edit_get: {
         parameters: {
             query?: {
                 from?: string | null;
@@ -55907,7 +56069,7 @@ export interface operations {
                 authorization?: string | null;
             };
             path: {
-                pkg_id: string;
+                package_id: string;
             };
             cookie?: never;
         };
@@ -67076,7 +67238,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OntologyDraftOut"][];
                 };
             };
             /** @description Not authenticated */
@@ -67125,7 +67287,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OntologyDraftOut"];
                 };
             };
             /** @description Not authenticated */
@@ -67172,7 +67334,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OntologyDraftOut"];
                 };
             };
             /** @description Not authenticated */
@@ -67223,7 +67385,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OntologyDraftOut"];
                 };
             };
             /** @description Not authenticated */
@@ -67319,7 +67481,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OntologyImportOut"];
                 };
             };
             /** @description Not authenticated */
@@ -67366,7 +67528,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OntologySaveOut"];
                 };
             };
             /** @description Not authenticated */
@@ -67415,7 +67577,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OntologyDryRunOut"];
                 };
             };
             /** @description Not authenticated */
@@ -86824,7 +86986,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["CollectionListOut"];
                 };
             };
             /** @description Not authenticated */
@@ -87120,7 +87282,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["CollectionFileListOut"];
                 };
             };
             /** @description Not authenticated */
@@ -90812,9 +90974,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["GraphTypeMapOut"];
                 };
             };
             /** @description Not authenticated */
