@@ -1,0 +1,236 @@
+import { Button } from '@keboola/design'
+import { ChevronDownIcon } from '@keboola/design/icons'
+import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { ListRow } from './ListRow'
+import { StatusMark } from './StatusMark'
+
+const meta = {
+  title: 'Patterns/ListRow',
+  component: ListRow,
+  parameters: { layout: 'padded' },
+  args: { title: 'Weekly pipeline digest' },
+} satisfies Meta<typeof ListRow>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+function Column({ children }: { children: ReactNode }) {
+  return <div style={{ maxWidth: 360, padding: '0 8px' }}>{children}</div>
+}
+
+export const Runs: Story = {
+  render: () => (
+    <Column>
+      <ListRow
+        mark={<StatusMark tone="failed" compact />}
+        title="Could not reach the CRM connection"
+        meta="2:14 PM"
+      />
+      <ListRow
+        mark={<StatusMark tone="found" compact />}
+        title="Three renewals slipped to next quarter"
+        meta="Yesterday"
+      />
+      <ListRow
+        mark={<StatusMark tone="running" compact />}
+        title="Reconciling the March ledger"
+        meta="Now"
+      />
+    </Column>
+  ),
+}
+
+export const Muted: Story = {
+  render: () => (
+    <Column>
+      <ListRow
+        muted
+        mark={<StatusMark tone="nothing-new" compact />}
+        title="Nothing new"
+        meta="9:02 AM"
+      />
+      <ListRow muted title="Stopped" meta="Mon" />
+    </Column>
+  ),
+}
+
+export const TwoLineTitle: Story = {
+  render: () => (
+    <Column>
+      <ListRow
+        mark={<StatusMark tone="found" compact />}
+        title="A headline long enough that it wraps onto a second line and is then cut off after the second line of text"
+        note="Weekly digest"
+        meta="Sep 1"
+      />
+    </Column>
+  ),
+}
+
+export const Selected: Story = {
+  render: () => (
+    <Column>
+      <ListRow title="Weekly pipeline digest" meta="2:14 PM" />
+      <ListRow selected title="Close-day ledger check" meta="1:02 PM" />
+      <ListRow title="Churn watch" meta="Mon" />
+    </Column>
+  ),
+}
+
+export const Static: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A row that opens nothing is `interactive={false}`: same layout, no button, no hover.',
+      },
+    },
+  },
+  render: () => (
+    <Column>
+      <ListRow strong interactive={false} title="Weekly pipeline digest" sub="Mondays at 8:00" />
+    </Column>
+  ),
+}
+
+export const Fold: Story = {
+  render: () => (
+    <Column>
+      <ListRow
+        tone="danger"
+        expanded
+        mark={<StatusMark tone="failed" compact />}
+        title="Failed 4 times in a row"
+        sub="The CRM connection needs to be signed in again"
+        note="Weekly digest"
+        meta="2:14 PM"
+        trailing={<ChevronDownIcon aria-hidden size={14} />}
+      />
+      <ListRow mark={<StatusMark tone="failed" compact />} title="Failed" meta="1:14 PM" />
+    </Column>
+  ),
+}
+
+export const WithAction: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'The row opens something; the action beside it does something else. The action is a sibling of the row button, never inside it.',
+      },
+    },
+  },
+  render: () => (
+    <Column>
+      <ListRow
+        strong
+        title="Weekly pipeline digest"
+        sub="Mondays at 8:00 · Next in 2 days"
+        noteTone="danger"
+        noteMark={<StatusMark tone="failed" bare />}
+        note="Failed 2h ago · CRM connection expired"
+        action={
+          <Button type="button" variant="secondary" size="small">
+            Run now
+          </Button>
+        }
+        onClick={() => undefined}
+      />
+      <ListRow
+        strong
+        selected
+        title="Close-day ledger check"
+        sub="Daily at 6:30 · Next tomorrow"
+        action={
+          <Button type="button" variant="secondary" size="small">
+            Run now
+          </Button>
+        }
+      />
+    </Column>
+  ),
+}
+
+const RUNS = ['Reconciling the March ledger', 'Three renewals slipped', 'Nothing new', 'Stopped']
+
+function Listbox() {
+  const [selected, setSelected] = useState(RUNS[0])
+  const list = useRef<HTMLDivElement>(null)
+  const move = (event: KeyboardEvent) => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    const rows = Array.from(list.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])
+    const next =
+      rows[
+        rows.indexOf(document.activeElement as HTMLElement) + (event.key === 'ArrowDown' ? 1 : -1)
+      ]
+    if (!next) return
+    event.preventDefault()
+    next.focus()
+  }
+  return (
+    <Column>
+      <div ref={list} role="listbox" aria-label="Runs" onKeyDown={move}>
+        {RUNS.map((run) => (
+          <ListRow
+            key={run}
+            role="option"
+            title={run}
+            meta="2:14 PM"
+            selected={run === selected}
+            tabIndex={run === selected ? 0 : -1}
+            onClick={() => setSelected(run)}
+          />
+        ))}
+      </div>
+    </Column>
+  )
+}
+
+export const ListboxWithRovingFocus: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A listbox: the selected row is the one Tab stop, ↑ and ↓ move focus between rows, Enter or click selects.',
+      },
+    },
+  },
+  render: () => <Listbox />,
+}
+
+const RULE_LINES: [string, string][] = [
+  [
+    'A clickable row is ListRow',
+    'A run, an event, a schedule or a search result that opens something is a ListRow.',
+  ],
+  [
+    'Never a Button with row content',
+    'A design system Button is one line and 36px tall at most: a second line spills out of its hover and selected states.',
+  ],
+  [
+    'Never a native button',
+    'Features do not render native elements; the pattern owns the one button inside the row.',
+  ],
+  [
+    'Actions sit beside the row',
+    'A Run now button is the row\u2019s `action`, a sibling of the row button. Never put a button inside the row.',
+  ],
+  [
+    'States cover the whole row',
+    'Hover, pressed, selected and focus use the shared tokens and fill the row edge to edge; the text still lines up with the column.',
+  ],
+]
+
+export const Rules: Story = {
+  parameters: { sheet: true },
+  render: () => (
+    <ol style={{ maxWidth: 640 }}>
+      {RULE_LINES.map(([name, text]) => (
+        <li key={name}>
+          <b>{name}.</b> {text}
+        </li>
+      ))}
+    </ol>
+  ),
+}
