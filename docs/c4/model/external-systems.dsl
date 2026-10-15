@@ -94,6 +94,10 @@ cdnjs = softwareSystem "cdnjs" "Public CDN the browser loads the CodeMirror edit
     tags "Vendor"
 }
 
+huggingFaceHub = softwareSystem "Hugging Face Hub" "Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image." {
+    tags "Vendor" "AI"
+}
+
 packageIndex = softwareSystem "Python package index" "PyPI or an internal mirror: uv resolves the agnes CLI's dependencies on install and self-upgrade, and the server fetches the pinned keboola-mcp-server for Keboola MCP tools." {
     tags "Vendor"
 }

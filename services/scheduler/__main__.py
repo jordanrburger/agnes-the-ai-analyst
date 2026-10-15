@@ -829,6 +829,17 @@ def _session_failure_issues_schedule() -> "str | None":
     return "daily 06:30"
 
 
+def _corpus_chunks_embed_schedule() -> "str | None":
+    try:
+        from src.ingest.embeddings import embedding_extra_installed
+
+        installed = embedding_extra_installed()
+    except Exception:
+        logger.exception("scheduler: could not tell whether the embeddings extra is installed")
+        return None
+    return "every 15m" if installed else None
+
+
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this
 #: sweep has a default cadence where the extraction sweep above has none.
 _SUBSCRIPTION_RENEWAL_SCHEDULE_DEFAULT = "daily 04:30"
@@ -1036,6 +1047,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "session-failure-issues": {
         "kind": "session-failure-issues",
         "idempotency_key": "session-failure-issues",
+    },
+    "corpus-chunks-embed": {
+        "kind": "corpus-chunks-embed",
+        "idempotency_key": "corpus-chunks-embed",
     },
     # Artifact expiry reminders (spec 2026-09-26 §1). Postgres only — the
     # notice outbox is a Postgres-only table; the handler also no-ops while
@@ -1576,6 +1591,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     # _session_topics_schedule) — omitted entirely when
     # session_analysis.clustering is off, same registration discipline as
     # the two facets rows above.
+    corpus_embed_sched = _corpus_chunks_embed_schedule()
+    if corpus_embed_sched is not None:
+        jobs.append(
+            (
+                "corpus-chunks-embed",
+                corpus_embed_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["corpus-chunks-embed"],
+            )
+        )
+
     topics_assign_sched = _session_topics_schedule()
     if topics_assign_sched is not None:
         jobs.append(

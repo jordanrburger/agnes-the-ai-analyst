@@ -35,7 +35,7 @@ especially one you cannot reach through the management API (see below).
 | `POST /p/{share_id}/comments/{thread_id}/replies` | Reply: `{"body"}` |
 | `POST /p/{share_id}/comments/{thread_id}/status` | `{"status": "addressed"\|"dismissed"\|"open", "addressed_in_version"?, "note"?}` — Editors; a comment's author may dismiss their own open comment |
 | `GET /p/{share_id}/respond` | The confirmation window for a form answer; the answer rides in the URL fragment (never sent to a server). Opened by `Agnes.respond`, not called directly |
-| `POST /p/{share_id}/responses` | Save the answer as a comment with `origin=form`, from that window, with the reader's session and CSRF token. Errors: `401 sign_in_required`, `403 view_as_read_only`, `403 form_responses_disabled`, `422 form_response_empty`, `413 form_response_too_large` (limit 32768 bytes) |
+| `POST /p/{share_id}/responses` | Save the answer as a comment with `origin=form`, from that window, with the reader's session; a cookie-authenticated write must carry the reader host's own `Origin`; a PAT caller without a reader cookie may omit `Origin`, but one it sends must still be the reader host's. Errors: `403 sign_in_required`, `403 view_as_read_only`, `409 form_responses_disabled`, `422 form_response_empty`, `422 form_response_too_large` (limit 32768 bytes) |
 | `GET /p/{share_id}/review` | The browser review page (select text to comment) |
 | `GET /ds`, `GET /ds/{ref}` | Design-system gallery and style guide (see `design-systems.md`) |
 | `GET /context`, `GET /llms.txt` | Machine-readable route and authentication description for any agent holding a link |
@@ -45,9 +45,11 @@ especially one you cannot reach through the management API (see below).
 
 When the artifact's `form_responses` setting is on, the page's script gets
 `Agnes.formResponses()` (true when on) and `Agnes.respond({title, body})`.
-Call `respond` from a click handler after `DOMContentLoaded`: it opens the
-confirmation window with `window.open`, and nothing is stored until the
-reader presses Save. It resolves `{opened: true}` and rejects with
+Call `respond` from a click handler or a form's `submit` handler after
+`DOMContentLoaded`: it opens the confirmation window with `window.open`, and
+nothing is stored until the reader presses Save. The sandbox refuses real form
+submission, so the helper dispatches a synthetic `submit` event on the form
+when a submit button is clicked. Enter in a form field sends nothing. It resolves `{opened: true}` and rejects with
 `error.code` `popup_blocked`, `too_large` (the answer would not fit in a
 URL), `not_enabled` or `invalid_body` (missing or blank `body`). The
 document never learns whether the reader saved. `window.Agnes` exists with
