@@ -444,6 +444,7 @@ def _cmd_judge(args: argparse.Namespace) -> int:
         model = str(lock.raw["judge_model"])
         provider = resolve_provider(
             args.provider,
+            model=model,
             api_key_env=args.api_key_env,
             vertex_project=args.vertex_project,
             vertex_region=args.vertex_region,
