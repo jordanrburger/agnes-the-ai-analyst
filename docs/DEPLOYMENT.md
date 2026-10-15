@@ -327,17 +327,22 @@ if [[ -f plan.json ]]; then "$CAPACITY_GUARD" release plan.json; fi
   VM in parallel. `only-reservations` refuses the targeted plan if it would
   change anything else. If GCE refuses the reservation, the targeted apply
   fails and the VM stays.
-- `reserve` checks every VM the plan creates, replaces or resizes. A VM
+- `reserve` checks every VM of this module (`google_compute_instance.vm`)
+  the plan creates, replaces or resizes; it names any other VM in the plan
+  and leaves it unchecked. A VM
   pointing at a reservation must find it with the planned machine type. For
   a VM without one, `reserve` creates a temporary reservation
   `agnes-capacity-guard-<plan id>-<n>` of the VM's shape, which the new VM
   consumes. It refuses a VM whose reservation affinity is unknown at plan
   time or is `NO_RESERVATION`. On any failure, and on SIGINT or SIGTERM, it
   deletes what it created and exits non-zero: do not apply. A creation that
-  GCE accepted but never confirmed to the script is left for `release`.
+  GCE accepted but never confirmed to the script is left for `release`, which
+  finds it only once GCE lists it; after an interrupted run, check again with
+  the listing command below.
 - `release` deletes the temporary reservations of this plan, which it finds
   by the plan id, a hash of `plan.json`. That way it never touches another
-  run's reservations in the same project, and it also catches a reservation
+  run's reservations in the same project (two runs must not share one
+  `plan.json`), and it also catches a reservation
   whose creation finished after `reserve` was interrupted. A temporary
   reservation left behind is billed as a running VM, so a failed `release`
   fails the job. If the runner is lost before `release` runs, list the
