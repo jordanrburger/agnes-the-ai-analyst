@@ -2441,17 +2441,22 @@ sees whether the reader pressed Save.
 **A `<form>` with a submit button works too.** The sandbox has no
 `allow-forms`, and a browser refuses a sandboxed form submission *before* it
 fires the `submit` event, so on its own a `submit` listener would never run.
-With the switch on, the helper bridges it: a click on a submit control inside
-a form has its default action cancelled, the form's constraint validation runs
-(unless `novalidate`/`formnovalidate`), and the helper dispatches a synthetic,
-cancelable `SubmitEvent` with the right `submitter` on the form. The author's
-`submit` listener therefore runs inside the same click, where `respond` may
-open its window. A click the document cancelled (`preventDefault`) sends
-nothing, a disabled button sends nothing, and a click whose propagation a
-document handler stopped still sends, right after the click's handlers have
-run (the bridge also watches clicks in the capture phase). Only the button
-sends: Enter in a form field submits nothing (the helper cancels it), because
-a questionnaire with several fields must not be sent half filled by a reader
+With the switch on, the helper bridges it. It watches clicks in the capture
+phase; a click on an enabled submit control inside a form has the browser's
+own submission cancelled at once, so no blocked-submission error appears.
+The document's click handlers then run as usual and see only their own
+cancellation (`preventDefault()`, `returnValue = false`, `defaultPrevented`),
+and stopping propagation does not hide the click from the helper. Once every
+click handler has run, in a zero-delay timer, the helper checks the control
+again (still connected, still an enabled submit control of a form), runs the
+form's constraint validation (unless `novalidate`/`formnovalidate`) and
+dispatches a synthetic, cancelable `SubmitEvent` with that `submitter` on the
+form, unless a click handler cancelled the click. The timer runs within the
+click's transient user activation (a few seconds in Chromium and Firefox; a
+timer of up to one second keeps it in Safari), so `respond` called directly
+from the `submit` listener may still open its window. Only the button sends:
+Enter in a form field submits nothing (the helper cancels it), because a
+questionnaire with several fields must not be sent half filled by a reader
 pressing Enter in the first one. A synthetic event has no default action, so
 the bridge never makes a real submission, navigation or POST possible. A
 `type="button"` with a `click` listener needs no bridge and behaves the same.

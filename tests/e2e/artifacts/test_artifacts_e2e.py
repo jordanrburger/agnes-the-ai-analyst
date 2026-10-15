@@ -635,7 +635,7 @@ def test_a_form_submit_button_opens_the_confirmation_window_and_enter_does_not(a
     resp = api.patch(f"/api/artifacts/{pub['id']}", json={"form_responses": True})
     assert resp.status_code == 200, resp.text
 
-    page.goto(_reader_url(reader_base, pub["share_id"]), wait_until="load")
+    _goto_through_sign_in_gate(page, _reader_url(reader_base, pub["share_id"]))
     page.wait_for_function("() => window.Agnes && window.Agnes.formResponses()", timeout=30_000)
     page.press("#name", "Enter")
     with page.expect_popup(timeout=10_000) as popup_info:

@@ -682,8 +682,6 @@
   }
 
   function bridgeFormSubmission() {
-    var pending = null;
-
     window.addEventListener("keydown", function (e) {
       if (e.key !== "Enter" || e.isComposing) { return; }
       var field = e.target;
@@ -696,25 +694,22 @@
       if (!e.target || typeof e.target.closest !== "function") { return; }
       var control = e.target.closest("button, input");
       if (!isSubmitControl(control)) { return; }
-      var click = { event: e, control: control, done: false };
-      pending = click;
+      var cancelled = false;
+      Event.prototype.preventDefault.call(e);
+      Object.defineProperties(e, {
+        preventDefault: { configurable: true, value: function () { cancelled = true; } },
+        defaultPrevented: { configurable: true, get: function () { return cancelled; } },
+        returnValue: {
+          configurable: true,
+          get: function () { return !cancelled; },
+          set: function (value) { if (value === false) { cancelled = true; } }
+        }
+      });
       window.setTimeout(function () {
-        if (pending === click) { pending = null; }
-        if (click.done || e.defaultPrevented) { return; }
-        click.done = true;
+        if (cancelled || !control.isConnected || !isSubmitControl(control)) { return; }
         dispatchSubmit(control.form, control);
       }, 0);
     }, true);
-
-    window.addEventListener("click", function (e) {
-      var click = pending;
-      if (!click || click.event !== e) { return; }
-      pending = null;
-      if (e.defaultPrevented) { click.done = true; return; }
-      e.preventDefault();
-      click.done = true;
-      dispatchSubmit(click.control.form, click.control);
-    });
   }
 
   if (formResponses && typeof window.addEventListener === "function") { bridgeFormSubmission(); }
