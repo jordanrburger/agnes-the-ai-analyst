@@ -66,6 +66,7 @@ EXPECTED_RESOURCE_TYPES = frozenset(
         "google_compute_disk",
         "google_compute_disk_resource_policy_attachment",
         "google_compute_firewall",
+        "google_compute_reservation",
         "google_compute_instance",
         "google_compute_resource_policy",
         "google_monitoring_alert_policy",
