@@ -242,7 +242,7 @@ function AppList({
 
 export function AppsSection(props: AppsSectionProps) {
   const { server, fetch, draining, toolId, stalePick, onRead, chosen, onChosen, disabled } = props
-  const busy = draining || fetch.kind === 'fetching'
+  const busy = draining || fetch.kind === 'fetching' || props.mapSaving
   const body = () => {
     if (!server)
       return (

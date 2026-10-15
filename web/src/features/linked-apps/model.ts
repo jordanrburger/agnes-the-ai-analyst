@@ -50,8 +50,8 @@ export function keptWords(n: number) {
   return ` ${n > 1 ? `${n} apps` : 'One app'} from an earlier read ${n > 1 ? 'stay' : 'stays'} cataloged, and publishing still shares the ones left on in step 2.`
 }
 
-function materializeErrors(result: MaterializeResult) {
-  return result.errors
+function materializeErrors(errors: MaterializeResult['errors']) {
+  return errors
     .map(
       (error) =>
         `${error.tool ? `${error.tool}: ` : ''}${error.error || error.code || 'unknown error'}`,
@@ -76,7 +76,8 @@ export async function readApps(
     if (!(error instanceof ApiError && error.status === 409)) throw error
   }
   const result = await client.materialize(serverId, toolId)
-  if (result.errors.length > 0) throw new Error(`Materialize failed: ${materializeErrors(result)}`)
+  const failures = result.errors.filter((error) => error.code !== 'empty_upstream')
+  if (failures.length > 0) throw new Error(`Materialize failed: ${materializeErrors(failures)}`)
   let rows
   try {
     rows = await client.apps(serverId)

@@ -63,9 +63,10 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
   const candidates = server?.listerCandidates ?? []
   const stalePick = toolPick !== null && !candidates.some((tool) => tool.id === toolPick)
   const toolId = stalePick ? toolPick : (toolPick ?? server?.listerToolId ?? null)
-  const busy = draining || fetch.kind === 'fetching'
+  const busy = draining || fetch.kind === 'fetching' || mapSaving
 
   async function read(id: string, tool: string) {
+    const known = new Set(fetch.kind === 'read' ? fetch.result.apps.map((app) => app.slug) : [])
     const my = ++gen.current
     if (inflight.current) {
       setDraining(true)
@@ -80,7 +81,14 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
       const result = await pending
       if (my === gen.current) {
         setFetch({ kind: 'read', result })
-        setChosenApps(new Set(result.apps.map((app) => app.slug)))
+        setChosenApps(
+          (previous) =>
+            new Set(
+              result.apps
+                .map((app) => app.slug)
+                .filter((slug) => !known.has(slug) || previous.has(slug)),
+            ),
+        )
         setMapDraft(result.map)
       }
     } catch (error) {
@@ -100,6 +108,16 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
     setMapDraft({})
     setMapError(null)
     setPublishError(null)
+  }
+
+  function pickTool(id: string) {
+    gen.current += 1
+    setToolPick(id)
+    setFetch({ kind: 'idle' })
+    setDraining(false)
+    setChosenApps(new Set())
+    setMapDraft({})
+    setMapError(null)
   }
 
   async function saveMap() {
@@ -187,7 +205,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
         draining={draining}
         toolId={toolId}
         stalePick={stalePick}
-        onToolPick={setToolPick}
+        onToolPick={pickTool}
         onRead={() => serverId && toolId && void read(serverId, toolId)}
         chosen={chosenApps}
         onChosen={setChosenApps}
