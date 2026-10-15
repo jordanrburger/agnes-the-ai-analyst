@@ -487,8 +487,9 @@ How it decides what to touch (a 3-way diff):
 |--------------------------------------------------------|----------------------------------------------------------|
 | File in template, **not** on disk                      | **created**                                              |
 | On disk, identical to the new template                 | no-op                                                    |
+| **Template did not change the file** (new template matches baseline) | **kept** as it is on disk, analyst edits included, no backup |
 | On disk, **unchanged by the analyst** (matches baseline)| **updated** in place, no backup                          |
-| On disk, **changed by the analyst** (differs from baseline) | original copied to `<name>.bak.<timestamp>`, then **updated** |
+| On disk, **changed by the analyst** and changed by the template | original copied to `<name>.bak.<timestamp>`, then **updated** |
 | On disk, **not in the template**                       | **preserved** (left untouched)                           |
 
 The "baseline" is the exact template zip Agnes last installed. It is
@@ -501,7 +502,12 @@ successful update, so the comparison always reflects "what the analyst
 started from". Workspaces initialised by an older CLI (or moved to a new
 path) have no baseline; the first `agnes update-workspace` then
 conservatively backs up *every* changed file and establishes the baseline
-going forward.
+going forward. A new template commit therefore only touches the files it
+actually changed: a file the analyst maintains (a project list seeded with
+one example row, say) survives every later update until the template itself
+edits that file. `agnes init --force` is the exception: it is the explicit
+reset, so a file you edited is backed up and replaced with the template copy
+even when the template did not change it.
 
 `agnes update-workspace` reads the server URL + PAT from the analyst's
 saved config (like `agnes pull`) and **does not re-pull parquets**. On an
