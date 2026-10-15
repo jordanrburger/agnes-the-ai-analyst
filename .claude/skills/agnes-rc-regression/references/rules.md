@@ -33,9 +33,11 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
   `$RUN/baseline.env`, `$RUN/rc.auth`,
   `$RUN/baseline.auth`, `$RUN/state.json`, `$RUN/state.baseline-instance.json`,
   your persona header files `$RUN/<charter>/*.auth`, and the CLI's own token
-  store inside `$RUN/<charter>/`: every CLI call runs with exactly
-  `HOME=$RUN/<charter>/home AGNES_CONFIG_DIR=$RUN/<charter>/home/.config/agnes`,
-  so it never writes to the operator's own profiles and the cleanup finds it. Select response fields explicitly with jq.
+  store inside `$RUN/<charter>/`: every CLI call runs as
+  `env -u AGNES_TOKEN -u AGNES_PROFILE HOME=$RUN/<charter>/home
+  AGNES_CONFIG_DIR=$RUN/<charter>/home/.config/agnes AGNES_SERVER=$AGNES_RC_URL agnes ...`,
+  so an exported server or token never redirects it, it never writes to the
+  operator's own profiles, and the cleanup finds its store. Select response fields explicitly with jq.
   No `curl -v` or `-i` on auth endpoints; when a header matters, print only its
   name or a redacted value (Location on auth redirects, Set-Cookie).
 - Run `python scripts/rc/scan_secrets.py <file>` on every evidence file before
