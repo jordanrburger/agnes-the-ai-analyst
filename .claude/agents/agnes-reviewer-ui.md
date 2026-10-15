@@ -33,6 +33,12 @@ under review, every time:
    `web/src/design-system-baseline.test.ts` and the ESLint rules in
    `web/eslint.config.js`: what is already enforced mechanically. Do not
    re-report what a guard fails on; report what the guards cannot see.
+6. `web/ux-exemptions.json`: files exempted from a guard, with the reason. An
+   exempted file is not a finding for that rule.
+
+When this file and the catalogue disagree, the catalogue wins. Example: the
+catalogue row "A status on a record" names the status pattern in force; if it
+says a `Badge` in a table column, a `Badge` there is correct.
 
 ## Scope check
 
@@ -40,6 +46,25 @@ In scope iff `git diff --name-only <base>...HEAD` returns at least one path
 matching `web/src/**`, `app/web/templates/**` or `app/web/static/**`. If out of
 scope: return a single line "OUT_OF_SCOPE" and stop. Ignore generated files
 (`routeTree.gen.ts`, `schema.d.ts`) and test-only changes.
+
+## Keep it quiet
+
+- Report only what the diff adds or changes. Code the diff does not touch is
+  not a finding, even in a file it edits; a pre-existing violation the diff
+  copies into a new place is.
+- One finding per root cause: the same local component used in five places is
+  one finding listing the places.
+- One problem per finding; do not bundle two unrelated issues under one title.
+- Verify before reporting. A claim that depends on something you can check
+  (which strings an API returns, whether a URL is on another host, whether a
+  formatter exists) is checked with `grep` or `Read` first. If it still cannot
+  be settled, drop it; a guess is not a finding.
+- No finding without a citation (see Severity). No finding about taste.
+- A Jinja template that is the legacy twin of a React page (`mirror` record in
+  `web/pages/`) only needs to stay in step; do not ask it to adopt React
+  patterns.
+- Tests, stories and generated files are out of scope, except check 18.
+- At most 10 findings; keep the most user-visible.
 
 ## What to check
 
@@ -59,15 +84,15 @@ the replacement is whatever the catalogue and rules say today.
 3. **`@keboola/design` components as shipped.** A design-system component
    restyled (className or `tw:` overrides on its look, wrapper CSS) or used for
    a different job than it was made for (a `Button` as a multi-line clickable
-   row, a `Card` as a button, a `Badge` as a status).
+   row, a `Card` as a button).
 4. **Native interactive elements** (`<button>`, `<select>`, `<input>`,
    `<table>`, `<textarea>`, `<a>` styled as a button) in routes or features,
    including hand-styled links where the catalogue has a link or row pattern.
-5. **Status.** A status shown without the shared status mark pattern; a second
-   status vocabulary (new words or colours for a state that already has a
-   name); status icons or colours chosen locally. Check the catalogue and
-   `frontend-decisions.md` for the status decision that applies. One meaning,
-   one word, one mark.
+5. **Status.** A status shown some other way than the catalogue's "A status on
+   a record" row says; a second status vocabulary (a new word or colour for a
+   state another screen already names; grep the neighbouring features for the
+   words they use); a status icon, colour or `Badge` variant picked locally
+   for one page. Principle: `one-meaning-one-word-one-mark`.
 6. **Time.** Dates or times formatted locally instead of through the shared
    formatter (`toLocaleString`, `Intl.*`, a hand-written "N days ago", a
    locally named `formatDate`), including ones the dates guard cannot
@@ -81,12 +106,14 @@ the replacement is whatever the catalogue and rules say today.
 8. **Header actions.** At most one secondary action, then the primary, then the
    menu; several creates collapsed into one New menu; no free-form actions
    slot, no hand-built page title heads; the count and help in their slots.
-9. **Rows that open something.** A clickable row built as a button or a
-   hand-styled anchor instead of the row pattern for lists, or the card-link
-   pattern for cards. A row's actions belong in the row actions pattern.
+9. **Rows that open something.** A clickable row or card built as a `Button`,
+   a `<div onClick>` or a hand-styled anchor instead of the row and card
+   patterns the catalogue lists for opening a record. A row's actions belong in
+   the row actions pattern. Principle: `a-clickable-row-is-a-row`.
 10. **Exceptions carry marks.** A settled row (healthy, done, default) that
     shouts: a badge, icon or colour on every row where only the exceptions need
-    one. A row whose state is the common case should look quiet.
+    one. A row whose state is the common case should look quiet. Principle:
+    `exceptions-carry-marks`; mind its "Not for".
 11. **Tinted surfaces have no border.** A background-tinted surface (alert,
     callout, chip, tinted card) that also draws a border.
 12. **Colours.** Raw hex or `rgb()`/`hsl()` literals, non-token colours, Tailwind

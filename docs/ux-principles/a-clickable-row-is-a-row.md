@@ -1,6 +1,6 @@
 # a-clickable-row-is-a-row
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** A row or card that opens a record is built with the shared row or card-link pattern, never as a button or a hand-styled link, so it behaves, focuses and looks like every other row.
 

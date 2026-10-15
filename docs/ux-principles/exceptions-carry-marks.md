@@ -1,6 +1,6 @@
 # exceptions-carry-marks
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** In a collection, only the rows that need attention carry a mark; settled rows (healthy, done, default) stay quiet, so an exception is the first thing the eye finds.
 

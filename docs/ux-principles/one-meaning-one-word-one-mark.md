@@ -1,6 +1,6 @@
 # one-meaning-one-word-one-mark
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** A state is shown the same way everywhere: one meaning has one word and one mark, taken from the shared status vocabulary, and a page never invents a word, colour or icon for a state.
 
@@ -18,4 +18,4 @@
 **Known gaps:**
 
 - No guard recognises a locally written status word, colour or icon.
-- Status shown through a `@keboola/design` `Badge` or a plain coloured text is not detected.
+- A status written as plain coloured text, or a `Badge` variant picked for one page, is not detected.

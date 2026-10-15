@@ -27,8 +27,9 @@ to correct it. `agnes-reviewer-ui` walks the same list at review time.
    where a rule applies, and a guard where the rule can be checked. If the
    problem is one that will recur on other pages, register a principle
    (`agnes-ux-principles` skill).
-5. **Status.** Show a status only through the shared status mark pattern and
-   its vocabulary, as the catalogue and decisions define it. Never invent a
+5. **Status.** Show a status only the way the catalogue's "A status on a
+   record" row says, with the words neighbouring screens already use for that
+   state. Never invent a
    word, a colour or an icon for a state; if the state you need has no name
    yet, that is a pattern change (step 4). One meaning, one word, one mark.
 6. **Time.** Show every point in time through the shared moment formatter or
