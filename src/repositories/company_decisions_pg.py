@@ -80,6 +80,14 @@ class CompanyDecisionsPgRepository:
         with self._engine.connect() as conn:
             return self._one(conn, decision_id)
 
+    def get_many(self, decision_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+        ids = list(dict.fromkeys(decision_ids))
+        if not ids:
+            return {}
+        stmt = sa.select(self._t).where(self._t.c.id.in_(ids))
+        with self._engine.connect() as conn:
+            return {row["id"]: dict(row) for row in conn.execute(stmt).mappings()}
+
     def list_visible(
         self,
         *,
