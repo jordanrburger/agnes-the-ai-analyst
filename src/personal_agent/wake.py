@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from src.personal_agent import prompt as wake_prompt
 from src.personal_agent import spend
-from src.personal_agent.batches import Deferral, RunSummary, finalize, live_reason, next_period_start
+from src.personal_agent.batches import BUDGET_RETRY, Deferral, RunSummary, finalize, live_reason
 from src.personal_agent.model_client import call_messages, input_bound, messages_client, usage_of
 from src.personal_agent.owner_reads import OwnerReadError, OwnerReads, deps_still_valid, merge_deps
 from src.personal_agent.settings import setting
@@ -284,7 +284,9 @@ def _model_loop(
             return _Stop(None)
         attempt = spend.reserve(ctx.user_id, ctx.batch_id, model, bound, max_out)
         if attempt is None:
-            return _Stop(Deferral("budget", next_period_start(datetime.now(UTC))))
+            moment = datetime.now(UTC)
+            spend.notify_exhausted(ctx.user_id, moment)
+            return _Stop(Deferral("budget", moment + BUDGET_RETRY))
         try:
             response = call_messages(
                 client,

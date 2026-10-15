@@ -6,9 +6,8 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
-from src.personal_agent.batches import day_start, live_reason
+from src.personal_agent.batches import live_reason
 from src.personal_agent.owner_reads import deps_still_valid
-from src.personal_agent.settings import setting
 
 log = logging.getLogger(__name__)
 
@@ -207,21 +206,7 @@ def _gate(repo: Any, row: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _claim_inbox(repo: Any, row: dict[str, Any]) -> dict[str, Any] | None:
-    outbox_id = str(row["id"])
-    if row.get("digest_id"):
-        if not repo.claim_destination(outbox_id, "inbox", "pending", "uncertain"):
-            return {"skipped": "claimed"}
-        return None
-    claimed = repo.claim_inbox_within_limit(
-        outbox_id,
-        str(row["user_id"]),
-        day_start(datetime.now(UTC)),
-        int(setting("max_messages_per_day")),
-    )
-    if claimed == "limit":
-        _skip_unsent(repo, row)
-        return {"dropped": "daily_limit"}
-    if claimed == "taken":
+    if not repo.claim_destination(str(row["id"]), "inbox", "pending", "uncertain"):
         return {"skipped": "claimed"}
     return None
 

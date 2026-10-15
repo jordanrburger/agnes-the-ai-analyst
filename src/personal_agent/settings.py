@@ -15,7 +15,6 @@ DEFAULTS: dict[str, Any] = {
     "max_output_tokens": 1000,
     "wake_deadline_seconds": 60,
     "instance_concurrency": 4,
-    "max_messages_per_day": 10,
     "rules_max_chars": 4000,
     "include_groups": (),
     "exclude_groups": (),

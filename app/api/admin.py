@@ -3937,11 +3937,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 4,
             "hint": ("Most wakes running at the same time on the instance. Read on every sweep."),
         },
-        "max_messages_per_day": {
-            "kind": "int",
-            "default": 10,
-            "hint": ("Most messages one person's personal agent delivers in a UTC day. Read on every delivery."),
-        },
         "rules_max_chars": {
             "kind": "int",
             "default": 4000,
