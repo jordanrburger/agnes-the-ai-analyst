@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -43,7 +43,7 @@ from markupsafe import Markup, escape
 from starlette.routing import compile_path
 
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
-from app.auth.dependencies import get_current_user, is_local_dev_mode, require_session_token
+from app.auth.dependencies import get_current_user, get_optional_user, is_local_dev_mode, require_session_token
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_agent_profiles_enabled,
@@ -1241,7 +1241,7 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
         if route.admin
         else _no_user
         if route.public
-        else require_session_token
+        else get_optional_user
         if route.session_only
         else get_current_user
     )
@@ -1250,6 +1250,11 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
     splat = is_splat(route.path)
 
     async def handler(request: Request, user: dict | None = Depends(dependency)) -> Response:
+        if route.session_only:
+            if user is None:
+                target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+                return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
+            user = await run_in_threadpool(require_session_token, request, user)
         if route.redirect is not None:
             target = await run_in_threadpool(REDIRECTS[route.redirect], request, user)
             if target:
