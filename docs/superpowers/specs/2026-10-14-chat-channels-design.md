@@ -408,10 +408,12 @@ erase, described with its memory consequences in §7.5.
 
 - **One record per Channel Thread**, not per seat, built from the shared
   transcript. `ConversationRecord` gains the channel id, and every turn carries
-  its speaker: a person through the existing `Message.author_user_id` (added by
-  memory M9, #4314), an agent through a per-turn agent id. No second
+  its speaker: a person through `Message.author_user_id`, an agent through a
+  per-turn agent id. `author_user_id` is added by memory M9
+  ([#4314](https://github.com/keboola/agnes-the-ai-analyst/pull/4314)), which is
+  not merged on 2026-10-15; stage 4 starts only after it is. No second
   person-author field. The record has no single `user_id`.
-- **Speakers are credited.** Memory M9 already makes a signal's `user_id` the
+- **Speakers are credited.** Memory M9 (#4314) makes a signal's `user_id` the
   author of its evidence turns, so "distinct users" thresholds count the people
   who spoke (built for co-sessions, commit 21528c245a). Channel threads reuse
   it with one change: M9 breaks a tie (owner and guest both typed evidence) in
@@ -637,7 +639,7 @@ The detailed implementation plan is written after this spec is approved.
 | **1. Core** | Tables; `ChannelPrincipal` and the site sweep; membership and scope rules; threads with one agent per thread via @mention; Thread Footprint and visibility; per-person refusals; REST and CLI; the live conversation pattern, then `/channels` pages; user docs. Delegation refused; channels excluded from session analysis. | R1, R2 |
 | **2. Several agents** | Seats per agent; turn queue; Agent Handoff with limits; delegation under the channel principal | 1 |
 | **3. Ask Privately** | Private continuation with summary seed; Share to channel | 1 |
-| **4. Learning** | Thread records with speakers; signals and proposals with `agent_id` and `channel_id`; memory delivery into channel seats; channel threads join session analysis and capture; deleting a channel erases its memory (§7.5) | 1, R3; the memory amendment of §7.5, built by the memory work: the `chat_channel` scope kind and live membership on read in M10, `agent:/chat_channel:` in M11, widening in M13 |
+| **4. Learning** | Thread records with speakers; signals and proposals with `agent_id` and `channel_id`; memory delivery into channel seats; channel threads join session analysis and capture; deleting a channel erases its memory (§7.5) | 1, R3; memory M9 merged (#4314: `Message.author_user_id` and speaker crediting); the memory amendment of §7.5, built by the memory work: the `chat_channel` scope kind and live membership on read in M10, `agent:/chat_channel:` in M11, widening in M13 |
 | **5. Slack** | Linking; member mirroring; outside-readers mode; plain-reply context; several agents in Slack; migration rules | 2, R4 |
 | **6. MCP** | `channel_list`, `channel_thread_read`, `channel_post` | 1 |
 
