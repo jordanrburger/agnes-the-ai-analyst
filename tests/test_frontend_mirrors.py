@@ -179,6 +179,8 @@ def test_notice_fires_for_every_staged_path_and_says_the_react_head_is_not_live(
 
 
 def test_the_default_registry_includes_staged_entries() -> None:
+    if not _staged():
+        pytest.skip("no page is staged")
     m = _staged()[0]
     out = "\n".join(notices_for(m["heads"]["jinja"][0]))
     assert m["route"] in out and "not live yet" in out

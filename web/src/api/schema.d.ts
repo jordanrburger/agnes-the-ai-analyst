@@ -11561,10 +11561,12 @@ export interface paths {
          * @description List flea-market guardrail submissions newest-first.
          *
          *     All filters AND together. ``status`` is comma-separated
-         *     (e.g. ``blocked_inline,blocked_llm``). ``submitter`` matches
-         *     ``submitter_id`` exactly. ``type`` is one of ``skill`` / ``agent`` /
-         *     ``plugin``. ``name`` and ``version`` are case-insensitive substrings.
-         *     ``limit`` clamped to [1, 500].
+         *     (e.g. ``blocked_inline,blocked_llm``); ``archived`` and ``deleted`` are
+         *     lifecycle states and combine with the verdict statuses as alternatives.
+         *     ``submitter`` matches ``submitter_id`` exactly. ``type`` is a
+         *     comma-separated list of ``skill`` / ``agent`` / ``plugin``. ``name`` and
+         *     ``version`` are case-insensitive substrings; ``q`` matches the name,
+         *     version or submitter email. ``limit`` clamped to [1, 500].
          */
         get: operations["admin_list_store_submissions_api_admin_store_submissions_get"];
         put?: never;
@@ -52565,8 +52567,20 @@ export interface components {
             limit: number;
             /** Skip */
             skip: number;
+            /**
+             * Submitters
+             * @default []
+             */
+            submitters: components["schemas"]["StoreSubmitterItem"][];
             /** Total */
             total: number;
+        };
+        /** StoreSubmitterItem */
+        StoreSubmitterItem: {
+            /** Submitter Email */
+            submitter_email?: string | null;
+            /** Submitter Id */
+            submitter_id: string;
         };
         /**
          * StoredExecutionProfile
@@ -77470,6 +77484,7 @@ export interface operations {
                 type?: string | null;
                 name?: string | null;
                 version?: string | null;
+                q?: string | null;
                 sort?: string | null;
                 order?: string | null;
                 limit?: number;

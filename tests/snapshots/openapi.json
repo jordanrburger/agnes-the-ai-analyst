@@ -65331,6 +65331,14 @@
             "title": "Skip",
             "type": "integer"
           },
+          "submitters": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/StoreSubmitterItem"
+            },
+            "title": "Submitters",
+            "type": "array"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -65343,6 +65351,30 @@
           "skip"
         ],
         "title": "StoreSubmissionsListResponse",
+        "type": "object"
+      },
+      "StoreSubmitterItem": {
+        "properties": {
+          "submitter_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitter Email"
+          },
+          "submitter_id": {
+            "title": "Submitter Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submitter_id"
+        ],
+        "title": "StoreSubmitterItem",
         "type": "object"
       },
       "StoredExecutionProfile": {
@@ -108161,7 +108193,7 @@
     },
     "/api/admin/store/submissions": {
       "get": {
-        "description": "List flea-market guardrail submissions newest-first.\n\nAll filters AND together. ``status`` is comma-separated\n(e.g. ``blocked_inline,blocked_llm``). ``submitter`` matches\n``submitter_id`` exactly. ``type`` is one of ``skill`` / ``agent`` /\n``plugin``. ``name`` and ``version`` are case-insensitive substrings.\n``limit`` clamped to [1, 500].",
+        "description": "List flea-market guardrail submissions newest-first.\n\nAll filters AND together. ``status`` is comma-separated\n(e.g. ``blocked_inline,blocked_llm``); ``archived`` and ``deleted`` are\nlifecycle states and combine with the verdict statuses as alternatives.\n``submitter`` matches ``submitter_id`` exactly. ``type`` is a\ncomma-separated list of ``skill`` / ``agent`` / ``plugin``. ``name`` and\n``version`` are case-insensitive substrings; ``q`` matches the name,\nversion or submitter email. ``limit`` clamped to [1, 500].",
         "operationId": "admin_list_store_submissions_api_admin_store_submissions_get",
         "parameters": [
           {
@@ -108242,6 +108274,22 @@
                 }
               ],
               "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {

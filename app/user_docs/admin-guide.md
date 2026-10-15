@@ -302,6 +302,14 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   you fix the repository and sync again. The same tab binds an agent's system
   prompt to a file in the repository, so the prompt follows that file on
   every sync.
+- [Submissions](/admin/store/submissions): the skills, plugins and agent
+  templates people upload to the store, with their review state. One search
+  box finds a submission by its name, version or submitter's email; every
+  word you type must match. **Filter** narrows the list by status and type,
+  where you can pick several of each, and by one submitter. The search and
+  filters stay in the page address, so a reload or a shared link keeps them.
+  Open a submission to read its review findings, override a blocked review,
+  rescan it or download its bundle.
 
 ## 8. Server configuration
 
