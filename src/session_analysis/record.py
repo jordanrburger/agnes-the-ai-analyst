@@ -79,6 +79,7 @@ SUCCESS_SIGNAL_SOURCES = (
     "abrupt_termination",
     "long_engaged",
     "llm_verdict",
+    "probe",
 )
 
 #: Bump ONLY for a deliberate prompt change — it invalidates every cached

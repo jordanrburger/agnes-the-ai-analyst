@@ -690,6 +690,17 @@ def _guarded(what: str, ref: str, fn: Any) -> bool:
         return False
 
 
+def _warn_not_linked(issue_id: str, external_id: str, current: dict[str, Any]) -> None:
+    linked = current.get("external_key")
+    if linked:
+        advice = f"it is linked to {linked} and Agnes ignores {external_id}; close whichever one is not in use"
+    elif current.get("status") == "resolved":
+        advice = f"it was resolved locally while it was being filed and Agnes will not apply its updates; close {external_id}"
+    else:
+        advice = f"the report changed while it was being filed; check whether {external_id} is needed"
+    logger.warning("issue %s was not linked to %s, which the tracker created: %s", issue_id, external_id, advice)
+
+
 def _deliver_report(issue_id: str) -> bool:
     """File one report if it still needs filing. Safe to call twice.
 
@@ -773,17 +784,8 @@ def _deliver_report(issue_id: str) -> bool:
             current = repo.get(issue_id) or {}
             if current.get("external_key") == result.external_id:
                 return True
-            resolved_here = current.get("status") == "resolved" and current.get("external_key") is None
-            logger.warning(
-                "issue %s was not linked to %s, which the tracker created: %s. Close %s there.",
-                issue_id,
-                result.external_id,
-                "it was resolved locally while it was being filed, and Agnes will not apply that ticket's updates"
-                if resolved_here
-                else "the report changed while it was being filed",
-                result.external_id,
-            )
-            return False
+            _warn_not_linked(issue_id, result.external_id, current)
+            return bool(current.get("external_key"))
         from src.audit_helpers import log_safe
 
         log_safe(

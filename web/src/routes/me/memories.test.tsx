@@ -276,13 +276,15 @@ describe('UserMemoriesPage', () => {
     expect(box).toHaveValue('Prefer weekly reports')
   })
 
-  it('says notes are kept without asking when the agent saves them automatically', async () => {
-    mount({ mode: 'auto' })
-    expect(
-      await screen.findByText(
-        'Agnes keeps notes about you during a conversation without asking. You can edit or remove them below.',
-      ),
-    ).toBeInTheDocument()
+  it.each([
+    ['propose', /Ask before saving/],
+    ['auto', /Save automatically/],
+    ['off', /Don't remember/],
+  ] as const)('shows the %s setting as the selected choice', async (mode, name) => {
+    mount({ mode })
+    const choice = await screen.findByRole('radio', { name })
+    await waitFor(() => expect(choice).toBeChecked())
+    expect(screen.getAllByRole('radio', { checked: true })).toHaveLength(1)
   })
 
   it('counts only active notes in the footer', async () => {
@@ -301,53 +303,18 @@ describe('UserMemoriesPage', () => {
     ).toBeInTheDocument()
   })
 
-  it('switches the setting between propose and off', async () => {
+  it('saves each choice the person picks', async () => {
     const user = userEvent.setup()
     mount({ mode: 'propose' })
-    const toggle = await screen.findByRole('switch', { name: 'Remember things about me' })
-    await waitFor(() => expect(toggle).toBeChecked())
-    expect(screen.getByText('On')).toBeInTheDocument()
-    expect(
-      screen.getByText(
-        'Agnes may suggest notes during a conversation. Nothing is kept until you save it.',
-      ),
-    ).toBeInTheDocument()
-    await user.click(toggle)
+    await screen.findByRole('radio', { name: /Ask before saving/ })
+    await user.click(screen.getByRole('radio', { name: /Save automatically/ }))
+    await user.click(screen.getByRole('radio', { name: /Don't remember/ }))
+    await user.click(screen.getByRole('radio', { name: /Save automatically/ }))
     await waitFor(() =>
       expect(calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([
+        { memory_write_mode: 'auto' },
         { memory_write_mode: 'off' },
-      ]),
-    )
-    expect(await screen.findByText('Off')).toBeInTheDocument()
-    expect(screen.getByText("Agnes won't suggest notes or use the ones below.")).toBeInTheDocument()
-  })
-
-  it('turns the setting on from off as propose', async () => {
-    const user = userEvent.setup()
-    mount({ mode: 'off' })
-    const toggle = await screen.findByRole('switch', { name: 'Remember things about me' })
-    await waitFor(() => expect(toggle).not.toBeChecked())
-    await user.click(toggle)
-    await waitFor(() =>
-      expect(calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([
-        { memory_write_mode: 'propose' },
-      ]),
-    )
-  })
-
-  it('shows auto as on, and off then on sends off then propose', async () => {
-    const user = userEvent.setup()
-    mount({ mode: 'auto' })
-    const toggle = await screen.findByRole('switch', { name: 'Remember things about me' })
-    await waitFor(() => expect(toggle).toBeChecked())
-    expect(screen.getByText('On')).toBeInTheDocument()
-    await user.click(toggle)
-    await waitFor(() => expect(toggle).not.toBeChecked())
-    await user.click(toggle)
-    await waitFor(() =>
-      expect(calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([
-        { memory_write_mode: 'off' },
-        { memory_write_mode: 'propose' },
+        { memory_write_mode: 'auto' },
       ]),
     )
   })

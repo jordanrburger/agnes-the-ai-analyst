@@ -2443,7 +2443,7 @@ def register_foundation_tools(
         `review_overdue`.
 
         Args:
-            query: Keep decisions whose title or statement contains this text.
+            query: Keep decisions where every word of this text appears, in any order, in the title or statement (case-insensitive).
             domain_id: Keep only decisions governing this memory domain.
             limit: Page size, 1-200 (default 50).
 
@@ -6622,8 +6622,10 @@ def register_foundation_tools(
     ) -> dict:
         """Remember something the user told you: a note about them, or a fact for the whole organization.
 
-        The user, not you, makes the final choice on the line under your answer — **Save for me** or
-        **Suggest for everyone**. The ``scope`` you pass only preselects one.
+        When the note waits for the user, they make the final choice on the line under your
+        answer — **Save for me** or **Suggest for everyone**; the ``scope`` you pass only
+        preselects one. When it is saved at once, the line reads **Remembered** with **Undo** and
+        **Edit**.
 
         ``scope="personal"`` (the default) is for a standing preference about how this person wants
         answers (units, language, level of detail, preferred breakdowns), for what they work on
@@ -6638,7 +6640,7 @@ def register_foundation_tools(
         ``status`` says what happened:
         ``pending`` means the user sees a proposal under your answer and decides, and nothing is
         saved until they do; ``active`` means the note is already saved and applies from their next
-        conversation, with no approval step. Tell the user what ``status`` says, never the other
+        conversation, with no approval step; the user can undo or edit it under your answer. Tell the user what ``status`` says, never the other
         one.
 
         ``scope="organization"`` is for a company-wide fact the user stated: an organizational

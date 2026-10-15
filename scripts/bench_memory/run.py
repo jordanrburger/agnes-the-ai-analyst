@@ -170,16 +170,18 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
     (directory / "failed.json").unlink(missing_ok=True)
     ingest_id = uuid.uuid4().hex
     agnes.reset_notebook(user.agent_id)
+    agnes.read_notebook(user)
     for session in item.sessions:
         estimate = settings.budget.reserve("relay")
         before_costs = admin.user_costs()
-        before_notes = agnes.read_notebook(user.agent_id).active_notes
+        before_ids = agnes.note_ids(user.agent_id)
+        before_notes = agnes.active_note_count(user.agent_id)
         try:
             result = _relay_with_retry(settings, user, item.relay(session, instructed=arm == "b1i"))
             status, error = "ok", None
         except Exception as exc:  # noqa: BLE001
             result, status, error = {}, "error", str(exc)[:500]
-        row = {
+        row: dict[str, Any] = {
             "session_index": session.index,
             "session_date": session.date_text,
             "status": status,
@@ -187,7 +189,8 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
             "seconds": result.get("seconds"),
             "chat_session_id": result.get("session_id"),
             "notes_before": before_notes,
-            "notes_after": agnes.read_notebook(user.agent_id).active_notes,
+            "notes_after": agnes.active_note_count(user.agent_id),
+            "notes_backdated": agnes.backdate_notes(agnes.note_ids(user.agent_id) - before_ids, session.date),
             "cost": agnes.cost_delta(before_costs, admin.user_costs(), user.user_id),
         }
         settings.budget.settle("relay", estimate, row["cost"]["cost_usd"])
@@ -198,7 +201,7 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
     if arm == "b1" and E2E_ARM in settings.arms and not _e2e_item(settings, admin, user, item, ingest_id):
         (directory / "failed.json").write_text(json.dumps({"reason": "an end-to-end question failed"}))
         return
-    notebook = agnes.read_notebook(user.agent_id)
+    notebook = agnes.read_notebook(user)
     (directory / "notebook.md").write_text(notebook.text)
     (directory / "notebook_all.md").write_text(notebook.all_notes_text)
     meta = {k: v for k, v in notebook.__dict__.items() if not k.endswith("text")}
@@ -364,7 +367,11 @@ def answer(settings: Settings, items: list[Item], arm: str) -> None:
     print(f"{arm}: answered {len(pending)} questions", flush=True)
 
 
-def _judge_row(extractor: Any, row: dict) -> dict:
+def _judge_error(exc: Exception) -> dict:
+    return {"correct": False, "label": "ERROR", "reasoning": str(exc)[:300]}
+
+
+def _judge_row(extractor: Any, row: dict, reuse_j: dict | None = None) -> dict:
     if row["dataset"] == "longmemeval":
         verdict = scoring.lme_judge(
             extractor,
@@ -380,11 +387,19 @@ def _judge_row(extractor: Any, row: dict) -> dict:
         verdict = scoring.lme_judge(
             extractor, kind=row["kind"], abstention=True, question=row["question"], answer="", response=row["response"]
         )
-    else:
-        verdict = scoring.j_judge(
-            extractor, question=row["question"], gold_answer=row["gold"], response=row["response"]
-        )
-    return row | {"j": verdict, "f1": f1}
+        return row | {"j": verdict, "f1": f1}
+    return row | locomo_verdicts(extractor, row, reuse_j) | {"f1": f1}
+
+
+def locomo_verdicts(extractor: Any, row: dict, reuse_j: dict | None = None) -> dict:
+    verdict = reuse_j or scoring.j_judge(
+        extractor, question=row["question"], gold_answer=row["gold"], response=row["response"]
+    )
+    try:
+        strict = scoring.strict_judge(extractor, question=row["question"], answer=row["gold"], response=row["response"])
+    except Exception as exc:  # noqa: BLE001
+        strict = _judge_error(exc)
+    return {"j": verdict, "strict": strict}
 
 
 def judge_key(judge_model: str, epoch: str = "") -> str:
@@ -409,14 +424,23 @@ def judge(settings: Settings, arm: str) -> None:
     answers = list({r["question_id"]: r for r in rows}.values())
     path = settings.run_dir / arm / "judged.jsonl"
     verdicts = {row["question_id"]: row for row in latest(read_jsonl(path))}
+
+    def kept_j(row: dict) -> dict | None:
+        prior = verdicts.get(row["question_id"])
+        if (
+            prior is None
+            or prior["j"]["label"] == "ERROR"
+            or prior["response"] != row["response"]
+            or prior.get("notebook_id") != row.get("notebook_id")
+            or prior.get("judge_key") != current_judge
+        ):
+            return None
+        return prior["j"]
+
     pending = [
         row
         for row in answers
-        if row["question_id"] not in verdicts
-        or verdicts[row["question_id"]]["j"]["label"] == "ERROR"
-        or verdicts[row["question_id"]]["response"] != row["response"]
-        or verdicts[row["question_id"]].get("notebook_id") != row.get("notebook_id")
-        or verdicts[row["question_id"]].get("judge_key") != current_judge
+        if kept_j(row) is None or (verdicts[row["question_id"]].get("strict") or {}).get("label") == "ERROR"
     ]
     extractor = _extractor(settings.judge_model)
 
@@ -424,9 +448,9 @@ def judge(settings: Settings, arm: str) -> None:
         estimate = settings.budget.reserve("judge")
         with llm_context(workload="memory_benchmark", purpose=f"judge:{arm}"):
             try:
-                judged = _judge_row(extractor, row) | {"judge_key": current_judge}
+                judged = _judge_row(extractor, row, kept_j(row)) | {"judge_key": current_judge}
             except Exception as exc:  # noqa: BLE001
-                judged = row | {"j": {"correct": False, "label": "ERROR", "reasoning": str(exc)[:300]}, "f1": None}
+                judged = row | {"j": _judge_error(exc), "f1": None}
         settings.budget.settle("judge", estimate)
         return judged
 
