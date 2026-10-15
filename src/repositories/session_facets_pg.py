@@ -24,6 +24,7 @@ from sqlalchemy.engine import Engine
 
 from src.models.session_facets import SessionFacet
 from src.models.session_topics import SessionTopic, SessionTopicAssignment
+from src.session_analysis.record import MULTI_TURN_MIN_TURNS
 
 _DELETE_CHUNK = 1000
 
@@ -435,8 +436,10 @@ class SessionFacetsPgRepository:
             .order_by(sa.desc(sa.func.count()))
         )
 
-        by_sentiment_stmt = _filtered(sa.select(table.c.user_sentiment, sa.func.count().label("total"))).group_by(
-            table.c.user_sentiment
+        by_sentiment_stmt = (
+            _filtered(sa.select(table.c.user_sentiment, sa.func.count().label("total")))
+            .where(self._multi_turn())
+            .group_by(table.c.user_sentiment)
         )
 
         by_source_stmt = _filtered(
@@ -524,13 +527,11 @@ class SessionFacetsPgRepository:
     #: universal truth.
     LOW_CONFIDENCE_BELOW = 0.6
 
-    #: `estimated_satisfaction` at or below this reads as dissatisfied on the
-    #: 1-5 scale the extractor is asked for.
-    DISSATISFIED_AT_OR_BELOW = 2
+    NEGATIVE_SENTIMENTS = ("negative", "frustrated")
 
-    #: ...and at or above this reads as satisfied. The gap between the two is
-    #: deliberate: 3 is neutral and contradicts nothing.
-    SATISFIED_AT_OR_ABOVE = 4
+    @staticmethod
+    def _multi_turn() -> Any:
+        return SessionFacet.__table__.c.turn_count >= MULTI_TURN_MIN_TURNS
 
     #: Sentinel a caller passes as `category` to mean "the rows with no
     #: category at all". `task_category` is nullable, so the overview renders
@@ -563,35 +564,17 @@ class SessionFacetsPgRepository:
                 table.c.task_success_confidence.isnot(None),
                 table.c.task_success_confidence < cls.LOW_CONFIDENCE_BELOW,
             ),
-            # A contradiction is the row disagreeing with ITSELF: the verdict
-            # says one thing while the sentiment and satisfaction the same
-            # extraction produced say the other. Explicit user feedback and
-            # an external outcome are not contradictions — reconciliation
-            # Rules 1-2 are SUPPOSED to override the model there, and
-            # counting that as a defect would flag the feature working
-            # correctly.
             "contradiction": sa.and_(
                 table.c.success_signal_source.notin_(("explicit_feedback", "external_outcome")),
+                cls._multi_turn(),
                 sa.or_(
                     sa.and_(
                         table.c.task_succeeded.is_(True),
-                        sa.or_(
-                            table.c.user_sentiment.in_(("negative", "frustrated")),
-                            table.c.estimated_satisfaction <= cls.DISSATISFIED_AT_OR_BELOW,
-                        ),
+                        table.c.user_sentiment.in_(cls.NEGATIVE_SENTIMENTS),
                     ),
-                    # Symmetric with the branch above: EITHER opposing signal
-                    # is a contradiction, not both together. Requiring both
-                    # here meant a failed conversation the extraction scored
-                    # 5/5 went uncounted unless it also read as positive —
-                    # the single strongest disagreement a row can carry,
-                    # silently dropped from the count and the drill-through.
                     sa.and_(
                         table.c.task_succeeded.is_(False),
-                        sa.or_(
-                            table.c.user_sentiment == "positive",
-                            table.c.estimated_satisfaction >= cls.SATISFIED_AT_OR_ABOVE,
-                        ),
+                        table.c.user_sentiment == "positive",
                     ),
                 ),
             ),
@@ -779,6 +762,7 @@ class SessionFacetsPgRepository:
             terms.append(table.c.task_succeeded.is_(succeeded))
         if sentiment:
             terms.append(table.c.user_sentiment == sentiment)
+            terms.append(self._multi_turn())
         if failure_type:
             terms.append(table.c.failure_type == failure_type)
         if since is not None:

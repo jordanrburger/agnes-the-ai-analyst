@@ -383,12 +383,16 @@ def test_audit_counts_low_confidence_verdicts(pg_engine, monkeypatch):
 def test_audit_flags_a_row_that_contradicts_itself(pg_engine, monkeypatch):
     """A verdict disagreeing with the sentiment the SAME extraction produced."""
     repo = _make_repo(pg_engine, monkeypatch)
-    repo.upsert(_row("ok", task_succeeded=True, user_sentiment="positive", estimated_satisfaction=5))
+    repo.upsert(_row("ok", task_succeeded=True, user_sentiment="positive"))
     repo.upsert(_row("succeeded_but_angry", task_succeeded=True, user_sentiment="frustrated"))
-    repo.upsert(_row("succeeded_but_unhappy", task_succeeded=True, estimated_satisfaction=1))
-    repo.upsert(_row("failed_but_delighted", task_succeeded=False, user_sentiment="positive", estimated_satisfaction=5))
+    repo.upsert(_row("succeeded_but_unhappy", task_succeeded=True, user_sentiment="neutral", estimated_satisfaction=1))
+    repo.upsert(_row("failed_but_delighted", task_succeeded=False, user_sentiment="positive"))
+    repo.upsert(_row("one_turn_angry", task_succeeded=True, user_sentiment="frustrated", turn_count=1))
 
-    assert repo.audit(since=None, source=None)["contradictions"] == 3
+    assert repo.audit(since=None, source=None)["contradictions"] == 2
+    by_sentiment = {r["user_sentiment"]: r["total"] for r in repo.summary(since=None, source=None)["by_sentiment"]}
+    assert by_sentiment == {"positive": 2, "frustrated": 1, "neutral": 1}
+    assert repo.count_facets(source=None, category=None, succeeded=None, sentiment="frustrated") == 1
 
 
 def test_audit_does_not_count_rule_1_working_as_a_contradiction(pg_engine, monkeypatch):
@@ -406,7 +410,6 @@ def test_audit_does_not_count_rule_1_working_as_a_contradiction(pg_engine, monke
             "thumbed_down",
             task_succeeded=False,
             user_sentiment="positive",
-            estimated_satisfaction=5,
             success_signal_source="explicit_feedback",
         )
     )
@@ -423,7 +426,6 @@ def test_an_external_outcome_overriding_the_model_is_not_a_contradiction(pg_engi
             "reverted",
             task_succeeded=False,
             user_sentiment="positive",
-            estimated_satisfaction=5,
             success_signal_source="external_outcome",
         )
     )
@@ -607,33 +609,20 @@ def test_flags_agree_with_the_filter_that_selected_the_row(pg_engine, monkeypatc
 
 
 def test_a_single_opposing_signal_is_a_contradiction_either_way(pg_engine, monkeypatch):
-    """The two branches must be symmetric.
-
-    The failed branch used to require positive sentiment AND high
-    satisfaction together, while the succeeded branch accepted either. So a
-    failed conversation the same extraction scored 5/5 — the single
-    strongest disagreement a row can carry — was counted as consistent.
-    """
     repo = _make_repo(pg_engine, monkeypatch)
-    repo.upsert(_row("failed_but_delighted", task_succeeded=False, user_sentiment="neutral", estimated_satisfaction=5))
-    repo.upsert(_row("failed_but_positive", task_succeeded=False, user_sentiment="positive", estimated_satisfaction=3))
-    repo.upsert(_row("succeeded_but_unhappy", task_succeeded=True, user_sentiment="neutral", estimated_satisfaction=1))
-    repo.upsert(_row("succeeded_but_angry", task_succeeded=True, user_sentiment="frustrated", estimated_satisfaction=3))
-    # Consistent rows, one of each verdict, must stay out of the count.
-    repo.upsert(_row("fine", task_succeeded=True, user_sentiment="positive", estimated_satisfaction=5))
-    repo.upsert(_row("fairly_failed", task_succeeded=False, user_sentiment="frustrated", estimated_satisfaction=1))
+    repo.upsert(_row("failed_but_positive", task_succeeded=False, user_sentiment="positive"))
+    repo.upsert(_row("succeeded_but_negative", task_succeeded=True, user_sentiment="negative"))
+    repo.upsert(_row("succeeded_but_angry", task_succeeded=True, user_sentiment="frustrated"))
+    repo.upsert(_row("fine", task_succeeded=True, user_sentiment="positive"))
+    repo.upsert(_row("fairly_failed", task_succeeded=False, user_sentiment="frustrated"))
+    repo.upsert(_row("silent_success", task_succeeded=True, user_sentiment="no_reaction"))
 
-    assert repo.audit(since=None, source=None)["contradictions"] == 4
+    assert repo.audit(since=None, source=None)["contradictions"] == 3
     flagged = {
         r["thread_id"]
         for r in repo.list_facets(source=None, category=None, succeeded=None, limit=50, offset=0, flag="contradiction")
     }
-    assert flagged == {
-        "failed_but_delighted",
-        "failed_but_positive",
-        "succeeded_but_unhappy",
-        "succeeded_but_angry",
-    }
+    assert flagged == {"failed_but_positive", "succeeded_but_negative", "succeeded_but_angry"}
 
 
 def test_null_and_blank_categories_are_one_overview_row(pg_engine, monkeypatch):
