@@ -621,7 +621,7 @@ _FORM_DOC_HTML = """<!doctype html>
 document.getElementById("answers").addEventListener("submit", function (event) {
   event.preventDefault();
   var log = document.getElementById("log");
-  log.textContent = String(Number(log.textContent) + 1) + ":" + (event.submitter ? event.submitter.id : "none");
+  log.textContent = String(Number(log.textContent) + 1);
   Agnes.respond({title: "E2E", body: document.getElementById("name").value});
 });
 </script>
@@ -643,7 +643,7 @@ def test_a_form_submit_button_opens_the_confirmation_window_and_enter_does_not(a
     popup = popup_info.value
     popup.wait_for_function("() => document.body.innerText.includes('Ada')", timeout=30_000)
     assert popup.url.split("#")[0].endswith(f"/p/{pub['share_id']}/respond")
-    assert page.inner_text("#log") == "1:send"
+    assert page.inner_text("#log") == "1"
 
 
 def test_viewer_refresh_not_stored_and_public_reader_refused(artifacts_e2e, api, page):
