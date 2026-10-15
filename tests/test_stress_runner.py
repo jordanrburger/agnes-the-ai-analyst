@@ -33,6 +33,7 @@ from fastapi import FastAPI, WebSocket  # noqa: E402
 from fastapi.responses import JSONResponse, PlainTextResponse  # noqa: E402
 
 from scripts.stress.runner import Journey, classify_http, main, run_step  # noqa: E402
+from tests._wait import wait_until
 
 
 # ---------------------------------------------------------------------------
@@ -438,8 +439,12 @@ def test_abort_file_appearing_mid_run_stops_journeys_at_the_next_step(stub_serve
     journey = _write_journey(tmp_path, idle_seconds=2.0)
 
     async def drive() -> int:
+        def both_finished_warm_turn() -> bool:
+            out = tmp_path / "run.jsonl"
+            return out.exists() and out.read_text().count('"turn_warm"') >= 2
+
         async def trip() -> None:
-            await asyncio.sleep(1.0)
+            await asyncio.to_thread(wait_until, both_finished_warm_turn, 30)
             abort.write_text("CPU throttling >= 35% of scheduling periods\n")
 
         rc, _ = await asyncio.gather(

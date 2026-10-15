@@ -195,6 +195,8 @@ class TestPartialSaveNeverDeadEnds:
             await mgr.kill(s.id, reason="idle_ttl")
             assert mgr._repo.list_messages(s.id) == []
 
+        asyncio.run(_run())
+
     def test_partial_save_passes_the_turns_turn_id_to_append_message(self, tmp_path):
         """#2365 review finding: the user row of an interrupted turn is
         persisted with a ``turn_id`` (minted before persist, see
@@ -512,10 +514,10 @@ class TestUserMessageIdempotency:
         async def _run():
             task = asyncio.ensure_future(mgr_mod.claim_user_message("chat_x", "submit-1"))
             await asyncio.to_thread(in_acquire.wait, 5)
-            task.cancel()  # 1st cancellation: still inside the acquire await.
-            await asyncio.sleep(0.02)
-            task.cancel()  # 2nd, redundant cancellation of an already-finished task.
-            await asyncio.sleep(0.02)
+            task.cancel()
+            await asyncio.wait({task}, timeout=5)
+            assert task.cancelled()
+            task.cancel()
             let_go.set()  # only now does the worker thread's acquire actually run.
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -557,7 +559,7 @@ class TestUserMessageIdempotency:
             await asyncio.to_thread(in_acquire.wait, 5)
             for _ in range(5):
                 task.cancel()
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)
             let_go.set()
             with pytest.raises(asyncio.CancelledError):
                 await task

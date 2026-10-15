@@ -217,11 +217,12 @@ The /admin/improvement route family where admins and memory curators work the Im
 
 *Component · React*
 
-The caller's agent memories, issue reports (reused by /admin/issues), the notification inbox and agent schedules and runs.
+The caller's agent memories, issue reports (reused by /admin/issues), the notification inbox, agent schedules and runs, and the personal artifact agent page with its digests.
 
 - Uses:
   - → `apiAgentsApi` Agent profiles API — Agent memories and schedules [HTTPS]
   - → `apiIssues` Issue reports and support mirror — Issue reports [HTTPS]
+  - → `apiArtifacts` Artifacts API — Personal artifact agent status, settings, digests and missed-change reports [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Notification inbox [HTTPS]
   - → `spaPatterns` Page patterns — Page patterns [in-process]
   - → `gwAgentSessions` Agent sessions API — Schedule overview, agent runs and run attention [HTTPS]
@@ -1084,6 +1085,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - ← `cliPublish` Publishing commands — Artifacts, design systems and content systems [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Artifacts administration [HTTPS]
   - ← `spaArtifacts` Artifacts pages — Artifacts, design systems and content systems [HTTPS]
+  - ← `spaPersonal` Personal pages — Personal artifact agent status, settings, digests and missed-change reports [HTTPS]
 
 ##### Artifacts reader host — `apiArtifactsReader`
 
@@ -2041,7 +2043,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `coordination` Coordination backend — Per-job leases such as artifacts-refresh [Redis]
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]
   - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
-  - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake and -deliver jobs [in-process]
+  - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
   - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-failure-issues, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
@@ -2087,7 +2089,7 @@ Handlers for agent_run (a durable agent run on the agent lane, registered only o
 
 *Component · Python*
 
-Autonomous wakes of each person's personal agent behind the personal_artifact_agent switch: personal-agent-provision creates the agent and its binding, personal-agent-sweep claims one durable batch of feed events per person (positions fixed at claim, one open batch each, wake and concurrency limits), personal-agent-wake runs a bounded Messages tool loop with server-side read tools evaluated as the owner without admin rights, a durable spend reservation before every model call and no write path to artifacts or rules, and finalizes dispositions, outbox, digest, notes, the agent run and the checkpoint in one transaction, and personal-agent-deliver rechecks access and pause before an inbox, Slack or Telegram send. Rules are written only by the interactive MCP tools in the API.
+Autonomous wakes of each person's personal agent behind the personal_artifact_agent switch: personal-agent-provision creates the agent and its binding, personal-agent-sweep claims one durable batch of feed events per person (positions fixed at claim, one open batch each, wake and concurrency limits), personal-agent-wake runs a bounded Messages tool loop with server-side read tools evaluated as the owner without admin rights, a durable spend reservation before every model call and no write path to artifacts or rules, and finalizes dispositions, outbox, digest, notes, the agent run and the checkpoint in one transaction, personal-agent-digest composes the once-a-day digest per local date without a model call, and personal-agent-deliver rechecks access and pause before an inbox, Slack or Telegram send and reconciles a half-delivered inbox entry by its event key. Rules are written only by the interactive MCP tools in the API.
 
 - Uses:
   - → `anthropic` Anthropic API — Wake tool loop on Claude with SDK retries off [HTTPS]
@@ -2097,9 +2099,9 @@ Autonomous wakes of each person's personal agent behind the personal_artifact_ag
   - → `apiNotify` Notifications and operator mirrors — In-app notification of a message the agent decided to send [in-process]
   - → `wkDeliveries` Outbound deliveries — Slack and Telegram sends of high-importance messages [in-process]
   - → `gwAgentRuns` Agent runs — Opens and closes the agent run of a wake [in-process]
-  - → `appState` App state — personal_agents, batches, intents, outbox, digest items, notes, rules and the spend ledger [SQL]
+  - → `appState` App state — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules and the spend ledger [SQL]
 - Used by:
-  - ← `wkRuntime` Job runtime — personal-agent-provision, -sweep, -wake and -deliver jobs [in-process]
+  - ← `wkRuntime` Job runtime — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
 
 ##### Outbound deliveries — `wkDeliveries`
 
@@ -2852,7 +2854,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwVoice` Voice call endpoints — voice_calls rows [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, wallet and voice call rows [SQL]
-  - ← `wkPersonalAgent` Personal artifact agent — personal_agents, batches, intents, outbox, digest items, notes, rules and the spend ledger [SQL]
+  - ← `wkPersonalAgent` Personal artifact agent — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules and the spend ledger [SQL]
   - ← `wkDeliveries` Outbound deliveries — Delivery outbox, watch channels and agent webhooks [SQL]
   - ← `wkKeboola` Keboola connector — table_registry, source_connections and connection secrets; sync_state [SQL]
   - ← `wkBigQuery` BigQuery connector — bq_metadata_cache and table_registry [SQL]

@@ -35,6 +35,19 @@ variable "prod_instance" {
     them. Existing VMs are unaffected by this constraint — the module
     sets `lifecycle { ignore_changes = [metadata_startup_script] }` so
     the new script only runs on freshly-created VMs.
+
+    `capacity_reservation = true` keeps a standing GCE reservation of one VM
+    of this `machine_type` in `zone`, which only this VM consumes (specific
+    affinity). The capacity stays held while the VM is replaced, so a
+    same-shape replacement cannot fail on a zone stockout. It costs nothing
+    while the VM runs and is billed as a running VM while the VM is stopped
+    or absent. Turning it on, and changing `machine_type` while it is on,
+    replace the VM, because the provider treats `reservation_affinity` as
+    ForceNew. Turning it off needs `-replace` of the VM in the same apply;
+    without it the apply stops when it tries to delete the reservation the VM
+    still consumes. Run `scripts/capacity-guard.sh` around any apply that
+    creates, replaces or resizes a VM (docs/DEPLOYMENT.md). Same field on
+    `dev_instances`.
   EOT
   type = object({
     name         = string
@@ -52,7 +65,8 @@ variable "prod_instance" {
     # band with gcloud, without this field, gets the flag reverted on the next
     # apply: the provider's own default is false, and a module that never
     # declares the attribute hands the provider that default every time.
-    deletion_protection = optional(bool, false)
+    deletion_protection  = optional(bool, false)
+    capacity_reservation = optional(bool, false)
     # "rapid" = every main merge; "daily" = promoted once a day (docs/RELEASING.md).
     # Older names still move with them: "stable" (the default) for rapid, "standard" for daily.
     image_tag    = optional(string, "stable")
@@ -514,7 +528,8 @@ variable "dev_instances" {
     # setting it against an object type that does not declare it would be
     # discarded without an error, which is the failure mode this file keeps
     # calling out.
-    deletion_protection = optional(bool, false)
+    deletion_protection  = optional(bool, false)
+    capacity_reservation = optional(bool, false)
     # Legacy hostname to 308 onto `domain` during a domain migration. Same
     # semantics as prod_instance.domain_alias — see there. MUST be declared on
     # this object type: Terraform silently drops attributes absent from the

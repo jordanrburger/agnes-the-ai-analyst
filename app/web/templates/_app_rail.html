@@ -1038,6 +1038,7 @@
                 <div class="app-user-menu-sep" role="separator"></div>
                 <a class="app-user-menu-item has-ico {% if _path.startswith('/me/activity') %}is-active{% endif %}" role="menuitem" href="/me/activity">{{ _mi('activity') }}<span>Activity center</span></a>
                 {% if can_artifacts %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/artifact-watches') %}is-active{% endif %}" role="menuitem" href="/me/artifact-watches">{{ _mi('eye') }}<span>My watches</span></a>{% endif %}
+                {% if can_personal_agent %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/personal-agent') %}is-active{% endif %}" role="menuitem" href="/me/personal-agent">{{ _mi('activity') }}<span>Your artifact agent</span></a>{% endif %}
                 {% if can_report_issue %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/issues') %}is-active{% endif %}" role="menuitem" href="/me/issues">{{ _mi('inbox') }}<span>My reports</span></a>{% endif %}
                 <div class="app-user-menu-sep" role="separator"></div>
                 {% with theme_toggle_icon=_mi('sun') %}{% include "_theme_toggle.html" %}{% endwith %}
@@ -1128,6 +1129,7 @@
 {{ _sp('My connections', '/me/connections', 'Account', 'oauth integrations accounts') }}
 {% if can_mcp_connector_ui %}{{ _sp('Connect editor', '/mcp-connect', 'Account', 'mcp token editor') }}{% endif %}
 {% if can_artifacts %}{{ _sp('My watches', '/me/artifact-watches', 'Account', 'notifications following subscriptions') }}{% endif %}
+{% if can_personal_agent %}{{ _sp('Your artifact agent', '/me/personal-agent', 'Account', 'personal agent digest follows rules wakes') }}{% endif %}
 {% if can_notifications %}{{ _sp('Inbox', '/inbox', 'Account', 'notifications needs you updates alerts mentions access requests shares unread') }}{% endif %}
 {% if can_user_memory %}{{ _sp('What Agnes remembers', '/me/memories', 'Account', 'memory facts about me remembered') }}{% endif %}
 {{ _sp('Take ' ~ instance_brand_short ~ ' to your tools', '/how-it-works#connect', 'Help', 'mcp cli claude code connect integrate') }}

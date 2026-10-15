@@ -411,7 +411,7 @@ class PersonalAgentBatchesPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT id FROM personal_agent_outbox WHERE inbox_state = 'pending' "
+                    "SELECT id FROM personal_agent_outbox WHERE inbox_state IN ('pending', 'uncertain') "
                     "OR (inbox_state = 'sent' AND (slack_state = 'pending' OR telegram_state = 'pending')) "
                     "ORDER BY created_at LIMIT :n"
                 ),
@@ -446,7 +446,7 @@ class PersonalAgentBatchesPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT COUNT(*) FROM personal_agent_outbox WHERE user_id = :uid AND created_at >= :since "
-                        "AND inbox_state IN ('sent', 'uncertain')"
+                        "AND digest_id IS NULL AND inbox_state IN ('sent', 'uncertain')"
                     ),
                     {"uid": user_id, "since": since},
                 ).scalar_one()
@@ -462,13 +462,23 @@ class PersonalAgentBatchesPgRepository:
             )
         return "claimed" if result.rowcount else "taken"
 
+    def inbox_stored(self, user_id: str, event_key: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text("SELECT 1 FROM notifications WHERE user_id = :uid AND event_key = :key"),
+                    {"uid": user_id, "key": event_key},
+                ).first()
+                is not None
+            )
+
     def messages_since(self, user_id: str, since: datetime) -> int:
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
                     sa.text(
                         "SELECT COUNT(*) FROM personal_agent_outbox WHERE user_id = :uid AND created_at >= :since "
-                        "AND inbox_state IN ('sent', 'uncertain')"
+                        "AND digest_id IS NULL AND inbox_state IN ('sent', 'uncertain')"
                     ),
                     {"uid": user_id, "since": since},
                 ).scalar_one()

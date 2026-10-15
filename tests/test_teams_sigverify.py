@@ -312,12 +312,14 @@ def test_concurrent_unknown_kid_requests_share_one_jwks_fetch(monkeypatch):
     key = _rsa_keypair()
     jwk = _jwk_for(key, "kid-1")
     calls = {"jwks": 0}
+    gate: dict = {}
 
     async def handler(request: httpx.Request) -> httpx.Response:
         if str(request.url) == sigverify.BOTFRAMEWORK_OPENID_CONFIG_URL:
             return httpx.Response(200, json={"jwks_uri": JWKS_URI})
         calls["jwks"] += 1
-        await asyncio.sleep(0.05)  # widen the race window between coroutines
+        gate["fetching"].set()
+        await gate["release"].wait()
         return httpx.Response(200, json={"keys": [jwk]})
 
     monkeypatch.setattr(
@@ -326,9 +328,13 @@ def test_concurrent_unknown_kid_requests_share_one_jwks_fetch(monkeypatch):
     token = _token(key, "kid-1")
 
     async def _run_concurrently():
-        return await asyncio.gather(
-            *[sigverify.verify_bot_framework_token(f"Bearer {token}", APP_ID) for _ in range(5)]
-        )
+        gate["fetching"] = asyncio.Event()
+        gate["release"] = asyncio.Event()
+        tasks = [asyncio.create_task(sigverify.verify_bot_framework_token(f"Bearer {token}", APP_ID)) for _ in range(5)]
+        await asyncio.wait_for(gate["fetching"].wait(), timeout=5)
+        assert not any(task.done() for task in tasks)
+        gate["release"].set()
+        return await asyncio.wait_for(asyncio.gather(*tasks), timeout=5)
 
     results = asyncio.run(_run_concurrently())
     assert results == [True] * 5

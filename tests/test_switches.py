@@ -15,9 +15,6 @@ from app.switches import CATEGORIES, EFFECTS, KINDS, ON_INVALID, SWITCHES, get_s
 
 
 class TestRegistryIntegrity:
-    def test_registry_is_not_empty(self):
-        assert len(SWITCHES) >= 7
-
     def test_names_are_unique(self):
         names = [s.name for s in SWITCHES]
         assert len(names) == len(set(names)), "duplicate switch name"

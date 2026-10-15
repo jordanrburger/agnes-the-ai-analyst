@@ -14,12 +14,14 @@ Covers issue #108 Milestone 1:
 """
 
 import json
+import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
 from pydantic import ValidationError
 
 from app.api.admin import RegisterTableRequest, UpdateTableRequest
+from tests._wait import wait_until
 
 
 def _auth(token):
@@ -1061,25 +1063,20 @@ class TestBigQueryInitExtractLockSerialization:
     only one worker is inside the locked body at a time."""
 
     def test_concurrent_init_extract_serializes(self, tmp_path, monkeypatch):
-        import threading
-        import time
-
         from connectors.bigquery import extractor as bq
 
-        # Track concurrent entries into the locked body. If the lock works,
-        # `inside` is never > 1.
         inside = {"current": 0, "peak": 0}
         lock = threading.Lock()
+        entered = threading.Event()
+        release = threading.Event()
 
         def fake_locked(output_dir, project_id, table_configs, billing_project):
             with lock:
                 inside["current"] += 1
                 inside["peak"] = max(inside["peak"], inside["current"])
+            entered.set()
             try:
-                # Hold the lock long enough that a parallel call has time to
-                # block on `_INIT_EXTRACT_LOCK` if serialization works, or
-                # race past it (and bump `peak` to 2) if it doesn't.
-                time.sleep(0.05)
+                release.wait(5)
                 return {"tables_registered": 0, "errors": []}
             finally:
                 with lock:
@@ -1093,11 +1090,18 @@ class TestBigQueryInitExtractLockSerialization:
             results.append(bq.init_extract(str(tmp_path / "extr"), "ok-project", []))
 
         threads = [threading.Thread(target=call) for _ in range(3)]
-        for t in threads:
+        threads[0].start()
+        wait_until(entered.is_set)
+        lock_free_while_body_runs = bq._INIT_EXTRACT_LOCK.acquire(blocking=False)
+        if lock_free_while_body_runs:
+            bq._INIT_EXTRACT_LOCK.release()
+        for t in threads[1:]:
             t.start()
+        release.set()
         for t in threads:
             t.join()
 
+        assert not lock_free_while_body_runs
         assert len(results) == 3
         assert inside["peak"] == 1, (
             f"_INIT_EXTRACT_LOCK did not serialize concurrent callers — peak concurrency was {inside['peak']}"
@@ -1157,8 +1161,7 @@ class TestBigQueryRegisterFreshConnection:
         """Force the synchronous budget to expire so the BackgroundTask path
         runs after the request connection is closed. The worker must still
         complete because it opens its own connection."""
-        from unittest.mock import MagicMock
-        import time
+        import app.api.admin as admin_mod
 
         # Replace SyncOrchestrator with a fast no-op so we can observe the
         # rebuild_from_registry call after the response.
@@ -1171,9 +1174,10 @@ class TestBigQueryRegisterFreshConnection:
         # Stub rebuild_from_registry to take longer than the budget so the
         # synchronous path times out and BackgroundTask kicks in.
         slow_rebuild = MagicMock()
+        release = threading.Event()
 
         def slow_call(conn=None, output_dir=None):
-            time.sleep(0.2)
+            release.wait(5)
             return {
                 "project_id": "my-test-project",
                 "tables_registered": 1,
@@ -1201,18 +1205,13 @@ class TestBigQueryRegisterFreshConnection:
             json=_bq_payload(name="fresh_after"),
             headers=_auth(token),
         )
-        # 202 (timeout) is the expected path; 200 is acceptable if the box is
-        # slow enough that BackgroundTask runs synchronously inside TestClient.
-        assert resp.status_code in (200, 202), resp.text
-        # Wait for the BackgroundTask to drain. TestClient already does this
-        # synchronously for tasks, but the timeout-fallback also spawned a
-        # daemon thread. Give both up to 1s to settle.
-        deadline = time.time() + 1.0
-        while time.time() < deadline and slow_rebuild.call_count < 1:
-            time.sleep(0.01)
-        assert slow_rebuild.called, (
-            "rebuild_from_registry should run after request returns (via BackgroundTask + daemon fallback)"
-        )
+        assert resp.status_code == 202, resp.text
+        assert not orch_mock.rebuild.called
+        release.set()
+        wait_until(admin_mod._BQ_REBUILD.is_idle)
+        assert slow_rebuild.call_count == 1
+        assert slow_rebuild.call_args.kwargs.get("conn") is not None
+        assert orch_mock.rebuild.call_count == 1
 
 
 # --- Devin review fixes (PR #119) -------------------------------------------
@@ -1251,14 +1250,10 @@ class TestRegisterTableHandlerIsSync:
         If the handler were async + blocking, the second request would
         wait for the first to finish.
         """
-        import threading
-        import time
+        both_inside = threading.Barrier(2, timeout=5)
 
-        # Stub the materialize helper so the test doesn't need real BQ.
-        # `_run_bigquery_materialize_with_timeout` is what the handler
-        # waits on; make it sleep, then return ok.
         def _slow(background):
-            time.sleep(0.3)
+            both_inside.wait()
             return {"status": "ok"}
 
         monkeypatch.setattr(
@@ -1272,13 +1267,12 @@ class TestRegisterTableHandlerIsSync:
         results = {}
 
         def fire_register(idx):
-            t0 = time.time()
             r = c.post(
                 "/api/admin/register-table",
                 json=_bq_payload(name=f"par_{idx}"),
                 headers=_auth(token),
             )
-            results[idx] = (r.status_code, time.time() - t0)
+            results[idx] = (r.status_code, r.text)
 
         threads = [threading.Thread(target=fire_register, args=(i,)) for i in range(2)]
         for t in threads:
@@ -1291,8 +1285,9 @@ class TestRegisterTableHandlerIsSync:
         # SECOND call should not be blocked behind the FIRST one's
         # 0.3s sleep — total time for each call should be ~0.3s, not
         # ~0.6s. Allow generous slack for CI noise.
-        assert results[0][0] in (200, 202), results[0]
-        assert results[1][0] in (200, 202), results[1]
+        assert results[0][0] == 200, results[0]
+        assert results[1][0] == 200, results[1]
+        assert not both_inside.broken
 
 
 class TestBigQueryRebuildOverlayAware:
@@ -1424,11 +1419,11 @@ class TestBigQueryRebuildErrorPropagation:
         """Force timeout so the BackgroundTask wrapper runs, then assert
         the wrapper logs the rebuild errors at ERROR level."""
         import logging
-        import time
 
-        # rebuild slow enough to time out the synchronous path.
+        release = threading.Event()
+
         def slow_with_errors(conn=None, output_dir=None):
-            time.sleep(0.15)
+            release.wait(5)
             return {
                 "project_id": "my-test-project",
                 "tables_registered": 0,
@@ -1467,13 +1462,13 @@ class TestBigQueryRebuildErrorPropagation:
             assert resp.status_code == 202, resp.text
             import app.api.admin as admin_mod
 
-            deadline = time.time() + 5.0
-            while time.time() < deadline and not admin_mod._BQ_REBUILD.is_idle():
-                time.sleep(0.01)
-            while time.time() < deadline and not any(
-                "bg-rebuild failure" in r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR
-            ):
-                time.sleep(0.01)
+            release.set()
+            wait_until(admin_mod._BQ_REBUILD.is_idle)
+            wait_until(
+                lambda: any(
+                    "bg-rebuild failure" in r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR
+                )
+            )
 
         msgs = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
         # At least one ERROR-level entry must mention "bg-rebuild failure"
@@ -1999,10 +1994,12 @@ class TestBigQueryWorkerExceptionVsTimeout:
     ):
         """Counterpart: if the worker is genuinely still running when the
         budget expires, 202 + BackgroundTask is correct."""
-        import time
+        import app.api.admin as admin_mod
+
+        release = threading.Event()
 
         def slow_ok(conn=None, output_dir=None):
-            time.sleep(0.15)
+            release.wait(5)
             return {
                 "project_id": "my-test-project",
                 "tables_registered": 1,
@@ -2037,6 +2034,9 @@ class TestBigQueryWorkerExceptionVsTimeout:
         assert resp.status_code == 202, resp.text
         body = resp.json()
         assert body["status"] == "accepted"
+        release.set()
+        wait_until(admin_mod._BQ_REBUILD.is_idle)
+        assert orch_mock.rebuild.call_count == 1
 
 
 class TestRegisterTablePrecheckHandlerIsSync:

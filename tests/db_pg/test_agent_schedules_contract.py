@@ -142,7 +142,9 @@ def test_delete_for_agent(repo):
 
 
 def test_delete_for_agent_with_no_rows_is_a_noop(repo):
-    repo.delete_for_agent("no-such-agent")
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p")
+    assert repo.delete_for_agent("no-such-agent") is None
+    assert repo.list_for_agent("a1") == [repo.get("s1")]
 
 
 def test_claim_for_run_with_the_read_value_wins(repo):

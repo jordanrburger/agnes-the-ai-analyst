@@ -1497,6 +1497,12 @@ def _run_personal_agent_sweep(payload: dict) -> dict:
     return run_sweep_job(payload)
 
 
+def _run_personal_agent_digest(payload: dict, claim: ClaimContext) -> dict:
+    from src.personal_agent.digest import run_digest_job
+
+    return run_digest_job(payload, claim)
+
+
 def _run_personal_agent_deliver(payload: dict) -> dict:
     from src.personal_agent.delivery import run_deliver_job
 
@@ -2686,6 +2692,16 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-digest",
+            handler=_run_personal_agent_digest,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+            takes_claim=True,
         )
     )
     register_kind(

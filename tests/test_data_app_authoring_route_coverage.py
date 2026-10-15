@@ -49,6 +49,7 @@ NOT_AUTHORING: dict[str, str] = {
     ),
     "POST /api/data-apps/runner-events": "Called by the runner sidecar with its shared token, not by a user.",
     "POST /api/data-apps/reap-idle": "Internal idle sweep, runner-token gated.",
+    "POST /api/data-apps/rotate-credentials": "Admin/scheduler credential sweep; redeploys an app only while agnes-live equals its recorded deployed_sha, checked just before the clone.",
 }
 
 

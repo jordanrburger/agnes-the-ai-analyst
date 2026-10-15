@@ -39,7 +39,8 @@ def test_a_service_override_shields_the_row(world, file_catalog):  # noqa: F811
     conns, registry = world
     conns.add("d", "service", default=True)
     registry.add("mat", query_mode="materialized", override="service")
-    modes.gate_connection_write(_conn("d", "passthrough", default=True), make_default=None)
+    change = modes.gate_connection_write(_conn("d", "passthrough", default=True), make_default=None)
+    assert change == modes.ConnectionModeChange(mode_before="service", mode_after="passthrough", tables_widened=0)
 
 
 def test_rows_pinned_elsewhere_are_not_affected(world, file_catalog):  # noqa: F811
@@ -47,7 +48,8 @@ def test_rows_pinned_elsewhere_are_not_affected(world, file_catalog):  # noqa: F
     conns.add("d", "service", default=True)
     conns.add("other", "service")
     registry.add("mat", query_mode="materialized", connection_id="d")
-    modes.gate_connection_write(_conn("other", "passthrough"), make_default=None)
+    change = modes.gate_connection_write(_conn("other", "passthrough"), make_default=None)
+    assert change == modes.ConnectionModeChange(mode_before="service", mode_after="passthrough", tables_widened=0)
 
 
 def test_a_non_default_connection_gates_its_pinned_rows(world, file_catalog):  # noqa: F811
@@ -93,7 +95,8 @@ def test_an_unchanged_passthrough_connection_is_not_regated(world, file_catalog)
     conns.add("d", "passthrough", default=True)
     registry.add("legacy", query_mode="materialized")
     file_catalog["active"] = True
-    modes.gate_connection_write(_conn("d", "passthrough", default=True), make_default=None)
+    change = modes.gate_connection_write(_conn("d", "passthrough", default=True), make_default=None)
+    assert change == modes.ConnectionModeChange(mode_before="passthrough", mode_after="passthrough", tables_widened=0)
 
 
 def test_service_is_always_allowed(world, file_catalog):  # noqa: F811
@@ -137,8 +140,8 @@ def test_table_override_on_a_remote_row_is_allowed(world, file_catalog):  # noqa
     conns, _ = world
     conns.add("d", "service", default=True)
     before = {"id": "r", "source_type": "bigquery", "query_mode": "remote", "enforcement_mode": None}
-    modes.gate_table_change(before, {**before, "enforcement_mode": "passthrough"})
-    modes.gate_table_change(None, {**before, "enforcement_mode": "passthrough"})
+    assert modes.gate_table_change(before, {**before, "enforcement_mode": "passthrough"}) == modes.TableModeChange()
+    assert modes.gate_table_change(None, {**before, "enforcement_mode": "passthrough"}) == modes.TableModeChange()
 
 
 def test_table_already_passthrough_is_not_regated(world, file_catalog):  # noqa: F811
@@ -146,7 +149,7 @@ def test_table_already_passthrough_is_not_regated(world, file_catalog):  # noqa:
     conns.add("d", "passthrough", default=True)
     file_catalog["active"] = True
     before = {"id": "r", "source_type": "bigquery", "query_mode": "remote", "enforcement_mode": None}
-    modes.gate_table_change(before, {**before, "enforcement_mode": "passthrough"})
+    assert modes.gate_table_change(before, {**before, "enforcement_mode": "passthrough"}) == modes.TableModeChange()
 
 
 def test_local_copy_refused_under_a_passthrough_connection(world):  # noqa: F811
@@ -172,10 +175,13 @@ def test_local_copy_refused_under_a_passthrough_override(world):  # noqa: F811
 def test_local_copy_allowed_in_service(world):  # noqa: F811
     conns, _ = world
     conns.add("d", "passthrough", default=True)
-    modes.refuse_local_copy(
-        {"id": "m", "source_type": "bigquery", "query_mode": "materialized", "enforcement_mode": "service"}
+    assert (
+        modes.refuse_local_copy(
+            {"id": "m", "source_type": "bigquery", "query_mode": "materialized", "enforcement_mode": "service"}
+        )
+        is None
     )
-    modes.refuse_local_copy({"id": "r", "source_type": "bigquery", "query_mode": "remote"})
+    assert modes.refuse_local_copy({"id": "r", "source_type": "bigquery", "query_mode": "remote"}) is None
 
 
 @pytest.fixture
@@ -259,7 +265,8 @@ def test_an_unrelated_write_beside_a_broken_materialized_row_is_not_blocked(worl
     conns.add("d", "service", default=True)
     conns.add("other", "service")
     registry.add("mat", query_mode="materialized", override="mirror")
-    modes.gate_connection_write(_conn("other", "passthrough"), make_default=None)
+    change = modes.gate_connection_write(_conn("other", "passthrough"), make_default=None)
+    assert change == modes.ConnectionModeChange(mode_before="service", mode_after="passthrough", tables_widened=0)
 
 
 @pytest.mark.parametrize("stored", ["service", "mirror"])
