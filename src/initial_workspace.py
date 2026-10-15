@@ -1247,7 +1247,12 @@ def classify_workspace_update(
             # Already matches the template — nothing to do.
             continue
         baseline_content = baseline_files.get(name)
-        if not reset_edits and baseline_content is not None and new_content == baseline_content:
+        if (
+            not reset_edits
+            and disk_content is not None
+            and baseline_content is not None
+            and new_content == baseline_content
+        ):
             continue
         if baseline_content is None or disk_content != baseline_content:
             backed_up.append(name)
