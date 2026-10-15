@@ -1,5 +1,4 @@
 import argparse
-import html
 import json
 import os
 import re
@@ -66,7 +65,7 @@ def bootstrap_routes(base_url: str, session_token: str, page: str) -> list | Non
     cookies.set("access_token", session_token, domain=httpx.URL(base_url).host)
     with httpx.Client(base_url=base_url, cookies=cookies, timeout=60, follow_redirects=False) as client:
         match = BOOTSTRAP.search(client.get(page).text)
-    return json.loads(html.unescape(match.group(1))).get("routes", []) if match else None
+    return json.loads(match.group(1)).get("routes", []) if match else None
 
 
 def main() -> None:

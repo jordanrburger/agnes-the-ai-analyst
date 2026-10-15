@@ -51,8 +51,8 @@ C1 or C8: for example C1, C2, C4 first, then C3, C6, C7, then C5, C8.
 one CLI sign-in per instance that the operator approves in their browser:
 
 ```bash
-RUN=~/agnes-rc-runs/$(date +%F)-<rc>
-mkdir -p "$RUN"/{baseline,scope,triage,prompts,coverage/live} && echo "$RUN" > ~/agnes-rc-runs/CURRENT
+RUN=~/agnes-rc-runs/$(date -u +%Y%m%dT%H%M%SZ)-<rc>
+if [ -e "$RUN" ]; then echo "run directory exists: stop" >&2; false; else mkdir -p "$RUN"/{baseline,scope,triage,prompts,coverage/live} && echo "$RUN" > ~/agnes-rc-runs/CURRENT; fi
 agnes --profile <rc-profile> auth login --server <rc-instance> --no-browser
 agnes --profile <baseline-profile> auth login --server <baseline-instance> --no-browser
 umask 077
