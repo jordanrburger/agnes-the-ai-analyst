@@ -80,6 +80,12 @@ _EVIDENCE_FIELDS = (
 )
 
 
+EVIDENCE_KIND_SIGNAL = "signal"
+_REPOINTED_FIELDS = tuple(
+    field for field in _EVIDENCE_FIELDS if field not in ("source", "thread_id", "conversation_end", "legacy_item_id")
+)
+
+
 def initial_status(target_kind: str) -> str:
     return STATUS_DRAFTED if target_kind in CHECKED_TARGET_KINDS else STATUS_UNVERIFIED
 
@@ -257,6 +263,66 @@ class ImprovementProposalsPgRepository:
             for proposal_id in dict.fromkeys(proposal_ids):
                 self._refresh_support(c, proposal_id)
             return proposal_ids
+
+    def supersede_signal_evidence(
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        conversation_end: datetime,
+        repoint: dict[tuple[str, str], dict[str, Any]],
+        withdraw: set[tuple[str, str]],
+        conn: Connection,
+    ) -> dict[str, list[dict[str, Any]]]:
+        evidence = self._evidence
+        candidates = sa.and_(
+            evidence.c.source == source,
+            evidence.c.thread_id == thread_id,
+            evidence.c.evidence_kind == EVIDENCE_KIND_SIGNAL,
+            evidence.c.conversation_end == conversation_end,
+            evidence.c.withdrawn_at.is_(None),
+        )
+        conn.execute(
+            sa.select(self._proposals.c.id)
+            .where(self._proposals.c.id.in_(sa.select(evidence.c.proposal_id).where(candidates)))
+            .order_by(self._proposals.c.id)
+            .with_for_update()
+        ).all()
+        rows = [dict(r._mapping) for r in conn.execute(sa.select(evidence).where(candidates).order_by(evidence.c.id))]
+        keys_by_proposal: dict[str, set[str]] = {}
+        for existing in conn.execute(
+            sa.select(evidence.c.proposal_id, evidence.c.evidence_key).where(
+                evidence.c.proposal_id.in_(sorted({row["proposal_id"] for row in rows}))
+            )
+        ):
+            keys_by_proposal.setdefault(existing.proposal_id, set()).add(existing.evidence_key)
+        out: dict[str, list[dict[str, Any]]] = {"repointed": [], "withdrawn": []}
+        for row in rows:
+            key = (str(row["signal_kind"] or ""), normalise_statement(row["statement"]))
+            replacement = repoint.get(key)
+            if replacement is not None:
+                values = {field: replacement.get(field) for field in _REPOINTED_FIELDS}
+                values["statement"] = values["statement"] or ""
+                values["evidence_quote"] = values["evidence_quote"] or ""
+                new_key = _evidence_key({**row, **values})
+                if new_key == row["evidence_key"] and values["evidence_quote"] == row["evidence_quote"]:
+                    continue
+                taken = keys_by_proposal.setdefault(row["proposal_id"], set())
+                if new_key != row["evidence_key"] and new_key in taken:
+                    conn.execute(sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now()))
+                else:
+                    conn.execute(
+                        sa.update(evidence).where(evidence.c.id == row["id"]).values(evidence_key=new_key, **values)
+                    )
+                    taken.discard(row["evidence_key"])
+                    taken.add(new_key)
+                out["repointed"].append(row)
+            elif key in withdraw:
+                conn.execute(sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now()))
+                out["withdrawn"].append(row)
+        for proposal_id in sorted({row["proposal_id"] for row in out["repointed"] + out["withdrawn"]}):
+            self._refresh_support(conn, proposal_id)
+        return out
 
     def withdraw_evidence_rows(
         self, *, source: str, thread_id: str, statement: str | None = None, conn: Connection | None = None

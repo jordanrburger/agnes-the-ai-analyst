@@ -505,7 +505,11 @@ no hand-off to a personal-memory notebook for it yet. The remaining results
 are stored in `memory_signals`, admin-only via
 `GET /api/memory/signals` or `agnes admin memory signals list`, which show only
 signals from the current signals prompt version. Storing a conversation's
-signals at a version replaces that conversation's signals from older versions. Email addresses
+signals at a version replaces that conversation's signals from older versions;
+the same transaction re-points the proposal evidence of every older signal the
+new version finds again and withdraws the evidence of the ones it does not
+(see `docs/corporate-memory-v2.md` → *Evidence a new prompt version no longer
+supports*). Email addresses
 and phone numbers in the `statement` and `evidence_quote` are replaced with
 `[email]` / `[phone]` before storage; `pii_findings` records which kinds were
 found.

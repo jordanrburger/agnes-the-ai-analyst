@@ -88,10 +88,9 @@ def _open_proposals(proposals, item_id, action):
 
 
 def test_an_item_whose_only_evidence_is_one_note_gets_a_retire_proposal(store):
-    from src.corporate_memory.withdrawal import withdraw_evidence
-
     from src.corporate_memory.checks import request_memory_checks
     from src.corporate_memory.improvement_agent import IMPROVEMENT_AGENT_ACTOR
+    from src.corporate_memory.withdrawal import withdraw_evidence
 
     proposals, items = store
     item = _approve(proposals, action="create", statement="Our fiscal year starts in July.", evidence=[_kai_evidence()])
@@ -123,7 +122,6 @@ def test_an_item_whose_only_evidence_is_one_note_gets_a_retire_proposal(store):
 
 def test_signals_from_the_signal_repository_withdraw_their_evidence(store):
     from src.corporate_memory.withdrawal import withdraw_evidence
-
     from src.repositories import memory_signals_repo
 
     proposals, items = store
@@ -519,3 +517,136 @@ def test_an_open_retire_by_someone_else_blocks_a_new_one(store):
     assert result["retire_proposals"] == []
     assert len(_open_proposals(proposals, item["id"], "retire")) == 1
     assert items.get(item["id"])["status"] == "active"
+
+
+FISCAL = "Our fiscal year starts in July."
+BENCH = "Bench means the is_bench flag."
+BENCH_V4 = "A bench player is one whose is_bench flag is set."
+
+
+def _signal_row(ordinal, subject, statement, kind="user_taught"):
+    return {
+        "signal_ordinal": ordinal,
+        "user_id": "u1",
+        "signal_kind": kind,
+        "subject": subject,
+        "statement": statement,
+        "evidence_quote": statement.lower(),
+        "evidence_turn_ids": [1],
+        "audience_hint": "org-wide",
+        "entities": [],
+        "pii_findings": [],
+        "model": "m",
+    }
+
+
+def _read(rows, *, version, end=T0, thread="s1"):
+    from src.corporate_memory.capture import store_signals
+    from src.repositories import memory_signals_repo
+
+    return store_signals(
+        memory_signals_repo(),
+        source="chat",
+        thread_id=thread,
+        conversation_end=end,
+        prompt_version=version,
+        rows=rows,
+    )
+
+
+def _signal_evidence(statement, *, thread="s1", user_id="u1", kind="user_taught"):
+    return {
+        **_chat_evidence(thread=thread, user_id=user_id, statement=statement),
+        "signal_kind": kind,
+        "conversation_end": T0,
+    }
+
+
+def test_a_prompt_bump_withdraws_evidence_for_a_lesson_it_no_longer_finds(store):
+    from src.repositories import audit_repo
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    proposals, items = store
+    v3, v4 = SIGNALS_PROMPT_VERSION - 1, SIGNALS_PROMPT_VERSION
+    _read([_signal_row(0, "fiscal year", FISCAL), _signal_row(1, "definition of bench", BENCH)], version=v3)
+    item = _approve(proposals, action="create", statement=FISCAL, evidence=[_signal_evidence(FISCAL)])
+    bench = proposals.create(
+        action="create",
+        subject="bench",
+        payload=_payload(BENCH),
+        evidence=[_signal_evidence(BENCH), _signal_evidence(BENCH, thread="s2", user_id="u2")],
+    )
+    assert bench["support_distinct_users"] == 2
+
+    _read([_signal_row(0, "Definition of  bench", BENCH_V4)], version=v4)
+
+    bench_after = proposals.get(bench["id"])
+    assert bench_after["support_distinct_users"] == 2
+    repointed = next(e for e in bench_after["evidence"] if e["thread_id"] == "s1")
+    assert (repointed["statement"], repointed["withdrawn_at"]) == (BENCH_V4, None)
+    (retire,) = _open_proposals(proposals, item["id"], "retire")
+    assert retire["payload"]["reason"].startswith("its only evidence, a lesson from a conversation, was not found")
+    assert items.get(item["id"])["status"] == "active"
+    (applied,) = [p for p in proposals.list(limit=None) if p["status"] == "applied"]
+    assert applied["support_distinct_users"] == 0
+    assert proposals.get(applied["id"])["evidence"][0]["withdrawn_at"] is not None
+    rows, _ = audit_repo().query(action="memory.evidence_superseded", limit=10)
+    assert {row["resource"] for row in rows} == {
+        f"improvement_proposal:{bench['id']}",
+        f"improvement_proposal:{applied['id']}",
+    }
+
+    _read([_signal_row(0, "Definition of  bench", BENCH_V4)], version=v4)
+    assert len(_open_proposals(proposals, item["id"], "retire")) == 1
+    rows, _ = audit_repo().query(action="memory.evidence_superseded", limit=10)
+    assert len(rows) == 2
+
+
+def test_a_prompt_bump_keeps_rejected_and_source_gap_proposals_where_they_are(store):
+    from src.corporate_memory.review import decide
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    proposals, _ = store
+    gap_v3, gap_v4 = "Nobody knows where churn is defined.", "Churn has no documented definition."
+    _read(
+        [_signal_row(0, "fiscal year", FISCAL), _signal_row(1, "churn source", gap_v3, kind="source_gap")],
+        version=SIGNALS_PROMPT_VERSION - 1,
+    )
+    rejected = proposals.create(
+        action="create", subject="fiscal year", payload=_payload(FISCAL), evidence=[_signal_evidence(FISCAL)]
+    )
+    decide(rejected["id"], decision="reject", actor_id="admin1")
+    gap = proposals.create(
+        action="create",
+        subject="churn source",
+        payload=_payload(gap_v3),
+        target_kind="source_gap",
+        evidence=[_signal_evidence(gap_v3, kind="source_gap")],
+    )
+
+    _read([_signal_row(0, "churn source", gap_v4, kind="source_gap")], version=SIGNALS_PROMPT_VERSION)
+
+    rejected_after, gap_after = proposals.get(rejected["id"]), proposals.get(gap["id"])
+    assert rejected_after["status"] == "rejected"
+    assert rejected_after["evidence"][0]["withdrawn_at"] is not None
+    assert (gap_after["target_kind"], gap_after["status"]) == ("source_gap", gap["status"])
+    assert gap_after["evidence"][0]["statement"] == gap_v4
+    assert gap_after["support_distinct_users"] == 1
+
+
+def test_a_re_read_of_a_longer_conversation_leaves_earlier_evidence_alone(store):
+    from datetime import timedelta
+
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    proposals, _ = store
+    _read([_signal_row(0, "fiscal year", FISCAL)], version=SIGNALS_PROMPT_VERSION - 1)
+    proposal = proposals.create(
+        action="create", subject="fiscal year", payload=_payload(FISCAL), evidence=[_signal_evidence(FISCAL)]
+    )
+
+    _read([], version=SIGNALS_PROMPT_VERSION, end=T0 + timedelta(hours=1))
+
+    after = proposals.get(proposal["id"])
+    assert after["evidence"][0]["withdrawn_at"] is None
+    assert after["support_distinct_users"] == 1

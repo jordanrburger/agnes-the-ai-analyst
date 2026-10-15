@@ -7,14 +7,18 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
+from sqlalchemy.engine import Connection
+
 from app.instance_config import get_memory_config
 from connectors.llm.base import StructuredExtractor
+from src.audit_helpers import log_safe
 from src.corporate_memory.signal_pass import (
     MemorySignalDraft,
     SignalPassError,
     missing_knowledge_draft,
     run_signal_pass,
 )
+from src.corporate_memory.withdrawal import finish_superseded, reconcile_superseded
 from src.repositories import memory_signals_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import Facets
@@ -105,6 +109,68 @@ def _repo(repo_factory: Callable[[], Any] | None) -> Any:
         return None
 
 
+def store_signals(
+    repo: Any,
+    *,
+    source: str,
+    thread_id: str,
+    conversation_end: datetime | None,
+    prompt_version: int,
+    rows: list[dict[str, Any]],
+) -> bool:
+    superseded: list[dict[str, Any]] = []
+
+    def reconcile(conn: Connection, old: list[dict[str, Any]], new: list[dict[str, Any]]) -> None:
+        if conversation_end is None:
+            return
+        superseded.append(
+            reconcile_superseded(
+                conn,
+                old,
+                new,
+                source=source,
+                thread_id=thread_id,
+                conversation_end=conversation_end,
+                prompt_version=prompt_version,
+            )
+        )
+
+    stored = repo.replace_for_conversation(
+        source=source,
+        thread_id=thread_id,
+        conversation_end=conversation_end,
+        prompt_version=prompt_version,
+        rows=rows,
+        on_superseded=reconcile,
+    )
+    for result in superseded:
+        outcome = finish_superseded(result)
+        for proposal_id, counts in sorted(outcome["proposals"].items()):
+            log_safe(
+                user_id=None,
+                action="memory.evidence_superseded",
+                resource=f"improvement_proposal:{proposal_id}",
+                params={
+                    "source": source,
+                    "thread_id": thread_id,
+                    "prompt_version": prompt_version,
+                    **counts,
+                },
+                result="success",
+                client_kind="system",
+            )
+        if outcome["withdrawn_evidence"] or outcome["repointed_evidence"]:
+            logger.info(
+                "memory-signals: re-read of %s/%s at v%d withdrew %d and re-pointed %d evidence rows",
+                source,
+                thread_id,
+                prompt_version,
+                outcome["withdrawn_evidence"],
+                outcome["repointed_evidence"],
+            )
+    return stored
+
+
 def capture_signals(
     record: ConversationRecord,
     refs: Sequence[KnowledgeSignalRef],
@@ -138,7 +204,8 @@ def capture_signals(
             status or "superseded",
         )
         return CaptureStatus.STALE if status is None else CaptureStatus(status)
-    stored = repo.replace_for_conversation(
+    stored = store_signals(
+        repo,
         source=record.source,
         thread_id=record.thread_id,
         conversation_end=record.conversation_end,
