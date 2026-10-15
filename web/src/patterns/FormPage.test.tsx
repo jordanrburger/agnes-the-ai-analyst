@@ -60,10 +60,6 @@ function props(
   }
 }
 
-async function editName(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(await screen.findByLabelText(/Name/), '!')
-}
-
 function renderPage(pageProps: FormPageProps<Settings>) {
   return renderRoute(() => <FormPage {...pageProps} />)
 }
@@ -146,13 +142,12 @@ describe('FormPage — sections', () => {
     )
     renderPage(props({ sections: () => [section(onSubmit)] }))
     const name = await screen.findByLabelText(/Name/)
-    await user.type(name, '!')
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     await user.type(name, ' Ltd')
     finish()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
-    expect(name).toHaveValue('Acme! Ltd')
+    expect(name).toHaveValue('Acme Ltd')
     await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
     expect(await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })).toHaveClass(
       'is-open',
@@ -167,7 +162,6 @@ describe('FormPage — sections', () => {
         new ApiError('invalid', 422, [{ field: 'name', message: 'Name is taken' }]),
       )
     renderPage(props({ sections: () => [section(onSubmit)] }))
-    await editName(user)
     await user.click(await screen.findByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Name is taken')).toBeInTheDocument()
     expect(screen.queryByText('invalid')).toBeNull()
@@ -177,7 +171,6 @@ describe('FormPage — sections', () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn().mockRejectedValue(new ApiError('Server exploded', 500))
     renderPage(props({ sections: () => [section(onSubmit)] }))
-    await editName(user)
     await user.click(await screen.findByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Server exploded')).toBeInTheDocument()
   })
@@ -191,7 +184,6 @@ describe('FormPage — sections', () => {
       ]),
     )
     renderPage(props({ sections: () => [section(onSubmit)] }))
-    await editName(user)
     await user.click(await screen.findByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Name is taken')).toBeInTheDocument()
     expect(screen.getByText('Body is invalid')).toBeInTheDocument()
@@ -691,8 +683,9 @@ describe('FormPage — file field', () => {
     Object.defineProperty(icon, 'size', { value: 4096 })
     await user.upload(await screen.findByLabelText('Icon'), icon)
     expect(await screen.findByText('huge.png is larger than 1 KB.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
-    expect(onSubmit).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0]?.[0]).not.toHaveProperty('icon')
   })
 
   it('drops the earlier choice when a replacement is rejected', async () => {
@@ -706,8 +699,9 @@ describe('FormPage — file field', () => {
     await user.upload(input, huge)
     expect(await screen.findByText('huge.png is larger than 1 KB.')).toBeInTheDocument()
     expect(screen.queryByText('icon.png')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
-    expect(onSubmit).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0]?.[0]).not.toHaveProperty('icon')
   })
 
   it('states a size limit rounded down, never above the real cap', async () => {
@@ -816,12 +810,20 @@ describe('useFormSections — a form inside another archetype', () => {
 })
 
 describe('FormPage — save button', () => {
-  it('stays disabled until the section is edited, then turns primary', async () => {
+  it('is enabled by default and stays disabled until edited when the section opts in', async () => {
     const user = userEvent.setup()
-    renderPage(props())
-    const save = await screen.findByRole('button', { name: 'Save' })
-    expect(save).toBeDisabled()
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    renderPage(props({ sections: () => [{ ...section(onSubmit), disableSubmitUntilDirty: true }] }))
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeDisabled()
     await user.type(screen.getByLabelText(/Name/), '!')
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+
+  it('submits from a pristine section by default', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    renderPage(props({ sections: () => [section(onSubmit)] }))
+    await user.click(await screen.findByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
   })
 })

@@ -96,6 +96,7 @@ function DataAppDetailRoute() {
         })
       }
       stickyAside
+      sectionsBar
       loading="Loading app…"
       failed={<StateView state="failed" message="Failed to load this app." />}
       notFound={<StateView state="not_found" message="This app no longer exists." />}

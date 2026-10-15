@@ -27,7 +27,6 @@ export interface PageHeaderProps {
   media?: PageHeaderMedia
   badges?: ReactNode
   kind?: KindTileProps['kind']
-  /** Replaces the kind tile in an entity header (an app's own picture). */
   mark?: ReactNode
   facts?: PageHeaderFact[]
   status?: PageHeaderStatus

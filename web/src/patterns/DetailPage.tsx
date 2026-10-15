@@ -35,6 +35,7 @@ export interface DetailPageProps<T> {
   notFound: ReactNode // shown when query.error is ApiError with status 404
   wide?: boolean
   stickyAside?: boolean
+  sectionsBar?: boolean
   variant?: 'default' | 'showcase'
   children?: ReactNode
 }
@@ -137,6 +138,7 @@ export function DetailPage<T>({
   notFound,
   wide = false,
   stickyAside = false,
+  sectionsBar = false,
   variant = 'default',
   children,
 }: DetailPageProps<T>) {
@@ -176,7 +178,7 @@ export function DetailPage<T>({
           data-aside={asideSections.some((s) => s.frame) ? 'framed' : undefined}
         >
           <div className="detail-page__main">
-            {!single && foldable.length > 1 && (
+            {!single && sectionsBar && foldable.length > 1 && (
               <div role="group" aria-label="All sections" style={SECTIONS_BAR_STYLE}>
                 <Button
                   type="button"
@@ -206,8 +208,10 @@ export function DetailPage<T>({
               <Section
                 key={s.id}
                 section={s}
-                open={s.collapsible && s.frame !== false ? isOpen(s) : undefined}
-                onOpenChange={(next) => setOpenIds((prev) => ({ ...prev, [s.id]: next }))}
+                open={sectionsBar && s.collapsible && s.frame !== false ? isOpen(s) : undefined}
+                onOpenChange={
+                  sectionsBar ? (next) => setOpenIds((prev) => ({ ...prev, [s.id]: next })) : undefined
+                }
               />
             ))}
           </div>
@@ -216,7 +220,7 @@ export function DetailPage<T>({
               className="detail-page__aside"
               data-sticky={stickyAside ? '' : undefined}
               style={
-                foldable.length > 1
+                sectionsBar && foldable.length > 1
                   ? { marginTop: SECTIONS_BAR_HEIGHT + SECTIONS_COLUMN_GAP }
                   : undefined
               }

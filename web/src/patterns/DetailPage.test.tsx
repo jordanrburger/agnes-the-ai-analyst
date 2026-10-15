@@ -77,6 +77,7 @@ describe('DetailPage — expand and collapse all', () => {
     render(
       <DetailPage
         {...baseProps({ isPending: false, isError: false, data: ENTITY })}
+        sectionsBar
         sections={() => [
           { id: 'a', title: 'Alpha', collapsible: 'closed', body: <p>Alpha body</p> },
           { id: 'b', title: 'Beta', collapsible: 'closed', body: <p>Beta body</p> },

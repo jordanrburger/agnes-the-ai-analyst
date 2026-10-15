@@ -48,7 +48,6 @@ import contextlib
 import hashlib
 import hmac
 import json
-import unicodedata
 import logging
 import math
 import os
@@ -56,6 +55,7 @@ import re as _re
 import shutil
 import subprocess
 import time
+import unicodedata
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal

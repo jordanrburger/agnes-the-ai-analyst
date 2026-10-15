@@ -345,6 +345,7 @@ function IdentityForm({
         {
           id: 'identity',
           title: 'Data identity',
+          disableSubmitUntilDirty: true,
           intro,
           fields: [
             {
@@ -445,6 +446,7 @@ function DescriptionOverrideSection({
     {
       id: 'description-override',
       title: 'Description override',
+      disableSubmitUntilDirty: true,
       intro: (
         <p>
           The ingest sync refreshes this app&apos;s description; a value here pins your own and
@@ -504,6 +506,7 @@ function SettingsSection({
           id: 'settings',
           title: 'Runtime settings',
           submitLabel: 'Save settings',
+          disableSubmitUntilDirty: true,
           intro: (
             <p>
               The sleep time and sleep mode apply live. Size is baked into the container, so it

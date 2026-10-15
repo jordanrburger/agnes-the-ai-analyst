@@ -130,6 +130,7 @@ export interface FormSection {
   revision?: string
   submitLabel?: string
   submitDisabled?: boolean
+  disableSubmitUntilDirty?: boolean
   submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm)
   test?: SectionTest
   onSubmit: (values: FormValues) => Promise<unknown>
@@ -750,7 +751,9 @@ function SectionForm({
 }) {
   const form = useSectionForm(section)
   const formId = `${section.id}-form`
-  const editable = section.fields.some((field) => field.kind !== 'readonly')
+  const greyUntilDirty =
+    section.disableSubmitUntilDirty === true &&
+    section.fields.some((field) => field.kind !== 'readonly')
   const [confirming, setConfirming] = useState(false)
   const confirm = section.submitConfirm
   const askFirst = (event: FormEvent) => {
@@ -815,8 +818,8 @@ function SectionForm({
                   <Button
                     type="submit"
                     form={formId}
-                    variant={editable && pristine ? 'secondary' : 'primary'}
-                    disabled={(editable && pristine) || submitting}
+                    variant={greyUntilDirty && pristine ? 'secondary' : 'primary'}
+                    disabled={(greyUntilDirty && pristine) || submitting}
                   >
                     {section.submitLabel ?? 'Save'}
                   </Button>
