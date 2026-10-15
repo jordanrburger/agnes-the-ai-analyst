@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -24,6 +25,8 @@ from scripts.eval import decision, grade, metrics, run_eval
 from scripts.eval.arms import AgnesArm, AnthropicArm, ArmExecutionError, ChatSurface
 from scripts.eval.config import RunConfig, RunConfigError
 from scripts.eval.grade import ArmStats, ScoredRow
+from scripts.eval.heldout import Candidate, build_pool, draw, first_user_question, is_near, probes
+from scripts.eval.lock import LockMismatch, load_lock, verify_lock, write_lock
 from scripts.eval.prompts import (
     API_DRIVEN_ARMS,
     ARMS,
@@ -1133,3 +1136,107 @@ def test_import_transcript_rejects_api_only_arms(tmp_path):
                 "--transcript-file", str(transcript), "--output-dir", str(tmp_path),
             ]
         )  # fmt: skip
+
+
+def _session(user, started, text):
+    return {"username": user, "session_file": f"{user}-{started}.jsonl", "started_at": started, "question": text}
+
+
+def test_build_pool_keeps_only_post_freeze_first_questions_and_drops_near_duplicates():
+    sessions = [
+        _session("ana@example.com", "2026-09-01T10:00:00Z", "Which engagements did we run for retailers in 2025?"),
+        _session("ben@example.com", "2026-09-20T10:00:00Z", "Which engagements did we run for retailers in 2025?"),
+        _session("cy@example.com", "2026-09-21T10:00:00Z", "Who sponsored the most projects last year?"),
+        _session("eval-principal@example.com", "2026-09-22T10:00:00Z", "Show me our manufacturing work"),
+        _session("dee@example.com", "2026-09-23T10:00:00Z", "and for last year?"),
+    ]
+    stats: dict = {}
+    pool = build_pool(
+        sessions,
+        after=datetime(2026, 9, 15, tzinfo=UTC),
+        exclusions=["Who sponsored the most projects last year, and in which industries?"],
+        exclude_users={"eval-principal@example.com"},
+        stats=stats,
+    )
+    assert [c.text for c in pool] == ["Which engagements did we run for retailers in 2025?"]
+    assert stats["dropped"] == {
+        "excluded_user": 1,
+        "before_freeze": 1,
+        "no_question": 0,
+        "too_short_or_follow_up": 1,
+        "near_exclusion": 1,
+        "near_duplicate": 0,
+    }
+
+
+def test_is_near_is_symmetric_and_ignores_case_and_punctuation():
+    assert is_near("Show me our MANUFACTURING work!", ["show me our manufacturing work"])
+    assert not is_near("What is our churn definition?", ["show me our manufacturing work"])
+
+
+def test_first_user_question_skips_meta_and_tool_results():
+    events = [
+        {"kind": "text", "role": "user", "text": "<context>", "is_meta": True},
+        {"kind": "tool_result", "role": "user", "text": "rows"},
+        {"kind": "text", "role": "user", "text": "  Who sponsored the most projects?  "},
+        {"kind": "text", "role": "user", "text": "and last year?"},
+    ]
+    assert first_user_question(events) == "Who sponsored the most projects?"
+    assert first_user_question([{"kind": "text", "role": "assistant", "text": "hi"}]) is None
+
+
+def test_draw_is_deterministic_and_meets_stratum_quota():
+    pool = [Candidate(id=f"C{i:03d}", session_ref=f"s{i}", asker=f"u{i}", asked_at="2026-09-20", text=f"q{i}", stratum=("graph-shaped" if i % 3 == 0 else "lookup")) for i in range(90)]  # fmt: skip
+    pool += [Candidate(id="C900", session_ref="x", asker="u", asked_at="2026-09-20", text="gone", stratum="exclude")]
+    pool += [Candidate(id="C901", session_ref="p", asker="u", asked_at="2026-09-20", text="probe", stratum="probe")]
+    first = draw(pool, n=30, min_per_stratum=12, seed=20261015)
+    second = draw(pool, n=30, min_per_stratum=12, seed=20261015)
+    assert [c.id for c in first] == [c.id for c in second]
+    assert [c.session_ref for c in first] == [c.session_ref for c in second]
+    assert sum(c.stratum == "graph-shaped" for c in first) >= 12
+    assert sum(c.stratum == "lookup" for c in first) >= 12
+    assert not {c.stratum for c in first} & {"exclude", "probe"}
+    assert [(p.id, p.stratum, p.text) for p in probes(pool)] == [("P01", "access-probe", "probe")]
+
+
+def _protocol(tmp_path):
+    (tmp_path / "heldout" / "forms").mkdir(parents=True)
+    (tmp_path / "heldout" / "questions.yaml").write_text("- id: H01\n  question: q\n")
+    (tmp_path / "heldout" / "forms" / "H01.yaml").write_text("id: H01\nmust_contain: [a]\n")
+    spec = {
+        "version": 1,
+        "round": "R1",
+        "answer_model": "m",
+        "judge_model": "j",
+        "runs_per_question": 3,
+        "arms": ["A4"],
+        "thresholds": {"test_a": {"bar": 10}},
+        "files": {"questions": {"path": "heldout/questions.yaml"}, "anchors": {"path": "heldout/forms"}},
+    }
+    return write_lock(spec, tmp_path / "protocol.lock")
+
+
+def test_one_byte_edit_to_a_pinned_file_refuses(tmp_path):
+    lock = _protocol(tmp_path)
+    verify_lock(load_lock(lock.path))
+    (tmp_path / "heldout" / "forms" / "H01.yaml").write_text("id: H01\nmust_contain: [b]\n")
+    with pytest.raises(LockMismatch, match="anchors"):
+        verify_lock(load_lock(lock.path))
+
+
+def test_editing_the_lock_itself_changes_its_digest(tmp_path):
+    lock = _protocol(tmp_path)
+    text = lock.path.read_text().replace("bar: 10", "bar: 9")
+    lock.path.write_text(text)
+    assert load_lock(lock.path).sha256 != lock.sha256
+
+
+def test_run_against_an_edited_questions_file_exits_2_and_writes_nothing(tmp_path, capsys):
+    lock = _protocol(tmp_path)
+    config = tmp_path / "run.yaml"
+    config.write_text(f"round: R1\narms: [A4]\noutput_dir: {tmp_path / 'runs'}\n")
+    (tmp_path / "heldout" / "questions.yaml").write_text("- id: H01\n  question: q!\n")
+    rc = run_eval.main(["run", "--config", str(config), "--lock", str(lock.path)])
+    assert rc == 2
+    assert "questions" in capsys.readouterr().err
+    assert not (tmp_path / "runs").exists()
