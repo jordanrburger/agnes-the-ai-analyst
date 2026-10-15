@@ -292,6 +292,7 @@ def sweep(now: datetime | None = None) -> int:
     moment = now or datetime.now(UTC)
     spend.sweep_stale_reservations(moment)
     repo = personal_agent_batches_repo()
+    repo.clamp_retry("budget", moment + BUDGET_RETRY)
     started = 0
     for batch in repo.stranded(moment - STRANDED_AFTER, SWEEP_BATCH_LIMIT):
         repo.defer(batch["id"], retry_at=moment + STRANDED_RETRY, reason="wake_failed")

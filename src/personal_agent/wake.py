@@ -284,7 +284,9 @@ def _model_loop(
             return _Stop(None)
         attempt = spend.reserve(ctx.user_id, ctx.batch_id, model, bound, max_out)
         if attempt is None:
-            return _Stop(Deferral("budget", datetime.now(UTC) + BUDGET_RETRY))
+            moment = datetime.now(UTC)
+            spend.notify_exhausted(ctx.user_id, moment)
+            return _Stop(Deferral("budget", moment + BUDGET_RETRY))
         try:
             response = call_messages(
                 client,

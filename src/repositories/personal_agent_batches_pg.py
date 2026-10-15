@@ -120,6 +120,17 @@ class PersonalAgentBatchesPgRepository:
             )
         return bool(result.rowcount)
 
+    def clamp_retry(self, reason: str, latest: datetime) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE personal_agent_batches SET retry_at = :latest "
+                    "WHERE state = 'deferred' AND defer_reason = :reason AND retry_at > :latest"
+                ),
+                {"reason": reason, "latest": latest},
+            )
+        return int(result.rowcount or 0)
+
     def take_over(self, batch_id: str, token: str, job_id: str) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             row = (

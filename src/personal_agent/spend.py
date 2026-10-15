@@ -135,15 +135,19 @@ def admits(user_id: str) -> bool:
 
 def notify_exhausted(user_id: str, now: datetime | None = None) -> None:
     from app.notifications import publish_notification
+    from src.repositories import personal_agents_repo
 
+    period = current_period(now)
     try:
+        if not personal_agents_repo().claim_budget_notice(user_id, period):
+            return
         publish_notification(
             user_id,
             {
                 "kind": EXHAUSTED_KIND,
                 "title": EXHAUSTED_TITLE,
                 "body": EXHAUSTED_BODY,
-                "event_key": f"{EXHAUSTED_KIND}:{current_period(now)}",
+                "event_key": f"{EXHAUSTED_KIND}:{period}",
                 "url": EXHAUSTED_URL,
             },
         )

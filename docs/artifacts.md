@@ -2040,9 +2040,11 @@ longer open. `version`, `status` and `comment` events have the `followers` audie
 and `share` have the `recipient` audience and reach only the person named.
 `artifact-follow-maintenance` (hourly) deletes events older than
 `artifacts.follows.events_retention_days` (90), except events positioned after
-the lowest checkpoint of any personal agent (active or paused), so work still
-waiting for an agent is never lost, and requeues backfills stuck in `running`
-for over an hour.
+the checkpoint of a personal agent that still has an open batch (claimed,
+running or deferred) or is paused on an active account, so work still waiting
+for an agent is not lost. An idle agent protects nothing, and every event older
+than 365 days is deleted regardless. The job also requeues backfills stuck in
+`running` for over an hour.
 
 **How a follow is made.** Creating or publishing an artifact, commenting or
 replying on it, being mentioned in a comment, being named in a share and opening
@@ -2165,9 +2167,12 @@ runs, so a raised budget takes effect at the next retry and the new month frees
 it on its own. A reservation refused inside a wake defers the batch the same way;
 that wake counts. A deferred batch keeps its frozen events; newer events wait
 for the next batch. The page and settings show `pause_reason: budget` from the
-same calculation, and the first refusal in a UTC month leaves one inbox
-notification (`personal_agent_budget`, idempotent per person and month). The
-daily digest and messages already staged are delivered regardless of budget.
+same calculation, and the first refusal in a UTC month, before or inside a
+wake, leaves one inbox notification (`personal_agent_budget`). The month it was
+sent for is kept on `personal_agents.budget_notice_period`, so deleting the
+notification does not bring it back that month. A budget deferral made before
+this rule, waiting for the 1st, is pulled in to the 15-minute retry by the next
+sweep. The daily digest and messages already staged are delivered regardless of budget.
 
 **Pause and rules.** A person pauses with `PATCH /api/me/personal-agent/settings
 {"paused": true}`: no further model calls, staged messages are dropped, the batch

@@ -128,15 +128,17 @@ class ArtifactEventsPgRepository:
         with self._engine.connect() as conn:
             return int(conn.execute(sa.text("SELECT COALESCE(MAX(position), 0) FROM artifact_events")).scalar_one())
 
-    def purge_older_than(self, cutoff: datetime) -> int:
+    def purge_older_than(self, cutoff: datetime, ceiling: datetime) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
                     "DELETE FROM artifact_events WHERE created_at < :cutoff AND position IS NOT NULL "
-                    "AND position <= COALESCE((SELECT MIN(pa.checkpoint_position) FROM personal_agents pa "
-                    "JOIN users u ON u.id = pa.user_id "
-                    "WHERE pa.state IN ('active', 'paused') AND u.active), position)"
+                    "AND (created_at < :ceiling OR position <= COALESCE(("
+                    "SELECT MIN(pa.checkpoint_position) FROM personal_agents pa JOIN users u ON u.id = pa.user_id "
+                    "WHERE EXISTS (SELECT 1 FROM personal_agent_batches b WHERE b.user_id = pa.user_id "
+                    "AND b.state IN ('claimed', 'running', 'deferred')) "
+                    "OR (pa.state = 'paused' AND u.active)), position))"
                 ),
-                {"cutoff": cutoff},
+                {"cutoff": cutoff, "ceiling": ceiling},
             )
             return int(result.rowcount or 0)
