@@ -193,6 +193,7 @@ class TestRegistration:
             "support-sync",
             "session-topics-assign",
             "session-topics-fit",
+            "corpus-chunks-embed",
             "chat-upload-pdf-convert",
         }
 
