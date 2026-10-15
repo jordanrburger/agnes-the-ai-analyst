@@ -570,7 +570,12 @@ def _request_credential(request: Request) -> tuple[str | None, dict]:
     token = bearer_token(request.headers.get("authorization", ""))
     if not token:
         token = request.cookies.get("access_token")
-    return token, (verify_token(token) or {}) if token else {}
+    if not token:
+        return None, {}
+    authenticated_payload = getattr(request.state, "token_payload", None)
+    if isinstance(authenticated_payload, dict):
+        return token, authenticated_payload
+    return token, verify_token(token) or {}
 
 
 def non_interactive_credential_kind(request: Request) -> Optional[str]:

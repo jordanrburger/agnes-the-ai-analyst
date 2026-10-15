@@ -2490,11 +2490,13 @@ async def mint_git_credential(
     user: dict = Depends(require_data_app_authoring),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Mint the app owner's 24-hour `data-app-git:<slug>` push credential.
+    """Return a git clone URL for the app; for a PAT or browser caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.
 
     A chat-session caller gets the credential-free relay URL
     (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no
-    push token reaches the conversation transcript.
+    push token reaches the conversation transcript. An MCP client connected
+    through OAuth gets the plain repository URL with no credential and nothing
+    is minted; git then signs in with the user's own personal access token.
 
     Deliberately gated by `get_current_user`, NOT `require_session_token`:
     `agnes app git-credential` authenticates with the PAT `agnes login` wrote
@@ -2598,9 +2600,9 @@ async def create_draft(
     the default list (Task 6). ``ensure_branch`` (Task 2) creates the
     branch on the *prod* app's git repo (drafts don't get their own repo —
     they're a ref + a registry row layered on top of the parent's); the
-    git credential handed back is likewise minted against the parent
-    (``_mint_git_credential(parent)``), since that's the repo the branch —
-    and thus any push — actually lives in.
+    clone URL handed back points at the parent's repo, since that's the repo
+    the branch — and thus any push — actually lives in; it carries a minted
+    credential only for a PAT or browser caller (``_git_url_for_caller``).
 
     The draft starts with its parent's data identity and follows later changes
     to it (``patch_data_app``).

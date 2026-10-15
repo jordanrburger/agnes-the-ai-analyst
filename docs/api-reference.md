@@ -6956,7 +6956,7 @@ and `POST /{slug}/drafts`:
   `agent_session`) gets the credential-free relay URL
   `$AGNES_SERVER_BASE/data-apps.git/<slug>`; no push credential is minted.
   A plain `session` token alone does not select the relay.
-- A remote OAuth MCP connector (Claude Desktop, Claude Code, claude.ai;
+- An MCP client connected through OAuth (a connector;
   `typ=session`, `scope=mcp-oauth`, no `chat_session_id` claim) gets
   `<base>/data-apps.git/<slug>` without a credential. Git authenticates over
   HTTP Basic: any username, password = the user's Agnes personal access

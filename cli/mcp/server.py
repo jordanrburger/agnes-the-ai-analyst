@@ -1272,7 +1272,7 @@ def data_app_create(slug: str, name: str, description: str = "") -> dict:
     the URL embeds a push credential valid for 24 hours, limited to this app's
     repository. A credential minted by a PAT is revoked with that PAT.
 
-    From an MCP connector (Claude Desktop, Claude Code, claude.ai), the URL
+    From an MCP client connected through OAuth (a connector), the URL
     has no embedded credential and no push credential is minted. Git asks for
     credentials: use any username and your Agnes personal access token as the
     password, or store it in your git credential helper. Alternatively, run
@@ -1319,7 +1319,7 @@ def data_app_create_draft(slug: str, branch: str = "init") -> dict:
     the URL embeds a push credential valid for 24 hours, limited to this app's
     repository. A credential minted by a PAT is revoked with that PAT.
 
-    From an MCP connector (Claude Desktop, Claude Code, claude.ai), the URL
+    From an MCP client connected through OAuth (a connector), the URL
     has no embedded credential and no push credential is minted. Git asks for
     credentials: use any username and your Agnes personal access token as the
     password, or store it in your git credential helper. Alternatively, run
@@ -1377,7 +1377,7 @@ def data_app_git_credential(slug: str) -> dict:
     the URL embeds a push credential valid for 24 hours, limited to this app's
     repository. A credential minted by a PAT is revoked with that PAT.
 
-    From an MCP connector (Claude Desktop, Claude Code, claude.ai), the URL
+    From an MCP client connected through OAuth (a connector), the URL
     has no embedded credential and no push credential is minted. Git asks for
     credentials: use any username and your Agnes personal access token as the
     password, or store it in your git credential helper. Alternatively, run

@@ -177,9 +177,10 @@ an embedded credential; when minted by a personal access token, it is revoked
 with that token.
 
 Inside the {{ brand }} chat sandbox git goes through a credential-free relay,
-so no push credential is handed to the conversation. A remote MCP connector
-(Claude Desktop, Claude Code, claude.ai) gets a repository URL without an
-embedded credential. Git asks for credentials: the username can be anything,
+so no push credential is handed to the conversation. An MCP client connected
+through OAuth (a connector) gets a repository URL without an embedded
+credential; a client configured with a personal access token gets the 24-hour
+credential instead. Git asks for credentials: the username can be anything,
 and the password is your Agnes personal access token, optionally stored in
 your git credential helper. You can also run `agnes app git-credential <slug>`
 in a terminal. Never paste your token into chat.
