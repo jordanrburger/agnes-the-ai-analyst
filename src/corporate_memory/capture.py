@@ -123,17 +123,26 @@ def store_signals(
     def reconcile(conn: Connection, old: list[dict[str, Any]], new: list[dict[str, Any]]) -> None:
         if conversation_end is None:
             return
-        superseded.append(
-            reconcile_superseded(
-                conn,
-                old,
-                new,
-                source=source,
-                thread_id=thread_id,
-                conversation_end=conversation_end,
-                prompt_version=prompt_version,
+        try:
+            with conn.begin_nested():
+                result = reconcile_superseded(
+                    conn,
+                    old,
+                    new,
+                    source=source,
+                    thread_id=thread_id,
+                    conversation_end=conversation_end,
+                    prompt_version=prompt_version,
+                )
+        except Exception:
+            logger.exception(
+                "memory-signals: evidence of the replaced signals of %s/%s was not reconciled; the new signals are "
+                "stored",
+                source,
+                thread_id,
             )
-        )
+            return
+        superseded.append(result)
 
     stored = repo.replace_for_conversation(
         source=source,
