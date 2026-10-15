@@ -70,6 +70,8 @@ Each queue is one `_Queue` row in `src/repositories/admin_queue_items_pg.py` (SQ
 - it closes the item with "Queue cleared" when N is 0, and closes it for anyone no longer an admin.
 Per-item rows of the same queue cannot exist, so there's nothing to reconcile between the two modes.
 
+**The badge counts waiting work, not Inbox items**, as it already does for a backlog roll-up: `notifications_inbox_pg.counts` weights a queue-level `admin_queue` row by its `admin_queue_backlog` rows. `counts` gains a `rolled_up_queues` argument, and a rolled-up queue's row weighs `GREATEST(1, admin_queue_notification_state.last_count)` for its key. Twelve source gaps count as twelve on the bell, behind one Inbox row.
+
 The decide paths for these items get `@refreshes_admin_queue`: memory proposal decisions, source-gap promotion and dismissal, report resolution, certification-request resolution and filing, and finding submission.
 
 ## 4. Metric owners: one item per metric
@@ -91,7 +93,7 @@ The last count lives in a new Postgres-only table, `rolling_notification_counts 
 
 The same helper is the seam for personal memory: unified memory's M14 item, "Agnes remembered N things about you" (Auto) or "wants to remember" (Ask), is `announce_count(uid, {event_key: "memory_remembered:<uid>", url: "/me/memories", ...}, n)`. That design and its undo/approve belong to the unified-memory plans (#4481, M9 #4314), not to this one.
 
-`metric_owner` joins `NEEDS_YOU_KINDS`. The item is per person, so an admin who owns a metric gets the owner item and not an admin-queue item for the same finding (§1).
+`metric_owner` joins `NEEDS_YOU_KINDS`. On the bell, an `announce_count` row weighs its `rolling_notification_counts.last_count` (at least 1), joined on `(user_id, event_key)`, so an owner with three things waiting on one metric sees 3, the same rule as §3. The item is per person, so an admin who owns a metric gets the owner item and not an admin-queue item for the same finding (§1).
 
 ## 5. What the owner can do
 
