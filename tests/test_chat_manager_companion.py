@@ -102,11 +102,16 @@ def kind(request, monkeypatch):
     return request.param
 
 
-def _skip_for_bound_discuss(kind: str, flip: str) -> None:
-    if kind == "bound_discuss" and flip == "version_gone":
-        pytest.skip("a bound Discuss conversation follows the head — no version is bound")
-    if kind == "bound_discuss" and flip == "binding_missing":
-        pytest.skip("a Discuss row with no binding is an UNBOUND Discuss conversation, not a refused one")
+_COMPANION_ONLY_FLIPS = {"version_gone", "binding_missing"}
+
+
+def _kind_flip(flips: list[str]) -> list[tuple[str, str]]:
+    return [
+        (kind, flip)
+        for kind in sorted(_KINDS)
+        for flip in flips
+        if kind == "companion" or flip not in _COMPANION_ONLY_FLIPS
+    ]
 
 
 @pytest.fixture(autouse=True)
@@ -281,13 +286,12 @@ def test_a_plain_session_with_the_same_default_agent_still_gets_its_memories(man
 
 
 @pytest.mark.parametrize(
-    "flip",
-    ["level", "switch", "chat_enabled", "pin_changed", "agent_deleted", "version_gone", "binding_missing"],
+    ("kind", "flip"),
+    _kind_flip(["level", "switch", "chat_enabled", "pin_changed", "agent_deleted", "version_gone", "binding_missing"]),
+    indirect=["kind"],
 )
 def test_spawn_refuses_instead_of_falling_back_to_plain_chat(manager, world, flip, kind):
     from app.chat.artifact_companion import CompanionRefused
-
-    _skip_for_bound_discuss(kind, flip)
 
     async def _run():
         binding = BINDING
@@ -338,11 +342,11 @@ def test_attach_refuses_a_companion_whose_context_cannot_render(manager, world):
 
 
 @pytest.mark.parametrize(
-    "flip", ["level", "switch", "chat_enabled", "pin_changed", "pin_cleared", "agent_deleted", "version_gone"]
+    ("kind", "flip"),
+    _kind_flip(["level", "switch", "chat_enabled", "pin_changed", "pin_cleared", "agent_deleted", "version_gone"]),
+    indirect=["kind"],
 )
 def test_a_turn_is_refused_before_persist_when_the_binding_no_longer_holds(manager, world, flip, kind):
-    _skip_for_bound_discuss(kind, flip)
-
     async def _run():
         s = await _companion_session(manager)
         ws = FakeWS()

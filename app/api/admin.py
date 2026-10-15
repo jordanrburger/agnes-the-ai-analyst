@@ -34,6 +34,7 @@ from app.api.server_config_overview import (
     ServerConfigOverviewResponse,
 )
 from app.api.server_config_settings import ServerConfigSettingsResponse, ServerConfigUpdateResponse
+from app.api.tokens import MAX_PAT_TTL_DAYS
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
@@ -1721,20 +1722,20 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         return
     if not isinstance(patch, dict):
         raise HTTPException(status_code=422, detail="data_apps must be an object")
-    unknown = sorted(k for k in patch if k != "deploy_wait_seconds")
-    if unknown:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"data_apps.{unknown[0]} cannot be changed here; only data_apps.deploy_wait_seconds is. "
-                "The rest of data_apps is set in instance.yaml."
-            ),
-        )
-    value = patch.get("deploy_wait_seconds")
-    if value is None:
-        return
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 120:
-        raise HTTPException(status_code=422, detail="data_apps.deploy_wait_seconds must be a number from 0 to 120")
+    bounds = {
+        "deploy_wait_seconds": (0, 120),
+        "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
+        "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
+    }
+    for key, value in patch.items():
+        if key not in bounds:
+            raise HTTPException(status_code=422, detail=f"data_apps.{key} cannot be changed here")
+        if value is None:
+            continue
+        lower, upper = bounds[key]
+        numeric = isinstance(value, (int, float)) if key == "deploy_wait_seconds" else isinstance(value, int)
+        if isinstance(value, bool) or not numeric or not lower <= value <= upper:
+            raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a number from {lower} to {upper}")
 
 
 def _validate_voice_switchboard_number(sections: dict[str, dict[str, Any]]) -> None:
@@ -2762,6 +2763,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agent_runtime",
     "knowledge",
     "agents",
+    "personal_agent",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -2788,7 +2790,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
     "data_apps": (
-        "only data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
+        "only data_apps.deploy_wait_seconds, data_apps.credential_refresh_days and "
+        "data_apps.credential_expiry_warning_days; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
     ),
     "agents": (
@@ -2837,7 +2840,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("follows", "feed_scan_limit"),
     ),
     "observability": (("otlp", "endpoint"),),
-    "data_apps": (("deploy_wait_seconds",),),
+    "data_apps": (("deploy_wait_seconds",), ("credential_refresh_days",), ("credential_expiry_warning_days",)),
     "agents": (
         ("run_start_deadline_seconds",),
         ("agent_run_cancel_lock_timeout_ms",),
@@ -2996,6 +2999,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "voice": "live",
     "data_apps": "live",
     "agents": "live",
+    "personal_agent": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -3825,6 +3829,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "data_apps": {
+        "credential_refresh_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Days before expiry to renew internal non-draft app credentials by redeploy (1-364). Read on every call.",
+        },
+        "credential_expiry_warning_days": {
+            "kind": "int",
+            "default": 14,
+            "hint": "Days before expiry to audit credentials that were not rotated (1-364). Read on every call.",
+        },
         "deploy_wait_seconds": {
             "kind": "int",
             "default": 30,
@@ -3833,6 +3847,82 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "answering (0-120; 0 = do not wait). Serving in time answers running; still "
                 "starting answers 202 deploying; a container that exits answers 502. Read fresh "
                 "on every deploy, so a save applies without a restart."
+            ),
+        },
+    },
+    "personal_agent": {
+        "model": {
+            "kind": "string",
+            "default": "claude-haiku-5-5",
+            "hint": (
+                "The model a new personal artifact agent is pinned to. An existing agent keeps the model it is pinned to. Read when an agent is provisioned and on every wake, so a save applies without a restart."
+            ),
+        },
+        "autonomous_budget_usd": {
+            "kind": "float",
+            "default": 2.0,
+            "hint": (
+                "Most a person's personal agent may spend in USD per calendar month on its own wakes. Spend is reserved before each model call; when the cap is reached wakes are deferred to the next month. Read on every call."
+            ),
+        },
+        "max_wakes_per_day": {
+            "kind": "int",
+            "default": 24,
+            "hint": (
+                "Most wakes one person's personal agent starts in a UTC day. Mentions and shares are still delivered when the limit is reached. Read on every sweep."
+            ),
+        },
+        "batch_window_minutes": {
+            "kind": "int",
+            "default": 10,
+            "hint": (
+                "How many minutes events for one person are collected before a wake handles them together. Read on every sweep."
+            ),
+        },
+        "max_model_calls": {
+            "kind": "int",
+            "default": 3,
+            "hint": ("Most model calls in one wake. Read on every wake."),
+        },
+        "max_tool_calls": {
+            "kind": "int",
+            "default": 6,
+            "hint": ("Most tool calls in one wake. Read on every wake."),
+        },
+        "max_input_tokens": {
+            "kind": "int",
+            "default": 10000,
+            "hint": (
+                "Upper bound on the input tokens of one model call in a wake; also used to reserve spend. Read on every wake."
+            ),
+        },
+        "max_output_tokens": {
+            "kind": "int",
+            "default": 1000,
+            "hint": (
+                "Upper bound on the output tokens of one model call in a wake; also used to reserve spend. Read on every wake."
+            ),
+        },
+        "wake_deadline_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": ("Seconds one wake may run before its unfinished events are deferred. Read on every wake."),
+        },
+        "instance_concurrency": {
+            "kind": "int",
+            "default": 4,
+            "hint": ("Most wakes running at the same time on the instance. Read on every sweep."),
+        },
+        "max_messages_per_day": {
+            "kind": "int",
+            "default": 10,
+            "hint": ("Most messages one person's personal agent delivers in a UTC day. Read on every delivery."),
+        },
+        "rules_max_chars": {
+            "kind": "int",
+            "default": 4000,
+            "hint": (
+                "Most characters of standing rules one person may keep for their personal agent. Read on every rule change."
             ),
         },
     },
@@ -4377,8 +4467,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Leaf-topic clustering over the facets above — the Topics section of "
                 "/admin/session-analysis. Makes NO LLM calls of its own (the embedding "
                 "model is self-hosted and KMeans is local), but it REQUIRES the "
-                "`agnes[embeddings]` extra for bge-small and scikit-learn, and it does "
-                "nothing until `enabled` above is on too. "
+                "`agnes[embeddings]` extra (in the standard image) for bge-small and "
+                "scikit-learn, and it does nothing until `enabled` above is on too. "
                 "The scheduler registers its row within about a minute of turning this on."
             ),
             "fields": {
@@ -4389,6 +4479,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Leaf-topic clustering. On by default: without the "
                         "`agnes[embeddings]` extra the page reports exactly that and no "
                         "job does any work. Turn it off to keep facets without topics."
+                    ),
+                },
+                "cold_refit_interval_days": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "Days between cold refits. Routine refits start from the current "
+                        "topics so they stay stable; a cold refit starts from scratch so early "
+                        "topics cannot lock in. Clamped 1-3650. Read on every fit, no restart."
                     ),
                 },
             },
@@ -5177,6 +5276,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "from what a person creates, publishes, comments on, is mentioned in or is shared. OFF records "
                 "nothing and answers 409 personal_artifact_agent_disabled on the follow routes. Turn on only "
                 "once every API process and worker runs a release that carries it."
+            ),
+        },
+        "personal_agent_digest_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "personal_agent_digest_enabled", True),
+            "hint": (
+                "Daily digest of the personal artifact agent: the changes it parked and a count of those it judged "
+                "unimportant arrive once a day at each person's local digest time. OFF composes and delivers no "
+                "digest and parked items wait. Only has an effect while the personal artifact agent is on."
             ),
         },
         "stack_auto_membership": {
@@ -7704,6 +7812,25 @@ def _gate_bigquery_data_project(before: dict, prospective: dict, *, leased: bool
     )
 
 
+_MODEL_ID_FIELDS: tuple[tuple[str, str], ...] = (
+    ("ai", "model"),
+    ("session_analysis", "model"),
+    ("corporate_memory_v2", "model"),
+)
+
+
+def _model_id_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
+    from src.llm_pricing import unknown_claude_model_warning
+
+    warnings = []
+    for section, key in _MODEL_ID_FIELDS:
+        patch = sections.get(section)
+        warning = unknown_claude_model_warning(patch.get(key)) if isinstance(patch, dict) else None
+        if warning:
+            warnings.append(f"{section}.{key}: {warning}")
+    return warnings
+
+
 @router.post("/server-config", response_model=ServerConfigUpdateResponse)
 def update_server_config(
     request: ServerConfigUpdateRequest,
@@ -7989,6 +8116,7 @@ def update_server_config(
         # The gated leaves this save treated as CHANGED (also in the audit row): a clearing or a resend of the
         # stored value is not one, which a client's own diff cannot tell.
         "danger_fields": danger_fields,
+        "warnings": _model_id_warnings(request.sections),
     }
 
 
@@ -15962,6 +16090,46 @@ def run_session_collector(
     return {"ok": rc == 0, "details": {"rc": rc, **stats}}
 
 
+def _first_provider_refusal(errors_detail: list[dict]) -> str | None:
+    from src.session_analysis.extract import parse_provider_refusal
+
+    for entry in errors_detail:
+        error = str(entry.get("error") or "")
+        if parse_provider_refusal(error) is not None:
+            return error[:_PROVIDER_REFUSAL_AUDIT_CHARS]
+    return None
+
+
+_PROVIDER_REFUSAL_AUDIT_CHARS = 1000
+
+
+def record_session_processor_run(user: dict, processor: str, stats: dict, job_error: Exception | None = None) -> dict:
+    audit_params: dict = {
+        "processor": processor,
+        "scanned": stats.get("scanned", 0),
+        "processed": stats.get("processed", 0),
+        "skipped": stats.get("skipped", 0),
+        "capped": stats.get("capped", 0),
+        "errors": stats.get("errors", 0),
+        "items_extracted": stats.get("items_extracted", 0),
+    }
+    if "store" in stats:
+        audit_params["store"] = stats["store"]
+    if job_error is not None:
+        audit_params["unhandled_error"] = f"{type(job_error).__name__}: {job_error}"
+    refused = _first_provider_refusal(stats.get("errors_detail") or [])
+    if refused is not None:
+        audit_params["provider_refused"] = refused
+    log_safe(
+        user_id=user.get("id"),
+        client_kind=client_kind_from_user(user),
+        action=f"run_session_processor:{processor}",
+        resource=f"job:session-processor:{processor}",
+        params=audit_params,
+    )
+    return audit_params
+
+
 @router.post("/run-session-processor")
 def run_session_processor(
     processor: str = Query(..., description="Processor name (e.g. 'verification', 'usage')"),
@@ -16082,27 +16250,7 @@ def run_session_processor(
         # wedge the processor permanently until process restart.
         proc_lock.release()
 
-    audit_params: dict = {
-        "processor": processor,
-        "scanned": stats.get("scanned", 0),
-        "processed": stats.get("processed", 0),
-        "skipped": stats.get("skipped", 0),
-        "capped": stats.get("capped", 0),
-        "errors": stats.get("errors", 0),
-        "items_extracted": stats.get("items_extracted", 0),
-    }
-    if "store" in stats:
-        audit_params["store"] = stats["store"]
-    if job_error is not None:
-        audit_params["unhandled_error"] = f"{type(job_error).__name__}: {job_error}"
-
-    audit_repo().log(
-        user_id=user.get("id"),
-        client_kind=client_kind_from_user(user),
-        action=f"run_session_processor:{processor}",
-        resource=f"job:session-processor:{processor}",
-        params=audit_params,
-    )
+    audit_params = record_session_processor_run(user, processor, stats, job_error)
 
     if job_error is not None:
         raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])

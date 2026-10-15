@@ -4007,7 +4007,17 @@ function _answerDisplayText(content) {
 const _USER_NOTE_TOOL = "remember";
 const _USER_NOTE_HOSTS = ["mcp__host__", "mcp__agnes__"];
 const _USER_NOTE_DISMISS_MS = 8000;
-const _USER_NOTE_COLLAPSED = new Set(["checking", "saved", "dismissed", "removed", "gone", "locked", "unchecked", "suggested"]);
+const _USER_NOTE_COLLAPSED = new Set([
+  "checking",
+  "saved",
+  "dismissed",
+  "removed",
+  "undone",
+  "gone",
+  "locked",
+  "unchecked",
+  "suggested",
+]);
 const _userNoteCalls = new Map();
 const _userNoteIndexCache = new Map();
 const _userNotePending = new Map();
@@ -4121,6 +4131,12 @@ function _uncountUserNote(note) {
   _changeUserNoteCount(-1);
 }
 
+function _forgetUserNote(note) {
+  if (note.replaces) return;
+  _userNoteCounted.delete(note.id);
+  _changeUserNoteCount(-1);
+}
+
 function _syncUserNoteHint() {
   _syncMemoryControl();
 }
@@ -4183,6 +4199,7 @@ function _buildUserNote(note, reloaded) {
   note.oldText = "";
   note.busy = false;
   note.draft = "";
+  note.editingActive = false;
   _userNoteOf.set(el, note);
   if (note.state === "remembered") _countUserNote(note);
   _renderUserNote(el, note);
@@ -4294,6 +4311,7 @@ function _userNoteOutcome(note) {
   }
   if (note.state === "dismissed") return "Dismissed.";
   if (note.state === "removed") return "Removed.";
+  if (note.state === "undone") return note.replaces ? "Undone. Your earlier note applies again." : "Removed.";
   if (note.state === "suggested") return "Suggested for everyone. A reviewer decides whether everyone gets it.";
   if (note.state === "locked") return "Only the note's owner can change it.";
   if (note.state === "unchecked") return "Couldn't check this note. Reload to try again.";
@@ -4316,7 +4334,8 @@ function _userNoteControls(el, note) {
   const actions = document.createElement("div");
   actions.className = "cloud-chat-note-actions";
   const saveLabel = note.replaces ? "Replace" : "Save";
-  const choices = (note.state === "proposal" || note.state === "editing") && _userNoteMaySuggest(note);
+  const choices =
+    (note.state === "proposal" || (note.state === "editing" && !note.editingActive)) && _userNoteMaySuggest(note);
   if (note.state === "proposal") {
     if (choices) {
       for (const button of _userNoteChoiceButtons(el, note)) actions.appendChild(button);
@@ -4325,6 +4344,9 @@ function _userNoteControls(el, note) {
     }
     actions.appendChild(_userNoteLink(el, note, "Edit", _userNoteEdit));
     actions.appendChild(_userNoteLink(el, note, "Dismiss", _userNoteDismiss));
+  } else if (note.state === "editing" && note.editingActive) {
+    actions.appendChild(_userNoteButton(el, note, "Save", "cloud-chat-note-save", _userNoteSaveEdit));
+    actions.appendChild(_userNoteLink(el, note, "Cancel", _userNoteCancel));
   } else if (note.state === "editing") {
     if (choices) {
       for (const button of _userNoteChoiceButtons(el, note)) actions.appendChild(button);
@@ -4337,7 +4359,8 @@ function _userNoteControls(el, note) {
   } else if (note.state === "dismissed" && !note.deleteSent) {
     actions.appendChild(_userNoteLink(el, note, "Undo", _userNoteUndoDismiss));
   } else if (note.state === "remembered") {
-    actions.appendChild(_userNoteLink(el, note, "Remove", _userNoteRemove));
+    actions.appendChild(_userNoteLink(el, note, "Undo", _userNoteUndoRemembered));
+    actions.appendChild(_userNoteLink(el, note, "Edit", _userNoteEditRemembered));
   }
   return actions;
 }
@@ -4371,10 +4394,16 @@ function _renderUserNote(el, note) {
       all.textContent = "See all notes";
       main.appendChild(all);
     }
+  } else if (note.state === "remembered") {
+    main.appendChild(_userNoteRememberedLine(note));
+    if (note.origin === "observed" && note.reason) {
+      main.appendChild(_userNoteLine("cloud-chat-note-reason", String(note.reason)));
+    }
+    _appendUserNoteFlags(main, note, "");
   } else {
     const editing = note.state === "editing";
     const heading =
-      note.state === "remembered"
+      note.editingActive
         ? "Remembered"
         : note.replaces
           ? "Update what I remember"
@@ -4382,7 +4411,7 @@ function _renderUserNote(el, note) {
             ? "Remember for everyone"
             : "Remember for next time";
     main.appendChild(_userNoteLine("cloud-chat-note-hd", heading));
-    if (note.replaces && note.oldText && !(note.state === "remembered")) {
+    if (note.replaces && note.oldText && !note.editingActive) {
       main.appendChild(_userNoteLine("cloud-chat-note-old", note.oldText));
     }
     if (editing) {
@@ -4400,7 +4429,7 @@ function _renderUserNote(el, note) {
     if (note.origin === "observed" && note.reason) {
       main.appendChild(_userNoteLine("cloud-chat-note-reason", String(note.reason)));
     }
-    _appendUserNoteFlags(main, note, note.state === "remembered" ? "" : " Check it before saving.");
+    _appendUserNoteFlags(main, note, " Check it before saving.");
   }
   main.appendChild(_userNoteControls(el, note));
   const error = _userNoteLine("cloud-chat-note-error", note.error);
@@ -4408,6 +4437,19 @@ function _renderUserNote(el, note) {
   error.hidden = !note.error;
   main.appendChild(error);
   el.replaceChildren(iconEl("notebook", "cloud-chat-note-icon"), main);
+}
+
+function _userNoteRememberedLine(note) {
+  const line = document.createElement("p");
+  line.className = "cloud-chat-note-text";
+  const label = document.createElement("span");
+  label.className = "cloud-chat-note-hd";
+  label.textContent = "Remembered: ";
+  const text = document.createElement("span");
+  text.textContent = note.content;
+  line.appendChild(label);
+  line.appendChild(text);
+  return line;
 }
 
 function _setUserNoteState(el, note, state, focus = true) {
@@ -4522,12 +4564,31 @@ async function _userNoteUndo(el, note) {
   _setUserNoteState(el, note, "proposal", done.focus);
 }
 
-async function _userNoteRemove(el, note) {
-  const done = await _userNoteWrite(el, note, { action: "archive" }, "Couldn't remove this note. Try again.", false);
+async function _userNoteUndoRemembered(el, note) {
+  const done = await _userNoteWrite(el, note, { action: "undo" }, "Couldn't undo. Try again.", false);
   if (!done) return;
-  _userNoteCounted.delete(note.id);
-  _changeUserNoteCount(-1);
-  _setUserNoteState(el, note, "removed", done.focus);
+  _forgetUserNote(note);
+  _setUserNoteState(el, note, "undone", done.focus);
+}
+
+async function _userNoteSaveEdit(el, note) {
+  const input = el.querySelector(".cloud-chat-note-input");
+  note.draft = input ? input.value : "";
+  if (!note.draft.trim()) {
+    _failUserNote(el, note, "A note can't be empty.");
+    return;
+  }
+  const body = { action: "edit", content: note.draft };
+  const done = await _userNoteWrite(el, note, body, "Couldn't save this note. Try again.", true);
+  if (!done) return;
+  if (!done.reply || done.reply.status !== "active") {
+    _setUserNoteState(el, note, "gone", done.focus);
+    return;
+  }
+  note.content = body.content;
+  note.flags = Array.isArray(done.reply.flags) ? done.reply.flags : [];
+  note.editingActive = false;
+  _setUserNoteState(el, note, "remembered", done.focus);
 }
 
 function _userNoteEdit(el, note) {
@@ -4535,9 +4596,16 @@ function _userNoteEdit(el, note) {
   _setUserNoteState(el, note, "editing");
 }
 
+function _userNoteEditRemembered(el, note) {
+  note.editingActive = true;
+  _userNoteEdit(el, note);
+}
+
 function _userNoteCancel(el, note) {
   note.draft = "";
-  _setUserNoteState(el, note, "proposal");
+  const back = note.editingActive ? "remembered" : "proposal";
+  note.editingActive = false;
+  _setUserNoteState(el, note, back);
 }
 
 function _userNoteDismiss(el, note) {

@@ -149,8 +149,11 @@ def test_record_call_swallows_a_failing_repo(monkeypatch):
     import src.repositories as repos
     from src.observability import llm_ledger
 
+    attempts = []
+
     class _Boom:
         def insert_batch(self, rows):
+            attempts.append(rows)
             raise RuntimeError("db down")
 
     monkeypatch.setattr(repos, "use_pg", lambda: True)
@@ -166,4 +169,5 @@ def test_record_call_swallows_a_failing_repo(monkeypatch):
         latency_ms=1,
         status="ok",
     )
-    llm_ledger.record_call(rec)  # logged at debug, never raised
+    llm_ledger.record_call(rec)
+    assert attempts == [[rec.to_row()]]

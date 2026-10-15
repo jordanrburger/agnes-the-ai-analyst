@@ -678,11 +678,6 @@ class TestDataLensFlowStrip:
     ACROSS the pipeline rather than after Packages in it.
     """
 
-    def _data_tabs(self) -> list[dict]:
-        from app.web.admin_nav import resolve_section_tabs
-
-        return resolve_section_tabs("/admin/tables")
-
     def test_every_other_section_keeps_the_plain_strip(self) -> None:
         """`chain` is what switches `_admin_tabs.html` to the flow variant,
         so a stray chain elsewhere would silently redraw that section."""

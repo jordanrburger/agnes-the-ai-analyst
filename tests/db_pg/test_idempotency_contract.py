@@ -7,7 +7,6 @@ Follows the pattern established in ``test_agents_contract.py`` /
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 
 import pytest
@@ -100,17 +99,14 @@ def test_put_overwrites_existing_row_for_same_triple(repo):
 
 
 def test_get_expired_row_returns_none(repo):
-    repo.put("key-4", "owner-1", "agent-1", "hash", "body", 200, ttl_s=0)
-    # ttl_s=0 -> expires_at is "now" at insert time; a moment later it's past.
-    time.sleep(0.01)
+    repo.put("key-4", "owner-1", "agent-1", "hash", "body", 200, ttl_s=-1)
     assert repo.get("key-4", "owner-1", "agent-1") is None
 
 
 def test_purge_expired_removes_only_expired_rows(repo):
-    repo.put("expired-1", "owner-1", "agent-1", "hash", "body", 200, ttl_s=0)
-    repo.put("expired-2", "owner-1", "agent-1", "hash", "body", 200, ttl_s=0)
+    repo.put("expired-1", "owner-1", "agent-1", "hash", "body", 200, ttl_s=-1)
+    repo.put("expired-2", "owner-1", "agent-1", "hash", "body", 200, ttl_s=-1)
     repo.put("fresh-1", "owner-1", "agent-1", "hash", "body", 200, ttl_s=3600)
-    time.sleep(0.01)
 
     removed = repo.purge_expired()
     assert removed == 2
@@ -184,9 +180,8 @@ def test_stale_reservation_allows_overwrite(repo, monkeypatch):
     """An unfulfilled reservation past `RESERVATION_TTL_S` is stale — a
     fresh `reserve()` for the same triple must succeed (overwrite it)
     rather than conflict forever because the owning request crashed."""
-    _patch_reservation_ttl(monkeypatch, 0)
+    _patch_reservation_ttl(monkeypatch, -1)
     assert repo.reserve("res-5", "owner-1", "agent-1", "hash-a") is True
-    time.sleep(0.01)
 
     # get() independently treats the stale reservation as a miss too.
     assert repo.get("res-5", "owner-1", "agent-1") is None
@@ -206,8 +201,7 @@ def test_stale_fulfilled_row_also_allows_reserve_overwrite(repo):
     """The same staleness test applies to an expired FULFILLED (replay)
     row, not just an unfulfilled reservation — `reserve()` uses the exact
     same expiry check `get()` does."""
-    repo.put("res-6", "owner-1", "agent-1", "hash-old", "old body", 200, ttl_s=0)
-    time.sleep(0.01)
+    repo.put("res-6", "owner-1", "agent-1", "hash-old", "old body", 200, ttl_s=-1)
 
     assert repo.reserve("res-6", "owner-1", "agent-1", "hash-new") is True
     row = repo.get("res-6", "owner-1", "agent-1")

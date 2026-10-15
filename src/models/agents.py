@@ -70,6 +70,7 @@ class Agent(Base):
     memory_write_mode: Mapped[str] = mapped_column(String, server_default=text("'propose'"), nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
     graph_mode: Mapped[str] = mapped_column(String, server_default=text("'all'"), nullable=False)
+    memory_auto_notice_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # v110: paper-theme agent-builder superset. role/tone/greeting are authored
     # profile fields; knowledge/plugins/surfaces are opaque id-list JSON the
     # builder owns (never joined in SQL); status is the builder's draft|ready

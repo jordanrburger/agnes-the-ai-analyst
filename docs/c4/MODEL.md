@@ -34,6 +34,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `openaiCompat` OpenAI-compatible endpoint — Sends prompts to a configured base URL
   - → `llmDispatcher` LLM dispatcher — Optionally forwards model calls
   - → `geminiLive` Gemini Live API — Realtime voice sessions
+  - → `huggingFaceHub` Hugging Face Hub — Downloads model weights not baked into the image
   - → `objectStore` Object store — Mirrors parquet behind signed URLs; stores artifact blobs
   - → `marketplaceRepos` Marketplace git repositories — Clones registered marketplaces nightly
   - → `gitHosts` Git hosts — Clones semantic models and the workspace template; agents' git
@@ -216,11 +217,12 @@ The /admin/improvement route family where admins and memory curators work the Im
 
 *Component · React*
 
-The caller's agent memories, issue reports (reused by /admin/issues), the notification inbox and agent schedules and runs.
+The caller's agent memories, issue reports (reused by /admin/issues), the notification inbox, agent schedules and runs, and the personal artifact agent page with its digests.
 
 - Uses:
   - → `apiAgentsApi` Agent profiles API — Agent memories and schedules [HTTPS]
   - → `apiIssues` Issue reports and support mirror — Issue reports [HTTPS]
+  - → `apiArtifacts` Artifacts API — Personal artifact agent status, settings, digests and missed-change reports [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Notification inbox [HTTPS]
   - → `spaPatterns` Page patterns — Page patterns [in-process]
   - → `gwAgentSessions` Agent sessions API — Schedule overview, agent runs and run attention [HTTPS]
@@ -1083,6 +1085,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - ← `cliPublish` Publishing commands — Artifacts, design systems and content systems [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Artifacts administration [HTTPS]
   - ← `spaArtifacts` Artifacts pages — Artifacts, design systems and content systems [HTTPS]
+  - ← `spaPersonal` Personal pages — Personal artifact agent status, settings, digests and missed-change reports [HTTPS]
 
 ##### Artifacts reader host — `apiArtifactsReader`
 
@@ -1123,6 +1126,7 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
   - ← `apiVoice` Voice calls — The agent reads artifacts during a call [in-process]
   - ← `apiWeb` Web pages — Artifact list, detail and content-system pages [in-process]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Reads the published version to ground a selection [in-process]
+  - ← `wkPersonalAgent` Personal artifact agent — Reads the event feed and artifact text, diffs, comments and versions as the owner without admin rights [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Reads version content and records review state [in-process]
 
 ##### Artifacts sharing — `apiArtifactsSharing`
@@ -1514,6 +1518,7 @@ One record per model call fanned out to a structured log line, the Postgres llm_
   - ← `apiBroker` Secret broker — One record per model call; scrubs relayed sandbox OTLP [in-process]
   - ← `apiInstanceAdmin` Instance admin and operations — Prices token usage [in-process]
   - ← `apiUsage` Usage and sessions admin API — Chat cost, OTLP export settings and test span, content-export policy [in-process]
+  - ← `wkPersonalAgent` Personal artifact agent — One trace per wake model call [in-process]
   - ← `wkLlmClient` LLM extraction client — One trace per call [in-process]
 
 ##### Issue reports and support mirror — `apiIssues`
@@ -1560,6 +1565,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `gwAgentRuns` Agent runs — Notifies the owner when a run needs attention [in-process]
   - ← `wkRuntime` Job runtime — admin-queue-notifications and sharepoint-crawl-watch [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Retries undelivered support reports and comments [in-process]
+  - ← `wkPersonalAgent` Personal artifact agent — In-app notification of a message the agent decided to send [in-process]
   - ← `wkDeliveries` Outbound deliveries — In-app notifications for mentions, expiry and agent results [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Notifies the author of a review verdict [in-process]
 
@@ -1896,6 +1902,7 @@ Runs agents called as an API: one-shot and durable agent jobs with the agent_job
   - ← `gwChatManager` ChatManager — Records agent turns as agent_runs rows [in-process]
   - ← `wkRuntime` Job runtime — Closes agent_runs rows at the terminal seam [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Agent job turns and the agent-job sweep [in-process]
+  - ← `wkPersonalAgent` Personal artifact agent — Opens and closes the agent run of a wake [in-process]
   - ← `wkDeliveries` Outbound deliveries — Starts an agent run for an agent watch channel [in-process]
 
 ##### Answer grounding and suggestions — `gwGrounding`
@@ -2035,6 +2042,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `coordination` Coordination backend — Per-job leases such as artifacts-refresh [Redis]
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]
   - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
+  - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
   - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
@@ -2076,6 +2084,24 @@ Handlers for agent_run (a durable agent run on the agent lane, registered only o
   - ← `gwAgentRuns` Agent runs — Queues agent_run jobs [job queue]
   - ← `wkRuntime` Job runtime — agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]
 
+##### Personal artifact agent — `wkPersonalAgent`
+
+*Component · Python*
+
+Autonomous wakes of each person's personal agent behind the personal_artifact_agent switch: personal-agent-provision creates the agent and its binding, personal-agent-sweep claims one durable batch of feed events per person (positions fixed at claim, one open batch each, wake and concurrency limits), personal-agent-wake runs a bounded Messages tool loop with server-side read tools evaluated as the owner without admin rights, a durable spend reservation before every model call and no write path to artifacts or rules, and finalizes dispositions, outbox, digest, notes, the agent run and the checkpoint in one transaction, personal-agent-digest composes the once-a-day digest per local date without a model call, and personal-agent-deliver rechecks access and pause before an inbox, Slack or Telegram send and reconciles a half-delivered inbox entry by its event key. Rules are written only by the interactive MCP tools in the API.
+
+- Uses:
+  - → `anthropic` Anthropic API — Wake tool loop on Claude with SDK retries off [HTTPS]
+  - → `vertex` Google Vertex AI — Wake tool loop on Claude on Vertex with application default credentials [HTTPS]
+  - → `apiLlmObservability` LLM observability and cost — One trace per wake model call [in-process]
+  - → `apiArtifactsService` Artifacts service — Reads the event feed and artifact text, diffs, comments and versions as the owner without admin rights [in-process]
+  - → `apiNotify` Notifications and operator mirrors — In-app notification of a message the agent decided to send [in-process]
+  - → `wkDeliveries` Outbound deliveries — Slack and Telegram sends of high-importance messages [in-process]
+  - → `gwAgentRuns` Agent runs — Opens and closes the agent run of a wake [in-process]
+  - → `appState` App state — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules and the spend ledger [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
+
 ##### Outbound deliveries — `wkDeliveries`
 
 *Component · Python, HTTPS*
@@ -2097,6 +2123,7 @@ One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every s
   - ← `apiArtifactsSharing` Artifacts sharing — Sends grant and access-request notices to linked Telegram or Slack; delivers a watch channel's test [in-process]
   - ← `gwAgentRuns` Agent runs — Writes webhook and relay deliveries to the outbox when a job ends [job queue]
   - ← `wkRuntime` Job runtime — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
+  - ← `wkPersonalAgent` Personal artifact agent — Slack and Telegram sends of high-importance messages [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Pinned-IP transport for the telemetry export [in-process]
 
 #### Data path
@@ -2480,7 +2507,7 @@ Legacy session-collector job that copies home-directory transcripts into /data/u
 
 *Component · Python*
 
-Builds one DuckDB file per Collection (chunks and embeddings) for the manifest and local search, and regenerates admin-defined digests only when their source fingerprints change.
+Builds one DuckDB file per Collection (chunks and embeddings) for the manifest and local search, backfills vectors for chunks stored without one (corpus-chunks-embed), and regenerates admin-defined digests only when their source fingerprints change.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Digest regeneration [in-process]
@@ -2825,6 +2852,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwVoice` Voice call endpoints — voice_calls rows [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, wallet and voice call rows [SQL]
+  - ← `wkPersonalAgent` Personal artifact agent — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules and the spend ledger [SQL]
   - ← `wkDeliveries` Outbound deliveries — Delivery outbox, watch channels and agent webhooks [SQL]
   - ← `wkKeboola` Keboola connector — table_registry, source_connections and connection secrets; sync_state [SQL]
   - ← `wkBigQuery` BigQuery connector — bq_metadata_cache and table_registry [SQL]
@@ -3286,8 +3314,8 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpPermissions`.
 - **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`.
-- **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`.
-- **Google Vertex AI** — `vertex`: Claude models on Vertex with workload identity. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`.
+- **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`.
+- **Google Vertex AI** — `vertex`: Claude models on Vertex with workload identity. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`.
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `wkAnonymize`, `wkLlmClient`.
 - **LLM dispatcher** — `llmDispatcher`: Optional proxy the broker forwards /v1/messages to instead of Anthropic. Linked to: `agnes`, `apiBroker`.
 - **Gemini Live API** — `geminiLive`: Realtime voice model for phone and browser calls. Linked to: `agnes`, `apiVoice`.
@@ -3298,6 +3326,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Public ACME CA** — `acmeCa`: The certificate authority Caddy obtains and renews TLS certificates from over ACME, unless the instance loads its own certificate. Linked to: `agnes`, `caddy`.
 - **Google Fonts** — `googleFonts`: fonts.googleapis.com: the Inter font the browser loads on the default paper theme, and design-system font stylesheets on the default font-host allowlist. Linked to: `agnes`, `apiArtifactsReader`, `apiWeb`.
 - **cdnjs** — `cdnjs`: Public CDN the browser loads the CodeMirror editor from on /admin/prompts. Linked to: `agnes`, `apiWeb`.
+- **Hugging Face Hub** — `huggingFaceHub`: Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image. Linked to: `agnes`.
 - **Python package index** — `packageIndex`: PyPI or an internal mirror: uv resolves the agnes CLI's dependencies on install and self-upgrade, and the server fetches the pinned keboola-mcp-server for Keboola MCP tools. Linked to: `agnes`, `apiMcpConnector`, `cli`, `cliConverge`, `workstation`.
 - **Upstream MCP servers** — `externalMcpServers`: Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints. Linked to: `agnes`, `apiMcpConnector`, `apiWalletAccess`.
 - **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`.

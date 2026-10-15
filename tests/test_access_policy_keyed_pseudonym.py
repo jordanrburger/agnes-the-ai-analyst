@@ -120,12 +120,15 @@ class TestCompiler:
 
 class TestValidator:
     def test_accepted_for_a_server_only_table(self):
-        validate_policy_sql(
-            'SELECT "invoice_id", agnes_hmac("email") AS "email" FROM "invoices"',
-            table_id="invoices",
-            table_name="invoices",
-            mapping_table_names=set(),
-            for_remote=False,
+        assert (
+            validate_policy_sql(
+                'SELECT "invoice_id", agnes_hmac("email") AS "email" FROM "invoices"',
+                table_id="invoices",
+                table_name="invoices",
+                mapping_table_names=set(),
+                for_remote=False,
+            )
+            is None
         )
 
     def test_compiled_output_passes_the_validator(self):
@@ -138,12 +141,15 @@ class TestValidator:
             },
             COLS,
         )
-        validate_policy_sql(
-            out.sql,
-            table_id="invoices",
-            table_name="invoices",
-            mapping_table_names=set(),
-            for_remote=False,
+        assert (
+            validate_policy_sql(
+                out.sql,
+                table_id="invoices",
+                table_name="invoices",
+                mapping_table_names=set(),
+                for_remote=False,
+            )
+            is None
         )
 
     def test_refused_for_a_remote_table(self):
@@ -175,12 +181,15 @@ class TestValidator:
             assert "AGNES_HMAC" in out[0].upper()
 
     def test_md5_is_still_accepted_for_a_remote_table(self):
-        validate_policy_sql(
-            'SELECT "invoice_id", md5("email") AS "email" FROM "invoices"',
-            table_id="invoices",
-            table_name="invoices",
-            mapping_table_names=set(),
-            for_remote=True,
+        assert (
+            validate_policy_sql(
+                'SELECT "invoice_id", md5("email") AS "email" FROM "invoices"',
+                table_id="invoices",
+                table_name="invoices",
+                mapping_table_names=set(),
+                for_remote=True,
+            )
+            is None
         )
 
 

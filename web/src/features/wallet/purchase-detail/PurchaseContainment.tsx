@@ -116,6 +116,7 @@ export function usePurchaseControls(purchase: PurchaseDetail | undefined, canCon
   })
 
   const run = useMutation({
+    meta: { errorShownInline: true },
     mutationFn: async ({ kind, reason }: { kind: Control; reason: string }): Promise<Shown> => {
       if (!purchase) throw new Error('This purchase is not loaded.')
       if (kind === 'revoke_mandate') {

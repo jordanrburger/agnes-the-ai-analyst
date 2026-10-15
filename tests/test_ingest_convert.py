@@ -1364,7 +1364,7 @@ def test_docx_media_parts_do_not_count_against_the_markup_limit(tmp_path, monkey
     monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 1000)
     parts = {"word/media/image1.png": b"\0" * 50_000}
     path = _ooxml_with(tmp_path / "pictures.docx", parts)
-    convert._refuse_oversized_ooxml(path, "pictures.docx", ".docx")
+    assert convert._refuse_oversized_ooxml(path, "pictures.docx", ".docx") is None
 
 
 def test_pptx_markup_limit_applies_like_docx(tmp_path, monkeypatch):
@@ -1390,7 +1390,7 @@ def test_xlsx_is_not_held_to_the_markup_limit(tmp_path, monkeypatch):
 
     monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 1000)
     sheet = _ooxml_with(tmp_path / "wide.xlsx", {"xl/worksheets/sheet1.xml": b"<c/>" * 5000})
-    convert._refuse_oversized_ooxml(sheet, "wide.xlsx", ".xlsx")
+    assert convert._refuse_oversized_ooxml(sheet, "wide.xlsx", ".xlsx") is None
 
 
 def _set_extraction_limits(monkeypatch, **limits):

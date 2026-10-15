@@ -160,7 +160,7 @@ def test_a_bound_final_answer_lands_with_its_outcome_and_is_processed_once_after
         handle.emit({"type": "done"})
         await _wait_until(lambda: len(env.processed) == 1)
         await env.mgr.kill(chat_id, reason="test_done")
-        await asyncio.sleep(0.05)
+        await env.mgr._settle_bound_outcomes(5)
         outcome = _outcome(env, chat_id, "turn-1")
         rows = _assistant_rows(env, chat_id)
         await _close(env, chat_id, task)
@@ -187,8 +187,8 @@ def test_an_unbound_turn_on_postgres_appends_plainly_and_records_no_outcome(env)
         handle = _handle(env, chat_id)
         handle.emit({"type": "assistant_message", "content": "hi"})
         handle.emit({"type": "done"})
-        await _wait_until(lambda: handle.pump_parked)
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: handle.pump_parked)
+        await env.mgr._settle_bound_outcomes(5)
         outcome = _outcome(env, chat_id, turn_id)
         rows = _assistant_rows(env, chat_id)
         await _close(env, chat_id, task)
@@ -254,10 +254,14 @@ def test_a_bound_turn_paused_before_saying_anything_keeps_a_marked_row(env):
         await _wait_until(lambda: len(env.processed) == 1)
         outcome = _outcome(env, chat_id, "turn-1")
         with env.engine.connect() as conn:
-            markers = conn.execute(
-                sa.text("SELECT tool_calls FROM chat_messages WHERE session_id = :s AND role = 'assistant'"),
-                {"s": chat_id},
-            ).scalars().all()
+            markers = (
+                conn.execute(
+                    sa.text("SELECT tool_calls FROM chat_messages WHERE session_id = :s AND role = 'assistant'"),
+                    {"s": chat_id},
+                )
+                .scalars()
+                .all()
+            )
         await _close(env, chat_id, task)
         return outcome, markers
 
@@ -281,7 +285,7 @@ def test_shutdown_waits_for_cancelled_outcome_tasks(env):
             try:
                 await release.wait()
             except asyncio.CancelledError:
-                await asyncio.sleep(0.05)
+                await asyncio.sleep(0)
                 settled.append("cleaned-up")
                 raise
 
@@ -304,7 +308,7 @@ def test_shutdown_never_waits_past_its_drain_budget(env):
             try:
                 await release.wait()
             except asyncio.CancelledError:
-                await asyncio.sleep(2)
+                await asyncio.Event().wait()
                 raise
 
         task = asyncio.ensure_future(slow_to_stop())
@@ -346,7 +350,7 @@ def test_an_interruption_after_the_final_answer_keeps_final_and_processes_it_onc
         await _wait_until(lambda: _outcome(env, chat_id, "turn-1") is not None)
         await env.mgr.kill(chat_id, reason="idle_ttl")
         await _wait_until(lambda: len(env.processed) == 1)
-        await asyncio.sleep(0.05)
+        await env.mgr._settle_bound_outcomes(5)
         outcome = _outcome(env, chat_id, "turn-1")
         await _close(env, chat_id, task)
         return outcome
@@ -361,7 +365,7 @@ def test_the_delivery_start_close_records_nothing(env):
         chat_id, task, _job_id, _generation = await _bound_turn_sent(env)
         live = env.mgr._live[chat_id]
         env.mgr._close_turn(live, {"type": "done"})
-        await asyncio.sleep(0.05)
+        await env.mgr._settle_bound_outcomes(5)
         outcome = _outcome(env, chat_id, "turn-1")
         processed = list(env.processed)
         await _close(env, chat_id, task)
@@ -378,7 +382,8 @@ def test_a_crash_records_the_lost_bound_turn_interrupted_and_does_not_redeliver_
         first.killed = True
         await _wait_until(lambda: len(env.provider.spawned) == 2 and _handle(env, chat_id) is env.provider.spawned[1])
         await _wait_until(lambda: len(env.processed) == 1)
-        await asyncio.sleep(0.05)
+        await env.mgr._settle_bound_outcomes(5)
+        assert await _wait_until(lambda: env.provider.spawned[1].pump_parked)
         second_msgs = _user_msgs(env.provider.spawned[1])
         outcome = _outcome(env, chat_id, "turn-1")
         await _close(env, chat_id, task)
@@ -412,7 +417,7 @@ def test_a_fresh_respawn_does_not_redeliver_a_bound_turn(env):
         env.mgr._interrupt_bound_turns(live, "test")
         await env.mgr._respawn_fresh(live)
         newest = env.provider.spawned[-1]
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: newest.pump_parked)
         msgs = _user_msgs(newest)
         await _close(env, chat_id, task)
         return msgs
@@ -625,7 +630,8 @@ def test_a_stale_generation_answer_is_not_appended(env):
             )
         handle = _handle(env, chat_id)
         handle.emit({"type": "assistant_message", "content": "late answer"})
-        await asyncio.sleep(0.3)
+        assert await _wait_until(lambda: handle.pump_parked)
+        await env.mgr._settle_bound_outcomes(5)
         rows = _assistant_rows(env, chat_id)
         await _close(env, chat_id, task)
         return rows
@@ -640,7 +646,8 @@ def test_a_duplicate_answer_frame_lands_exactly_one_row(env):
         handle.emit({"type": "assistant_message", "content": "the answer"})
         handle.emit({"type": "assistant_message", "content": "the answer"})
         await _wait_until(lambda: _outcome(env, chat_id, "turn-1") is not None)
-        await asyncio.sleep(0.3)
+        assert await _wait_until(lambda: handle.pump_parked)
+        await env.mgr._settle_bound_outcomes(5)
         rows = _assistant_rows(env, chat_id)
         await _close(env, chat_id, task)
         return rows
@@ -681,11 +688,10 @@ def test_the_inbound_consumer_drops_a_forwarded_message_into_a_job_session(env):
     async def run():
         chat_id, task, _job_id, _generation = await _bound_turn_sent(env)
         live = env.mgr._live[chat_id]
-        await asyncio.sleep(0.2)
-        before = live.inbound_last_seq
-        await inbound.publish_inbound(chat_id, "sneaked in", turn_id="turn-forwarded")
-        await _wait_until(lambda: live.inbound_last_seq > before)
-        await asyncio.sleep(0.1)
+        warm_up = await inbound.publish_inbound(chat_id, "warm-up", turn_id="turn-warm-up")
+        assert await _wait_until(lambda: live.inbound_last_seq >= warm_up)
+        forwarded = await inbound.publish_inbound(chat_id, "sneaked in", turn_id="turn-forwarded")
+        assert await _wait_until(lambda: live.inbound_last_seq >= forwarded)
         texts = [m["text"] for m in _user_msgs(_handle(env, chat_id))]
         await _close(env, chat_id, task)
         return texts

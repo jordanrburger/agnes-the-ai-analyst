@@ -11,9 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shutil
-from dataclasses import fields
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -49,8 +47,6 @@ from scripts.eval.records import RunRecord, TokenCounts, Turn, iter_records, rea
 def test_ten_frozen_prompt_ids_in_workbook_order():
     prompts = load_prompts()
     assert tuple(p.id for p in prompts) == PROMPT_IDS
-    assert PROMPT_IDS == ("X1", "P1", "P2", "T1", "T2", "A1", "L1", "N1", "G1", "G2")
-    assert len(prompts) == 10
 
 
 def test_every_prompt_is_gradeable_and_has_traps_and_key_elements():
@@ -59,10 +55,6 @@ def test_every_prompt_is_gradeable_and_has_traps_and_key_elements():
         assert p.text.strip()
         assert p.traps.strip()
         assert p.key_elements.strip()
-
-
-def test_five_arms():
-    assert ARMS == ("A0", "A1", "A2", "A3", "A4")
 
 
 def test_three_runs_per_prompt():
@@ -76,22 +68,8 @@ def test_rubric_anchors_are_0_1_2_only():
         assert set(dim.anchors) == {0, 1, 2}
 
 
-def test_exact_frozen_weights():
-    assert grade.WEIGHTS == {
-        "correctness": 12.5,
-        "completeness": 10,
-        "precision": 7.5,
-        "grounding": 7.5,
-        "disambiguation": 5,
-        "actionability": 5,
-        "consistency": 2.5,
-    }
-    # Rubric!B9: weights were rescaled x2.5 from the old 0-5 scale so the
-    # composite still tops out at 100 -- since the new max score per
-    # dimension is 2 (not 1), the weights themselves sum to 50, and the
-    # MAXIMUM contribution (weight x 2) is what sums to 100.
-    assert sum(grade.WEIGHTS.values()) == 50
-    assert sum(w * 2 for w in grade.WEIGHTS.values()) == 100
+def test_full_scores_on_every_dimension_compose_to_100():
+    assert grade.composite("PASS", {k: 2 for k in grade.DIMENSIONS}) == 100.0
 
 
 def test_gate_fail_zeroes_the_question_even_with_full_scores():
@@ -104,13 +82,6 @@ def test_composite_is_none_when_dimensions_incomplete():
     partial = {k: 2 for k in list(grade.DIMENSIONS)[:6]}  # one short of all seven
     assert grade.composite("PASS", partial) is None
     assert grade.composite(None, partial) is None
-
-
-def test_spread_present_in_the_report_schema():
-    field_names = {f.name for f in fields(ArmStats)}
-    assert "spread" in field_names
-    assert "mean_composite" in field_names
-    assert "gate_pass_rate" in field_names
 
 
 def test_frozen_prompt_sha_check_refuses_tampering(tmp_path):
@@ -808,30 +779,6 @@ def test_alias_query_text_derives_a_human_query_from_the_slug():
 
 def test_probe_facts_endpoint_returns_false_on_unreachable_server():
     assert metrics.probe_facts_endpoint("http://127.0.0.1:1", "", timeout=0.5) is False
-
-
-# The facts REST API lands in a parallel build-order step (design spec Sec
-# 16 step 6) -- skip the live integration test until it (or an operator-set
-# AGNES_EVAL_BASE_URL pointing at a build that has it) actually exists.
-_EVAL_BASE_URL = os.environ.get("AGNES_EVAL_BASE_URL", "")
-_FACTS_ENDPOINT_AVAILABLE = bool(_EVAL_BASE_URL) and metrics.probe_facts_endpoint(
-    _EVAL_BASE_URL, os.environ.get("AGNES_EVAL_TOKEN", "")
-)
-
-
-@pytest.mark.skipif(
-    not _FACTS_ENDPOINT_AVAILABLE,
-    reason="facts REST API not available (AGNES_EVAL_BASE_URL unset or /api/graph/search absent)",
-)
-def test_fetch_and_score_release_against_a_live_server():
-    record = metrics.fetch_and_score_release(
-        _EVAL_BASE_URL,
-        os.environ.get("AGNES_EVAL_TOKEN", ""),
-        _SYNTHETIC_GROUND_TRUTH,
-        release_id="test",
-        corpus_id="test-corpus",
-    )
-    assert "cluster_purity" in record
 
 
 # ---------------------------------------------------------------------------

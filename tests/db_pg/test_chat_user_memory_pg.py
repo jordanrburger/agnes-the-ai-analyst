@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import re
-import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+
+from tests._wait import wait_until
 
 pytestmark = pytest.mark.pg_only
 
@@ -84,7 +86,9 @@ def memory_world(migrated, monkeypatch, tmp_path):
     users_repo().create(id="u1", email="analyst@example.com", name="Analyst")
     _grant_chat("u1")
     owner = users_repo().get_by_email("analyst@example.com")
-    agent = agents_repo().get_or_create_default("u1")
+    seeded = agents_repo().get_or_create_default("u1")
+    agents_repo().update(seeded["id"], memory_write_mode="propose")
+    agent = agents_repo().get_by_id(seeded["id"])
 
     def conversation(**kw):
         return chat_session_repo().create_session(
@@ -115,7 +119,7 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(memory_wor
     members = kai_mod._user_memory_members(conversation(), agent)
     assert b"hectolitres" not in members[".claude/rules/agnes_memory.md"], "a pending note is not loaded"
 
-    time.sleep(0.01)
+    wait_until(lambda: datetime.now(UTC) > first.started_at, timeout=1)
     agent_memories_repo().approve(proposed["id"])
     assert b"hectolitres" not in kai_mod._user_memory_members(first, agent)[".claude/rules/agnes_memory.md"], (
         "a note activated after the conversation started is not loaded into it"
@@ -159,6 +163,34 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(memory_wor
     assert kai_mod._user_memory_members(quiet, agent) == {}
 
     assert kai_mod._user_memory_agent(second, memory_world.owner)["id"] == agent["id"]
+
+
+def test_the_first_memory_delivery_after_the_switch_posts_one_inbox_notice(memory_world, migrated):
+    from src.repositories import agents_repo
+
+    agent_id = memory_world.agent["id"]
+    with migrated.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE agents SET memory_write_mode = 'auto', memory_auto_notice_at = now() WHERE id = :id"),
+            {"id": agent_id},
+        )
+
+    def notices() -> list[tuple[str, str]]:
+        with migrated.connect() as conn:
+            return [
+                (r.user_id, r.url)
+                for r in conn.execute(
+                    sa.text("SELECT user_id, url FROM notifications WHERE event_key = :key"),
+                    {"key": f"memory_auto_default:{agent_id}"},
+                )
+            ]
+
+    memory_world.kai._user_memory_members(memory_world.conversation(), agents_repo().get_by_id(agent_id))
+    assert notices() == [("u1", "/me/memories")]
+    assert agents_repo().get_by_id(agent_id)["memory_auto_notice_at"] is None
+
+    memory_world.kai._user_memory_members(memory_world.conversation(), agents_repo().get_by_id(agent_id))
+    assert len(notices()) == 1
 
 
 def test_an_auto_mode_replacement_retires_the_replaced_note(memory_world):
@@ -330,6 +362,30 @@ def test_reverting_a_note_created_active_with_a_replacement_restores_the_replace
 
     assert repo.get("new1")["status"] == "pending"
     assert repo.get("old1")["status"] == "active"
+
+
+def test_undoing_an_auto_saved_replacement_removes_it_and_restores_the_replaced_note(migrated):
+    from src.repositories import agent_memories_repo
+
+    agent = _agent_and_note()
+    repo = agent_memories_repo()
+    repo.create(
+        id="new1",
+        agent_id=agent["id"],
+        owner_user_id="u9",
+        content="Report volumes in litres.",
+        source_session_id=None,
+        status="active",
+        replaces_id="old1",
+    )
+    assert repo.get("old1")["status"] == "archived"
+
+    assert repo.undo("new1") is True
+    assert repo.undo("new1") is False
+
+    assert repo.get("new1")["status"] == "archived"
+    assert repo.get("old1")["status"] == "active" and repo.get("old1")["archived_at"] is None
+    assert [row["id"] for row in repo.list_active(agent["id"])] == ["old1"]
 
 
 def test_restoring_a_note_a_later_note_replaced_is_refused_over_the_api(seeded_app_both):

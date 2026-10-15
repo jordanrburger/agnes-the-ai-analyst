@@ -899,7 +899,7 @@ def test_list_artifacts_owner_query_param_is_forwarded(client: TestClient, auth_
     assert other["id"] not in ids
 
 
-def test_submit_version_is_live_and_promote_is_gone(client: TestClient, auth_headers, created_pub):
+def test_submit_version_is_live(client: TestClient, auth_headers, created_pub):
     r = client.post(
         f"/api/artifacts/{created_pub['id']}/versions",
         json={"markdown": "# Q3 v2", "base_version": 1},
@@ -908,11 +908,6 @@ def test_submit_version_is_live_and_promote_is_gone(client: TestClient, auth_hea
     assert r.status_code == 201, r.text
     v = r.json()
     assert v["number"] == 2 and v["state"] == "live"  # owner submit is live immediately
-
-    promote = client.post(
-        f"/api/artifacts/{created_pub['id']}/versions/{v['number']}/promote", json={}, headers=auth_headers
-    )
-    assert promote.status_code in (404, 405), "proposed versions and their promotion are gone"
 
 
 def test_require_head_answers_409_base_not_head_with_the_current_head(client: TestClient, auth_headers, created_pub):

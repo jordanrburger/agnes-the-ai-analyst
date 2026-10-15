@@ -7,23 +7,6 @@
         "reason": "link inside a paragraph distinguished from the surrounding text by colour alone; the fix belongs in the design system's link styling."
       }
     ],
-    "/documentation/api": [
-      {
-        "id": "scrollable-region-focusable",
-        "target": "pre:nth-child(49)",
-        "reason": "horizontally scrollable <pre> code block with no keyboard focus target; the fix belongs in the shared code-block markup so every docs page gains it at once."
-      },
-      {
-        "id": "scrollable-region-focusable",
-        "target": "pre:nth-child(71)",
-        "reason": "horizontally scrollable <pre> code block with no keyboard focus target; the fix belongs in the shared code-block markup so every docs page gains it at once."
-      },
-      {
-        "id": "scrollable-region-focusable",
-        "target": "pre:nth-child(80)",
-        "reason": "horizontally scrollable <pre> code block with no keyboard focus target; the fix belongs in the shared code-block markup so every docs page gains it at once."
-      }
-    ],
     "/how-it-works": [
       {
         "id": "color-contrast",

@@ -178,11 +178,26 @@ class TestThePickerKeptWhatTheRetiredDrawerHad:
     """
 
     def test_the_registry_endpoint_supplies_that_flag(self, seeded_app) -> None:
+        from src.repositories import data_packages_repo, table_registry_repo
+
+        for table_id in ("pkg_flag_in", "pkg_flag_out"):
+            table_registry_repo().register(
+                id=table_id,
+                name=table_id,
+                source_type="keboola",
+                bucket="in.c-flag",
+                source_table=table_id,
+                query_mode="local",
+            )
+        pkg_id = data_packages_repo().create(
+            name="Flag", slug="pkg-flag", description="d", icon=None, color=None, created_by="t"
+        )
+        data_packages_repo().add_table(pkg_id, "pkg_flag_in", added_by="t")
         c = seeded_app["client"]
         body = c.get("/api/admin/registry", headers=_auth(seeded_app["admin_token"])).json()
-        for row in body["tables"]:
-            assert "packaged" in row, f"{row['id']} carries no packaged flag"
-            assert isinstance(row["packaged"], bool)
+        flags = {row["id"]: row["packaged"] for row in body["tables"]}
+        assert body["packaged_read_ok"] is True
+        assert (flags["pkg_flag_in"], flags["pkg_flag_out"]) == (True, False)
 
 
 def _page_src() -> str:

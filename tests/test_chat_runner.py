@@ -1121,7 +1121,7 @@ def test_idle_watchdog_interrupts_a_wedged_turn(monkeypatch):
                             "delta": {"type": "text_delta", "text": "querying…"},
                         },
                     )
-                    await asyncio.sleep(3600)  # tool never returns
+                    await asyncio.Event().wait()
 
                 return _gen_wedged()
 
