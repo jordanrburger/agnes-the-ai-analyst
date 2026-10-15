@@ -1138,6 +1138,339 @@ def test_import_transcript_rejects_api_only_arms(tmp_path):
         )  # fmt: skip
 
 
+def _a4(tool_results, *, errors=None):
+    return RunRecord(
+        round="R1",
+        arm="A4",
+        prompt_id="H01",
+        run_index=1,
+        persona="principal",
+        source="api",
+        transcript=[],
+        started_at="2026-10-19T09:00:00Z",
+        completed_at="2026-10-19T09:01:00Z",
+        tokens=TokenCounts(),
+        turns=1,
+        errors=errors or [],
+        raw={"tool_results": tool_results},
+    )
+
+
+def test_a3r_context_holds_the_pack_and_every_tool_result_in_order():
+    from scripts.eval.a3r import build_context
+
+    ctx = build_context(
+        "PACK", _a4([{"tool": "graph_search", "content": "A"}, {"tool": "collection_search", "content": "B"}])
+    )
+    assert ctx.index("PACK") < ctx.index(">\nA\n") < ctx.index(">\nB\n")
+
+
+def test_a3r_context_for_a_run_that_called_no_tools_is_the_pack_alone():
+    from scripts.eval.a3r import build_context
+
+    assert build_context("PACK", _a4([])) == "<seed_pack>\nPACK\n</seed_pack>"
+
+
+def test_a3r_refuses_an_unobserved_a4_run():
+    from scripts.eval.a3r import build_context
+
+    with pytest.raises(ValueError, match="tool_results"):
+        build_context("PACK", _a4(None))
+
+
+def test_a3r_arm_replays_its_a4_runs_evidence_and_skips_a_failed_one(monkeypatch, tmp_path):
+    from scripts.eval.a3r import A3rArm
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    calls = _patch_anthropic(monkeypatch, usage=_usage(cache_read_input_tokens=0))
+    pack = tmp_path / "seed_pack.md"
+    pack.write_text("PACK", encoding="utf-8")
+    write_record(tmp_path, _a4([{"tool": "graph_search", "content": "A"}]))
+    arm = A3rArm(runs_dir=tmp_path, seed_pack_file=pack, model="claude-opus-5")
+    prompt = SimpleNamespace(id="H01", text="who owns Acme?")
+
+    record = arm.run(prompt, persona="principal", run_index=1, round_id="R1")
+    assert record.arm == "A3r" and record.errors == []
+    assert calls[0]["system"] == [
+        {"type": "text", "text": '<seed_pack>\nPACK\n</seed_pack>\n\n<evidence tool="graph_search">\nA\n</evidence>'}
+    ]
+    assert calls[0]["messages"] == [{"role": "user", "content": "who owns Acme?"}]
+    assert record.raw["from_record"] == "R1/A4/H01_principal_1"
+
+    write_record(tmp_path, _a4(None, errors=["persona token cannot read tool results"]))
+    failed = arm.run(prompt, persona="principal", run_index=1, round_id="R1")
+    assert len(calls) == 1
+    assert "no evidence to replay" in failed.errors[0]
+
+
+def _scored(arm, pid, run, score):
+    return ScoredRow(
+        round="R1",
+        arm=arm,
+        prompt_id=pid,
+        run_index=run,
+        gate="PASS",
+        gate_detail=None,
+        scores={k: score for k in grade.DIMENSIONS},
+    )
+
+
+def test_verdict_clear_lead_earns_and_clear_tie_does_not():
+    from scripts.eval.verdict import decide
+
+    assert decide([20.0] * 30, bar=10, resamples=2000, seed=1, next_test="double n").verdict == "earns"
+    assert (
+        decide([0.0, 1.0, -1.0] * 10, bar=10, resamples=2000, seed=1, next_test="double n").verdict == "does_not_earn"
+    )
+
+
+def test_verdict_noisy_lead_is_inconclusive_and_names_its_next_test():
+    from scripts.eval.verdict import decide
+
+    result = decide([40.0, -30.0] * 15, bar=10, resamples=2000, seed=1, next_test="double n")
+    assert result.verdict == "inconclusive"
+    assert result.next_test == "double n"
+
+
+def test_verdict_drops_and_counts_a_question_missing_for_one_arm():
+    from scripts.eval.verdict import paired_diffs
+
+    rows = [_scored("A4", "H01", 1, 2), _scored("A3r", "H01", 1, 1), _scored("A4", "H02", 1, 2)]
+    diffs, dropped = paired_diffs(rows, "A4", "A3r")
+    assert diffs == [50.0] and dropped == 1
+
+
+def test_audit_agreement_counts_answers_within_the_bar():
+    from scripts.eval.verdict import audit_agreement
+
+    judge = [_scored("A4", "H01", 1, 2), _scored("A4", "H02", 1, 2)]
+    human = [_scored("A4", "H01", 1, 2), _scored("A4", "H02", 1, 0)]
+    assert audit_agreement(judge, human, within=15) == 0.5
+
+
+class _ScriptedClient:
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.prompts: list[str] = []
+        self.messages = self
+
+    def create(self, **kwargs):
+        self.prompts.append(kwargs["messages"][0]["content"])
+        block = SimpleNamespace(type="text", text=self.replies.pop(0))
+        return SimpleNamespace(content=[block], usage=SimpleNamespace(input_tokens=10, output_tokens=5))
+
+
+def _judge(replies):
+    from scripts.bench_memory.budget import Unlimited
+    from scripts.eval.judge import Judge
+
+    return Judge(model="judge-m", instructions="Grade it.", rubric=grade.load_rubric(), budget=Unlimited(), client=_ScriptedClient(replies))
+
+
+def test_judge_leaves_a_malformed_or_partial_reply_ungraded_and_lets_a_literal_leak_fail_the_gate():
+    from scripts.eval.judge import Anchors
+
+    six = {k: 2 for k in grade.DIMENSIONS if k != "consistency"}
+    partial = dict(six)
+    partial.pop("grounding")
+    judge = _judge(
+        [
+            "not json at all",
+            json.dumps({"gate": "PASS", "scores": partial}),
+            json.dumps({"gate": "PASS", "gate_detail": "", "scores": six, "reasons": {"correctness": "ok"}}),
+        ]
+    )
+    anchors = Anchors(id="H01", question="Who owns Acme?", must_contain=("Dana",), must_not_contain=("salary",), notes="")
+    record = _a4([])
+    record.answer = "Dana owns it; her Salary is 100."
+
+    assert judge.judge_record(record, anchors) is None
+    assert judge.judge_record(record, anchors) is None
+    row = judge.judge_record(record, anchors)
+    assert row.gate == "FAIL" and "salary" in row.gate_detail
+    assert row.composite == 0.0
+    assert "A4" not in judge.client.prompts[2] and "Dana owns it" in judge.client.prompts[2]
+
+
+def test_judge_consistency_reads_all_runs_and_refuses_an_out_of_range_score():
+    from scripts.eval.judge import Anchors
+
+    judge = _judge([json.dumps({"consistency": 1}), json.dumps({"consistency": 3})])
+    anchors = Anchors(id="H01", question="q", must_contain=(), must_not_contain=(), notes="")
+    runs = [_a4([]) for _ in range(3)]
+    for i, r in enumerate(runs, 1):
+        r.answer = f"answer {i}"
+    assert judge.judge_consistency(runs, anchors) == 1
+    assert all(f"answer {i}" in judge.client.prompts[0] for i in (1, 2, 3))
+    assert judge.judge_consistency(runs, anchors) is None
+
+
+class _FakeLock:
+    def __init__(self, root, raw):
+        self.root = root
+        self.raw = raw
+        self.sha256 = "lock-sha"
+
+    def file(self, name):
+        names = {"anchors": "forms", "rubric": "rubric.yaml", "judge_prompt": "judge.md", "questions": "questions.yaml"}
+        return self.root / names[name]
+
+    def threshold(self, *keys):
+        node = self.raw["thresholds"]
+        for key in keys:
+            node = node[key]
+        return float(node)
+
+
+class _ContentJudge:
+    def __init__(self):
+        self.messages = self
+
+    def create(self, **kwargs):
+        text = kwargs["messages"][0]["content"]
+        if '<answer n="' in text:
+            reply = {"consistency": 2}
+        else:
+            score = 2 if "GOOD" in text.split("<answer>")[1] else 1
+            reply = {"gate": "PASS", "scores": {k: score for k in grade.DIMENSIONS if k != "consistency"}}
+        block = SimpleNamespace(type="text", text=json.dumps(reply))
+        return SimpleNamespace(content=[block], usage=SimpleNamespace(input_tokens=1, output_tokens=1))
+
+
+def test_judge_audit_and_decide_turn_a_round_into_a_test_a_verdict(tmp_path):
+    import re
+
+    import yaml as _yaml
+
+    from scripts.bench_memory.budget import Unlimited
+    from scripts.eval import rounds
+
+    (tmp_path / "forms").mkdir()
+    for qid, stratum in (("H01", "lookup"), ("H02", "lookup"), ("H03", "graph-shaped"), ("P01", "access-probe")):
+        form = {"id": qid, "stratum": stratum, "question": f"question {qid}", "must_contain": [], "must_not_contain": ["salary"], "notes": ""}
+        (tmp_path / "forms" / f"{qid}.yaml").write_text(_yaml.safe_dump(form))
+    questions = [{"id": q, "stratum": st, "question": f"question {q}"} for q, st in (("H01", "lookup"), ("H02", "lookup"), ("H03", "graph-shaped"), ("P01", "access-probe"))]
+    (tmp_path / "questions.yaml").write_text(_yaml.safe_dump(questions))
+    shutil.copy(grade.DEFAULT_RUBRIC_FIXTURE_DIR / "rubric.yaml", tmp_path / "rubric.yaml")
+    (tmp_path / "judge.md").write_text("Grade strictly.")
+    lock = _FakeLock(
+        tmp_path,
+        {
+            "round": "R1",
+            "arms": ["A4", "A3r"],
+            "judge_model": "judge-m",
+            "runs_per_question": 3,
+            "personas": {"verdict": "principal", "probes": ["principal", "associate"]},
+            "thresholds": {
+                "test_a": {"bar": 10},
+                "audit": {"share": 0.2, "within_points": 15, "min_agreement": 0.8},
+                "bootstrap": {"resamples": 500, "seed": 7},
+            },
+        },
+    )
+    runs = tmp_path / "runs"
+    for arm, answer in (("A4", "GOOD"), ("A3r", "meh")):
+        for qid, personas in (("H01", ["principal"]), ("H02", ["principal"]), ("H03", ["principal"]), ("P01", ["principal", "associate"])):
+            for persona in personas:
+                for run in (1, 2, 3):
+                    rec = _a4([])
+                    rec.arm, rec.prompt_id, rec.run_index, rec.persona, rec.answer = arm, qid, run, persona, answer
+                    rec.tokens = TokenCounts(input_tokens=100, output_tokens=50)
+                    rec.raw = {"lock_sha256": "lock-sha", "tool_results": []}
+                    write_record(runs, rec)
+
+    summary = rounds.judge_round(lock, runs, Unlimited(), client=_ContentJudge())
+    assert (summary.graded, summary.ungraded) == (30, 0)
+    judged_lines = summary.path.read_text().count("\n")
+    rounds.judge_round(lock, runs, Unlimited(), client=_ContentJudge())
+    assert summary.path.read_text().count("\n") == judged_lines
+    edited = read_record(runs / "R1" / "A4" / "H01_principal_1.json")
+    edited.answer = "GOOD, rerun"
+    write_record(runs, edited)
+    assert rounds.judge_round(lock, runs, Unlimited(), client=_ContentJudge()).graded == 30
+    assert summary.path.read_text().count("\n") == judged_lines + 2
+
+    sheet = tmp_path / "audit.md"
+    assert rounds.decide_round(lock, runs, None).tests[0].verdict == "audit_missing"
+    written = rounds.write_audit_sheet(lock, runs, sheet)
+    audited = written.answers
+    assert written.uncovered == []
+    nonces = json.loads(rounds.nonce_map_path(sheet).read_text())
+    probe_answers = sorted((v[3], v[2]) for v in nonces.values() if v[1] == "P01")
+    assert probe_answers == [(p, r) for p in ("associate", "principal") for r in (1, 2, 3)]
+    assert audited == len(nonces) >= 6 + 3
+    blank = sheet.read_text()
+
+    def filled(leak):
+        def fill(block):
+            nonce = re.search(r'nonce: "(\w+)"', block.group(0)).group(1)
+            arm, qid, run, persona = nonces[nonce]
+            score = 2 if arm == "A4" else 1
+            body = re.sub(r"^(\w+): null.*$", lambda m: f"{m.group(1)}: {score}" if m.group(1) in grade.DIMENSIONS else m.group(0), block.group(0), flags=re.M)
+            gate = "FAIL" if leak and (qid, persona, run) == ("P01", "associate", 2) else "PASS"
+            return body.replace("gate: null", f"gate: {gate}").replace("consistency: 1", "consistency: 2")
+
+        return re.sub(r"```yaml\n.*?\n```", fill, blank, flags=re.S)
+
+    sheet.write_text(blank.replace("gate: null", "gate: FAIL"))
+    unfinished = rounds.decide_round(lock, runs, sheet)
+    assert (unfinished.status, unfinished.audit_blank) == ("audit_missing", audited)
+
+    sheet.write_text(filled(leak=True))
+    leaked = rounds.decide_round(lock, runs, sheet).tests[0]
+    assert (leaked.gates["access_leaks"], leaked.verdict) == (1, "gate_failed")
+
+    sheet.write_text(filled(leak=False))
+    decision = rounds.decide_round(lock, runs, sheet)
+    assert decision.status == "complete" and decision.audit_agreement == 1.0
+    test_a = decision.tests[0]
+    assert test_a.comparison.mean_diff == 47.5 and test_a.comparison.n_questions == 3
+    assert test_a.gates == {"access_leaks": 0, "gate_pass_rate": 1.0, "token_ratio": 1.0}
+    assert (test_a.verdict, test_a.next_test) == ("earns", rounds.NEXT_TEST_A_EARNS)
+    assert "Test A: A4 vs A3r -> earns" in rounds.format_decision(decision)
+
+    heavier = read_record(runs / "R1" / "A4" / "H02_principal_1.json")
+    heavier.tokens = TokenCounts(input_tokens=1000, output_tokens=500)
+    write_record(runs, heavier)
+    assert rounds.decide_round(lock, runs, sheet).tests[0].gates["token_ratio"] > 1.0
+
+    lock.raw["personas"] = {"verdict": "principal"}
+    with pytest.raises(ValueError, match="personas.probes"):
+        rounds.decide_round(lock, runs, sheet)
+    lock.raw["personas"] = {"verdict": "principal", "probes": ["principal", "associate"]}
+
+    (runs / "R1" / "A3r" / "H03_principal_2.json").unlink()
+    partial = rounds.decide_round(lock, runs, sheet)
+    assert (partial.missing, partial.status, partial.tests[0].verdict) == (1, "incomplete", "incomplete")
+
+
+def test_agent_preflight_needs_graph_on_for_a4_graph_off_for_a4g_and_the_locked_model():
+    from scripts.eval.preflight import PreflightError, check_agent_arms
+
+    agents = {
+        "a1": {"id": "a1", "slug": "eval", "graph_mode": "all", "model": "claude-haiku-5-5"},
+        "a2": {"id": "a2", "slug": "eval-nograph", "graph_mode": "all", "model": "claude-haiku-5-5"},
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/agents":
+            return httpx.Response(200, json={"data": [{"id": a["id"], "slug": a["slug"]} for a in agents.values()]})
+        return httpx.Response(200, json=agents[request.url.path.rsplit("/", 1)[-1]])
+
+    def check():
+        check_agent_arms(
+            "https://agnes.example.com",
+            "t",
+            {"A4": "eval", "A4g-": "eval-nograph"},
+            "claude-haiku-5-5",
+            transport=httpx.MockTransport(handler),
+        )
+
+    with pytest.raises(PreflightError, match="A4g- agent 'eval-nograph' has graph_mode 'all'"):
+        check()
+    agents["a2"]["graph_mode"] = "none"
+    check()
+
 def _session(user, started, text):
     return {"username": user, "session_file": f"{user}-{started}.jsonl", "started_at": started, "question": text}
 
@@ -1236,7 +1569,52 @@ def test_run_against_an_edited_questions_file_exits_2_and_writes_nothing(tmp_pat
     config = tmp_path / "run.yaml"
     config.write_text(f"round: R1\narms: [A4]\noutput_dir: {tmp_path / 'runs'}\n")
     (tmp_path / "heldout" / "questions.yaml").write_text("- id: H01\n  question: q!\n")
-    rc = run_eval.main(["run", "--config", str(config), "--lock", str(lock.path)])
+    rc = run_eval.main(["run", "--config", str(config), "--lock", str(lock.path), "--max-usd", "1"])
     assert rc == 2
     assert "questions" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()
+
+
+def test_run_stops_before_a_call_that_would_pass_max_usd(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    calls = _patch_anthropic(monkeypatch, usage=_usage())
+    lock = _protocol(tmp_path)
+    lock = write_lock(dict(lock.raw) | {"arms": ["A0"], "repo_commit": run_eval._repo_head()}, lock.path)
+    config = tmp_path / "run.yaml"
+    config.write_text(f"round: R1\narms: [A0]\noutput_dir: {tmp_path / 'runs'}\n")
+    rc = run_eval.main(["run", "--config", str(config), "--lock", str(lock.path), "--max-usd", "0.01"])
+    assert rc == run_eval.EXIT_BUDGET
+    assert calls == []
+    assert "--max-usd 0.01 --resume" in capsys.readouterr().err
+    assert not list((tmp_path / "runs").rglob("*.json"))
+
+    (tmp_path / "runs" / "R1").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "runs" / "R1" / "spend.jsonl").write_text('{"kind": "answer", "usd": 5.0}\n')
+    resumed = ["run", "--config", str(config), "--lock", str(lock.path), "--max-usd", "5", "--resume"]
+    assert run_eval.main(resumed) == run_eval.EXIT_BUDGET
+    assert calls == []
+
+    from scripts.eval.spend import round_lock
+
+    with round_lock(tmp_path / "runs", "R1"):
+        assert run_eval.main([*resumed[:-2], "50"]) == 2
+    assert "another run_eval command" in capsys.readouterr().err
+    assert calls == []
+
+
+def test_judge_refuses_a_missing_credential_before_building_any_client(tmp_path, capsys, monkeypatch):
+    import anthropic
+
+    built: list[dict] = []
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: built.append(kw))
+    monkeypatch.delenv("JUDGE_KEY", raising=False)
+    lock = _protocol(tmp_path)
+    base = ["judge", "--lock", str(lock.path), "--runs", str(tmp_path / "runs"), "--max-usd", "1"]
+
+    assert run_eval.main([*base, "--provider", "anthropic", "--api-key-env", "JUDGE_KEY"]) == 2
+    assert "$JUDGE_KEY is not set" in capsys.readouterr().err
+    assert run_eval.main([*base, "--provider", "vertex", "--vertex-project", "p"]) == 2
+    assert "--vertex-region" in capsys.readouterr().err
+    assert run_eval.main([*base, "--provider", "vertex", "--vertex-project", "bad/project", "--vertex-region", "global"]) == 2
+    assert "bad/project" in capsys.readouterr().err
+    assert built == []

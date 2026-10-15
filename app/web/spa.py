@@ -43,7 +43,13 @@ from markupsafe import Markup, escape
 from starlette.routing import compile_path
 
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
-from app.auth.dependencies import bearer_token, get_current_user, get_optional_user, is_local_dev_mode, require_session_token
+from app.auth.dependencies import (
+    bearer_token,
+    get_current_user,
+    get_optional_user,
+    is_local_dev_mode,
+    require_session_token,
+)
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_agent_profiles_enabled,
@@ -67,6 +73,7 @@ from app.web.router import (
     _artifacts_enabled,
     _build_context,
     _company_decisions_available,
+    _data_apps_nav_enabled,
     _detail_back,
     _get_or_mint_web_csrf,
     _issue_reporting_available,
@@ -170,11 +177,14 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "corporate_memory_v2": _corporate_memory_available,
     "password_provider": _password_provider_allowed,
     "password_change": _password_provider_allowed,
+    "data_apps": _data_apps_nav_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
 }
-NOT_FOUND_GUARDS: Final = frozenset({"metric_governance", "company_decisions", "password_provider", "password_change"})
+NOT_FOUND_GUARDS: Final = frozenset(
+    {"metric_governance", "company_decisions", "data_apps", "password_provider", "password_change"}
+)
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
     "wallet_settings": wallet_settings_visible,
@@ -182,6 +192,8 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "memory_reviewer": _memory_reviewer_visible,
 }
 CHROMES: Final = frozenset({"admin", "app", "bare"})
+
+
 def _data_apps_library_redirect(_request: Request, user: dict[str, Any] | None) -> str | None:
     from app.instance_config import feature_enabled
     from app.resource_types import ResourceType
@@ -681,9 +693,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             raise ValueError(f"web/pages: {where}: missing 'path'")
         unknown = sorted(set(raw) - _ROUTE_KEYS)
         if unknown:
-            raise ValueError(
-                f"web/pages: {where}: unknown field(s) {unknown}; a route may carry {sorted(_ROUTE_KEYS)}"
-            )
+            raise ValueError(f"web/pages: {where}: unknown field(s) {unknown}; a route may carry {sorted(_ROUTE_KEYS)}")
         guard = raw.get("guard")
         if guard is not None and type(guard) is not str:
             raise ValueError(f"web/pages: {where}: guard must be str or null")
@@ -761,10 +771,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
         elif route.entity is not None and not is_splat(route.path):
             raise ValueError(f"web/pages: {where}: 'entity' is only for a parameterized path, got {route.path!r}")
         if is_splat(route.path) and (route.entity not in ENTITIES or ENTITIES[route.entity].splat_exists is None):
-            raise ValueError(
-                f"web/pages: {where}: a trailing '/$' needs an entity "
-                f"with a splat lookup: {route.path!r}"
-            )
+            raise ValueError(f"web/pages: {where}: a trailing '/$' needs an entity with a splat lookup: {route.path!r}")
         if route.path in seen:
             raise ValueError(f"web/pages: duplicate path {route.path!r}")
         seen.add(route.path)

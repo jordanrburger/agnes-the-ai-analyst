@@ -6479,7 +6479,11 @@ async def admin_linked_apps_builder(
     return RedirectResponse("/admin/linked-apps", status_code=302)
 
 
-@router.get("/admin/mcp-sources/new", response_class=HTMLResponse)
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/mcp-sources/new",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 async def admin_mcp_builder(
     request: Request,
     user: dict = Depends(require_admin),
@@ -6911,6 +6915,7 @@ def _pending_semantic_draft_count() -> tuple[int, bool]:
     return len(rows), False
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/tables", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/tables", response_class=HTMLResponse)
 async def admin_tables(
     request: Request,
@@ -8860,6 +8865,9 @@ async def admin_grants_redirect(request: Request, user: dict = Depends(require_a
     return RedirectResponse(url=target, status_code=308)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/linked-apps", response_class=HTMLResponse, include_in_schema=False
+)
 @router.get("/admin/linked-apps", response_class=HTMLResponse)
 async def admin_linked_apps_page(
     request: Request,
