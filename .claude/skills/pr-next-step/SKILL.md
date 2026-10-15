@@ -158,8 +158,8 @@ push and another run. Before you push a fix:
   cancellation, an invariant) and that the fix keeps it;
 - bring the PR description, docs, changelog fragment and glossary in line
   with what the fix changed;
-- a test you add for the fix follows the test policy, or Devin flags the test
-  next;
+- a test you add for the fix follows the test policy and the fix adds no code
+  comments, or Devin flags them next;
 - push all fixes of one run together, once, so Devin analyses them in one
   run.
 
