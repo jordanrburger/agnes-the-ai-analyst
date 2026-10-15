@@ -560,7 +560,8 @@ dry run before the real one. The purge sees nothing of a kind whose feature
 is off, and its dry run does not say so. So C7 and C7b delete what they
 create in a flag window before turning the flag off again, and for every flag
 `$RUN/C7*/flag_log.md` lists, the lead turns it on, runs the purge, turns it
-off and re-runs `verify`:
+off (restoring its source too: a default or preset source means removing the
+overlay key, not writing the default) and re-runs `verify`:
 
 ```bash
 set -a; . <env-file>; set +a

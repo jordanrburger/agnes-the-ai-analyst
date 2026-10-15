@@ -24,7 +24,8 @@ Reads AGNES_RC_URL and AGNES_RC_TOKEN from the environment and never prints eith
       tolerates exactly the run's local admin; the final check after cleanup runs without it.
   rc_guard.py chats <since_iso> <until_iso> [--yes]
       List (and with --yes archive and permanently delete) the lead account's chats started
-      inside the run window. Prints ids and start times only, never titles.
+      inside the run window. Prints ids and start times only, never titles. Agent-builder
+      conversations are not listed by the chat API; the agent that opens one deletes it.
   rc_guard.py leakcheck [--env-file <file>]... <file or directory>...
       Count occurrences of the operator tokens (AGNES_RC_TOKEN from each --env-file, or from
       the environment) in agent outputs and evidence, directories recursively. Only a persona header file
@@ -50,7 +51,10 @@ def extract_list(payload: Any) -> list[dict]:
 
 
 def flags_state(server_config: dict) -> dict[str, list]:
-    return {f["name"]: [f.get("effective"), f.get("source")] for f in server_config.get("feature_flags", [])}
+    return {
+        f["name"]: [f.get("effective"), f.get("source"), f.get("value_label")]
+        for f in server_config.get("feature_flags", [])
+    }
 
 
 def member_key(row: dict) -> str:
@@ -115,7 +119,7 @@ def is_credential_store(path: Path, roots: list[Path]) -> bool:
     return bool(lines) and all(CREDENTIAL_STORE_LINE.match(line) for line in lines)
 
 
-def scan_files(paths: list[Path]) -> list[Path]:
+def scan_files(paths: list[Path], skipped: list[Path]) -> list[Path]:
     missing = [str(p) for p in paths if not p.exists()]
     if missing:
         raise FileNotFoundError(f"not found: {', '.join(missing)}")
@@ -123,10 +127,12 @@ def scan_files(paths: list[Path]) -> list[Path]:
     for path in paths:
         candidates = sorted(path.rglob("*")) if path.is_dir() else [path]
         for candidate in candidates:
+            if candidate.is_symlink():
+                raise PermissionError(f"symbolic link in the scanned tree, scan its target directly: {candidate}")
             if not candidate.is_file():
                 continue
             if is_credential_store(candidate, paths):
-                print(f"skipped credential store: {candidate}")
+                skipped.append(candidate)
                 continue
             files.append(candidate)
     if not files:
@@ -134,11 +140,18 @@ def scan_files(paths: list[Path]) -> list[Path]:
     return files
 
 
-def leak_counts(paths: list[Path], secrets: list[str]) -> dict[str, int]:
+def redact(text: str, secrets: list[str]) -> str:
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "[REDACTED]")
+    return text
+
+
+def leak_counts(paths: list[Path], secrets: list[str], skipped: list[Path] | None = None) -> dict[str, int]:
     if not secrets or any(len(secret) < 16 for secret in secrets):
         raise ValueError("a token is missing or too short to search for safely")
     counts: dict[str, int] = {}
-    for path in scan_files(paths):
+    for path in scan_files(paths, skipped if skipped is not None else []):
         data = path.read_bytes()
         hits = sum(data.count(secret.encode()) for secret in secrets)
         if hits:
@@ -235,13 +248,17 @@ def main(argv: list[str]) -> int:
             at = args.index("--env-file")
             env_files.append(Path(args[at + 1]))
             args = args[:at] + args[at + 2 :]
+        secrets = tokens_from(env_files)
+        skipped: list[Path] = []
         try:
-            counts = leak_counts([Path(a) for a in args], tokens_from(env_files))
+            counts = leak_counts([Path(a) for a in args], secrets, skipped)
         except (FileNotFoundError, PermissionError, ValueError) as err:
-            print(f"leakcheck could not run: {err}")
+            print(redact(f"leakcheck could not run: {err}", secrets))
             return 1
+        for path in skipped:
+            print(redact(f"skipped credential store: {path}", secrets))
         for path, hits in counts.items():
-            print(f"TOKEN FOUND {hits}x in {path}")
+            print(redact(f"TOKEN FOUND {hits}x in {path}", secrets))
         print("no token found" if not counts else f"token found in {len(counts)} file(s): stop and rotate it")
         return 1 if counts else 0
     client = Client()

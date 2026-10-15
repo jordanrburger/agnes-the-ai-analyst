@@ -120,7 +120,7 @@ Charter focus C7 (the only charter allowed to toggle flags; restore every change
 2) For every OFF flag, without toggling: call its API routes (admin and non-admin) with GET, its MCP tools via a direct tools/call even if absent from tools/list, its pages and nav items. Anything that returns data or performs an action = finding, release_blocking=yes. A write to an OFF feature is sent only after reading the handler, on your own object.
 3) POST /api/admin/server-config: try writing a locked key through a section that has one editable key (deep-merge). Locked keys must not change.
 4) Client exposure: page bootstrap data and the JS bundle for disabled-feature routes or config values.
-5) On/off pairs: toggle ONE flag on, run its checks (including the items other charters marked "[in C7 window]"), delete every object you created while it was on, toggle it off, verify it is gone again (no cached leftovers). Log every toggle with a UTC time in $RUN/C7/flag_log.md; keep each window as short as possible.
+5) On/off pairs: toggle ONE flag on, run its checks (including the items other charters marked "[in C7 window]"), delete every object you created while it was on, toggle it off (restoring the source too: when the snapshot says default or preset, remove the overlay key rather than writing the default value), verify it is gone again (no cached leftovers). Log every toggle with a UTC time in $RUN/C7/flag_log.md; keep each window as short as possible.
 6) Migration head, /readyz, switch registry (new switches and documented defaults, locked switches cannot be saved), audit rows for new routes.
 7) At the end, GET server-config and diff sections and feature_flags (effective, source) against the snapshot; fix and report any difference.
 ```
@@ -147,7 +147,7 @@ Write statuses with the SAME row ids to $RUN/<N>/coverage_status.csv. The explor
 **C7b, checks waiting for a flag window**
 ```
 Charter focus C7b (second pass; like C7 you may toggle live flags, one at a time, and restore each).
-Your slice: every coverage row and must-check item another agent left blocked because a flag was OFF or "awaiting C7 window" (grep $RUN/*/coverage_status.csv and $RUN/*/checklist.md). Group them by flag; per live flag: ON (logged with UTC time in $RUN/C7b/flag_log.md), run the group, delete every object you created while it was on, OFF, verify gone. Restart-only flags: n/a: restart-only flag. Wallet-style features that need provisioning beyond the flag: blocked: not provisioned.
+Your slice: every coverage row and must-check item another agent left blocked because a flag was OFF or "awaiting C7 window" (grep $RUN/*/coverage_status.csv and $RUN/*/checklist.md). Group them by flag; per live flag: ON (logged with UTC time in $RUN/C7b/flag_log.md), run the group, delete every object you created while it was on, OFF (restoring the source as C7 does), verify gone. Restart-only flags: n/a: restart-only flag. Wallet-style features that need provisioning beyond the flag: blocked: not provisioned.
 Write coverage rows with their original ids and checklist items as "<charter>:<item>" to $RUN/C7b/coverage_status.csv. Finish with the server-config diff against the snapshot.
 ```
 

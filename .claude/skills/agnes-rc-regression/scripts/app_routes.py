@@ -72,14 +72,14 @@ def main() -> None:
             os.environ[name] = str(Path(scratch) / name.lower())
             Path(os.environ[name]).mkdir()
         os.chdir(scratch)
-        from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+        from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES, RETIRED_TOOL_NAMES
         from app.main import create_app
 
         app = create_app()
     rows = walk(app.routes, "", top_level=True, ancestry=frozenset({id(app)}))
     args.out.write_text(json.dumps(rows, indent=1))
     if mcp_out:
-        mcp_out.write_text(json.dumps(sorted(FOUNDATION_TOOL_NAMES), indent=1))
+        mcp_out.write_text(json.dumps(sorted(set(FOUNDATION_TOOL_NAMES) | RETIRED_TOOL_NAMES), indent=1))
     print(len(rows), "routes outside OpenAPI")
 
 
