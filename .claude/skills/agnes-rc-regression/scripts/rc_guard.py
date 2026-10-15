@@ -119,18 +119,39 @@ def is_credential_store(path: Path, roots: list[Path]) -> bool:
     return bool(lines) and all(CREDENTIAL_STORE_LINE.match(line) for line in lines)
 
 
+def raise_walk_error(err: OSError) -> None:
+    raise err
+
+
+def walk_files(root: Path, seen: set[Path]) -> list[Path]:
+    files: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root, onerror=raise_walk_error, followlinks=False):
+        here = Path(dirpath)
+        for name in dirnames:
+            entry = here / name
+            if entry.is_symlink():
+                target = entry.resolve()
+                if target not in seen:
+                    seen.add(target)
+                    files += walk_files(target, seen)
+        for name in filenames:
+            entry = here / name
+            target = entry.resolve() if entry.is_symlink() else entry
+            if target.is_file() and target not in seen:
+                seen.add(target)
+                files.append(entry)
+    return files
+
+
 def scan_files(paths: list[Path], skipped: list[Path]) -> list[Path]:
     missing = [str(p) for p in paths if not p.exists()]
     if missing:
         raise FileNotFoundError(f"not found: {', '.join(missing)}")
+    seen: set[Path] = {p.resolve() for p in paths if p.is_dir()}
     files: list[Path] = []
     for path in paths:
-        candidates = sorted(path.rglob("*")) if path.is_dir() else [path]
+        candidates = walk_files(path, seen) if path.is_dir() else [path]
         for candidate in candidates:
-            if candidate.is_symlink():
-                raise PermissionError(f"symbolic link in the scanned tree, scan its target directly: {candidate}")
-            if not candidate.is_file():
-                continue
             if is_credential_store(candidate, paths):
                 skipped.append(candidate)
                 continue

@@ -72,6 +72,29 @@ def test_leakcheck_finds_either_token_in_nested_evidence_and_skips_credential_st
     assert counts == {str(output): 1, str(nested): 1, str(disguised): 1}
 
 
+def test_leakcheck_follows_symlinks_and_fails_on_an_unreadable_directory(tmp_path):
+    token = "agnes_pat_" + "z" * 32
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "copied.txt").write_text(f"token={token}\n")
+    agent = tmp_path / "C6"
+    agent.mkdir()
+    (agent / "transcript.txt").write_text("clean\n")
+    (agent / "pulled").symlink_to(outside)
+    (agent / "pulled_copy").symlink_to(outside)
+
+    assert guard.leak_counts([agent], [token]) == {str((outside / "copied.txt").resolve()): 1}
+
+    hidden = agent / "evidence"
+    hidden.mkdir()
+    hidden.chmod(0o000)
+    try:
+        with pytest.raises(PermissionError):
+            guard.leak_counts([agent], [token])
+    finally:
+        hidden.chmod(0o700)
+
+
 def test_leakcheck_refuses_a_missing_path_or_a_token_too_short_to_search_for(tmp_path):
     with pytest.raises(FileNotFoundError):
         guard.leak_counts([tmp_path / "missing"], ["agnes_pat_" + "x" * 32])
