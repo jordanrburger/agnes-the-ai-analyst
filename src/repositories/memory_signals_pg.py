@@ -675,6 +675,9 @@ class MemorySignalsPgRepository:
             "f.source = :source",
             "f.prompt_version = :version",
             "c.thread_id IS NULL",
+            "json_typeof(f.knowledge_signals) = 'array'",
+            "json_array_length(CASE WHEN json_typeof(f.knowledge_signals) = 'array' "
+            "THEN f.knowledge_signals ELSE '[]'::json END) > 0",
         ]
         params: dict[str, Any] = {"source": source, "version": prompt_version, "limit": limit}
         if thread_ids is not None:

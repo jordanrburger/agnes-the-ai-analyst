@@ -74,12 +74,13 @@ class Scripted:
     def __init__(self, signal_reply=TAUGHT):
         self.signal_reply = signal_reply
         self.signal_calls = 0
+        self.facets = dict(FACETS)
 
     def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
         if schema_name == "memory_signal":
             self.signal_calls += 1
             return dict(self.signal_reply)
-        return dict(FACETS)
+        return dict(self.facets)
 
 
 @pytest.fixture
@@ -180,6 +181,24 @@ def test_a_capture_that_failed_after_the_facets_were_stored_is_found_by_the_swee
 
     assert later["signals_recaptured"] == 1
     assert _stored_kinds(engine) == ["user_taught"]
+
+
+def test_a_conversation_without_references_never_takes_a_sweep_slot(stack, monkeypatch):
+    worker, capture, engine, extractor = stack
+    extractor.facets = dict(FACETS, knowledge_signals=[])
+    real_capture = worker.capture_memory_signals
+
+    def _down(*a, **kw):
+        raise RuntimeError("signal store is down")
+
+    monkeypatch.setattr(worker, "capture_memory_signals", _down)
+    worker.run_session_facets({})
+    monkeypatch.setattr(worker, "capture_memory_signals", real_capture)
+    monkeypatch.setattr(capture, "UNCAPTURED_GRACE", timedelta(0))
+
+    assert capture.due_captures("chat", limit=20) == []
+    assert worker.run_session_facets({})["signals_recaptured"] == 0
+    assert extractor.signal_calls == 0
 
 
 def test_a_signal_the_pass_rejects_is_recorded_with_its_reason(stack, monkeypatch):
