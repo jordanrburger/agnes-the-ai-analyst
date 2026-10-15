@@ -395,6 +395,15 @@ def test_store_submission_list_for_admin_default_hides_lifecycle_end(store_engin
     items, _ = repo.list_for_admin(lifecycle="deleted")
     assert {i["name"] for i in items} == {"dead"}
 
+    repo.create(submitter_id="u2", submitter_email="ana@example.com", type="agent",
+                name="helper", version="2.0", status="approved")
+    items, _ = repo.list_for_admin(status=["approved"], lifecycle=["deleted"])
+    assert {i["name"] for i in items} == {"dead", "helper"}
+    items, _ = repo.list_for_admin(types=["agent", "plugin"])
+    assert {i["name"] for i in items} == {"helper"}
+    items, _ = repo.list_for_admin(query="ANA@")
+    assert {i["name"] for i in items} == {"helper"}
+
 
 def test_browse_listing_and_category_counts_see_an_everyone_scoped_grant(store_engine):
     """The served feed and the browse tab must answer for the same audience.

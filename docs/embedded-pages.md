@@ -148,32 +148,6 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
   ancestor on the same origin still satisfies it. Its `message` listeners check
   `event.source` against its own frames, so the Inbox cannot spoof them.
 
-### Store submissions (`store-submissions`)
-
-- **Route:** `/admin/store/submissions`
-- **Who can open it:** admins (`require_admin`).
-- **Actions:** none on the list itself. Filters are a `GET` form and links.
-- **Links out:** a row and its name open the submission detail in the pane.
-  "Store lint" and every other page open in the main window.
-- **Reviewed:** 2026-10-07. Hash, size, findings and model are hidden in the
-  pane so name, version and status stay visible; the detail page shows the
-  findings. A test pins which columns those are.
-
-### Store submission detail (`store-submission-detail`)
-
-- **Route:** `/admin/store/submissions/{submission_id}`
-- **Who can open it:** admins (`require_admin`).
-- **Actions:** override and publish, rescan, retry and delete are `fetch`
-  calls to `/api/admin/store/*` behind `require_admin` and
-  `CsrfOriginMiddleware`; confirmations use the page's own modal. "Download
-  bundle" is a link, so it downloads from the main window.
-- **Links out:** the "Back to all submissions" link is hidden in the pane,
-  since each submission now has its own Inbox notification; links to sibling
-  submissions and "Manage this skill" stay in the pane. The page's section
-  cards lose their frame in the pane. After a delete the pane returns to the
-  list.
-- **Reviewed:** 2026-10-07.
-
 ### Corporate memory (`corporate-memory`)
 
 - **Route:** `/admin/corporate-memory`

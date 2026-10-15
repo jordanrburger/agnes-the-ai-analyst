@@ -1083,15 +1083,15 @@ class TestFlippedPackageDetailOnTheRealApp:
         assert r.status_code == 404
         assert _bootstrap(r) is None
 
-    def test_new_still_serves_the_builder(self, seeded_app) -> None:
+    def test_new_serves_the_shell(self, seeded_app) -> None:
         r = self._get(seeded_app, "/admin/data-packages/new")
         assert r.status_code == 200
-        assert _bootstrap(r) is None
+        assert _bootstrap(r) is not None
 
-    def test_edit_still_serves_jinja(self, seeded_app) -> None:
+    def test_edit_serves_the_shell(self, seeded_app) -> None:
         r = self._get(seeded_app, f"/admin/data-packages/{_real_package()}/edit")
         assert r.status_code == 200
-        assert _bootstrap(r) is None
+        assert _bootstrap(r) is not None
 
     def test_the_bootstrap_tells_the_client_new_is_not_a_package(self, seeded_app) -> None:
         """The client router matches the template too. Without the server's literal

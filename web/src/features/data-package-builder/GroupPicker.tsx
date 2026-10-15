@@ -64,19 +64,19 @@ export function GroupPicker({ groups, chosen, disabled, onChange }: GroupPickerP
                     </span>
                   </Label>
                 </span>
-                {requirement && (
-                  <ToggleGroup
-                    type="single"
-                    size="small"
-                    aria-label={`How ${group.name} gets this package`}
-                    value={requirement}
-                    disabled={disabled}
-                    onValueChange={(value) => value && set(group.id, value as Requirement)}
-                  >
-                    <ToggleGroup.Item value="available">Optional</ToggleGroup.Item>
-                    <ToggleGroup.Item value="required">Automatic</ToggleGroup.Item>
-                  </ToggleGroup>
-                )}
+                <ToggleGroup
+                  type="single"
+                  size="small"
+                  aria-label={`How ${group.name} gets this package`}
+                  aria-hidden={!requirement}
+                  className={requirement ? undefined : 'tw:invisible'}
+                  value={requirement ?? ''}
+                  disabled={disabled || !requirement}
+                  onValueChange={(value) => value && set(group.id, value as Requirement)}
+                >
+                  <ToggleGroup.Item value="available">Optional</ToggleGroup.Item>
+                  <ToggleGroup.Item value="required">Automatic</ToggleGroup.Item>
+                </ToggleGroup>
               </li>
             )
           })}

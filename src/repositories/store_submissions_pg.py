@@ -372,20 +372,35 @@ class StoreSubmissionsPgRepository:
         version_substr: Optional[str] = None,
         sort_by: Optional[str] = None,
         sort_order: Optional[str] = None,
-        lifecycle: Optional[str] = None,
+        lifecycle: Optional[str | List[str]] = None,
+        types: Optional[List[str]] = None,
+        query: Optional[str] = None,
         limit: int = 100,
         skip: int = 0,
     ) -> Tuple[List[Dict[str, Any]], int]:
         clauses: List[str] = []
         params: Dict[str, Any] = {}
 
+        lifecycles = [lifecycle] if isinstance(lifecycle, str) else list(lifecycle or [])
+        state_parts: List[str] = []
         if status:
             st_keys: List[str] = []
             for i, st in enumerate(status):
                 k = f"st_{i}"
                 st_keys.append(f":{k}")
                 params[k] = st
-            clauses.append(f"s.status IN ({','.join(st_keys)})")
+            state_parts.append(f"s.status IN ({','.join(st_keys)})")
+        if "archived" in lifecycles:
+            state_parts.append("e.visibility_status = 'archived'")
+        if "deleted" in lifecycles:
+            state_parts.append("s.status = 'deleted'")
+        if state_parts:
+            clauses.append("(" + " OR ".join(state_parts) + ")")
+        else:
+            clauses.append(
+                "(e.visibility_status IS NULL OR e.visibility_status != 'archived')"
+            )
+            clauses.append("s.status != 'deleted'")
 
         if submitter_id:
             clauses.append("s.submitter_id = :submitter_id")
@@ -393,22 +408,25 @@ class StoreSubmissionsPgRepository:
         if type_:
             clauses.append("s.type = :type_")
             params["type_"] = type_
+        if types:
+            ty_keys: List[str] = []
+            for i, ty in enumerate(types):
+                k = f"ty_{i}"
+                ty_keys.append(f":{k}")
+                params[k] = ty
+            clauses.append(f"s.type IN ({','.join(ty_keys)})")
         if name_substr:
             clauses.append("LOWER(s.name) LIKE :name_substr")
             params["name_substr"] = f"%{name_substr.lower()}%"
         if version_substr:
             clauses.append("LOWER(COALESCE(s.version, '')) LIKE :version_substr")
             params["version_substr"] = f"%{version_substr.lower()}%"
-
-        if lifecycle == "archived":
-            clauses.append("e.visibility_status = 'archived'")
-        elif lifecycle == "deleted":
-            clauses.append("s.status = 'deleted'")
-        elif not status:
+        if query:
             clauses.append(
-                "(e.visibility_status IS NULL OR e.visibility_status != 'archived')"
+                "(LOWER(s.name) LIKE :query OR LOWER(COALESCE(s.version, '')) LIKE :query "
+                "OR LOWER(COALESCE(s.submitter_email, '')) LIKE :query)"
             )
-            clauses.append("s.status != 'deleted'")
+            params["query"] = f"%{query.lower()}%"
 
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
 

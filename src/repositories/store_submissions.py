@@ -562,7 +562,9 @@ class StoreSubmissionsRepository:
         version_substr: Optional[str] = None,
         sort_by: Optional[str] = None,
         sort_order: Optional[str] = None,
-        lifecycle: Optional[str] = None,
+        lifecycle: Optional[str | List[str]] = None,
+        types: Optional[List[str]] = None,
+        query: Optional[str] = None,
         limit: int = 100,
         skip: int = 0,
     ) -> Tuple[List[Dict[str, Any]], int]:
@@ -595,13 +597,21 @@ class StoreSubmissionsRepository:
         clauses: List[str] = []
         params: List[Any] = []
 
-        # Verdict filter: pass-through ``status IN (...)`` if explicitly
-        # set. When the caller sets *only* lifecycle (e.g. archived
-        # chip), they pass status=None; we don't over-filter on status.
+        lifecycles = [lifecycle] if isinstance(lifecycle, str) else list(lifecycle or [])
+        state_parts: List[str] = []
         if status:
             placeholders = ",".join("?" for _ in status)
-            clauses.append(f"s.status IN ({placeholders})")
+            state_parts.append(f"s.status IN ({placeholders})")
             params.extend(status)
+        if "archived" in lifecycles:
+            state_parts.append("e.visibility_status = 'archived'")
+        if "deleted" in lifecycles:
+            state_parts.append("s.status = 'deleted'")
+        if state_parts:
+            clauses.append("(" + " OR ".join(state_parts) + ")")
+        else:
+            clauses.append("(e.visibility_status IS NULL OR e.visibility_status != 'archived')")
+            clauses.append("s.status != 'deleted'")
 
         if submitter_id:
             clauses.append("s.submitter_id = ?")
@@ -609,27 +619,21 @@ class StoreSubmissionsRepository:
         if type_:
             clauses.append("s.type = ?")
             params.append(type_)
+        if types:
+            clauses.append(f"s.type IN ({','.join('?' for _ in types)})")
+            params.extend(types)
         if name_substr:
             clauses.append("LOWER(s.name) LIKE ?")
             params.append(f"%{name_substr.lower()}%")
         if version_substr:
             clauses.append("LOWER(COALESCE(s.version, '')) LIKE ?")
             params.append(f"%{version_substr.lower()}%")
-
-        # Lifecycle filter — chip-driven, replaces the legacy
-        # `status='archived'` / `status='deleted'` denormalization.
-        # 'archived' reads live from entity.visibility_status; 'deleted'
-        # uses the submission terminal marker (entity row is gone).
-        if lifecycle == "archived":
-            clauses.append("e.visibility_status = 'archived'")
-        elif lifecycle == "deleted":
-            clauses.append("s.status = 'deleted'")
-        elif not status:
-            # Default view: hide both lifecycle-end states so the queue
-            # stays focused on actionable rows. Chip routing opts back
-            # in by passing lifecycle='archived' or 'deleted'.
-            clauses.append("(e.visibility_status IS NULL OR e.visibility_status != 'archived')")
-            clauses.append("s.status != 'deleted'")
+        if query:
+            clauses.append(
+                "(LOWER(s.name) LIKE ? OR LOWER(COALESCE(s.version, '')) LIKE ? "
+                "OR LOWER(COALESCE(s.submitter_email, '')) LIKE ?)"
+            )
+            params.extend([f"%{query.lower()}%"] * 3)
 
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
 

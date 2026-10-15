@@ -16643,6 +16643,7 @@ async def admin_list_store_submissions(
     type: str | None = None,
     name: str | None = None,
     version: str | None = None,
+    q: str | None = None,
     sort: str | None = None,
     order: str | None = None,
     limit: int = 100,
@@ -16653,43 +16654,34 @@ async def admin_list_store_submissions(
     """List flea-market guardrail submissions newest-first.
 
     All filters AND together. ``status`` is comma-separated
-    (e.g. ``blocked_inline,blocked_llm``). ``submitter`` matches
-    ``submitter_id`` exactly. ``type`` is one of ``skill`` / ``agent`` /
-    ``plugin``. ``name`` and ``version`` are case-insensitive substrings.
-    ``limit`` clamped to [1, 500].
+    (e.g. ``blocked_inline,blocked_llm``); ``archived`` and ``deleted`` are
+    lifecycle states and combine with the verdict statuses as alternatives.
+    ``submitter`` matches ``submitter_id`` exactly. ``type`` is a
+    comma-separated list of ``skill`` / ``agent`` / ``plugin``. ``name`` and
+    ``version`` are case-insensitive substrings; ``q`` matches the name,
+    version or submitter email. ``limit`` clamped to [1, 500].
     """
 
-    statuses = None
-    if status:
-        statuses = [s.strip() for s in status.split(",") if s.strip()]
-    if type and type not in {"skill", "agent", "plugin"}:
+    statuses = [s.strip() for s in (status or "").split(",") if s.strip()]
+    lifecycles = [s for s in statuses if s in {"archived", "deleted"}]
+    statuses = [s for s in statuses if s not in {"archived", "deleted"}]
+    types = [t.strip() for t in (type or "").split(",") if t.strip()]
+    if any(t not in {"skill", "agent", "plugin"} for t in types):
         raise HTTPException(status_code=400, detail="invalid_type")
     limit = max(1, min(int(limit), 500))
     skip = max(0, int(skip))
 
-    # v36+ chip routing: 'archived' / 'deleted' tokens in ?status=
-    # are LIFECYCLE filters, not verdict filters. The repo handles the
-    # JOIN-on-entity logic for archived; submission terminal marker
-    # for deleted. Verdict tokens (approved, blocked_*, pending_*,
-    # overridden, review_error) pass through unchanged.
-    lifecycle = None
-    if statuses == ["archived"]:
-        lifecycle = "archived"
-        statuses = None
-    elif statuses == ["deleted"]:
-        lifecycle = "deleted"
-        statuses = None
-
     try:
         items, total = store_submissions_repo().list_for_admin(
-            status=statuses,
+            status=statuses or None,
             submitter_id=submitter or None,
-            type_=type or None,
+            types=types or None,
             name_substr=name or None,
             version_substr=version or None,
+            query=(q or "").strip() or None,
             sort_by=sort or None,
             sort_order=order or None,
-            lifecycle=lifecycle,
+            lifecycle=lifecycles or None,
             limit=limit,
             skip=skip,
         )

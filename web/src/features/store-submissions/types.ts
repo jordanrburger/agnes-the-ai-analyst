@@ -7,8 +7,7 @@ export interface SubmissionsFilters {
   status: string
   submitter: string
   type: string
-  name: string
-  version: string
+  q: string
   sort: string
   order: 'asc' | 'desc'
   limit: number
@@ -19,8 +18,7 @@ export const DEFAULT_FILTERS: SubmissionsFilters = {
   status: '',
   submitter: '',
   type: '',
-  name: '',
-  version: '',
+  q: '',
   sort: 'created_at',
   order: 'desc',
   limit: 100,

@@ -5,7 +5,11 @@ import { toast } from '../../../../patterns/toast'
 import { IndexPage } from '../../../../patterns'
 import { storeSubmissionsApi } from '../../../../features/store-submissions/api'
 import { submissionColumns, type SortKey } from '../../../../features/store-submissions/columns'
-import { SubmissionsFilterBar } from '../../../../features/store-submissions/FilterBar'
+import {
+  filtersFromSelection,
+  selectionOf,
+  submissionFacets,
+} from '../../../../features/store-submissions/facets'
 import { SubmissionsPagination } from '../../../../features/store-submissions/Pagination'
 import {
   DEFAULT_FILTERS,
@@ -32,16 +36,14 @@ function validateSearch(raw: Record<string, unknown>): SubmissionsSearch {
   const status = str(raw.status)
   const submitter = str(raw.submitter)
   const type = str(raw.type)
-  const name = str(raw.name)
-  const version = str(raw.version)
+  const q = str(raw.q) ?? str(raw.name)
   const sort = str(raw.sort)
   const limit = int(raw.limit, 1, 500)
   const skip = int(raw.skip, 0)
   if (status !== undefined) out.status = status
   if (submitter !== undefined) out.submitter = submitter
   if (type !== undefined) out.type = type
-  if (name !== undefined) out.name = name
-  if (version !== undefined) out.version = version
+  if (q !== undefined) out.q = q
   if (sort !== undefined) out.sort = sort
   if (order !== undefined) out.order = order
   if (limit !== undefined) out.limit = limit
@@ -90,8 +92,6 @@ function StoreSubmissionsRoute() {
 
   const items = submissions.data?.items ?? []
   const total = submissions.data?.total ?? 0
-  const submitterLabel =
-    items.find((i) => i.submitter_id === filters.submitter)?.submitter_email ?? undefined
 
   return (
     <IndexPage
@@ -102,25 +102,19 @@ function StoreSubmissionsRoute() {
       }}
       secondaryAction={{ label: 'Store lint', href: '/admin/store/lint' }}
       search={{
-        label: 'Name contains',
-        placeholder: 'Name contains…',
-        value: filters.name,
-        onChange: (name) => setFilters({ name }),
+        label: 'Search',
+        placeholder: 'Name, version or submitter…',
+        value: filters.q,
+        onChange: (q) => setFilters({ q }),
         server: true,
       }}
-      filter={
-        <SubmissionsFilterBar
-          status={filters.status}
-          type={filters.type}
-          version={filters.version}
-          submitter={filters.submitter}
-          submitterLabel={submitterLabel}
-          onStatusChange={(status) => setFilters({ status })}
-          onTypeChange={(type) => setFilters({ type })}
-          onVersionChange={(version) => setFilters({ version })}
-          onClearSubmitter={() => setFilters({ submitter: '' })}
-        />
-      }
+      facets={{
+        label: 'Filter submissions',
+        list: submissionFacets(items, filters),
+        selection: selectionOf(filters, items),
+        onChange: (next) => setFilters(filtersFromSelection(next, items, filters)),
+        noun: 'submission',
+      }}
       query={{
         data: submissions.data?.items,
         isPending: submissions.isPending,
