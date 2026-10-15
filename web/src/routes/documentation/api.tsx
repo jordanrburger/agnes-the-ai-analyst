@@ -33,7 +33,6 @@ function ApiReferenceRoute() {
         back: { href: '/documentation', label: 'All documentation' },
       })}
       source={(doc) => doc.markdown}
-      toc
       loading="Loading the API reference…"
       failed={<StateView state="failed" message="Failed to load the API reference." />}
       notFound={
