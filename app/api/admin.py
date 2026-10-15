@@ -4492,6 +4492,41 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "failure_issues": {
+            "kind": "object",
+            "hint": (
+                "Files recurring tool failures and capability gaps as issue reports in "
+                "/admin/issues, mirrored to the support tracker when one is configured. A daily "
+                "job, no LLM calls. Nothing happens until `enabled` above is on too."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "failure_issues", "enabled"), False),
+                    "hint": "Off by default. The scheduler registers the daily job within about a minute of turning this on.",
+                },
+                "min_conversations": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Failing conversations about one tool or gap, within the window, before an issue is filed. Clamped 1-10000.",
+                },
+                "min_users": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": "Distinct users among those conversations before an issue is filed. Clamped 1-1000.",
+                },
+                "window_days": {
+                    "kind": "int",
+                    "default": 14,
+                    "hint": "How many days back a run looks for failing conversations. Clamped 1-365.",
+                },
+                "max_sessions_per_update": {
+                    "kind": "int",
+                    "default": 25,
+                    "hint": "Most conversation links one issue or comment lists; the rest are counted. Clamped 1-200.",
+                },
+            },
+        },
     },
     "semantic_layer": {
         "annotations_enabled": {

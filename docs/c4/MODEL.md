@@ -1567,6 +1567,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Retries undelivered support reports and comments [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — In-app notification of a message the agent decided to send [in-process]
   - ← `wkDeliveries` Outbound deliveries — In-app notifications for mentions, expiry and agent results [in-process]
+  - ← `wkSessionAnalysis` Session facet analysis — Mirrors the issue reports it files for recurring tool failures [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Notifies the author of a review verdict [in-process]
 
 #### Wallet and voice
@@ -2043,7 +2044,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]
   - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
   - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
-  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, conversation-export and client-session projection [in-process]
+  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-failure-issues, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
@@ -2476,7 +2477,7 @@ The corporate-memory-check job: drafts one or two questions, each with the claim
 
 *Component · Python, LLM*
 
-Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, conversation-export and client-session projection. The export advances its watermark only after a 2xx.
+Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-failure-issues, conversation-export and client-session projection. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Facet extraction [in-process]
@@ -2484,11 +2485,12 @@ Conversation facet extraction (deterministic facets, one structured LLM call wit
   - → `appState` App state — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - → `apiSessionTelemetry` Session telemetry and search — Conversation export records, client-session projection and usage events [in-process]
   - → `wkMemoryCapture` Corporate memory capture — session-facets captures memory signals [in-process]
+  - → `apiNotify` Notifications and operator mirrors — Mirrors the issue reports it files for recurring tool failures [in-process]
 - Used by:
   - ← `apiUsage` Usage and sessions admin API — Queues session-facets and session-topics-fit [job queue]
   - ← `apiSessionTelemetry` Session telemetry and search — Queues client-session-projection [job queue]
   - ← `apiSessionPipeline` Session pipeline — Facet decisions shared with the chat driver [in-process]
-  - ← `wkRuntime` Job runtime — session-facets, session-topics, conversation-export and client-session projection [in-process]
+  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-failure-issues, conversation-export and client-session projection [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Conversation records and knowledge-signal references [in-process]
 
 ##### Session collector — `wkSessionCollector`

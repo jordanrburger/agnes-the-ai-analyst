@@ -803,6 +803,93 @@ Four details worth knowing:
 Bumping `PROMPT_VERSION` still re-extracts everything, but it is no longer
 the only way to pick up accumulated feedback.
 
+## Recurring failures become issues
+
+Tool failures and capability gaps are platform problems, not knowledge. They
+never become a memory or skill proposal (spec §3.4). When they recur, a daily
+job files them as an issue report for the team that runs Agnes, with the
+failing conversations attached by link.
+
+- **What counts.** A failed conversation (`task_succeeded = false`) whose
+  `failure_type` is `tool_error` or `capability_gap`, ending inside the
+  window. A conversation with neither an end nor a start timestamp is left
+  out: when it was extracted says nothing about when it happened.
+- **Clusters.** A `tool_error` is keyed by the tool that errored, taken from
+  `tool_error_count_by_name`. Both drivers fill it when they extract, from the
+  `is_error` flag on each tool call. A conversation with errors in two tools
+  counts toward both. Rows extracted before the column existed have no
+  per-tool counts: one of them counts only when it used exactly one tool.
+  An error whose tool cannot be named (`unknown`) is not clustered. A
+  `capability_gap` is keyed by `task_category` for now. When Conversation
+  Topics land (SA2-2/SA2-3), `cluster_subjects` in
+  `src/session_analysis/failure_issues.py` switches to the Topic, which is the
+  one place to change. The model's `failure_detail` is never part of the key:
+  it is free text worded differently in every conversation and would split
+  every cluster. A tool or category name that is not a plain identifier
+  (letters, digits, `_ . : -`, up to 80 characters) is not clustered, since
+  it ends up in a report that can leave the instance.
+- **Threshold.** A cluster is filed once it has at least `min_conversations`
+  failing conversations from at least `min_users` distinct users
+  (`session_facets.user_id`) within `window_days`. Rows extracted before
+  `user_id` existed have no user and cannot count toward `min_users` until
+  they are re-extracted. A cached conversation is not re-extracted just to
+  gain `tool_error_count_by_name`, so older rows that used several tools stay
+  unattributed until they change; the window moves past them within
+  `window_days`.
+- **One open issue per cluster.** `session_failure_issues` maps each cluster
+  to its issue and records the conversations already attached. While that
+  issue is open, each run adds one comment listing only the newly failing
+  conversations. After it is resolved, or the support tracker closes it to
+  replies, only conversations that ended after the close count. If they meet
+  the threshold again, a new issue is filed that names the old one. A closed
+  issue is never reopened.
+  If a run stops after filing a report but before recording it, the next run
+  finds that open report by its cluster and adopts it rather than filing
+  again. Evidence is recorded before its comment is posted, so a run that
+  stops in between loses that one comment rather than posting it twice.
+- **What the issue carries.** The tool or category, counts (conversations,
+  distinct users, window) and a link per conversation to
+  `/admin/session-analysis?thread=<id>&source=<corpus>`, which only an
+  administrator can open. It carries no user identity, no transcript text and
+  no model-written text such as `failure_detail`: the report can reach the
+  support tracker, and a model's summary of a conversation can repeat what was
+  said in it. What failed is read on the instance through the links.
+  A retracted or purged conversation has no facet row, so it is never
+  attached; one attached earlier is a dead link afterwards. Links are
+  absolute when the instance has a public URL (`server.public_url`,
+  `PUBLIC_URL` or the pinned base URL) and root-relative otherwise.
+- **Where it goes.** An `issue_reports` row created by
+  `system:session-analysis` with `source_surface = 'session_analysis'`
+  (`kind = bug` for a tool error, `request` for a capability gap). It appears
+  in `/admin/issues` when issue reporting (`features.issue_reports_enabled`)
+  is on, and the support mirror sends it and its comments to the support
+  tracker whenever `support:` is configured, the same as a report a person
+  filed. Each filing and each comment is audited as
+  `session_analysis.failure_issue.filed` /
+  `session_analysis.failure_issue.evidence_appended` with
+  `client_kind = system`.
+
+The job is `session-failure-issues` (LIGHT lane), one scheduler row at
+`daily 06:30`, registered only on Postgres while session analysis and this
+switch are both on. A run holds a Postgres advisory lock, so a second run that
+overlaps it (a manual enqueue, a reclaimed lease) skips with
+`already_running` instead of filing the same cluster twice. It makes no LLM calls. Keys, under
+`session_analysis.failure_issues`, read on every run and editable in
+`/admin/server-config`:
+
+| Key | Default | Bounds |
+|---|---|---|
+| `enabled` | `false` | The `session_analysis_failure_issues` switch |
+| `min_conversations` | `3` | 1-10000 |
+| `min_users` | `2` | 1-1000 |
+| `window_days` | `14` | 1-365 |
+| `max_sessions_per_update` | `25` | 1-200: links listed per issue or comment, within about 6,000 characters of links; the rest are counted |
+
+**Rollout.** Off by default. It is turned on first for the internal dev
+instance only, and a week of real output (issues filed, clusters, false
+positives) decides whether the default flips. A noisy first version must not
+reach the support tracker from every instance.
+
 ## Known limitations
 
 - **A thumbs-down on a technical failure is filed as behavioral.** Rule 1

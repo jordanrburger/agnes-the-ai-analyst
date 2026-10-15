@@ -864,6 +864,15 @@ and `/api/admin/telemetry/identities`.
   [Access](/admin/access) and created, renamed, deleted and restored with
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
+- [Issue reports](/admin/issues): problems people reported. If you turn on
+  **failure_issues** under session analysis in
+  [Server config](/admin/server-config), {{ brand }} also files a report
+  when the same tool keeps failing, or the assistant keeps being unable to do
+  something, across several people's conversations. Such a report is from
+  `system:session-analysis`, links each conversation on
+  [Session analysis](/admin/session-analysis), and gets a comment when more
+  conversations fail the same way. When your instance sends reports to a
+  support team, these go to that team too.
 
 ## Best practices
 

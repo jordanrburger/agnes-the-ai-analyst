@@ -4076,6 +4076,32 @@ def get_session_analysis_clustering_config() -> dict | None:
     return resolved
 
 
+SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS: dict[str, tuple[int, int, int]] = {
+    "min_conversations": (3, 1, 10_000),
+    "min_users": (2, 1, 1_000),
+    "window_days": (14, 1, 365),
+    "max_sessions_per_update": (25, 1, 200),
+}
+
+
+def get_session_analysis_failure_issues_config() -> dict | None:
+    if get_session_analysis_config() is None:
+        return None
+    from app.switches import switch_value
+
+    if not switch_value("session_analysis_failure_issues"):
+        return None
+    return {
+        key: _clamped_int(
+            get_value("session_analysis", "failure_issues", key, default=default),
+            default=default,
+            lo=lo,
+            hi=hi,
+        )
+        for key, (default, lo, hi) in SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS.items()
+    }
+
+
 def chat_message_max_chars() -> int:
     raw = get_value("chat", "max_message_chars", default=100000)
     if not isinstance(raw, int) or isinstance(raw, bool) or raw <= 0:

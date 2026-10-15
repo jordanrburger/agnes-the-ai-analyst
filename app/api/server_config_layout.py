@@ -989,6 +989,44 @@ FIELDS: dict[str, _Field] = {
         "stay stable. Every this many days they are refitted from scratch "
         "instead. 1 to 3650.",
     },
+    "session_analysis.failure_issues.enabled": {
+        "label": "File recurring tool failures as issue reports",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "When the same tool keeps failing, or the assistant keeps being "
+        "unable to do something, across several people's conversations, file "
+        "one issue report with links to them. Off by default.",
+    },
+    "session_analysis.failure_issues.min_conversations": {
+        "label": "Failing conversations before a report",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many failing conversations about one tool or gap, within "
+        "the window, before a report is filed. 1 to 10000.",
+    },
+    "session_analysis.failure_issues.min_users": {
+        "label": "Different people before a report",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many different people those conversations must come from. 1 to 1000.",
+    },
+    "session_analysis.failure_issues.window_days": {
+        "label": "Days to look back for failures",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many days back each daily run looks for failing conversations. 1 to 365.",
+    },
+    "session_analysis.failure_issues.max_sessions_per_update": {
+        "label": "Conversation links per report",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most conversation links one report or comment lists; the rest are counted. 1 to 200.",
+    },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
         "area": "costs",
