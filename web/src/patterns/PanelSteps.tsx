@@ -1,5 +1,5 @@
 import { Button, Stepper, type StepStatus } from '@keboola/design'
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { SidePanel, type SidePanelProps } from './SidePanel'
 import { StateView } from './StateView'
 
@@ -56,10 +56,27 @@ function submitsOnEnter(target: EventTarget) {
   return target instanceof HTMLInputElement && !NON_SUBMITTING_INPUTS.has(target.type)
 }
 
+export type PanelStepCheck = string | null | void | Promise<string | null | void>
+
+export interface PanelStepAlternative {
+  label: string
+  busyLabel?: string
+  run?: () => PanelStepCheck
+}
+
 export interface PanelStep {
   label: string
   body: ReactNode
-  validate?: () => string | null
+  validate?: () => PanelStepCheck
+  submitLabel?: string
+  busyLabel?: string
+  alternative?: PanelStepAlternative
+}
+
+export interface PanelStepsResult {
+  label: string
+  body: ReactNode
+  doneLabel?: string
 }
 
 export interface PanelStepsProps extends Omit<SidePanelProps, 'children' | 'footer'> {
@@ -68,8 +85,15 @@ export interface PanelStepsProps extends Omit<SidePanelProps, 'children' | 'foot
   finishLabel: string
   busyLabel?: string
   busy?: boolean
-  onFinish: () => void
+  onFinish: () => PanelStepCheck
+  result?: PanelStepsResult
 }
+
+function messageOf(error: unknown) {
+  return error instanceof Error && error.message ? error.message : 'Something went wrong.'
+}
+
+type Pending = 'submit' | 'alternative' | null
 
 export function PanelSteps({
   label,
@@ -78,6 +102,7 @@ export function PanelSteps({
   busyLabel,
   busy = false,
   onFinish,
+  result,
   open,
   onOpenChange,
   ...panel
@@ -85,26 +110,74 @@ export function PanelSteps({
   const formId = useId()
   const [current, setCurrent] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const [pending, setPending] = useState<Pending>(null)
+  const [finishedAt, setFinishedAt] = useState<number | null>(null)
   const [wasOpen, setWasOpen] = useState(open)
+  const run = useRef(0)
   if (open !== wasOpen) {
     setWasOpen(open)
     if (open) {
       setCurrent(0)
       setError(null)
+      setPending(null)
+      setFinishedAt(null)
     }
   }
 
   const index = Math.min(current, steps.length - 1)
   const step = steps[index]
   const last = index === steps.length - 1
+  const working = busy || pending !== null
+  const shown = finishedAt !== null ? result : undefined
+  const finished = shown !== undefined
+
+  const finish = (at: number) => {
+    if (result) setFinishedAt(at)
+    else onOpenChange(false)
+  }
+
+  const attempt = async (
+    kind: Exclude<Pending, null>,
+    check: (() => PanelStepCheck) | undefined,
+    then: () => void,
+  ) => {
+    const ticket = ++run.current
+    setError(null)
+    let outcome: string | null | void
+    try {
+      const value = check?.()
+      if (value instanceof Promise) {
+        setPending(kind)
+        outcome = await value
+      } else {
+        outcome = value
+      }
+    } catch (caught) {
+      outcome = messageOf(caught)
+    }
+    if (ticket !== run.current) return
+    setPending(null)
+    if (outcome) {
+      setError(outcome)
+      return
+    }
+    then()
+  }
 
   const advance = () => {
-    if (busy || !step) return
-    const message = step.validate?.() ?? null
-    setError(message)
-    if (message) return
-    if (last) onFinish()
-    else setCurrent(index + 1)
+    if (working || !step) return
+    void attempt('submit', step.validate, () => {
+      if (!last) {
+        setCurrent(index + 1)
+        return
+      }
+      void attempt('submit', onFinish, () => finish(index))
+    })
+  }
+
+  const takeAlternative = (alternative: PanelStepAlternative) => {
+    if (working) return
+    void attempt('alternative', alternative.run, () => finish(index))
   }
 
   const back = () => {
@@ -112,42 +185,96 @@ export function PanelSteps({
     setCurrent(index - 1)
   }
 
-  const footer = (
+  const close = () => {
+    run.current += 1
+    onOpenChange(false)
+  }
+
+  const indicatorSteps = steps.map((s) => s.label)
+  if (result) indicatorSteps.push(result.label)
+  const skipped =
+    finishedAt !== null && finished
+      ? indicatorSteps.map((_, i) => i).filter((i) => i > finishedAt && i < steps.length)
+      : []
+
+  const submitText = (() => {
+    if (pending === 'submit' || (busy && last)) {
+      const text = last ? (busyLabel ?? step?.busyLabel) : step?.busyLabel
+      if (text) return text
+    }
+    if (step?.submitLabel) return step.submitLabel
+    return last ? finishLabel : 'Continue'
+  })()
+
+  const alternative = step?.alternative
+  const footer = shown ? (
+    <Button type="button" variant="primary" onClick={() => onOpenChange(false)}>
+      {shown.doneLabel ?? 'Done'}
+    </Button>
+  ) : (
     <>
       {index > 0 && (
-        <Button type="button" variant="secondary" onClick={back} disabled={busy}>
+        <Button type="button" variant="secondary" onClick={back} disabled={working}>
           Back
         </Button>
       )}
-      <Button type="button" variant="invisible" onClick={() => onOpenChange(false)} disabled={busy}>
+      <Button type="button" variant="invisible" onClick={close} disabled={busy}>
         Cancel
       </Button>
-      <Button type="submit" form={formId} variant="primary" disabled={busy}>
-        {last ? (busy && busyLabel ? busyLabel : finishLabel) : 'Continue'}
+      {alternative && (
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => takeAlternative(alternative)}
+          isLoading={pending === 'alternative'}
+          disabled={working}
+        >
+          {pending === 'alternative' && alternative.busyLabel
+            ? alternative.busyLabel
+            : alternative.label}
+        </Button>
+      )}
+      <Button
+        type="submit"
+        form={formId}
+        variant="primary"
+        isLoading={pending === 'submit'}
+        disabled={working}
+      >
+        {submitText}
       </Button>
     </>
   )
 
   return (
     <SidePanel {...panel} open={open} onOpenChange={onOpenChange} footer={footer}>
-      <PanelStepsIndicator label={label} steps={steps.map((s) => s.label)} current={index} />
-      <form
-        id={formId}
-        noValidate
-        className="tw:contents"
-        onKeyDown={(event) => {
-          if (last && event.key === 'Enter' && submitsOnEnter(event.target)) {
+      <PanelStepsIndicator
+        label={label}
+        steps={indicatorSteps}
+        current={finished ? indicatorSteps.length - 1 : index}
+        skipped={skipped}
+      />
+      {shown ? (
+        shown.body
+      ) : (
+        <form
+          id={formId}
+          noValidate
+          className="tw:contents"
+          onKeyDown={(event) => {
+            if (last && event.key === 'Enter' && submitsOnEnter(event.target)) {
+              event.preventDefault()
+            }
+          }}
+          onSubmit={(event) => {
             event.preventDefault()
-          }
-        }}
-        onSubmit={(event) => {
-          event.preventDefault()
-          advance()
-        }}
-      >
-        {step?.body}
-        {error && <StateView state="failed" message={error} />}
-      </form>
+            advance()
+          }}
+        >
+          {step?.body}
+          {error && <StateView state="failed" message={error} />}
+        </form>
+      )}
     </SidePanel>
   )
 }
