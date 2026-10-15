@@ -249,6 +249,81 @@ container IP rather than the VM host, so the module renders `env:` and the
 VM's tag list into the check's instance tags — scope Postgres monitors by
 `env` and `compose_service`, never by `host`.
 
+### VM capacity during a replacement
+
+Terraform replaces a VM by destroying it first and creating it second (the
+data disk and the static IP cannot be attached to two VMs at once). When the
+zone has no capacity for the new VM, the old one is already gone and the
+instance stays down until someone moves it to another shape. Two pieces keep
+that from happening.
+
+**A standing reservation per VM.** `capacity_reservation = true` on
+`prod_instance` or a `dev_instances` entry creates a GCE reservation
+`<vm name>-<machine type>` for one VM of that shape in `zone`, with
+`specific_reservation_required = true`, and points the VM's
+`reservation_affinity` at it. The running VM consumes it, so it adds no cost
+while the VM runs; while the VM is stopped or absent it is billed as a running
+VM. A same-shape replacement keeps the capacity: the new VM takes the
+reservation the old one released.
+
+- Turning it on replaces the VM (`reservation_affinity` is ForceNew in the
+  google provider). Turn it on in the same apply as a replacement you would
+  run anyway, behind the guard below.
+- Changing `machine_type` while it is on creates the reservation for the new
+  shape and replaces the VM; the old shape's reservation is deleted in the
+  same apply, after the old VM.
+- Turning it off needs `-replace` of the VM in the same apply. Without it the
+  apply stops when it tries to delete the reservation the VM still consumes;
+  nothing is destroyed.
+- The reservation consumes CPU quota for its shape from the moment it exists.
+  Changing shape needs quota for the new shape's reservation on top of the
+  running VM until the apply finishes.
+
+**The capacity guard.** `scripts/capacity-guard.sh` in the module reads the
+plan and refuses to let an apply start when GCE has no capacity for a VM the
+plan creates, replaces or resizes. Consumers get it with `terraform init`
+under `.terraform/modules/<module name>/infra/modules/customer-instance/scripts/`.
+It needs `jq` and an authenticated `gcloud` with `compute.reservations.*` on
+the project (both are on GitHub-hosted Ubuntu runners). Run it around every
+apply:
+
+```bash
+guard=.terraform/modules/agnes/infra/modules/customer-instance/scripts/capacity-guard.sh
+terraform plan -out=plan.bin "${args[@]}"
+terraform show -json plan.bin > plan.json
+mapfile -t targets < <("$guard" targets plan.json)
+if ((${#targets[@]})); then
+  terraform apply -auto-approve "${args[@]}" "${targets[@]}"
+  terraform plan -out=plan.bin "${args[@]}"
+  terraform show -json plan.bin > plan.json
+fi
+"$guard" reserve plan.json
+terraform apply plan.bin
+```
+
+and, in a step that runs whatever happened before it (`if: always()`):
+
+```bash
+"$guard" release plan.json
+```
+
+- `targets` lists the reservations the plan creates. Applying them alone,
+  before the VM is touched, is what makes a new shape's capacity ours first:
+  in one apply Terraform starts creating the reservation and destroying the
+  VM in parallel. If GCE refuses, the targeted apply fails and the VM stays.
+- `reserve` checks that every VM pointing at a reservation finds it with the
+  planned machine type. For a VM without one it creates a temporary
+  reservation `agnes-capacity-guard-*` of the VM's shape, which the new VM
+  consumes. If any creation fails it deletes what it created and exits
+  non-zero: do not apply.
+- `release` deletes every `agnes-capacity-guard-*` reservation in the
+  projects and zones of the plan's VMs. A temporary reservation left behind is
+  billed as a running VM, so a failed `release` fails the job.
+
+A temporary reservation is consumed automatically, so another running VM of
+the same shape in the same project and zone that holds no reservation can take
+it first. Only a standing reservation is exclusive to its VM.
+
 ## 2. Docker Compose — OSS self-host
 
 For running Agnes on your own VM / bare metal without Terraform. You're responsible for provisioning and maintenance.

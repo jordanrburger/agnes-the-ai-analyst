@@ -897,6 +897,38 @@ resource "google_compute_address" "ip" {
   })
 }
 
+locals {
+  capacity_reservations = {
+    for inst in local.all_instances : "${inst.name}-${inst.machine_type}" => inst
+    if inst.capacity_reservation
+  }
+  capacity_reservation_name_by_vm = { for name, inst in local.capacity_reservations : inst.name => name }
+}
+
+resource "google_compute_reservation" "vm" {
+  for_each = local.capacity_reservations
+
+  name                          = each.key
+  project                       = var.gcp_project_id
+  zone                          = var.zone
+  description                   = "Standing capacity for the Agnes VM ${each.value.name}"
+  specific_reservation_required = true
+
+  specific_reservation {
+    count = 1
+    instance_properties {
+      machine_type = each.value.machine_type
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = length(each.key) <= 63
+      error_message = "The capacity reservation name ${each.key} (VM name + machine type) is longer than the 63 characters GCE allows; shorten the VM name."
+    }
+  }
+}
+
 resource "terraform_data" "artifacts_store_backend" {
   for_each         = { for inst in local.all_instances : inst.name => inst }
   triggers_replace = local.artifacts_host_by_vm[each.key] != "" ? var.artifacts_store_backend : ""
@@ -924,6 +956,17 @@ resource "google_compute_instance" "vm" {
   # restarts it in place, which is what an operator resizing a
   # running deployment actually wants.
   allow_stopping_for_update = true
+
+  dynamic "reservation_affinity" {
+    for_each = contains(keys(local.capacity_reservation_name_by_vm), each.key) ? [google_compute_reservation.vm[local.capacity_reservation_name_by_vm[each.key]].name] : []
+    content {
+      type = "SPECIFIC_RESERVATION"
+      specific_reservation {
+        key    = "compute.googleapis.com/reservation-name"
+        values = [reservation_affinity.value]
+      }
+    }
+  }
 
   # Opt-in per VM. Until this was wired, a deployment could only set the flag
   # out of band, and the provider's own `false` default silently reverted it on
