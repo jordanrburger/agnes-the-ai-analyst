@@ -114,6 +114,12 @@
   .pd-sections-bar__btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
   .pd-summary { margin: 0 0 10px; font-size: 14px; line-height: 1.55; color: var(--ds-text-primary); white-space: pre-line; }
   .pd-keywords { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+  .pd-tags { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+  .pd-tags:empty { display: none; }
+  .pd-tags__item { display: inline-flex; align-items: center; gap: 2px; }
+  .pd-tags__remove { border: 0; background: none; padding: 0 6px; font: inherit; line-height: 1; color: var(--ds-text-muted); cursor: pointer; border-radius: var(--ds-radius-btn); }
+  .pd-tags__remove:hover { color: var(--ds-text-primary); background: var(--ds-surface-sunken); }
+  .pd-tags__remove:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
   .pd-summary__source { margin-top: -4px; }
   .pd-summary-form { margin-top: 12px; }
   .pd-summary-form textarea { width: 100%; min-height: 72px; resize: vertical; }
@@ -421,6 +427,9 @@
    rendered disabled: they are not "temporarily unavailable", they are not
    this caller's to reach. #}
 {% set _menu_items = [] %}
+{% if can_manage and pub.status != 'trashed' %}
+  {% set _ = _menu_items.append({'label': 'Rename…', 'icon': 'edit', 'attrs': 'id="pd-rename"'}) %}
+{% endif %}
 {% if can_owner and pub.url %}
   {% set _ = _menu_items.append({'label': 'Rotate link', 'icon': 'link', 'attrs': 'id="pd-rotate-link"'}) %}
   {# Passwords protect public links only: "Set/Change" appears only on a
@@ -523,7 +532,7 @@
   {% endif %}
 {% endcall %}
 
-<div class="artifact-detail-page" data-pub-id="{{ pub.id }}" data-pub-level="{{ level }}"
+<div class="artifact-detail-page" data-pub-id="{{ pub.id }}" data-pub-title="{{ pub.title }}" data-pub-level="{{ level }}"
      data-reader-url="{{ pub.url or '' }}" data-head-version="{{ pub.head_version or '' }}">
 {{ detail.cols_open() }}
 {% if not detail.redesign %}{% set reach_variant = 'section' %}{% include "_artifact_reach.html" %}{% endif %}
@@ -742,6 +751,25 @@
     </div>
   </div>
   {% endif %}
+{{ detail.section_close() }}
+{% endif %}
+
+{% if my_tags is not none %}
+{{ detail.section_open('Your tags', icon='layers', id='pd-tags', collapse='artifact-tags',
+     status=(my_tags | length) ~ ' tag' ~ ('s' if my_tags | length != 1 else '')) }}
+  <p class="pd-note">Only you see your tags.</p>
+  <ul class="pd-tags" id="pd-tags-list" aria-label="Your tags">
+    {% for t in my_tags %}
+    <li class="pd-tags__item" data-tag="{{ t }}">
+      {{ ds.pill_chip(label=t, href='/artifacts?tags=' ~ (t | urlencode)) }}
+      <button type="button" class="pd-tags__remove" data-pd-tag-remove aria-label="Remove tag {{ t }}">&times;</button>
+    </li>
+    {% endfor %}
+  </ul>
+  <div class="pd-form-row">
+    {{ ds.drawer_field(id='pd-tags-input', label='Add a tag', placeholder='Type a tag and press Enter', attrs='maxlength="40" autocomplete="off"') }}
+  </div>
+  <p class="pd-err" id="pd-tags-err" role="alert" hidden></p>
 {{ detail.section_close() }}
 {% endif %}
 
