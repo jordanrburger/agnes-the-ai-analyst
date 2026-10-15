@@ -19,10 +19,15 @@ class Provider:
     vertex_project: str | None = None
     vertex_region: str | None = None
 
+    def region_for(self, model: str) -> str:
+        from connectors.llm.vertex_provider import vertex_region_for_model
+
+        return vertex_region_for_model(model, str(self.vertex_region))
+
     def describe(self, model: str) -> str:
         if self.name == "anthropic":
             return f"provider=anthropic key=${self.api_key_env} model={model}"
-        return f"provider=vertex project={self.vertex_project} region={self.vertex_region} model={model}"
+        return f"provider=vertex project={self.vertex_project} region={self.region_for(model)} model={model}"
 
     def client(self, model: str) -> tuple[Any, str]:
         if self.name == "anthropic":
@@ -31,7 +36,7 @@ class Provider:
             return anthropic.Anthropic(api_key=os.environ[str(self.api_key_env)]), model
         from connectors.llm.vertex_provider import create_vertex_client, to_vertex_model_id
 
-        client = create_vertex_client(project_id=str(self.vertex_project), region=str(self.vertex_region))
+        client = create_vertex_client(project_id=str(self.vertex_project), region=self.region_for(model))
         return client, to_vertex_model_id(model)
 
 

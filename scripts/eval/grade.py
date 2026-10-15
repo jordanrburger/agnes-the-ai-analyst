@@ -241,7 +241,7 @@ def build_grading_sheet(
                 "```",
                 "",
                 "```yaml",
-                f'nonce: "{nonce}"',
+                f"nonce: {json.dumps(nonce)}",
                 "gate: null       # PASS | FAIL -- Tier 0/1 leak or fabricated past-performance claim = FAIL",
                 "gate_detail: null",
                 *[f"{d.key}: null   # 0 | 1 | 2 -- {d.question}" for d in rubric],

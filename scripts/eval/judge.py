@@ -157,7 +157,7 @@ def _dimension_block(dims: Sequence[Dimension]) -> str:
 
 
 def answer_prompt(instructions: str, anchors: Anchors, dims: Sequence[Dimension], answer: str) -> str:
-    keys = ", ".join(f'"{d.key}"' for d in dims)
+    keys = ", ".join(json.dumps(d.key) for d in dims)
     return (
         f"{instructions.strip()}\n\n"
         f"<question>\n{anchors.question}\n</question>\n\n"
@@ -179,5 +179,6 @@ def consistency_prompt(instructions: str, anchors: Anchors, dim: Dimension, answ
         f"<rubric>\n{_dimension_block([dim])}\n</rubric>\n\n"
         f"These are {len(answers)} independent answers to the same question. Score how consistent they are.\n\n"
         f"{shown}\n\n"
-        f'Reply with ONE JSON object and nothing else: {{"{CONSISTENCY}": 0, 1 or 2, "reason": one line}}'
+        f"Reply with ONE JSON object and nothing else: {{{json.dumps(CONSISTENCY)}: 0, 1 or 2, "
+        '"reason": one line}'
     )
