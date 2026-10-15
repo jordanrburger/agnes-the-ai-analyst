@@ -117,6 +117,12 @@ by itself once it is ready, running the version you last published. Keep
 anything that must last — such as submitted answers — in app-owned tables
 (above), not inside the app itself.
 
+An always-on internal app, or an internal app using pause mode, restarts briefly
+about once a year to renew its credentials. A pause-mode app loses its in-memory
+state during that restart. A draft, an external-repo app, or an app whose live branch has a commit
+that was never deployed must be redeployed within a year or its data access stops. Existing credentials keep working until
+they are replaced.
+
 ## Linking an app that runs elsewhere
 
 You can also list an app that is hosted somewhere else — a BI report, a
