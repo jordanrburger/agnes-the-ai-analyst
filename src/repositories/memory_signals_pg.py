@@ -1080,6 +1080,16 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             return [str(note_id) for note_id in conn.execute(stmt).scalars()]
 
+    def delete_agent_signals_of_agent(self, agent_id: str) -> int:
+        table = self._table
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.delete(table).where(
+                    table.c.origin.in_((ORIGIN_AGENT_CAPTURE, ORIGIN_AGENT_DECLINE)), table.c.agent_id == agent_id
+                )
+            )
+        return int(result.rowcount or 0)
+
     def delete_agent_signals_from_user(self, user_id: str) -> int:
         table = self._table
         with self._engine.begin() as conn:

@@ -129,6 +129,10 @@ def erase_agent_lessons_from(user_id: str) -> int:
     return erased + signals.delete_agent_signals_from_user(user_id)
 
 
+def erase_lessons_of_agent(agent_id: str) -> int:
+    return memory_signals_repo().delete_agent_signals_of_agent(agent_id)
+
+
 def _audit(owner: str, agent_id: str, resource: str, params: dict) -> None:
     log_safe(
         user_id=owner,
