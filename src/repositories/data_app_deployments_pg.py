@@ -164,16 +164,6 @@ class DataAppDeploymentsPgRepository:
         rows = self.list_for_app(app_id, limit=1)
         return rows[0] if rows else None
 
-    def app_ids_with_approved_current(self) -> set[str]:
-        with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    "SELECT DISTINCT app_id FROM data_app_deployments "
-                    "WHERE state = 'succeeded' AND approval_state = 'final'"
-                )
-            ).all()
-        return {r[0] for r in rows}
-
     def approve(self, app_id: str, deployment_id: str) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             row = (

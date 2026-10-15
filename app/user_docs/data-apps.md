@@ -24,8 +24,7 @@ ask your agent, which searches names and descriptions. An app's card shows a pic
 cover image under **Cover image** on the app's page. Click a card to see a summary
 of the app in a side panel, and its owner can open **Settings** from there for logs,
 deployments and secrets. Open [Apps](/apps) to find the apps you own and the ones shared with you. The
-[Library](/library) lists only apps whose current deployment has been approved
-(see Deployments below), next to your other resources. Opening an app's row
+[Library](/library) lists them next to your other resources. Opening an app's row
 shows its detail page, where you open the app and, as its
 owner, deploy, stop it, read its logs and change who can see it.
 

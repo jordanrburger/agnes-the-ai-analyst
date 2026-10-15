@@ -2559,7 +2559,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
 
     if _data_apps_nav_enabled() and _sweep_needed("data_app"):
         from app.api.data_apps import _serialize as _da_serialize
-        from src.repositories import RequiresPostgresBackend, data_app_deployments_repo, data_apps_repo
+        from src.repositories import data_apps_repo
 
         try:
             _da_cfg = get_data_apps_config()
@@ -2601,19 +2601,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             # the repo defaults to 1000 newest-first, and that cap applies
             # BEFORE the ownership/grant filter — older apps would drop off
             # their owner's Library silently.
-            try:
-                _approved_app_ids = data_app_deployments_repo().app_ids_with_approved_current()
-            except RequiresPostgresBackend:
-                _approved_app_ids = None
             for da in data_apps_repo().list(include_drafts=False, limit=100000):
                 _da_mine = da["owner_user_id"] == uid
                 if da.get("state") == "linked_hidden" or not (_da_mine or da["slug"] in _app_grants):
-                    continue
-                if (
-                    _approved_app_ids is not None
-                    and da.get("repo_mode") != "linked"
-                    and da["id"] not in _approved_app_ids
-                ):
                     continue
                 _da = _da_serialize(da, _da_cfg)
                 _da_owner = _da_users.get_by_id(da["owner_user_id"]) or {}

@@ -406,7 +406,7 @@ _Avoid_: Prompt artifact, bound document, system prompt (as the name of the Arti
 ## Apps
 
 **App**:
-A hosted web app that runs next to the data, deployed from a git repository, or a linked app that runs elsewhere and is only listed and access-controlled here. Listed under Apps in the menu; a hosted app appears in the Library once its current deployment is approved.
+A hosted web app that runs next to the data, deployed from a git repository, or a linked app that runs elsewhere and is only listed and access-controlled here. Listed under Apps in the menu.
 _Avoid_: Data app (in the interface), dashboard (as the name of the thing)
 
 **Deployment**:
