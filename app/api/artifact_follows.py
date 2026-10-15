@@ -101,6 +101,18 @@ def _person(user: Any = Depends(get_current_user)) -> dict:
                 "message": "the personal artifact agent is switched off on this instance",
             },
         )
+    from src.personal_agent.audience import audience_decision, refusal_code
+
+    eligible, reason = audience_decision(human_id(user))
+    if not eligible:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": refusal_code(reason),
+                "reason": reason,
+                "message": "the personal artifact agent is not available to you on this instance",
+            },
+        )
     return user
 
 

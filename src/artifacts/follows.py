@@ -55,7 +55,15 @@ def feed_scan_limit() -> int:
 BACKFILL_JOB_KIND = "artifact-follow-backfill"
 log = logging.getLogger(__name__)
 
-OUTCOMES: tuple[str, ...] = ("followed", "refreshed", "suppressed", "skipped_limit", "disabled", "skipped_agent")
+OUTCOMES: tuple[str, ...] = (
+    "followed",
+    "refreshed",
+    "suppressed",
+    "skipped_limit",
+    "disabled",
+    "skipped_agent",
+    "not_available",
+)
 
 
 def navigation_open(headers: Mapping[str, str]) -> bool:
@@ -72,10 +80,11 @@ def _enqueue_backfill(user_ids: list[str]) -> None:
     if not user_ids:
         return
     try:
+        from src.personal_agent.audience import eligible_people
         from src.repositories import jobs_repo
 
         jobs = jobs_repo()
-        for user_id in user_ids:
+        for user_id in eligible_people(user_ids):
             jobs.enqueue(
                 BACKFILL_JOB_KIND,
                 {"user_id": user_id},
@@ -107,8 +116,10 @@ def follow_from_interaction(
         return dict.fromkeys(people, "disabled")
     if is_agent_credential(actor):
         return dict.fromkeys(people, "skipped_agent")
+    from src.personal_agent.audience import eligible_people
     from src.repositories import artifact_follows_repo, personal_agent_settings_repo
 
+    eligible = set(eligible_people(people))
     follows = artifact_follows_repo()
     settings = personal_agent_settings_repo()
     moment = now or datetime.now(UTC)
@@ -118,6 +129,9 @@ def follow_from_interaction(
     outcomes: dict[str, str] = {}
     pending_backfill: list[str] = []
     for user_id in people:
+        if user_id not in eligible:
+            outcomes[user_id] = "not_available"
+            continue
         preferences = settings.get_in(conn, user_id)
         if not preferences["auto_follow"]:
             outcomes[user_id] = "disabled"
@@ -220,8 +234,17 @@ def follow_on_open(*, headers: Mapping[str, str], actor: Any, user: Any, artifac
 
 def follow_manual(user_id: str, artifact_id: str, *, now: datetime | None = None) -> dict[str, Any]:
     from src.artifacts.errors import ArtifactError
+    from src.personal_agent.audience import audience_decision, refusal_code
     from src.repositories import artifact_follows_repo
 
+    eligible, reason = audience_decision(user_id)
+    if not eligible:
+        raise ArtifactError(
+            refusal_code(reason),
+            409,
+            "the personal artifact agent is not available to you on this instance",
+            extra={"reason": reason},
+        )
     follows = artifact_follows_repo()
     moment = now or datetime.now(UTC)
     with follows.engine.begin() as conn:
@@ -310,7 +333,9 @@ def _backfill_candidates(conn: Connection, user_id: str, cutoff: datetime) -> li
 
 
 def backfill_follows(user_id: str, *, days: int, now: datetime) -> int:
-    if not feature_enabled():
+    from src.personal_agent.audience import personal_agent_eligible
+
+    if not personal_agent_eligible(user_id):
         return 0
     from app.artifacts.access import effective_level
     from src.repositories import artifact_follows_repo, artifacts_repo, personal_agent_settings_repo, users_repo

@@ -174,6 +174,25 @@ def test_feature_off_answers_409(env, switch):
         assert r.json()["detail"]["error"] == "personal_artifact_agent_disabled"
 
 
+def test_person_outside_the_audience_answers_409_not_available(env, monkeypatch):
+    from src.repositories import user_group_members_repo, user_groups_repo
+    from tests.db_pg._personal_agent_wake_util import setting_overrides
+
+    pilot = user_groups_repo().create(name="Pilot", created_by="admin1")
+    user_group_members_repo().add_member(OWNER_ID, pilot["id"], source="admin", added_by="admin1")
+    setting_overrides(monkeypatch)["include_groups"] = ["Pilot"]
+    pub = _create(env)
+
+    for path in ("/api/me/artifact-follows", "/api/me/artifact-events", "/api/me/personal-agent"):
+        r = env["c"].get(path, headers=env["reader"])
+        assert r.status_code == 409, path
+        assert r.json()["detail"]["error"] == "personal_artifact_agent_not_available"
+        assert r.json()["detail"]["reason"] == "audience"
+    refused = env["c"].post("/api/me/artifact-follows", json={"artifact": pub["id"]}, headers=env["reader"])
+    assert refused.status_code == 409
+    assert env["c"].get("/api/me/artifact-follows", headers=env["owner"]).status_code == 200
+
+
 def test_feed_does_not_show_hidden_thread_to_admin_follower(env, pg_engine):
     from src.artifacts.service import service
 

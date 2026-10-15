@@ -517,11 +517,17 @@ def _data_apps_nav_enabled() -> bool:
         return False
 
 
-def _personal_agent_nav_enabled() -> bool:
-    from src.artifacts.follows import feature_enabled
+def _personal_agent_nav_enabled(user: dict | None) -> bool:
+    from src.personal_agent.audience import personal_agent_eligible
     from src.repositories import use_pg
 
-    return _artifacts_nav_enabled() and use_pg() and feature_enabled()
+    if not isinstance(user, dict) or not (_artifacts_nav_enabled() and use_pg()):
+        return False
+    try:
+        return personal_agent_eligible(str(user["id"]))
+    except Exception:
+        logger.warning("personal agent nav visibility could not be resolved", exc_info=True)
+        return False
 
 
 def _artifacts_nav_enabled() -> bool:
@@ -4948,7 +4954,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # each `/artifacts*` page route's own redirect-to-`/` when the
         # switch is off.
         "can_artifacts": _artifacts_nav_enabled(),
-        "can_personal_agent": _personal_agent_nav_enabled(),
+        "can_personal_agent": _personal_agent_nav_enabled(user),
         "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a

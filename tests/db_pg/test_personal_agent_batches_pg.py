@@ -390,3 +390,19 @@ def test_external_send_left_pending_resumes_and_filters_the_appended_link(world,
     assert len(sent) == 1
     assert "evil.test" not in sent[0]
     assert outbox_id not in personal_agent_batches_repo().pending_outbox_ids(10)
+
+
+def test_audience_exclusion_stops_wakes_without_touching_the_binding_and_resumes(world, pg_engine, monkeypatch):
+    from src.repositories import personal_agents_repo, user_group_members_repo, user_groups_repo
+
+    muted = user_groups_repo().create(name="Muted", created_by="admin1")
+    user_group_members_repo().add_member(PERSON, muted["id"], source="admin", added_by="admin1")
+    settings = setting_overrides(monkeypatch)
+    settings["exclude_groups"] = ["Muted"]
+    share_event(pg_engine, make_artifact(world)["id"])
+
+    assert claim_batch() is None
+    assert personal_agents_repo().get(PERSON)["state"] == "active"
+
+    settings["exclude_groups"] = []
+    assert claim_batch() is not None

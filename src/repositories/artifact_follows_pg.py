@@ -151,7 +151,7 @@ class ArtifactFollowsPgRepository:
             ).mappings()
             return [dict(r) for r in rows]
 
-    def users_missing_personal_agent(self, *, now: datetime, limit: int) -> list[str]:
+    def users_missing_personal_agent(self, *, now: datetime, limit: int, after: str | None = None) -> list[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -160,8 +160,9 @@ class ArtifactFollowsPgRepository:
                     "LEFT JOIN personal_agents p ON p.user_id = f.user_id "
                     "WHERE p.user_id IS NULL AND f.state = 'active' "
                     "AND (f.expires_at IS NULL OR f.expires_at > :now) "
+                    "AND (CAST(:after AS TEXT) IS NULL OR f.user_id > :after) "
                     "ORDER BY f.user_id LIMIT :limit"
                 ),
-                {"now": now, "limit": limit},
+                {"now": now, "limit": limit, "after": after},
             )
             return [str(row[0]) for row in rows]

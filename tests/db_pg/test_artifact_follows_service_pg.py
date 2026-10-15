@@ -549,3 +549,28 @@ def test_navigation_carrying_authorization_does_not_follow(env, pg_engine):
     owner = {"id": OWNER}
     headers = {**NAVIGATION, "authorization": "Bearer pat"}
     assert follow_on_open(headers=headers, actor=owner, user=owner, artifact=artifact, read_only=False) is None
+
+
+def test_person_outside_the_audience_gets_no_follow_but_their_actions_still_record_events(env, pg_engine, monkeypatch):
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.follows import follow_manual
+    from src.repositories import user_group_members_repo, user_groups_repo
+    from tests.db_pg._personal_agent_wake_util import setting_overrides
+
+    muted = user_groups_repo().create(name="Contractors", created_by="admin1")
+    user_group_members_repo().add_member(OTHER, muted["id"], source="admin", added_by="admin1")
+    setting_overrides(monkeypatch)["exclude_groups"] = ["contractors"]
+    pub = _artifact(env)
+
+    env.create_comment(actor={"id": READER}, artifact_id=pub["id"], body="Look", mentions=[OTHER])
+    env.create_comment(actor={"id": OTHER}, artifact_id=pub["id"], body="Seen")
+
+    assert pub["id"] in _follows(pg_engine, READER)
+    assert _follows(pg_engine, OTHER) == {}
+    assert len(_events(pg_engine, pub["id"], "comment")) == 2
+    with pytest.raises(ArtifactError) as raised:
+        follow_manual(OTHER, pub["id"])
+    assert raised.value.code == "personal_artifact_agent_not_available"
+    with pg_engine.connect() as conn:
+        queued = [json.loads(row[0]).get("user_id") for row in conn.execute(sa.text("SELECT payload_json FROM jobs"))]
+    assert OTHER not in queued

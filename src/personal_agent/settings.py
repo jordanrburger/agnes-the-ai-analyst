@@ -17,7 +17,20 @@ DEFAULTS: dict[str, Any] = {
     "instance_concurrency": 4,
     "max_messages_per_day": 10,
     "rules_max_chars": 4000,
+    "include_groups": (),
+    "exclude_groups": (),
+    "group_precedence": "exclude",
 }
+
+CHOICES: dict[str, tuple[str, ...]] = {"group_precedence": ("exclude", "include")}
+
+
+def _names(value: Any) -> list[str]:
+    items = [value] if isinstance(value, str) else value
+    if not isinstance(items, list | tuple):
+        return []
+    cleaned = (item.strip() for item in items if isinstance(item, str))
+    return list(dict.fromkeys(name for name in cleaned if name))
 
 
 def setting(key: str) -> Any:
@@ -25,6 +38,11 @@ def setting(key: str) -> Any:
 
     default = DEFAULTS[key]
     value = get_value(SECTION, key, default=default)
+    if isinstance(default, tuple):
+        return _names(value)
+    if key in CHOICES:
+        choice = value.strip().lower() if isinstance(value, str) else ""
+        return choice if choice in CHOICES[key] else default
     if isinstance(default, str):
         return value.strip() if isinstance(value, str) and value.strip() else default
     if isinstance(value, bool) or not isinstance(value, int | float):

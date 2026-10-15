@@ -1491,8 +1491,9 @@ SWITCHES: tuple[Switch, ...] = (
             "Personal artifact agent: Agnes records artifact changes as events and keeps each person's "
             "follow list, filled automatically from what they create, publish, comment on, are mentioned in "
             "or are shared. Off: no events are recorded, no follows are created and the follow routes answer "
-            "`409 personal_artifact_agent_disabled`. Postgres only. Turn on only once every API process and "
-            "worker runs this release."
+            "`409 personal_artifact_agent_disabled`. On, the `personal_agent` settings `include_groups`, "
+            "`exclude_groups` and `group_precedence` narrow it to members of some groups. Postgres only. Turn on "
+            "only once every API process and worker runs this release."
         ),
     ),
     Switch(
