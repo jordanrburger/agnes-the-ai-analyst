@@ -34,7 +34,7 @@ output "artifacts_bucket_name" {
 }
 
 output "artifacts_host" {
-  description = "The artifacts_host input, echoed back (empty when prod's reader host is its own or derived). The resolved host of every VM, derived ones included, is in `artifacts_hosts`."
+  description = "The module-wide artifacts_host input, echoed back as given: it may be empty, or overridden by prod_instance.artifacts_host. The host each VM actually serves, derived ones included, is in `artifacts_hosts`."
   value       = var.artifacts_host
 }
 

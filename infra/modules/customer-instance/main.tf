@@ -493,17 +493,12 @@ resource "google_storage_bucket" "artifacts" {
       error_message = "artifacts_enabled = true needs a reader host on at least one VM — give a VM a domain (its host is then artifacts.<domain>), or set artifacts_host (prod) or an instance's own artifacts_host; the reader host has no same-origin fallback."
     }
     precondition {
-      condition     = !var.artifacts_enabled || length(distinct(local.artifacts_hosts_in_use)) == length(local.artifacts_hosts_in_use)
+      condition     = !var.artifacts_enabled || length(distinct(local.artifacts_hosts_canonical)) == length(local.artifacts_hosts_canonical)
       error_message = "two VMs resolve to the same artifacts_host — each instance needs its own reader hostname (DNS can point a name at only one of them)."
     }
     precondition {
-      condition = alltrue([
-        for inst in local.all_instances : !contains(
-          compact([inst.domain, try(inst.domain_alias, "")]),
-          local.artifacts_host_by_vm[inst.name],
-        )
-      ])
-      error_message = "an instance's artifacts_host equals its domain or domain_alias — the reader host must be a separate hostname, and two Caddy site blocks sharing one address stop Caddy from starting."
+      condition     = length(setintersection(toset(local.artifacts_hosts_canonical), toset(local.primary_hostnames_canonical))) == 0
+      error_message = "an artifacts_host equals a VM's domain or domain_alias — the reader host must be a separate hostname, and two Caddy site blocks sharing one address stop Caddy from starting (DNS also points a name at only one VM)."
     }
   }
 
@@ -637,7 +632,12 @@ locals {
       try(inst.domain, "") != "" ? "artifacts.${inst.domain}" : ""
     )
   }
-  artifacts_hosts_in_use = compact(values(local.artifacts_host_by_vm))
+  artifacts_hosts_in_use    = compact(values(local.artifacts_host_by_vm))
+  artifacts_hosts_canonical = [for h in local.artifacts_hosts_in_use : lower(trimsuffix(h, "."))]
+  primary_hostnames_canonical = [
+    for h in compact(flatten([for inst in local.all_instances : [inst.domain, try(inst.domain_alias, "")]])) :
+    lower(trimsuffix(h, "."))
+  ]
 }
 
 # Grant read access to secrets that get auto-injected as .env entries (Anthropic,

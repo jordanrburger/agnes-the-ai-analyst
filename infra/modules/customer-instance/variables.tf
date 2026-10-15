@@ -1147,9 +1147,12 @@ variable "artifacts_host" {
     Optional: with `artifacts_enabled = true`, a VM with no explicit host
     (this variable for prod, or its own `artifacts_host`) gets
     `artifacts.<that VM's domain>` — prod and every dev VM alike, each from
-    its own `domain`. A VM with an empty `domain` derives nothing and serves
-    no Artifacts. Set a host explicitly only when the reader host is not
-    `artifacts.<domain>`. At least one VM must resolve a host.
+    its own `domain`. A VM with an empty `domain` and no applicable explicit
+    host derives nothing and serves no Artifacts. Set a host explicitly only
+    when the reader host is not `artifacts.<domain>`. At least one VM must
+    resolve a host. Serving it needs DNS for the name and TLS on that VM
+    (`tls_mode = "caddy"`; a dev VM defaults to "none", which starts no
+    Caddy).
   EOT
   type        = string
   default     = ""

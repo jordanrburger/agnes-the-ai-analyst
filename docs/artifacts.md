@@ -121,10 +121,15 @@ Which VM gets a reader host, first match wins:
    call's variables reach every VM, and two VMs cannot both answer one
    hostname);
 3. `artifacts.<that VM's domain>`, on prod and on every dev VM alike;
-4. nothing: a VM with an empty `domain` serves no Artifacts.
+4. nothing: a VM with an empty `domain` and no applicable explicit host
+   serves no Artifacts.
 
 So an instance whose reader host is `artifacts.<domain>` needs only
-`artifacts_enabled = true`; set a host explicitly when it is anything else.
+`artifacts_enabled = true` in Terraform; set a host explicitly when it is
+anything else. Serving the host still needs a DNS record for it and Caddy on
+that VM (`tls_mode = "caddy"`): a dev VM defaults to `tls_mode = "none"`,
+which starts no Caddy, so its reader host is unreachable even though the app
+has Artifacts on.
 Plan fails when Artifacts is enabled with no host anywhere, when two VMs
 resolve the same host, or when a VM's host equals its `domain` /
 `domain_alias`.
@@ -139,6 +144,7 @@ module "customer" {
   }
   dev_instances = [{
     name           = "agnes-dev"
+    tls_mode       = "caddy"
     domain         = "dev.agnes.example.com"
     artifacts_host = "hub.dev.agnes.example.com"   # explicit, wins over artifacts.dev.agnes.example.com
   }]

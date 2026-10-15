@@ -58,6 +58,22 @@ run "host_equal_to_domain_is_refused" {
   expect_failures = [google_storage_bucket.artifacts]
 }
 
+run "a_derived_host_equal_to_another_vms_domain_is_refused" {
+  command = plan
+
+  variables {
+    artifacts_host = ""
+    dev_instances = [
+      {
+        name   = "agnes-dev"
+        domain = "Artifacts.agnes.example.com."
+      },
+    ]
+  }
+
+  expect_failures = [google_storage_bucket.artifacts]
+}
+
 run "an_unset_host_derives_from_each_vms_domain" {
   command = plan
 
