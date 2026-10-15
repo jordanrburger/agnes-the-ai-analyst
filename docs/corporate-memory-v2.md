@@ -1065,6 +1065,12 @@ never applies `retire`, so a person decides each one.
 - **Cost** of the `corporate_memory` LLM workload per purpose, and today's
   check spend against the budget;
 - **Signals** by kind and origin;
+- **Signal capture**: the knowledge-signal references session analysis found
+  in conversations captured in the window against the signals stored from them,
+  the references dropped by reason, and the captures still waiting for a retry
+  (`pending`) or given up after three failures (`abandoned`). A gap between
+  references found and signals stored that the drops and pending captures do
+  not explain is a leak to report;
 - **Reviewer judgement** per signal kind: memory proposals approved as they
   were, approved with edits and rejected in the window, and those still open;
 - **Embeddings**: on, or the lexical fallback (spec §10 criterion 8);

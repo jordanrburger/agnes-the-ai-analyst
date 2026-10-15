@@ -102,12 +102,12 @@ class MemoryCaptureIncomplete(RuntimeError):
     pass
 
 
-def _guarded_capture(thread_id: str, capture: Callable[[], CaptureStatus]) -> CaptureStatus | None:
+def _guarded_capture(thread_id: str, capture: Callable[[], CaptureStatus]) -> CaptureStatus:
     try:
         return capture()
     except Exception:
-        logger.exception("memory-signals: capture failed for analyst/%s", thread_id)
-        return None
+        logger.exception("memory-signals: could not record the capture for analyst/%s", thread_id)
+        return CaptureStatus.PENDING
 
 
 def _settle_capture(thread_id: str, status: CaptureStatus | None) -> None:

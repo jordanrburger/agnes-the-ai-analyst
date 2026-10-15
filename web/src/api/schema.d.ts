@@ -21421,7 +21421,7 @@ export interface paths {
         };
         /**
          * Memory Pipeline
-         * @description Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.
+         * @description Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored (with drop reasons, pending and abandoned captures), how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.
          */
         get: operations["memory_pipeline_api_memory_pipeline_get"];
         put?: never;
@@ -35395,6 +35395,21 @@ export interface components {
             /** Cancelled */
             cancelled: boolean;
         };
+        /** CaptureHealthOut */
+        CaptureHealthOut: {
+            /** Abandoned */
+            abandoned: number;
+            /** Dropped */
+            dropped: {
+                [key: string]: number;
+            };
+            /** Pending */
+            pending: number;
+            /** Refs */
+            refs: number;
+            /** Stored */
+            stored: number;
+        };
         /** CatalogParentPackage */
         CatalogParentPackage: {
             /** Name */
@@ -46544,6 +46559,7 @@ export interface components {
         };
         /** PipelineOut */
         PipelineOut: {
+            captures: components["schemas"]["CaptureHealthOut"];
             /** Check Budget Usd */
             check_budget_usd: number;
             /** Check Spent Today Usd */

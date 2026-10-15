@@ -65,7 +65,14 @@ from connectors.llm.exceptions import (
     LLMRateLimitError,
     LLMTimeoutError,
 )
-from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
+from src.corporate_memory.capture import (
+    CaptureStatus,
+    capture_memory_signals,
+    defer_capture,
+    due_captures,
+    retry_capture,
+    unreadable_capture,
+)
 from src.corporate_memory.llm_client import build_memory_extractor
 from src.observability.llm_context import current_llm_context, llm_context
 from src.repositories import chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
@@ -571,6 +578,19 @@ def run_session_facets(payload: dict) -> dict:
         )
         raise extractor_error
 
+    deadline = time.monotonic() + TICK_BUDGET_SECONDS
+    recaptured = (
+        _sweep_pending_captures(
+            memory_extractor,
+            model=extractor_model(memory_extractor) or model,
+            deadline=deadline,
+            max_concurrent=cfg["max_concurrent"],
+            labels={f.name: getattr(current_llm_context(), f.name) for f in fields(current_llm_context())},
+        )
+        if knowledge_signals
+        else 0
+    )
+
     raw_page = _iter_chat_conversations(
         since=since,
         cursor=start_cursor,
@@ -586,6 +606,7 @@ def run_session_facets(payload: dict) -> dict:
             "processed": 0,
             "failed": 0,
             "skipped_cached": 0,
+            "signals_recaptured": recaptured,
             "feedback_refreshed": _sweep_feedback_updates(
                 facets_repo=facets_repo,
                 feedback_repo=chat_message_feedback_repo(),
@@ -615,9 +636,7 @@ def run_session_facets(payload: dict) -> dict:
     # its docstring: exact-tuple equality made an old worker re-extract (and
     # pay for) conversations a newer one had already done, every tick.
     candidates = [r for r in page if not already_extracted(cached.get(r.thread_id), r.conversation_end, version)]
-    retry_refs = _pending_capture_refs(page, {r.thread_id for r in candidates}) if knowledge_signals else {}
 
-    deadline = time.monotonic() + TICK_BUDGET_SECONDS
     processed = 0
     failed = 0
     transient_failures = 0
@@ -680,31 +699,13 @@ def run_session_facets(payload: dict) -> dict:
             )
         else:
             try:
-                status = capture_memory_signals(
+                capture_memory_signals(
                     result, memory_extractor, model=extractor_model(memory_extractor) or model, deadline=deadline
                 )
             except Exception:
-                logger.exception("memory-signals: capture failed for chat/%s", record.thread_id)
-                status = None
-            if status is CaptureStatus.PENDING:
+                logger.exception("memory-signals: could not record the capture for chat/%s", record.thread_id)
                 return None
         return True
-
-    def _retry(record):
-        if deadline - time.monotonic() < MIN_CALL_TIMEOUT_SECONDS:
-            return None
-        try:
-            status = retry_capture(
-                record,
-                retry_refs[record.thread_id],
-                memory_extractor,
-                model=extractor_model(memory_extractor) or model,
-                deadline=deadline,
-            )
-        except Exception:
-            logger.exception("memory-signals: capture retry failed for chat/%s", record.thread_id)
-            return _RECAPTURED
-        return None if status is CaptureStatus.PENDING else _RECAPTURED
 
     # Carry the worker's LLM-call labels into the pool threads. The runtime
     # binds `job_id` (and friends) before calling this handler, and
@@ -722,15 +723,11 @@ def run_session_facets(payload: dict) -> dict:
 
     def _one_in_context(record):
         with llm_context(**parent_labels):
-            return _retry(record) if record.thread_id in retry_refs else _one(record)
+            return _one(record)
 
-    recaptured = 0
-    work = candidates + [r for r in page if r.thread_id in retry_refs]
     with ThreadPoolExecutor(max_workers=cfg["max_concurrent"]) as pool:
-        for outcome in pool.map(_one_in_context, work):
-            if outcome is _RECAPTURED:
-                recaptured += 1
-            elif outcome is None:
+        for outcome in pool.map(_one_in_context, candidates):
+            if outcome is None:
                 # Either the budget ran out before this record started, or it
                 # failed transiently. Both mean "come back to this page".
                 transient_failures += 1
@@ -806,21 +803,51 @@ def run_session_facets(payload: dict) -> dict:
     }
 
 
-_RECAPTURED = "recaptured"
+CAPTURE_SWEEP_LIMIT = 20
 
 
-def _pending_capture_refs(page: list[ConversationRecord], candidate_ids: set[str]) -> dict[str, list[dict]]:
-    cached_ids = [r.thread_id for r in page if r.thread_id not in candidate_ids]
+def _sweep_pending_captures(extractor, *, model: str, deadline: float, max_concurrent: int, labels: dict) -> int:
     try:
-        pending = pending_captures("chat", cached_ids)
+        due = due_captures("chat", limit=CAPTURE_SWEEP_LIMIT)
     except Exception:
-        logger.exception("memory-signals: could not read pending captures for the chat page")
-        return {}
-    return {
-        r.thread_id: pending[r.thread_id][1]
-        for r in page
-        if r.thread_id in pending and r.thread_id not in candidate_ids and pending[r.thread_id][0] == r.conversation_end
+        logger.exception("memory-signals: could not read the pending captures")
+        return 0
+    if not due:
+        return 0
+    records = {
+        str(conv.get("thread_id") or ""): record_from_conversation(conv)
+        for conv in _chat_records([row["thread_id"] for row in due])
     }
+
+    def _retry(row) -> bool:
+        if deadline - time.monotonic() < MIN_CALL_TIMEOUT_SECONDS:
+            return False
+        thread_id = row["thread_id"]
+        record = records.get(thread_id)
+        with llm_context(**labels):
+            try:
+                if record is None or not record.has_conversation:
+                    unreadable_capture("chat", thread_id, row["conversation_end"], row["knowledge_signals"])
+                    return False
+                if record.conversation_end != row["conversation_end"]:
+                    defer_capture("chat", thread_id)
+                    return False
+                status = retry_capture(record, row["knowledge_signals"], extractor, model=model, deadline=deadline)
+            except Exception:
+                logger.exception("memory-signals: capture retry failed for chat/%s", thread_id)
+                return False
+        return status is not CaptureStatus.PENDING
+
+    with ThreadPoolExecutor(max_workers=max_concurrent) as pool:
+        return sum(pool.map(_retry, due))
+
+
+def _chat_records(thread_ids: list[str]) -> list[dict]:
+    from app.worker.kinds_conversation_export import _repo_bundle
+    from src.conversation_export import ConversationExportRepoBundle, records_for_session_ids
+
+    bundle = ConversationExportRepoBundle(content_mode="full", **_repo_bundle())
+    return records_for_session_ids(bundle, thread_ids)
 
 
 def _model_failure_fields(row: dict) -> tuple[str, str]:

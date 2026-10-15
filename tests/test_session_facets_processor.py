@@ -231,19 +231,19 @@ def test_memory_capture_is_skipped_when_upsert_keeps_the_newer_row(tmp_path, mon
     assert calls == []
 
 
-def test_a_capture_failure_still_returns_the_session_as_processed(tmp_path, monkeypatch):
+def test_a_capture_that_cannot_be_recorded_leaves_the_session_for_the_next_tick(tmp_path, monkeypatch):
     import services.session_processors.facets as mod
 
     repo = FakeRepo()
     extractor = FakeExtractor()
 
     def _boom(*a, **kw):
-        raise RuntimeError("capture blew up")
+        raise RuntimeError("capture ledger unreachable")
 
     monkeypatch.setattr(mod, "capture_memory_signals", _boom)
     proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    result = proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
-    assert result == ProcessorResult(items_count=1)
+    with pytest.raises(mod.MemoryCaptureIncomplete):
+        proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
 
 
 def test_builder_carries_the_configured_per_run_cap(monkeypatch):

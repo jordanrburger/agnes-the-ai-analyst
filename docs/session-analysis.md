@@ -557,15 +557,30 @@ Each conversation's capture state lives in `memory_signal_captures`, keyed
 `(source, thread_id, prompt_version)`, apart from the signals themselves. A
 completed capture — including one that found nothing — records the
 `conversation_end` it covered, so a slower capture of an older state of the
-same conversation can never write over it. A run that skips or fails any
-excerptable lesson (a spent deadline, a provider error) leaves the stored set
-untouched rather than replacing it with a partial one, and marks the capture
-`pending` together with the lesson references it needs. Both drivers retry a
-pending capture from those references on a later tick without paying for the
-facet call again: the chat driver holds its watermark on the page and reports
-`signals_recaptured`; the analyst driver leaves the session unprocessed so the
-runner offers it again. After three incomplete attempts the capture is
-`abandoned` and the previous set stays. See `src/corporate_memory/capture.py`.
+same conversation can never write over it. A completed capture also keeps
+every lesson reference it was given (kind, subject and turn ids, never a quote
+or statement, and never a `user_stated_self` reference) with its outcome:
+`stored`, or `dropped:<reason>` when the signal pass rejected the result
+(`empty_excerpt`, `empty_statement`, `statement_too_long`,
+`unsupported_number`, `quote_too_short`, `quote_not_in_excerpt`,
+`quote_not_in_user_turn`, `personal_audience`). A drop is deterministic for
+that result, so it is logged and recorded, not retried.
+
+A run that skips or fails any excerptable lesson (a spent deadline, a provider
+error, a capture that could not be stored) leaves the stored set untouched
+rather than replacing it with a partial one, and marks the capture `pending`
+together with the lesson references it needs. Only a failure counts as an
+attempt: a lesson skipped because the tick's budget ran out leaves the attempt
+count as it was. After three failed attempts the capture is `abandoned` and the
+previous set stays. The chat driver retries pending captures at the start of
+every tick, oldest first and at most 20 per tick, wherever its walk is: the
+walk never holds its watermark for a capture, and a pending capture behind it is
+still found. A capture whose conversation has moved on is left for the walk to
+re-extract; one whose conversation can no longer be read counts a failed
+attempt. The tick reports the retries as `signals_recaptured`. The analyst
+driver leaves the session unprocessed so the runner offers it again. A capture
+the drivers cannot even record holds the walk (chat) or the session (analyst)
+for the next tick. See `src/corporate_memory/capture.py`.
 Deleting a chat or an account, and transcript retention, delete a
 conversation's signals and capture state together with its facets. Nothing
 here is delivered to agents yet; this is the capture stage only.

@@ -15493,6 +15493,42 @@
         "title": "CancelResponse",
         "type": "object"
       },
+      "CaptureHealthOut": {
+        "properties": {
+          "abandoned": {
+            "title": "Abandoned",
+            "type": "integer"
+          },
+          "dropped": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Dropped",
+            "type": "object"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "refs": {
+            "title": "Refs",
+            "type": "integer"
+          },
+          "stored": {
+            "title": "Stored",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "refs",
+          "stored",
+          "dropped",
+          "pending",
+          "abandoned"
+        ],
+        "title": "CaptureHealthOut",
+        "type": "object"
+      },
       "CatalogParentPackage": {
         "properties": {
           "name": {
@@ -48264,6 +48300,9 @@
       },
       "PipelineOut": {
         "properties": {
+          "captures": {
+            "$ref": "#/components/schemas/CaptureHealthOut"
+          },
           "check_budget_usd": {
             "title": "Check Budget Usd",
             "type": "number"
@@ -48316,7 +48355,8 @@
           "signals",
           "judgement",
           "embeddings",
-          "kai"
+          "kai",
+          "captures"
         ],
         "title": "PipelineOut",
         "type": "object"
@@ -75777,7 +75817,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -137123,7 +137163,7 @@
     },
     "/api/memory/pipeline": {
       "get": {
-        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
+        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored (with drop reasons, pending and abandoned captures), how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
         "operationId": "memory_pipeline_api_memory_pipeline_get",
         "parameters": [
           {

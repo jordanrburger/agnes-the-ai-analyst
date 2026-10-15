@@ -1,5 +1,5 @@
 import { Timestamp, type Column, type QueryLike, type ViewTab } from '../../patterns'
-import type { CostRow, JudgementRow, Stage, TopicImpact } from './types'
+import type { CaptureHealth, CostRow, JudgementRow, Stage, TopicImpact } from './types'
 
 export const WINDOWS = [7, 14, 30] as const
 
@@ -68,6 +68,16 @@ export const COST_COLUMNS: Column<CostRow>[] = [
   { id: 'calls', header: 'Calls', cell: (row) => row.calls },
   { id: 'cost', header: 'Cost', cell: (row) => money(row.cost_usd) },
 ]
+
+export function captureCounts(captures: CaptureHealth): Count[] {
+  return [
+    { name: 'references found', count: captures.refs },
+    { name: 'signals stored', count: captures.stored },
+    { name: 'waiting for a retry', count: captures.pending },
+    { name: 'abandoned after failures', count: captures.abandoned },
+    ...counts(captures.dropped).map((row) => ({ name: `dropped: ${row.name}`, count: row.count })),
+  ]
+}
 
 export const COUNT_COLUMNS: Column<Count>[] = [
   { id: 'name', header: 'Kind', cell: (row) => row.name },
