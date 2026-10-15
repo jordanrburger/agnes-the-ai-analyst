@@ -25,9 +25,14 @@ def test_foreign_links_are_removed(text):
     assert LINK_REMOVED in cleaned
 
 
-def test_own_hosts_keep_their_links():
-    text = "open https://hub.example.com/p/abc and https://agnes.example.com/artifacts, thanks"
-
+@pytest.mark.parametrize(
+    "text",
+    [
+        "open https://hub.example.com/p/abc and https://agnes.example.com/artifacts, thanks",
+        "See https://hub.example.com:443, then reply",
+    ],
+)
+def test_own_hosts_keep_their_links(text):
     assert neutralize_foreign_links(text, HOSTS) == text
 
 
@@ -36,9 +41,3 @@ def test_own_host_on_another_port_is_removed():
 
     assert ":8443" not in cleaned
     assert LINK_REMOVED in cleaned
-
-
-def test_own_link_followed_by_punctuation_is_kept():
-    text = "See https://hub.example.com:443, then reply"
-
-    assert neutralize_foreign_links(text, HOSTS) == text
