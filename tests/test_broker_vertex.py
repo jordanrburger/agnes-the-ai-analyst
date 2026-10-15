@@ -154,6 +154,31 @@ def test_messages_to_vertex_keeps_existing_anthropic_version():
     assert json.loads(body)["anthropic_version"] == "custom"
 
 
+def test_messages_to_vertex_hoists_per_message_output_config():
+    raw = json.dumps(
+        {
+            "model": "claude-opus-5-5",
+            "output_config": {"effort": "high", "format": {"type": "json_schema"}},
+            "messages": [
+                {"role": "user", "content": "Hi"},
+                {"role": "system", "content": [], "output_config": {"effort": "medium"}},
+                {"role": "system", "content": "Be terse.", "output_config": {"effort": "low"}},
+                {"role": "assistant", "content": "Hello"},
+                {"role": "user", "content": "Say OK"},
+            ],
+        }
+    ).encode()
+    _path, body, _model = bv.messages_to_vertex(raw, "p", "global")
+    parsed = json.loads(body)
+    assert parsed["output_config"] == {"effort": "low", "format": {"type": "json_schema"}}
+    assert parsed["messages"] == [
+        {"role": "user", "content": "Hi"},
+        {"role": "system", "content": "Be terse."},
+        {"role": "assistant", "content": "Hello"},
+        {"role": "user", "content": "Say OK"},
+    ]
+
+
 @pytest.mark.parametrize("raw", [b"not json", b"[1,2]", json.dumps({"stream": True}).encode(), b""])
 def test_messages_to_vertex_invalid_body_raises(raw):
     with pytest.raises(ValueError):

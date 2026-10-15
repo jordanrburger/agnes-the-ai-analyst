@@ -64,6 +64,17 @@ called, with their results. Whatever appeared in the session is part of it,
 including query results the agent printed. The data files copied to your
 laptop are not uploaded.
 
+`agnes push` also uploads sessions that ran in a git worktree of your
+workspace's repository, for example when a tool starts each session in its own
+worktree. The same export policy, private marking and secret removal apply to
+them.
+
+The server accepts at most 50 MiB per session. A longer session is not left
+out: `agnes push` uploads a shortened copy in which long pieces of text are cut
+and end with a note saying how many characters were removed. Token counts,
+timestamps and the structure of the conversation stay as they were, and the
+transcript on your laptop is never changed.
+
 If you fork a Claude Code session, the new session starts with a copy of the
 earlier conversation. {{ brand }} counts the tokens and cost of those earlier
 messages once, in the session that was uploaded first, because they were
@@ -78,7 +89,9 @@ that. Never paste passwords or keys into a conversation.
 If you run `agnes telemetry enable`, Claude Code and Codex also send each
 session to the server as it happens: prompts, answers, tool calls with their
 content, and token counts, readable by you and the instance's administrators.
-`agnes telemetry disable` stops it. See
+`agnes telemetry disable` stops it. For a session you mark private (below), the
+server keeps no messages between you and the agent and nothing the tools were
+given or returned; which tools it used, and its usage, stay. See
 [Sending your Claude Code and Codex sessions](/documentation/session-telemetry).
 
 ### Going off the record in Claude Code
@@ -91,14 +104,20 @@ To keep a Claude Code session from being uploaded, type this in the session:
 
 That session is then skipped by every later `agnes push`, and the Claude
 Code status bar shows it is private. Marking a session private also removes
-any copy of it that was already uploaded. If the server cannot be reached at
-that moment, the next `agnes push` removes it. Marking it at the start is
-still the safest.
+any copy of it that was already uploaded. With live session telemetry on, the
+server also erases the content it already received from that session (your
+messages, the agent's replies, and what each tool was given and returned,
+shell commands included) and the summaries derived from it, and from then on
+keeps what the session sends without that content. The rest stays: the session
+is listed with its token counts, cost, models, timing, and which tools, skills
+and subagents it used, so usage reports still add up. If the server cannot be reached at that moment, the next `agnes push`
+does both. Marking it at the start is still the safest: what was sent in the
+seconds before you marked it stayed on the server until then.
 
-Marking a session private does not stop live telemetry. When telemetry is
-turned on for your computer, what it sent and keeps sending for that session
-stays on the server. To keep a session out completely, turn live telemetry
-off before you start it.
+Marking a session private does not stop live telemetry from sending it: the
+session keeps arriving and is stored without its content, so it is still
+listed with its usage. To keep a session off the server completely, turn live
+telemetry off before you start it.
 
 `/agnes-private` only works in Claude Code. Web chat conversations are
 always stored on the server.
@@ -119,7 +138,8 @@ agnes mark-private
 
 From a terminal outside the session, `agnes mark-private --session <id>` does
 the same for the session id you give it. As in Claude Code, a copy that was
-already uploaded is removed.
+already uploaded is removed, and its content is erased from the live session
+telemetry of it.
 
 ## Who can see your conversations
 
@@ -155,10 +175,18 @@ When your admin has turned on corporate memory, session analysis notes the
 moments in your conversations where you teach or correct the agent, such as
 how a metric is really calculated. Those notes can become shared knowledge
 that other analysts draw on, but only after an admin or a domain curator
-reviews and approves them. A session marked private
-with `/agnes-private` is never uploaded, so it is never used, unless live
-telemetry already sent it. For more, see
+reviews and approves them. Sessions your tools send as live telemetry are
+analysed the same way as uploaded ones. A session marked private with
+`/agnes-private` is never uploaded and its live telemetry is kept without its
+content, so it is never used. For more, see
 [Knowledge and memory](/documentation/corporate-memory).
+
+{{ brand }} also records which memory items each uploaded session was given
+or found in a knowledge search: the item ids, never your messages. A
+knowledge search records them when it runs. Marking a session private with
+`/agnes-private` erases what its earlier searches recorded, whether or not
+the session was uploaded, and its later searches record nothing. If the
+server cannot be reached at that moment, those earlier records stay.
 
 ## Data on your laptop
 
@@ -169,9 +197,10 @@ so that analysis runs there. Some things are never copied:
 - Tables your admin keeps on the server only.
 - Anything you don't have access to.
 
-If you lose access to a table, your local copy is removed the next time you
-run `agnes pull`, not the moment access changes. Snapshots and exports you
-made yourself stay until you delete them.
+If you lose access to a table, or an admin changes it so it is no longer
+copied (it becomes a remote or server-only table), your local copy is removed
+the next time you run `agnes pull`, not the moment access changes. Snapshots
+and exports you made yourself stay until you delete them.
 
 Your laptop copy is company data. Keep it on a managed device, and delete
 snapshots you no longer need (`agnes snapshot drop <name>`). To see how much

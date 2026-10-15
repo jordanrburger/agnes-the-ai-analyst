@@ -260,4 +260,4 @@ def test_exotic_duckdb_types_survive_the_cast_null_redaction_path():
         "DECIMAL(18,2)",
         "VARCHAR[]",
     ):
-        _validate(f"SELECT id, CAST(NULL AS {type_sql}) AS masked FROM {TABLE_NAME}")
+        assert _validate(f"SELECT id, CAST(NULL AS {type_sql}) AS masked FROM {TABLE_NAME}") is None

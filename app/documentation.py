@@ -162,6 +162,12 @@ def _gate_semantic_annotations() -> bool:
     return annotations_enabled()
 
 
+def _gate_company_decisions() -> bool:
+    from app.web.router import _company_decisions_available
+
+    return _company_decisions_available()
+
+
 #: ``requires:`` values → the predicate that draws that feature's nav entry
 #: (``app/web/router.py::_chrome_ctx``). A closed set: an unknown value in a
 #: page's front matter fails the load test rather than hiding the page.
@@ -181,6 +187,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "corporate_memory_v2": _gate_corporate_memory_v2,
     "voice_calls": _gate_voice_calls,
     "semantic_annotations": _gate_semantic_annotations,
+    "company_decisions": _gate_company_decisions,
 }
 
 
@@ -290,6 +297,7 @@ def substitute(text: str, *, brand: str, server_url: str) -> str:
 GATED_PATHS: dict[str, str] = {
     "/agents": "agent_profiles",
     "/artifacts": "artifacts",
+    "/decisions": "company_decisions",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",
     "/mcp-connect": "mcp_connector_ui",

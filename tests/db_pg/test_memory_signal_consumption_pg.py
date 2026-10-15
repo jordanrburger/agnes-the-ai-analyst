@@ -150,3 +150,71 @@ def test_the_limit_is_respected(repo):
     for i in range(3):
         _capture(repo, thread=f"c{i}")
     assert len(repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=2)) == 2
+
+
+def test_a_prompt_version_bump_keeps_consumed_lessons_consumed_and_offers_only_new_ones(repo):
+    old, new = SIGNALS_PROMPT_VERSION, SIGNALS_PROMPT_VERSION + 1
+    taught = _row(0)
+    gap = {**_row(1, "Nobody knows where churn is defined."), "signal_kind": "knowledge_missing", "subject": "churn"}
+    _capture(repo, rows=[taught, gap])
+    [conversation] = _pending(repo)
+    first, second = repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=old)
+    gap_unconsumed_elsewhere = {**gap, "signal_ordinal": 0}
+    repo.replace_for_conversation(
+        source="chat", thread_id="c3", conversation_end=T0, prompt_version=old, rows=[gap_unconsumed_elsewhere]
+    )
+    [c3_gap] = repo.signals_for_conversation(source="chat", thread_id="c3", prompt_version=old)
+    assert repo.mark_consumed(
+        source="chat",
+        thread_id="c1",
+        prompt_version=old,
+        updated_at=conversation["updated_at"],
+        proposal_ids={first["id"]: "prop_bench", second["id"]: None},
+    )
+
+    reworded = {**_row(0, "Bench is the is_bench flag."), "subject": "  Definition   of BENCH "}
+    fresh = {**_row(1, "Fiscal year starts in July."), "subject": "fiscal year"}
+    repo.replace_for_conversation(
+        source="chat", thread_id="c1", conversation_end=T0, prompt_version=new, rows=[reworded, fresh]
+    )
+    rows = {r["subject"]: r for r in repo.list_signals(prompt_version=new, limit=10)}
+    assert rows["  Definition   of BENCH "]["consumed_by_proposal_id"] == "prop_bench"
+    assert rows["  Definition   of BENCH "]["consumed_at"] is not None
+    assert rows["fiscal year"]["consumed_at"] is None
+    assert rows["  Definition   of BENCH "]["created_at"] == first["created_at"]
+    [offered] = repo.unconsumed_conversations(prompt_version=new, limit=10)
+    remaining = repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=new)
+    assert [s["subject"] for s in remaining] == ["fiscal year"]
+    assert [r["thread_id"] for r in repo.list_signals(prompt_version=old, limit=10)] == ["c3"]
+
+    repo.replace_for_conversation(
+        source="chat", thread_id="c2", conversation_end=T0, prompt_version=old, rows=[_row(0)]
+    )
+    [other] = [p for p in _pending(repo) if p["thread_id"] == "c2"]
+    _consume(repo, other)
+    repo.replace_for_conversation(
+        source="chat", thread_id="c2", conversation_end=T0, prompt_version=new, rows=[_row(0)]
+    )
+    assert [p["thread_id"] for p in repo.unconsumed_conversations(prompt_version=new, limit=10)] == ["c1"]
+    assert offered["thread_id"] == "c1"
+
+    repo.replace_for_conversation(
+        source="chat", thread_id="c3", conversation_end=T0, prompt_version=new, rows=[{**gap, "subject": "Churn"}]
+    )
+    [c3_new] = repo.signals_for_conversation(source="chat", thread_id="c3", prompt_version=new)
+    assert c3_new["created_at"] == c3_gap["created_at"]
+
+    for thread, old_end, new_end in (("c4", T0, T0 + timedelta(minutes=5)), ("c5", None, None)):
+        repo.replace_for_conversation(
+            source="chat", thread_id=thread, conversation_end=old_end, prompt_version=old, rows=[_row(0)]
+        )
+        [pending_old] = [p for p in _pending(repo) if p["thread_id"] == thread]
+        _consume(repo, pending_old)
+        corrected = _row(0, "Bench means the on_bench flag since the migration.")
+        repo.replace_for_conversation(
+            source="chat", thread_id=thread, conversation_end=new_end, prompt_version=new, rows=[corrected]
+        )
+    offered_now = {p["thread_id"] for p in repo.unconsumed_conversations(prompt_version=new, limit=10)}
+    assert offered_now == {"c1", "c3", "c4"}
+    [c4_corrected] = repo.signals_for_conversation(source="chat", thread_id="c4", prompt_version=new)
+    assert c4_corrected["consumed_at"] is None

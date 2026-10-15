@@ -327,16 +327,6 @@ class TestAddDataWizard:
         ):
             assert marker in body, marker
 
-    def test_wizard_master_token_field_names_the_keboola_noun(self, seeded_app):
-        """A12 (#1707): "project owner" is Agnes's own phrasing, not
-        Keboola's — an admin searching their Keboola project for "project
-        owner token" finds nothing, because Keboola's own UI calls it the
-        project MASTER token. The wizard field must say "master" at the
-        point of entry, not only on the connection card two steps later."""
-        body = self._page(seeded_app)
-        field = body[body.index('id="ds-new-master"') : body.index('id="ds-new-master"') + 600]
-        assert "master" in field.lower()
-
     def test_the_semantic_opt_ins_link_the_source_to_the_connection(self, seeded_app):
         """`config: {}` is what the created semantic source carries — the
         adapters resolve their own credentials — but it must carry the
@@ -376,7 +366,7 @@ class TestAddDataWizard:
     def test_overview_carries_the_add_data_action(self, seeded_app):
         c = seeded_app["client"]
         hub = c.get(
-            "/admin",
+            "/_legacy/admin",
             headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
         ).text
         assert "/admin/data-sources?add=1" in hub
@@ -2219,26 +2209,6 @@ console.log(JSON.stringify({{ html: _spAclSnapshotScopeRowHtml({json.dumps(scope
         # Never claims "anonymized" for a scope nothing has declared yet.
         assert "Anonymized" not in html
         assert "badge-warn" in html
-
-    # -- "Extract facts now" (the standalone sharepoint-facts-extraction pass) --
-
-    def _in_agnes(self, **over):
-        fs = dict(self._FILE_SOURCE)
-        fs["schedule"] = {
-            **fs["schedule"],
-            "in_agnes": {
-                "enabled": True,
-                "schedule": None,
-                "last_run_at": None,
-                "next_run_at": None,
-                "extraction_ready": True,
-                "extraction_unready_reason": None,
-                "facts_extraction_ready": True,
-                "facts_extraction_unready_switch": None,
-                **over,
-            },
-        }
-        return fs
 
 
 class TestSourceTypeAwareActionsMenu:

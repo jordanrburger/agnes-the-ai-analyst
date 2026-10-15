@@ -103,7 +103,7 @@ export const NothingFoundInTable: Story = {
 }
 
 export const NothingFoundBelowTable: Story = {
-  args: { nothingFound: <p className="muted">No datasets match these filters.</p> },
+  args: { nothingFound: 'No datasets match these filters.' },
   render: (args) => <Controlled {...args} initialTerm="payroll" />,
 }
 

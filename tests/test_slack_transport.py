@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 
 import pytest
+
+import app.main as main_mod
+from tests._slack_vault import slack_vault_fixture  # noqa: F401
 
 
 def test_run_logged_swallows_and_logs_exception(caplog):
@@ -337,7 +341,7 @@ def test_socket_gate_fails_closed(monkeypatch, workers, app_tok, bot_tok, sdk, n
     assert needle in reason
 
 
-def test_start_slack_socket_transport_happy(monkeypatch):
+def test_start_slack_socket_transport_happy(monkeypatch, slack_vault):
     """The dispatcher only comes up via the slack-socket-mode leader lease
     (app/coordination/leases.py). Under the default memory backend the
     lease is always immediately acquirable, and start() fires shortly after
@@ -345,11 +349,11 @@ def test_start_slack_socket_transport_happy(monkeypatch):
     it returns: lease_acquire now runs off-loop via asyncio.to_thread (#Important-2),
     so this only polls for start() rather than asserting it synchronously."""
     from types import SimpleNamespace
-    import app.main as main_mod
     from app.coordination.factory import reset_coordination_for_tests
 
     reset_coordination_for_tests()
     started: list[str] = []
+    start_seen = threading.Event()
 
     class FakeDispatcher:
         def __init__(self, *, app, app_token, bot_token):
@@ -357,6 +361,7 @@ def test_start_slack_socket_transport_happy(monkeypatch):
 
         async def start(self):
             started.append("start")
+            start_seen.set()
 
         async def stop(self):
             started.append("stop")
@@ -364,21 +369,18 @@ def test_start_slack_socket_transport_happy(monkeypatch):
     monkeypatch.setattr(main_mod, "get_slack_transport", lambda: "socket")
     monkeypatch.setattr(main_mod, "SocketModeDispatcher", FakeDispatcher)
     monkeypatch.setattr(main_mod, "socket_mode_preflight", lambda **k: (True, ""))
-    monkeypatch.setenv("SLACK_APP_TOKEN", "xapp-a")
-    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-b")
+    monkeypatch.setattr(main_mod, "socket_mode_runtime_preflight", lambda **k: (True, ""))
+    slack_vault(SLACK_APP_TOKEN="xapp-a", SLACK_BOT_TOKEN="xoxb-b")
     monkeypatch.setenv("UVICORN_WORKERS", "1")
 
     app = SimpleNamespace(state=SimpleNamespace())
 
     import asyncio
     import contextlib
-    import time
 
     async def _run():
         await main_mod._start_slack_socket_transport(app)
-        deadline = time.monotonic() + 2
-        while time.monotonic() < deadline and started != ["start"]:
-            await asyncio.sleep(0.01)
+        assert await asyncio.to_thread(start_seen.wait, 2)
         assert started == ["start"]
         assert isinstance(app.state.slack_socket_dispatcher, FakeDispatcher)
         # Shutdown path: cancel the lease task like the lifespan teardown
@@ -395,9 +397,127 @@ def test_start_slack_socket_transport_happy(monkeypatch):
     reset_coordination_for_tests()
 
 
+def test_slack_secret_change_restarts_socket_mode_with_fresh_tokens(monkeypatch, slack_vault):
+    import time
+    from types import SimpleNamespace
+
+    from app.coordination.factory import reset_coordination_for_tests
+    from services.slack_bot.secrets import announce_slack_secrets_changed
+
+    reset_coordination_for_tests()
+    seen: list[tuple[str, str]] = []
+
+    class FakeDispatcher:
+        def __init__(self, *, app, app_token, bot_token):
+            self.app_token = app_token
+
+        async def start(self):
+            seen.append(("start", self.app_token))
+
+        async def stop(self):
+            seen.append(("stop", self.app_token))
+
+    monkeypatch.setattr(main_mod, "get_slack_transport", lambda: "socket")
+    monkeypatch.setattr(main_mod, "SocketModeDispatcher", FakeDispatcher)
+    monkeypatch.setattr(
+        main_mod,
+        "socket_mode_preflight",
+        lambda *, app_token, bot_token, **_: (bool(app_token and bot_token), "token missing"),
+    )
+    monkeypatch.setattr(main_mod, "socket_mode_runtime_preflight", lambda **k: (True, ""))
+    monkeypatch.setenv("UVICORN_WORKERS", "1")
+
+    async def fake_resolve_bot_user_id(token=None):
+        return f"U-{token}" if token else None
+
+    monkeypatch.setattr("services.slack_bot.identity.resolve_bot_user_id", fake_resolve_bot_user_id)
+    app = SimpleNamespace(state=SimpleNamespace(slack_bot_user_id=None))
+
+    async def _until(predicate):
+        deadline = time.monotonic() + 5
+        while not predicate():
+            assert time.monotonic() < deadline, seen
+            await asyncio.sleep(0)
+
+    async def _run():
+        await main_mod._start_slack_socket_transport(app)
+        main_mod._follow_slack_secret_changes(app)
+        await _until(lambda: app.state.slack_socket_supervisor is not None)
+        assert seen == []
+
+        slack_vault(SLACK_APP_TOKEN="xapp-first", SLACK_BOT_TOKEN="xoxb-bot")
+        announce_slack_secrets_changed()
+        await _until(lambda: seen == [("start", "xapp-first")])
+        await _until(lambda: app.state.slack_bot_user_id == "U-xoxb-bot")
+
+        slack_vault(SLACK_APP_TOKEN="xapp-second", SLACK_BOT_TOKEN="xoxb-bot")
+        announce_slack_secrets_changed()
+        await _until(lambda: seen[1:] == [("stop", "xapp-first"), ("start", "xapp-second")])
+
+        slack_vault()
+        announce_slack_secrets_changed()
+        await _until(lambda: seen[3:] == [("stop", "xapp-second")])
+        await _until(lambda: app.state.slack_bot_user_id is None)
+
+        await main_mod._close_slack_socket_transport(app)
+        seen_at_close = list(seen)
+        slack_vault(SLACK_APP_TOKEN="xapp-third", SLACK_BOT_TOKEN="xoxb-bot")
+        announce_slack_secrets_changed()
+        await asyncio.sleep(0)
+        assert seen == seen_at_close
+        assert app.state.slack_socket_lease_task is None
+        assert app.state.slack_socket_supervisor is None
+
+    try:
+        asyncio.run(_run())
+    finally:
+        reset_coordination_for_tests()
+
+def test_dispatcher_stop_closes_the_sdk_client_so_it_cannot_reconnect():
+    from services.slack_bot.socket_mode_client import SocketModeDispatcher
+
+    calls: list[str] = []
+
+    class FakeSdkClient:
+        async def close(self):
+            calls.append("close")
+
+        async def disconnect(self):
+            calls.append("disconnect")
+
+    dispatcher = SocketModeDispatcher(app=object(), app_token="xapp-x", bot_token="xoxb-y")
+    dispatcher._client = FakeSdkClient()
+    asyncio.run(dispatcher.stop())
+    assert calls == ["close"]
+    assert dispatcher._client is None
+
+
+def test_a_connect_that_never_finishes_is_abandoned_and_cleaned_up(monkeypatch):
+    from types import SimpleNamespace
+
+    events: list[str] = []
+
+    class HangingDispatcher:
+        def __init__(self, *, app, app_token, bot_token):
+            pass
+
+        async def start(self):
+            events.append("start")
+            await asyncio.Event().wait()
+
+        async def stop(self):
+            events.append("stop")
+
+    monkeypatch.setattr(main_mod, "SocketModeDispatcher", HangingDispatcher)
+    app = SimpleNamespace(state=SimpleNamespace(slack_socket_dispatcher=None))
+    with pytest.raises(TimeoutError):
+        asyncio.run(main_mod._connect_slack_dispatcher(app, "xapp-a", "xoxb-b", timeout_s=0.01))
+    assert events == ["start", "stop"]
+    assert app.state.slack_socket_dispatcher is None
+
+
 def test_start_slack_socket_transport_http_is_noop(monkeypatch):
     from types import SimpleNamespace
-    import app.main as main_mod
 
     monkeypatch.setattr(main_mod, "get_slack_transport", lambda: "http")
     app = SimpleNamespace(state=SimpleNamespace())
@@ -408,15 +528,13 @@ def test_start_slack_socket_transport_http_is_noop(monkeypatch):
     assert getattr(app.state, "slack_socket_lease_task", None) is None
 
 
-def test_start_slack_socket_transport_failclosed_on_preflight(monkeypatch, caplog):
+def test_start_slack_socket_transport_failclosed_on_preflight(monkeypatch, slack_vault, caplog):
     import logging
     from types import SimpleNamespace
-    import app.main as main_mod
 
     monkeypatch.setattr(main_mod, "get_slack_transport", lambda: "socket")
-    monkeypatch.setattr(main_mod, "socket_mode_preflight", lambda **k: (False, "SLACK_APP_TOKEN missing"))
-    monkeypatch.setenv("SLACK_APP_TOKEN", "")
-    monkeypatch.setenv("SLACK_BOT_TOKEN", "")
+    monkeypatch.setattr(main_mod, "socket_mode_runtime_preflight", lambda **k: (False, "Socket Mode requires a single worker"))
+    slack_vault(SLACK_APP_TOKEN="", SLACK_BOT_TOKEN="")
     caplog.set_level(logging.ERROR, logger="app.main")
     app = SimpleNamespace(state=SimpleNamespace())
     import asyncio
@@ -427,13 +545,12 @@ def test_start_slack_socket_transport_failclosed_on_preflight(monkeypatch, caplo
     assert any("Slack Socket Mode disabled" in r.message for r in caplog.records)
 
 
-def test_start_slack_socket_transport_routes_through_run_with_lease(monkeypatch):
+def test_start_slack_socket_transport_routes_through_run_with_lease(monkeypatch, slack_vault):
     """Wiring-level check: when socket mode is enabled and preflight passes,
     setup must go through app.coordination.leases.run_with_lease rather than
     calling SocketModeDispatcher directly — this is what gives Slack socket
     mode N-replica safety under a shared (redis) coordination backend."""
     from types import SimpleNamespace
-    import app.main as main_mod
 
     calls: list[dict] = []
 
@@ -455,9 +572,9 @@ def test_start_slack_socket_transport_routes_through_run_with_lease(monkeypatch)
     monkeypatch.setattr(main_mod, "get_slack_transport", lambda: "socket")
     monkeypatch.setattr(main_mod, "SocketModeDispatcher", FakeDispatcher)
     monkeypatch.setattr(main_mod, "socket_mode_preflight", lambda **k: (True, ""))
+    monkeypatch.setattr(main_mod, "socket_mode_runtime_preflight", lambda **k: (True, ""))
     monkeypatch.setattr("app.coordination.leases.run_with_lease", fake_run_with_lease)
-    monkeypatch.setenv("SLACK_APP_TOKEN", "xapp-a")
-    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-b")
+    slack_vault(SLACK_APP_TOKEN="xapp-a", SLACK_BOT_TOKEN="xoxb-b")
     monkeypatch.setenv("UVICORN_WORKERS", "1")
 
     app = SimpleNamespace(state=SimpleNamespace())

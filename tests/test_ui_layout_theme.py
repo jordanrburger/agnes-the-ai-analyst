@@ -853,7 +853,7 @@ class TestRailChatHistory:
         assert "`Set up ${brandShort()}`" not in code
 
     def test_new_token_button_sits_outside_the_summary(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/me/profile", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
         assert resp.status_code == 200
         marker = 'id="new-token-btn"'
         assert marker in resp.text
@@ -2799,7 +2799,7 @@ class TestProfileNotifications:
     account page (/me/profile), where they belong. Rendered on both layouts."""
 
     def test_profile_renders_notifications_section(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/me/profile", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
         assert resp.status_code == 200
         assert "Notifications" in resp.text
         assert 'class="pf-notif-list"' in resp.text
@@ -3271,7 +3271,7 @@ class TestRedesignedPageContracts:
     # ── Wave 2 (spec 2026-08-07-default-chrome-ux-parity): the page rewrites. ──
 
     def test_profile_is_the_redesigned_page(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/me/profile", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
         assert resp.status_code == 200
         assert 'id="pf-name-edit"' in resp.text
 
@@ -3286,7 +3286,7 @@ class TestRedesignedPageContracts:
         assert resp.headers["location"] == "/how-it-works#connect"
 
     def test_does_not_ship_the_legacy_tour(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/me/profile", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
         assert 'id="agnesTour"' not in resp.text
         assert "tour_legacy.js" not in resp.text
 
@@ -3441,7 +3441,7 @@ class TestSidebarShortcutsMenusAndCounts:
             lambda: {"done": 2, "total": 6, "remaining": 4, "complete": False, "steps": []},
         )
         assert 'id="railSetupChain"' in self._rail(self._page(web_client, admin_cookie, "/admin/users"))
-        overview = self._page(web_client, admin_cookie, "/admin")
+        overview = self._page(web_client, admin_cookie, "/_legacy/admin")
         rail = self._rail(overview)
         assert 'id="railSetupChain"' not in rail
         assert 'id="rail-show-setup" aria-controls="admin-setup"' in rail

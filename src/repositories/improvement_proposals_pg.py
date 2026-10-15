@@ -17,6 +17,8 @@ from src.models.memory_checks import MemoryCheckEvaluation
 from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
 
 TARGET_KIND_MEMORY = "memory"
+TARGET_KIND_SOURCE_GAP = "source_gap"
+SOURCE_GAP_SIGNAL = "source_gap"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 EVIDENCE_KIND_WITHDRAWAL = "withdrawal"
 EVIDENCE_KIND_RECHECK = "recheck"
@@ -29,6 +31,7 @@ STATUS_VERIFIED = "verified"
 STATUS_REJECTED = "rejected"
 STATUS_APPLIED = "applied"
 OPEN_STATUSES = (STATUS_DRAFTED, STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED)
+REOPENS_PROPOSAL_KEY = "reopens_proposal_id"
 EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
 CHECKED_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY})
 _CHUNK = 500
@@ -74,6 +77,12 @@ _EVIDENCE_FIELDS = (
     "legacy_item_id",
     "confirmed_by_user",
     "approved_upstream",
+)
+
+
+EVIDENCE_KIND_SIGNAL = "signal"
+_REPOINTED_FIELDS = tuple(
+    field for field in _EVIDENCE_FIELDS if field not in ("source", "thread_id", "conversation_end", "legacy_item_id")
 )
 
 
@@ -159,6 +168,13 @@ class ImprovementProposalsPgRepository:
                 self._evidence.c.confirmed_by_user.is_not(False),
                 self._evidence.c.withdrawn_at.is_(None),
                 self._evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
+                sa.or_(
+                    self._evidence.c.signal_kind.is_distinct_from(SOURCE_GAP_SIGNAL),
+                    sa.exists().where(
+                        self._proposals.c.id == proposal_id,
+                        self._proposals.c.target_kind == TARGET_KIND_SOURCE_GAP,
+                    ),
+                ),
             )
             .scalar_subquery()
         )
@@ -247,6 +263,78 @@ class ImprovementProposalsPgRepository:
             for proposal_id in dict.fromkeys(proposal_ids):
                 self._refresh_support(c, proposal_id)
             return proposal_ids
+
+    def supersede_signal_evidence(
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        conversation_end: datetime,
+        repoint: dict[tuple[str, str], dict[str, Any]],
+        withdraw: set[tuple[str, str]],
+        conn: Connection,
+    ) -> dict[str, list[dict[str, Any]]]:
+        evidence = self._evidence
+        candidates = sa.and_(
+            evidence.c.source == source,
+            evidence.c.thread_id == thread_id,
+            evidence.c.evidence_kind == EVIDENCE_KIND_SIGNAL,
+            evidence.c.conversation_end == conversation_end,
+            evidence.c.withdrawn_at.is_(None),
+        )
+        conn.execute(
+            sa.select(self._proposals.c.id)
+            .where(self._proposals.c.id.in_(sa.select(evidence.c.proposal_id).where(candidates)))
+            .order_by(self._proposals.c.id)
+            .with_for_update()
+        ).all()
+        rows = [dict(r._mapping) for r in conn.execute(sa.select(evidence).where(candidates).order_by(evidence.c.id))]
+        keyed: dict[str, dict[str, dict[str, Any]]] = {}
+        for existing in conn.execute(
+            sa.select(evidence.c.id, evidence.c.proposal_id, evidence.c.evidence_key, evidence.c.withdrawn_at).where(
+                evidence.c.proposal_id.in_(sorted({row["proposal_id"] for row in rows}))
+            )
+        ):
+            keyed.setdefault(existing.proposal_id, {})[existing.evidence_key] = {
+                "id": existing.id,
+                "withdrawn": existing.withdrawn_at is not None,
+            }
+        out: dict[str, list[dict[str, Any]]] = {"repointed": [], "withdrawn": []}
+        for row in rows:
+            key = (str(row["signal_kind"] or ""), normalise_statement(row["statement"]))
+            replacement = repoint.get(key)
+            if replacement is not None:
+                values = {field: replacement.get(field) for field in _REPOINTED_FIELDS}
+                values["statement"] = values["statement"] or ""
+                values["evidence_quote"] = values["evidence_quote"] or ""
+                if all(values[field] == row[field] for field in _REPOINTED_FIELDS):
+                    continue
+                new_key = _evidence_key({**row, **values})
+                held = keyed.setdefault(row["proposal_id"], {})
+                holder = held.get(new_key) if new_key != row["evidence_key"] else None
+                if holder is None:
+                    conn.execute(
+                        sa.update(evidence).where(evidence.c.id == row["id"]).values(evidence_key=new_key, **values)
+                    )
+                    held.pop(row["evidence_key"], None)
+                    held[new_key] = {"id": row["id"], "withdrawn": False}
+                else:
+                    conn.execute(
+                        sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now())
+                    )
+                    held[row["evidence_key"]]["withdrawn"] = True
+                    if holder["withdrawn"]:
+                        conn.execute(
+                            sa.update(evidence).where(evidence.c.id == holder["id"]).values(withdrawn_at=None, **values)
+                        )
+                        holder["withdrawn"] = False
+                out["repointed"].append(row)
+            elif key in withdraw:
+                conn.execute(sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now()))
+                out["withdrawn"].append(row)
+        for proposal_id in sorted({row["proposal_id"] for row in out["repointed"] + out["withdrawn"]}):
+            self._refresh_support(conn, proposal_id)
+        return out
 
     def withdraw_evidence_rows(
         self, *, source: str, thread_id: str, statement: str | None = None, conn: Connection | None = None
@@ -340,7 +428,9 @@ class ImprovementProposalsPgRepository:
                 self._refresh_support(conn, proposal_id)
         return deleted
 
-    def handled_statements(self, *, source: str, thread_id: str, include_unconfirmed: bool = True) -> set[str]:
+    def handled_statements(
+        self, *, source: str, thread_id: str, include_unconfirmed: bool = True, target_kind: str = TARGET_KIND_MEMORY
+    ) -> set[str]:
         evidence, proposals = self._evidence, self._proposals
         stmt = (
             sa.select(evidence.c.statement)
@@ -349,7 +439,7 @@ class ImprovementProposalsPgRepository:
                 evidence.c.source == source,
                 evidence.c.thread_id == thread_id,
                 evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
-                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.target_kind == target_kind,
             )
         )
         if not include_unconfirmed:
@@ -357,7 +447,7 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return {normalise_statement(row[0]) for row in conn.execute(stmt)}
 
-    def open_proposal_with_statement(self, statement_norm: str) -> str | None:
+    def open_proposal_with_statement(self, statement_norm: str, *, target_kind: str = TARGET_KIND_MEMORY) -> str | None:
         evidence, proposals = self._evidence, self._proposals
         stmt = (
             sa.select(evidence.c.proposal_id)
@@ -365,7 +455,7 @@ class ImprovementProposalsPgRepository:
             .where(
                 _normalised(evidence.c.statement) == statement_norm,
                 evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
-                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.target_kind == target_kind,
                 proposals.c.status.in_(OPEN_STATUSES),
             )
             .order_by(proposals.c.created_at, proposals.c.id)
@@ -374,6 +464,59 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return conn.execute(stmt).scalar()
 
+    def rejected_lessons(self, *, limit: int, target_kind: str = TARGET_KIND_MEMORY) -> list[dict]:
+        proposals = self._proposals
+        reopened = sa.select(proposals.c.payload[REOPENS_PROPOSAL_KEY].astext).where(
+            proposals.c.target_kind == target_kind,
+            proposals.c.payload[REOPENS_PROPOSAL_KEY].astext.is_not(None),
+        )
+        stmt = (
+            sa.select(proposals)
+            .where(
+                proposals.c.target_kind == target_kind,
+                proposals.c.status == STATUS_REJECTED,
+                proposals.c.id.notin_(reopened),
+            )
+            .order_by(proposals.c.decided_at.desc().nulls_last(), proposals.c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    @staticmethod
+    def _new_teachers(proposal: dict, evidence: dict[str, Any]) -> int:
+        decided_at = proposal["decided_at"]
+        rows = proposal["evidence"]
+        earlier = {
+            r["user_id"] for r in rows if r["user_id"] and (r["conversation_end"] or r["created_at"]) <= decided_at
+        }
+        later = {
+            r["user_id"]
+            for r in rows
+            if r["user_id"]
+            and r["conversation_end"] is not None
+            and r["conversation_end"] > decided_at
+            and r["confirmed_by_user"] is not False
+            and r["withdrawn_at"] is None
+            and r["evidence_kind"] not in NOT_SUPPORT_KINDS
+        }
+        user, ended = evidence.get("user_id"), evidence.get("conversation_end")
+        if user and ended is not None and ended > decided_at and evidence.get("confirmed_by_user") is not False:
+            later.add(user)
+        return len(later - earlier)
+
+    def record_reteaching(self, proposal_id: str, evidence: dict[str, Any], *, reopen_at: int) -> int | None:
+        with self._engine.begin() as conn:
+            proposal = self.lock(proposal_id, conn=conn)
+            if proposal is None or proposal["status"] != STATUS_REJECTED or proposal["decided_at"] is None:
+                return None
+            proposal["evidence"] = self._evidence_rows(conn, proposal_id)
+            new_teachers = self._new_teachers(proposal, evidence)
+            if new_teachers < reopen_at:
+                self._insert_evidence(conn, proposal_id, [evidence])
+                self._refresh_support(conn, proposal_id)
+            return new_teachers
+
     def _evidence_rows(self, conn: Connection, proposal_id: str) -> list[dict]:
         rows = conn.execute(
             sa.select(self._evidence)
@@ -381,6 +524,9 @@ class ImprovementProposalsPgRepository:
             .order_by(self._evidence.c.created_at, self._evidence.c.id)
         )
         return [dict(r._mapping) for r in rows]
+
+    def evidence_rows(self, proposal_id: str, *, conn: Connection) -> list[dict]:
+        return self._evidence_rows(conn, proposal_id)
 
     def _get(self, conn: Connection, proposal_id: str) -> dict | None:
         row = conn.execute(sa.select(self._proposals).where(self._proposals.c.id == proposal_id)).first()
@@ -508,6 +654,22 @@ class ImprovementProposalsPgRepository:
                 updated_at=sa.func.now(),
             )
         )
+
+    def move_to_memory(
+        self, proposal_id: str, *, payload: dict[str, Any], directive_findings: list[dict], conn: Connection
+    ) -> None:
+        conn.execute(
+            sa.update(self._proposals)
+            .where(self._proposals.c.id == proposal_id)
+            .values(
+                target_kind=TARGET_KIND_MEMORY,
+                status=STATUS_DRAFTED,
+                payload=payload,
+                directive_findings=directive_findings,
+                updated_at=sa.func.now(),
+            )
+        )
+        self._refresh_support(conn, proposal_id)
 
     def claim_for_evaluation(self, *, limit: int, proposal_ids: Sequence[str] | None = None) -> list[dict]:
         proposals = self._proposals

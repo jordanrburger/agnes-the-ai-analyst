@@ -91,19 +91,22 @@ def test_provider_sends_setup_first_and_key_in_header():
 
 def test_session_sends_tool_response():
     received: list[dict[str, Any]] = []
+    arrived: dict[str, asyncio.Event] = {}
 
     async def handler(ws: Any) -> None:
         await ws.recv()
         await ws.send(json.dumps({"setupComplete": {}}))
         received.append(json.loads(await ws.recv()))
+        arrived["tool_response"].set()
         await ws.wait_closed()
 
     async def run() -> None:
+        arrived["tool_response"] = asyncio.Event()
         async with serve(handler, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
             session = await GeminiLiveProvider(base_url=f"ws://127.0.0.1:{port}").connect(cfg())
             await session.send_tool_response(FunctionCall("fc-1", "end_call"), {"result": "ok"})
-            await asyncio.sleep(0.1)
+            await asyncio.wait_for(arrived["tool_response"].wait(), timeout=5)
             await session.close()
 
     asyncio.run(run())

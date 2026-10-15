@@ -4,10 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
-import pytest
-
 import cli.commands.refresh_marketplace as rm
-from cli import profile
 
 
 class _Recorder:
@@ -27,28 +24,6 @@ class _Recorder:
             if tuple(cmd[: len(prefix)]) == prefix:
                 return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-
-
-@pytest.fixture
-def iso(tmp_path, monkeypatch):
-    home = tmp_path / "home"
-    home.mkdir()
-    cfg = tmp_path / "cfg"
-    (cfg / "profiles" / "acme").mkdir(parents=True)
-    (cfg / "profiles" / "acme" / "token.json").write_text(
-        json.dumps({"access_token": "t", "email": "a@x", "server": "https://agnes.acme.example.com"})
-    )
-    (cfg / "profiles" / "acme" / "config.yaml").write_text("server: https://agnes.acme.example.com\n")
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("AGNES_CONFIG_DIR", str(cfg))
-    for name in ("AGNES_PROFILE", "AGNES_SESSION_ID", "AGNES_SERVER", "AGNES_TOKEN", "CLAUDE_CONFIG_DIR"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr("cli.profile.agnes_home", lambda: home / ".agnes")
-    monkeypatch.setattr(rm.shutil, "which", lambda n: "claude" if n == "claude" else None)
-    profile.set_explicit_profile(None)
-    monkeypatch.chdir(tmp_path)
-    yield {"home": home, "cfg": cfg, "tmp": tmp_path}
-    profile.set_explicit_profile(None)
 
 
 def _clone(root: Path, name: str) -> Path:

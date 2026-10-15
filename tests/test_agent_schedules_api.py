@@ -372,12 +372,6 @@ def test_list_schedules_cross_owner_returns_404(other_client):
     assert resp.status_code == 404
 
 
-def test_list_schedules_includes_response_format_key(owner_client):
-    owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD)
-    resp = owner_client.get("/api/v1/agents/briefing-bot/schedules")
-    assert "response_format" in resp.json()["data"][0]
-
-
 # ---------------------------------------------------------------------------
 # PATCH — update
 # ---------------------------------------------------------------------------

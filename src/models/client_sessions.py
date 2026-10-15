@@ -44,6 +44,8 @@ class ClientSession(Base):
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     events: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     projected_revision: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    os_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    last_telemetry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("client", "client_session_id", name="uq_client_sessions_client_session"),
@@ -109,3 +111,13 @@ class TelemetryBatch(Base):
     body: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
 
     __table_args__ = ({"postgresql_partition_by": "RANGE (received_on)"},)
+
+
+class PrivateClientSession(Base):
+    __tablename__ = "private_client_sessions"
+
+    client_session_id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    marked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (Index("ix_private_client_sessions_user", "user_id"),)

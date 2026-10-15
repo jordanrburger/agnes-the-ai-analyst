@@ -166,6 +166,7 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # registry rebuild directly above; "rebuild" isn't a state change on
         # a single addressable resource.
         "/api/admin/graph/stats/rebuild",
+        "/api/admin/graph/alias-provenance/rebuild",
         # Store submission rescan — re-runs guardrail scan on an existing submission
         "/api/admin/store/submissions/{submission_id}/rescan",
         # Telemetry export — GET because it streams a report, not a resource collection
@@ -417,13 +418,12 @@ _PUBLIC_ADMIN_MUTATING: frozenset[str] = frozenset(
 )
 
 
-def test_admin_endpoints_all_require_admin():
+def test_admin_endpoints_all_require_admin(shared_app):
     from fastapi.routing import APIRoute
 
     from app.auth.access import require_admin, require_admin_all_surface
-    from app.main import create_app
 
-    app = create_app()
+    app = shared_app
 
     # `require_admin_all_surface` is the STRICTER sibling (admin AND a
     # full-surface credential -- a `surface='stack'` admin PAT is refused);

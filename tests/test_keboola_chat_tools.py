@@ -869,7 +869,7 @@ class TestIntrospectionCannotHangTheAdminRequest(TestChatToolsEndpoint):
         import connectors.mcp.client as client_mod
 
         async def _hangs(source, *, caller_user_id=None):
-            await asyncio.sleep(3600)
+            await asyncio.Event().wait()
 
         monkeypatch.setattr(client_mod, "list_tools_async", _hangs)
         monkeypatch.setattr(mod, "CHAT_TOOLS_INTROSPECT_TIMEOUT_S", 0.05)

@@ -507,6 +507,7 @@
     "memory_domain",
     "memory_item",
     "memory_domain_curation",
+    "decision_domain",
   ]);
 
   //: The resource item behind a `type:rid`, or null. Scans the overview: it

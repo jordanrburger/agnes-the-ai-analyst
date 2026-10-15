@@ -69,12 +69,16 @@ def _openai_response(content: str | None, finish_reason: str = "stop"):
 class TestCreateExtractor:
     """Tests for connectors.llm.factory.create_extractor."""
 
+    @pytest.mark.parametrize(
+        "config",
+        [
+            pytest.param({"provider": "anthropic", "api_key": "sk-ant-test123"}, id="provider-anthropic"),
+            pytest.param({"anthropic_api_key": "sk-ant-legacy"}, id="legacy-anthropic-api-key"),
+        ],
+    )
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
-    def test_anthropic_config(self, mock_client_cls):
-        """Anthropic provider config returns AnthropicExtractor."""
-        config = {"provider": "anthropic", "api_key": "sk-ant-test123"}
-        ext = create_extractor(config)
-        assert isinstance(ext, AnthropicExtractor)
+    def test_anthropic_config(self, mock_client_cls, config):
+        assert isinstance(create_extractor(config), AnthropicExtractor)
 
     @patch("connectors.llm.openai_compat.openai.OpenAI")
     def test_openai_compat_config(self, mock_client_cls, monkeypatch):
@@ -90,13 +94,6 @@ class TestCreateExtractor:
         }
         ext = create_extractor(config)
         assert isinstance(ext, OpenAICompatExtractor)
-
-    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
-    def test_legacy_config(self, mock_client_cls):
-        """Legacy config with anthropic_api_key returns AnthropicExtractor."""
-        config = {"anthropic_api_key": "sk-ant-legacy"}
-        ext = create_extractor(config)
-        assert isinstance(ext, AnthropicExtractor)
 
     def test_empty_config_raises(self):
         """Empty config dict raises ValueError."""

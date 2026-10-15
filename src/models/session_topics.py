@@ -103,6 +103,7 @@ class SessionTopicRun(Base):
     #: running | active | superseded | failed
     status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'running'"))
     algorithm: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'minibatch-kmeans'"))
+    fit_mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'cold'"))
     k: Mapped[int | None] = mapped_column(Integer, nullable=True)
     n_conversations: Mapped[int | None] = mapped_column(Integer, nullable=True)
     random_seed: Mapped[int | None] = mapped_column(Integer, nullable=True)

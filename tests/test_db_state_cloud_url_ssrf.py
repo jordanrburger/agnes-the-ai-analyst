@@ -57,8 +57,7 @@ _ACCEPT_CASES = [
 def test_cloud_url_accepts_public_hosts(url: str) -> None:
     from app.api.db_state import _validate_cloud_url
 
-    # No exception → pass.
-    _validate_cloud_url(url)
+    assert _validate_cloud_url(url) is None
 
 
 def test_cloud_url_opt_in_allows_loopback_for_tests(monkeypatch) -> None:
@@ -66,4 +65,4 @@ def test_cloud_url_opt_in_allows_loopback_for_tests(monkeypatch) -> None:
     monkeypatch.setenv("AGNES_ALLOW_RESERVED_CLOUD_URL", "1")
     from app.api.db_state import _validate_cloud_url
 
-    _validate_cloud_url("postgresql+psycopg://u:p@127.0.0.1:5432/db")
+    assert _validate_cloud_url("postgresql+psycopg://u:p@127.0.0.1:5432/db") is None

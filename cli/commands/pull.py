@@ -27,7 +27,11 @@ import typer
 from cli.config import get_server_url, get_token
 from cli.error_render import render_error
 from cli.lib.pull import PullResult, run_pull
-from cli.query_hints import passthrough_copies_removed_notice, policied_table_snapshot_hint
+from cli.query_hints import (
+    passthrough_copies_removed_notice,
+    policied_table_snapshot_hint,
+    remote_copies_removed_notice,
+)
 
 pull_app = typer.Typer(help="Refresh registered data from the server")
 
@@ -245,6 +249,7 @@ def pull(
                     "snapshot_views_blocked": list(getattr(result, "snapshot_views_blocked", []) or []),
                     "server_only_removed": list(getattr(result, "server_only_removed", []) or []),
                     "server_only_policied": list(getattr(result, "server_only_policied", []) or []),
+                    "remote_removed": list(getattr(result, "remote_removed", []) or []),
                     "passthrough_removed": list(getattr(result, "passthrough_removed", []) or []),
                     "passthrough_unattributed": list(getattr(result, "passthrough_unattributed", []) or []),
                     "passthrough_quarantine": getattr(result, "passthrough_quarantine", None),
@@ -318,6 +323,10 @@ def pull(
             typer.echo(policied_table_snapshot_hint(t, policied=t in policied_ids), err=True)
         if rest:
             typer.echo(f"  (+{len(rest)} more -- see `agnes catalog` for the full list)", err=True)
+
+    remote_removed = list(getattr(result, "remote_removed", []) or [])
+    if remote_removed:
+        typer.echo(remote_copies_removed_notice(remote_removed), err=True)
 
     # #2536 (follow-up to #1979) — access-policied tables auto-fetched (or
     # declined) this run. Same placement/posture as the withheld-names

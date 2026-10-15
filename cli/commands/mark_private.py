@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 from pathlib import Path
@@ -10,7 +11,7 @@ from cli.config import get_workspace_root
 from cli.lib.private_list import add_private
 
 mark_private_app = typer.Typer(
-    help="Mark the current session (Claude Code or Codex) as private — exclude it from `agnes push` and remove any copy already uploaded.",
+    help="Mark the current session (Claude Code or Codex) as private — exclude it from `agnes push`, erase its content from live session telemetry, and remove any copy already on the server.",
 )
 
 
@@ -57,6 +58,33 @@ def mark_private(
         typer.echo(f"Session {session_id} is already marked as private. No change.")
 
     _retract_uploaded_copies(workspace, session_id)
+    _hide_telemetry(workspace, session_id)
+
+
+def _hide_telemetry(workspace: Path, session_id: str) -> None:
+    from cli.lib.telemetry_private import FAILED, FOREIGN, REMOVED, send_private, server_supports_private
+
+    try:
+        if not server_supports_private():
+            typer.echo(
+                "This server does not erase the content from live session telemetry yet; "
+                "`agnes push` tells it once the server is updated."
+            )
+            return
+        outcome = send_private(workspace, session_id)
+    except Exception:  # noqa: BLE001
+        outcome = FAILED
+    if outcome == REMOVED:
+        typer.echo(
+            "Erased the content from the live session telemetry the server had stored; "
+            "which tools it used and its token counts stay, and later content is not kept."
+        )
+    elif outcome == FOREIGN:
+        typer.echo("The server holds this session under another account, so it was not changed.")
+    elif outcome == FAILED:
+        typer.echo("Could not erase the content from live session telemetry; `agnes push` will retry.")
+    else:
+        typer.echo("The server will keep live session telemetry of it without its content.")
 
 
 def _retract_uploaded_copies(workspace: Path, session_id: str) -> None:
@@ -71,6 +99,7 @@ def _retract_uploaded_copies(workspace: Path, session_id: str) -> None:
     try:
         pending = pending_keys_for(workspace, session_id)
         if not pending:
+            _forget_unuploaded_session(session_id)
             return
         if not server_supports_retract():
             typer.echo(
@@ -84,3 +113,10 @@ def _retract_uploaded_copies(workspace: Path, session_id: str) -> None:
         typer.echo("Removed the copy already uploaded to the server.")
     else:
         typer.echo("Could not remove the uploaded copy; `agnes push` will retry.")
+
+
+def _forget_unuploaded_session(session_id: str) -> None:
+    from cli.client import api_delete
+
+    with contextlib.suppress(Exception):
+        api_delete(f"/api/upload/sessions/{session_id}.jsonl")

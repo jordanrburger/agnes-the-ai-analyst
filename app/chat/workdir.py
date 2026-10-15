@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 #: can never drift onto two different directories.
 UPLOADS_DIRNAME = "uploads"
 
-AGENT_MEMORY_FILENAME = "agent-memory.md"
+AGENT_MEMORY_FILENAME = "agent_memory.md"
 
 #: Marker ``_sync_visible_uploads`` writes inside its own ``uploads/``, so a
 #: reader (``KaiEngineProvider._uploads_dir``) can tell "the server synced
@@ -598,6 +598,13 @@ class WorkdirManager:
         status = self._get_template_status()
         return bool(status and status.configured and status.synced and self._fetch_template_zip is not None)
 
+    def render_workspace_prompt_without_graph(self, user_email: str) -> str | None:
+        if self._template_override_active():
+            return None
+        from app.chat.workspace_prompt import render_sandbox_workspace_prompt
+
+        return render_sandbox_workspace_prompt(user_email, server_url=self._server_url, graph_enabled=False)
+
     def needs_reinit(self, user_email: str) -> bool:
         row = self._repo.get_workdir(user_email)
         if row is None:
@@ -696,15 +703,22 @@ class WorkdirManager:
         A failure must never deny someone their chat session — they lose their
         corporate memory for this spawn, not the session.
         """
+        from app.chat.turn_record import mark_user_delivery_pending, record_user_delivery, record_user_delivery_failed
+
         materialize = self._materialize_memory_rules
         if materialize is None:
+            record_user_delivery_failed(user_email)
             return
+        mark_user_delivery_pending(user_email)
         try:
             written = materialize(user_email, ws)
             if written:
                 logger.info("workdir: materialized %d corporate-memory rule file(s) for %s", written, user_email)
         except Exception:
             logger.warning("workdir: corporate-memory reconcile failed for %s", user_email, exc_info=True)
+            record_user_delivery_failed(user_email)
+            return
+        record_user_delivery(user_email)
 
     def run_init(self, user_email: str, workspace: Path | None = None) -> None:
         ws = workspace or self.user_workspace(user_email)
@@ -778,6 +792,7 @@ class WorkdirManager:
         include_personal_override: bool = True,
         profile: ChatProfile | None = None,
         previously_profiled: bool = False,
+        claude_md_override: str | None = None,
     ) -> Path:
         """Prepare a regular per-user session directory.
 
@@ -810,7 +825,7 @@ class WorkdirManager:
         # an upload got no link — and then a file pasted mid-conversation
         # landed in a directory this session could not see.
         (ws / UPLOADS_DIRNAME).mkdir(parents=True, exist_ok=True)
-        (ws / ".claude" / AGENT_MEMORY_FILENAME).unlink(missing_ok=True)
+        (ws / ".claude" / "rules" / AGENT_MEMORY_FILENAME).unlink(missing_ok=True)
         entries = [e for e in WORKSPACE_LINK_ENTRIES if e != "CLAUDE.local.md"]
         if include_personal_override:
             entries.append("CLAUDE.local.md")
@@ -828,6 +843,9 @@ class WorkdirManager:
             # skill would keep answering after access was revoked. No-op on
             # a session that was never profiled (nothing to remove).
             self._clear_profile_materialization(sdir, previously_profiled=previously_profiled)
+        self._apply_claude_md_override(sdir, None if profile is not None else claude_md_override)
+        if profile is None and claude_md_override is not None:
+            profile_owned = {"CLAUDE.md"}
         for entry in entries:
             if entry in profile_owned:
                 continue
@@ -903,6 +921,23 @@ class WorkdirManager:
             claude_md = sdir / "CLAUDE.md"
             if claude_md.exists() and not claude_md.is_symlink():
                 claude_md.unlink()
+
+    CLAUDE_MD_OVERRIDE_MARKER = ".agnes-claude-md-override"
+
+    @classmethod
+    def _apply_claude_md_override(cls, sdir: Path, claude_md: str | None) -> None:
+        claude_md_path = sdir / "CLAUDE.md"
+        marker = sdir / cls.CLAUDE_MD_OVERRIDE_MARKER
+        if claude_md is None:
+            if marker.is_file():
+                if not claude_md_path.is_symlink():
+                    claude_md_path.unlink(missing_ok=True)
+                marker.unlink()
+            return
+        if claude_md_path.is_symlink():
+            claude_md_path.unlink()
+        claude_md_path.write_text(claude_md, encoding="utf-8")
+        marker.write_text("", encoding="utf-8")
 
     @staticmethod
     def _sync_visible_uploads(sdir: Path, ws: Path, user_email: str, chat_id: str) -> None:
@@ -1022,7 +1057,10 @@ class WorkdirManager:
             shutil.copytree(claude_src, claude_dst, ignore=_skip_workspace_skills)
         else:
             claude_dst.mkdir(parents=True, exist_ok=True)
-        (sdir / "CLAUDE.md").write_text(profile.claude_md, encoding="utf-8")
+        claude_md_path = sdir / "CLAUDE.md"
+        if claude_md_path.is_symlink():
+            claude_md_path.unlink()
+        claude_md_path.write_text(profile.claude_md, encoding="utf-8")
         skill_dir = claude_dst / "skills" / profile.skill_name
         skill_dir.mkdir(parents=True, exist_ok=True)
         (skill_dir / "SKILL.md").write_text(profile.skill_body, encoding="utf-8")

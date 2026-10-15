@@ -234,7 +234,7 @@ def test_page_renders_as_the_target(va):
     client = va["client"]
     assert _enter(client).status_code == 303
 
-    r = client.get("/me/profile")
+    r = client.get("/_legacy/me/profile")
 
     assert r.status_code == 200
     assert ANALYST_EMAIL in r.text
@@ -396,9 +396,11 @@ def test_deny_principal_lets_an_ordinary_session_through(va):
     """Positive control for the guard above: outside view-as the same call is
     not refused by it (it fails later, on the source lookup, which is the
     route's own business)."""
+    from app.auth.view_as import active_ticket
     from app.chat.session_principal_guard import deny_principal
 
-    deny_principal({"id": ADMIN, "email": ADMIN_EMAIL})  # does not raise
+    assert active_ticket() is None
+    assert deny_principal({"id": ADMIN, "email": ADMIN_EMAIL}) is None
 
 
 def test_reads_still_work_while_in_view_as(va):
@@ -432,8 +434,9 @@ def test_websocket_upgrades_work_when_not_in_view_as(va):
     """Positive control for the refusal above — without it, a socket that
     never connects in this fixture at all would make that test vacuous."""
     client = va["client"]
-    with client.websocket_connect("/api/notifications/ws"):
-        pass
+    with client.websocket_connect("/api/notifications/ws") as ws:
+        ws.send_text("not json")
+        assert ws.receive_json() == {"type": "auth_error", "message": "Invalid JSON"}
 
 
 # ---------------------------------------------------------------------------

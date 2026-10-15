@@ -1,4 +1,9 @@
-import type { PageHeaderFact, PageHeaderStatus } from '../../patterns'
+import {
+  Timestamp,
+  parseTimestamp,
+  type PageHeaderFact,
+  type PageHeaderStatus,
+} from '../../patterns'
 import type { DataAppDetail } from './types'
 
 const VISIBILITY_LABEL: Record<DataAppDetail['visibility'], string> = {
@@ -13,20 +18,6 @@ export function appStatus(app: DataAppDetail): PageHeaderStatus {
   if (app.state === 'failed') return { label: 'Failed', color: 'red' }
   if (app.state === 'stopped') return { label: 'Stopped' }
   return { label: app.state_label || app.state }
-}
-
-export function relativeDay(iso: string, now: number = Date.now()): string {
-  const t = new Date(iso).getTime()
-  if (Number.isNaN(t)) return ''
-  const days = Math.floor((now - t) / 86_400_000)
-  if (days < 1) return 'Today'
-  if (days === 1) return 'Yesterday'
-  if (days < 30) return `${days} days ago`
-  return new Date(t).toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  })
 }
 
 export function appFacts(app: DataAppDetail): PageHeaderFact[] {
@@ -44,15 +35,11 @@ export function appFacts(app: DataAppDetail): PageHeaderFact[] {
       hint: app.data_package_ids.join(', '),
     })
   }
-  if (app.kind === 'hosted' && app.last_deploy_at) {
-    const label = relativeDay(app.last_deploy_at)
-    if (label) {
-      facts.push({
-        label: 'Deployed',
-        value: label,
-        hint: new Date(app.last_deploy_at).toLocaleString('en-US'),
-      })
-    }
+  if (app.kind === 'hosted' && parseTimestamp(app.last_deploy_at)) {
+    facts.push({
+      label: 'Deployed',
+      value: <Timestamp value={app.last_deploy_at} />,
+    })
   }
   return facts
 }

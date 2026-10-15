@@ -338,7 +338,7 @@ def test_a_paused_admin_is_never_stranded(seeded_app):
     admin = seeded_app["admin_token"]
     c.cookies.set(elevation.ELEVATION_COOKIE, elevation.PAUSED)
     try:
-        r = c.get("/me/profile", headers={**_auth(admin), "Accept": "text/html"})
+        r = c.get("/_legacy/me/profile", headers={**_auth(admin), "Accept": "text/html"})
         assert r.status_code == 200, r.text
         assert 'id="admin-mode"' in r.text
     finally:

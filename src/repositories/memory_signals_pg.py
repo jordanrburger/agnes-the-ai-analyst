@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -39,6 +39,13 @@ _JSON_FIELDS = ("evidence_turn_ids", "entities", "pii_findings")
 
 class DirectCapReached(Exception):
     pass
+
+
+SupersededHook = Callable[[Connection, list[dict[str, Any]], list[dict[str, Any]]], None]
+
+
+def signal_key(kind: Any, subject: Any) -> tuple[str, str]:
+    return str(kind or ""), " ".join(str(subject or "").split()).lower()
 
 
 def external_thread_id(source_ref: str, external_id: str) -> str:
@@ -99,6 +106,7 @@ class MemorySignalsPgRepository:
         attempts: int,
         knowledge_signals: list[dict[str, Any]] | None,
         reset_consumed: bool = False,
+        consumed: bool = False,
     ) -> None:
         values = {
             "conversation_end": conversation_end,
@@ -107,7 +115,9 @@ class MemorySignalsPgRepository:
             "knowledge_signals": knowledge_signals,
             "updated_at": sa.func.now(),
         }
-        if reset_consumed:
+        if consumed:
+            values["consumed_end"] = conversation_end if conversation_end is not None else sa.func.now()
+        elif reset_consumed:
             values["consumed_end"] = None
         stmt = pg_insert(self._captures).values(
             source=source, thread_id=thread_id, prompt_version=prompt_version, **values
@@ -115,6 +125,98 @@ class MemorySignalsPgRepository:
         conn.execute(
             stmt.on_conflict_do_update(constraint="pk_memory_signal_captures", set_=values)
         )
+
+    def _predecessors(
+        self,
+        conn: Connection,
+        *,
+        source: str,
+        thread_id: str,
+        prompt_version: int,
+        conversation_end: datetime | None,
+        superseded: Any,
+    ) -> tuple[dict[tuple[str, str], dict[str, Any]], bool]:
+        table, captures = self._table, self._captures
+        same_state = table.c.conversation_end.is_not_distinct_from(conversation_end)
+        capture_consumed = sa.and_(
+            captures.c.consumed_end.is_not(None),
+            sa.or_(table.c.conversation_end.is_(None), captures.c.consumed_end >= table.c.conversation_end),
+        )
+        stmt = (
+            sa.select(
+                table.c.signal_kind,
+                table.c.subject,
+                table.c.created_at,
+                table.c.consumed_at,
+                table.c.consumed_by_proposal_id,
+                capture_consumed.label("capture_consumed"),
+                same_state.label("same_state"),
+            )
+            .select_from(
+                table.outerjoin(
+                    captures,
+                    sa.and_(
+                        captures.c.source == table.c.source,
+                        captures.c.thread_id == table.c.thread_id,
+                        captures.c.prompt_version == table.c.prompt_version,
+                    ),
+                )
+            )
+            .where(
+                table.c.source == source,
+                table.c.thread_id == thread_id,
+                table.c.origin == ORIGIN_SESSION_ANALYSIS,
+                table.c.prompt_version < prompt_version,
+                sa.or_(superseded, same_state),
+            )
+            .order_by(table.c.prompt_version.desc(), table.c.signal_ordinal)
+        )
+        carried: dict[tuple[str, str], dict[str, Any]] = {}
+        for row in conn.execute(stmt):
+            match = carried.setdefault(signal_key(row.signal_kind, row.subject), {})
+            if match.get("created_at") is None or row.created_at < match["created_at"]:
+                match["created_at"] = row.created_at
+            if not row.same_state or "consumed_at" in match:
+                continue
+            if row.consumed_at is not None or row.capture_consumed:
+                match["consumed_at"] = row.consumed_at or sa.func.now()
+                match["consumed_by_proposal_id"] = row.consumed_by_proposal_id
+        previous_consumed = conn.execute(
+            sa.select(sa.literal(True)).where(
+                captures.c.source == source,
+                captures.c.thread_id == thread_id,
+                captures.c.prompt_version < prompt_version,
+                captures.c.conversation_end.is_not_distinct_from(conversation_end),
+                captures.c.consumed_end.is_not(None),
+                sa.or_(captures.c.conversation_end.is_(None), captures.c.consumed_end >= captures.c.conversation_end),
+            )
+        ).first()
+        return carried, previous_consumed is not None
+
+    def _superseded(
+        self,
+        conn: Connection,
+        *,
+        source: str,
+        thread_id: str,
+        prompt_version: int,
+        conversation_end: datetime | None,
+    ) -> list[dict[str, Any]]:
+        if conversation_end is None:
+            return []
+        table = self._table
+        stmt = (
+            sa.select(table)
+            .where(
+                table.c.source == source,
+                table.c.thread_id == thread_id,
+                table.c.origin == ORIGIN_SESSION_ANALYSIS,
+                table.c.prompt_version < prompt_version,
+                table.c.conversation_end == conversation_end,
+            )
+            .order_by(table.c.prompt_version.desc(), table.c.signal_ordinal)
+        )
+        return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
     def replace_for_conversation(
         self,
@@ -124,39 +226,57 @@ class MemorySignalsPgRepository:
         conversation_end: datetime | None,
         prompt_version: int,
         rows: list[dict[str, Any]],
+        on_superseded: SupersededHook | None = None,
     ) -> bool:
         table = self._table
-        superseded = table.c.prompt_version == prompt_version
+        older = table.c.prompt_version < prompt_version
         if conversation_end is not None:
-            superseded = sa.or_(
-                superseded,
-                sa.and_(
-                    table.c.prompt_version < prompt_version,
-                    sa.or_(table.c.conversation_end.is_(None), table.c.conversation_end <= conversation_end),
-                ),
+            older = sa.and_(
+                older, sa.or_(table.c.conversation_end.is_(None), table.c.conversation_end <= conversation_end)
             )
+        else:
+            older = sa.false()
         same_conversation = sa.and_(
             table.c.source == source,
             table.c.thread_id == thread_id,
             table.c.origin == ORIGIN_SESSION_ANALYSIS,
-            superseded,
+            sa.or_(table.c.prompt_version == prompt_version, older),
         )
         with self._engine.begin() as conn:
             self._lock(conn, source, thread_id)
             if self._is_stale(self._capture_state(conn, source, thread_id, prompt_version), conversation_end):
                 return False
+            carried, previous_consumed = self._predecessors(
+                conn,
+                source=source,
+                thread_id=thread_id,
+                prompt_version=prompt_version,
+                conversation_end=conversation_end,
+                superseded=older,
+            )
+            superseded = self._superseded(
+                conn, source=source, thread_id=thread_id, prompt_version=prompt_version, conversation_end=conversation_end
+            )
             conn.execute(sa.delete(table).where(same_conversation))
+            unconsumed = 0
+            inserted: list[dict[str, Any]] = []
             for row in rows:
-                conn.execute(
-                    sa.insert(table).values(
-                        id="msig_" + secrets.token_hex(8),
-                        source=source,
-                        thread_id=thread_id,
-                        prompt_version=prompt_version,
-                        conversation_end=conversation_end,
-                        **row,
-                    )
-                )
+                match = carried.get(signal_key(row.get("signal_kind"), row.get("subject")), {})
+                if match.get("consumed_at") is None:
+                    unconsumed += 1
+                values = {
+                    "id": "msig_" + secrets.token_hex(8),
+                    "source": source,
+                    "thread_id": thread_id,
+                    "prompt_version": prompt_version,
+                    "conversation_end": conversation_end,
+                    **row,
+                    **match,
+                }
+                conn.execute(sa.insert(table).values(**values))
+                inserted.append(values)
+            if superseded and on_superseded is not None:
+                on_superseded(conn, superseded, inserted)
             self._write_capture_state(
                 conn,
                 source=source,
@@ -167,6 +287,7 @@ class MemorySignalsPgRepository:
                 attempts=0,
                 knowledge_signals=None,
                 reset_consumed=True,
+                consumed=previous_consumed and unconsumed == 0,
             )
         return True
 
@@ -576,14 +697,23 @@ class MemorySignalsPgRepository:
                 table.c.thread_id == thread_id,
                 table.c.prompt_version == prompt_version,
                 table.c.origin == ORIGIN_SESSION_ANALYSIS,
+                table.c.consumed_at.is_(None),
             )
             .order_by(table.c.signal_ordinal)
         )
         with self._engine.connect() as conn:
             return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
-    def mark_consumed(self, *, source: str, thread_id: str, prompt_version: int, updated_at: datetime) -> bool:
-        captures = self._captures
+    def mark_consumed(
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        prompt_version: int,
+        updated_at: datetime,
+        proposal_ids: Mapping[str, str | None] | None = None,
+    ) -> bool:
+        table, captures = self._table, self._captures
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.update(captures)
@@ -596,7 +726,24 @@ class MemorySignalsPgRepository:
                 )
                 .values(consumed_end=sa.func.coalesce(captures.c.conversation_end, sa.func.now()))
             )
-            return bool(result.rowcount)
+            if not result.rowcount:
+                return False
+            unconsumed = sa.and_(
+                table.c.source == source,
+                table.c.thread_id == thread_id,
+                table.c.prompt_version == prompt_version,
+                table.c.origin == ORIGIN_SESSION_ANALYSIS,
+                table.c.consumed_at.is_(None),
+            )
+            for signal_id, proposal_id in (proposal_ids or {}).items():
+                if proposal_id is not None:
+                    conn.execute(
+                        sa.update(table)
+                        .where(unconsumed, table.c.id == signal_id)
+                        .values(consumed_at=sa.func.now(), consumed_by_proposal_id=proposal_id)
+                    )
+            conn.execute(sa.update(table).where(unconsumed).values(consumed_at=sa.func.now()))
+            return True
 
     def defer(self, *, source: str, thread_id: str, prompt_version: int) -> None:
         captures = self._captures

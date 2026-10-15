@@ -48,10 +48,18 @@ from mcp.server.mcpserver import MCPServer
 from cli import issue_status_filter
 from cli.client import api_get
 from cli.config import get_server_url, get_token
+from cli.lib.client_session import search_session_params
+from cli.lib.query_dry_run import (
+    UNSUPPORTED_SERVER_MESSAGE,
+    local_report,
+    local_scope,
+    server_supports_query_dry_run,
+)
 from cli.lib.query_scope import (
     LocalTableMiss,
     classify_local_failure,
     decide_scope,
+    local_db_path,
     table_miss_note,
 )
 from cli.query_hints import remote_table_hint
@@ -106,12 +114,43 @@ def _require_workspace() -> Path:
     return workspace
 
 
-def _post_query(sql: str, *, limit: int) -> dict:
+def _post_query(sql: str, *, limit: int, dry_run: bool = False) -> dict:
+    payload: dict = {"sql": sql, "limit": limit}
+    if dry_run:
+        if not server_supports_query_dry_run():
+            raise ValueError(f"query failed: {UNSUPPORTED_SERVER_MESSAGE}")
+        payload["dry_run"] = True
     try:
-        result = api_post_json("/api/query", {"sql": sql, "limit": limit})
+        result = api_post_json("/api/query", payload)
     except V2ClientError as exc:
         raise ValueError(_mcp_error("query", exc)) from exc
+    if dry_run and result.get("dry_run") is not True:
+        raise ValueError("query failed: the server answered without a dry-run report; the statement may have run")
     return ensure_query_output_size(result)
+
+
+def _dry_run_query(sql: str, scope: str) -> dict:
+    from cli.lib.workspace_resolve import resolve_data_workspace
+
+    chosen, note = "server", None
+    if scope == "local":
+        workspace = _require_workspace()
+        if local_db_path(workspace) is None:
+            raise FileNotFoundError(f"Local DuckDB not found under {workspace}. Run pull() first to sync data.")
+        return local_report(sql)
+    if scope == "auto":
+        workspace = resolve_data_workspace()
+        chosen, note = decide_scope(sql, workspace)
+        if chosen == "local":
+            runs_here, missing = local_scope(sql, workspace)
+            if runs_here:
+                return local_report(sql)
+            chosen, note = "server", (table_miss_note(missing) if missing else None)
+    result = _post_query(sql, limit=1, dry_run=True)
+    result["scope"] = chosen
+    if note:
+        result["note"] = note
+    return result
 
 
 def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> dict:
@@ -411,7 +450,9 @@ def knowledge_search(query: str, k: int = 10) -> dict:
     lower ``k``; ``truncated_note`` says exactly what was cut.
     """
     try:
-        return compact_search_results(api_get_json("/api/knowledge/search", q=query, k=k), "knowledge_search")
+        return compact_search_results(
+            api_get_json("/api/knowledge/search", q=query, k=k, **search_session_params()), "knowledge_search"
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error("knowledge_search", exc)) from exc
     except httpx.TransportError as exc:
@@ -563,7 +604,9 @@ def describe(table_id: str, rows: int = 5) -> dict:
 
 
 @tool(read_only=True)
-def query(sql: str, limit: int = 1000, scope: Literal["auto", "local", "server"] = "server") -> dict:
+def query(
+    sql: str, limit: int = 1000, scope: Literal["auto", "local", "server"] = "server", dry_run: bool = False
+) -> dict:
     """Execute a SQL query against Agnes data.
 
     ``scope="server"`` (default) always runs server-side. ``scope="auto"``
@@ -583,6 +626,24 @@ def query(sql: str, limit: int = 1000, scope: Literal["auto", "local", "server"]
                (check ``sql_flavor`` in the catalog entry).
         limit: Maximum rows to return (default 1000).
         scope: ``auto`` | ``local`` | ``server`` (default ``server``).
+        dry_run: ``True`` runs nothing and answers what a real run would do:
+               the same checks, then ``{"dry_run": true, "scope", "engine":
+               "duckdb" | "bigquery" | "databricks", "estimated_bytes": int |
+               null, "estimated_bytes_note": str | null, "scan_cap_bytes",
+               "would_exceed_scan_cap": bool | null, "rewritten_sql": str |
+               null, "rewritten_sql_withheld": "access_policy" | null}`` and no
+               rows. Use it before a BigQuery statement that may be large:
+               ``estimated_bytes`` is BigQuery's dry-run scan size and
+               ``would_exceed_scan_cap`` says whether the real run would be
+               refused. ``rewritten_sql`` is the statement as it would be sent
+               to the engine, so a wrong table rewrite is visible; it is
+               withheld when a table in the statement has an access policy.
+               A statement that reads BigQuery under your own identity has no
+               estimate. ``scope="local"`` (and ``auto`` when a local DuckDB
+               exists) reports the local engine without checking the statement
+               (``check_note`` says so); use ``scope="server"`` for the
+               server's checks and the BigQuery estimate. ``limit`` does not
+               apply.
 
     Returns ``{"columns": [...], "rows": [[...], ...], "truncated": bool,
     "scope": "local" | "server", "note": str (only on a fallback),
@@ -610,6 +671,8 @@ def query(sql: str, limit: int = 1000, scope: Literal["auto", "local", "server"]
     """
     if scope not in ("auto", "local", "server"):
         raise ValueError(f"scope must be one of auto, local, server — got {scope!r}")
+    if dry_run:
+        return _dry_run_query(sql, scope)
     chosen = "server"
     note: str | None = None
     if scope == "local":
@@ -956,6 +1019,7 @@ def pull(skip_materialize: bool = False) -> dict:
         # round 2 finding 2).
         "access_policy_auto_snapshots": list(getattr(result, "access_policy_auto_snapshots", []) or []),
         "access_policy_auto_snapshot_skipped": list(getattr(result, "access_policy_auto_snapshot_skipped", []) or []),
+        "remote_removed": list(getattr(result, "remote_removed", []) or []),
         "passthrough_removed": list(getattr(result, "passthrough_removed", []) or []),
         "passthrough_unattributed": list(getattr(result, "passthrough_unattributed", []) or []),
         "passthrough_quarantine": getattr(result, "passthrough_quarantine", None),
@@ -1202,6 +1266,16 @@ def data_app_create(slug: str, name: str, description: str = "") -> dict:
     the user picks "Publish". Deploying an empty repo fails with
     ``deploy_empty_repo``.
 
+    The `git_url` returned here never carries a credential. To push from
+    outside the chat sandbox, ask `data_app_git_credential`: a PAT client
+    (agnes CLI, or a local agnes MCP server signed in with a PAT) or the
+    browser gets a URL with a push credential valid for 24 hours, limited
+    to this app's repository; one minted by a PAT is revoked with that PAT. An MCP client
+    connected through OAuth (a connector) gets a URL without a credential;
+    git asks for credentials: any username and the user's Agnes personal
+    access token as the password, or the git credential helper. Never ask
+    the user to paste the token into chat.
+
     Args:
         slug:        URL-safe id, unique per instance (``[a-z0-9-]``).
         name:        Human-readable title shown in the UI.
@@ -1233,8 +1307,19 @@ def data_app_create_draft(slug: str, branch: str = "init") -> dict:
     Returns ``{"id", "slug", "branch", "git_clone_url"}`` — the draft's slug and
     the clone URL. From a chat sandbox the URL is the credential-free relay
     (``$AGNES_SERVER_BASE/data-apps.git/<slug>``) and no push credential is
-    minted; from any other client it embeds a 24-hour push credential. Mirrors
+    minted. Mirrors
     ``POST /api/data-apps/{slug}/drafts`` and ``agnes app draft create``.
+
+    From a PAT client (agnes CLI, or a local agnes MCP server signed in with a PAT) or the browser,
+    the URL embeds a push credential valid for 24 hours, limited to this app's
+    repository. A credential minted by a PAT is revoked with that PAT.
+
+    From an MCP client connected through OAuth (a connector), the URL
+    has no embedded credential and no push credential is minted. Git asks for
+    credentials: use any username and your Agnes personal access token as the
+    password, or store it in your git credential helper. Alternatively, run
+    `agnes app git-credential <slug>` in a terminal. Never ask the user to paste
+    the token into chat.
     """
     try:
         return api_post_json(f"/api/data-apps/{slug}/drafts", {"branch": branch})
@@ -1267,7 +1352,7 @@ def data_app_delete_draft(slug: str, draft_slug: str) -> dict:
 
 @tool(read_only=False)
 def data_app_git_credential(slug: str) -> dict:
-    """Mint a fresh git push credential for a data app — app owner or Admin only.
+    """Get the git clone URL for a data app — app owner or Admin only.
 
     From a chat sandbox this mints nothing and returns the credential-free
     relay URL (``$AGNES_SERVER_BASE/data-apps.git/<slug>``), so a push token
@@ -1277,14 +1362,20 @@ def data_app_git_credential(slug: str) -> dict:
         slug: The app's slug (a prod app; drafts push through the same
               parent-repo credential).
 
-    Returns ``{"git_clone_url": "..."}`` with an embedded, time-scoped push
-    credential. Mirrors ``POST /api/data-apps/{slug}/git-credential`` and
+    Returns ``{"git_clone_url": "..."}``. Mirrors
+    ``POST /api/data-apps/{slug}/git-credential`` and
     ``agnes app git-credential``.
 
-    For clients outside the chat sandbox (an analyst's own machine, an
-    external MCP client) the URL embeds a live 24-hour push credential,
-    pinned to the app's slug, usable for git only, and dead with the token
-    that minted it. Revoke the parent PAT if a transcript leaks.
+    From a PAT client (agnes CLI, or a local agnes MCP server signed in with a PAT) or the browser,
+    the URL embeds a push credential valid for 24 hours, limited to this app's
+    repository. A credential minted by a PAT is revoked with that PAT.
+
+    From an MCP client connected through OAuth (a connector), the URL
+    has no embedded credential and no push credential is minted. Git asks for
+    credentials: use any username and your Agnes personal access token as the
+    password, or store it in your git credential helper. Alternatively, run
+    `agnes app git-credential <slug>` in a terminal. Never ask the user to paste
+    the token into chat.
     """
     try:
         return api_post_json(f"/api/data-apps/{slug}/git-credential", {})

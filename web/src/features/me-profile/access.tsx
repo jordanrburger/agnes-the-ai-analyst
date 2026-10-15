@@ -5,10 +5,11 @@ import {
   FactList,
   IndexSection,
   StateView,
+  formatTimestamp,
   type Column,
   type Fact,
 } from '../../patterns'
-import { formatDate, plural } from '../admin-users/format'
+import { plural } from '../admin-users/format'
 import type { AccessItem, EffectiveAccess, Membership } from './api'
 import { policyReadout, policyVerdict } from './tablePolicy'
 
@@ -22,7 +23,7 @@ const SOURCE_LABELS: Record<string, string> = {
 export function sourceLabel(membership: Membership): string {
   const source = membership.source ?? ''
   const label = SOURCE_LABELS[source] ?? `Added via ${source || 'unknown'}`
-  return membership.added_at ? `${label} · ${formatDate(membership.added_at)}` : label
+  return membership.added_at ? `${label} · ${formatTimestamp(membership.added_at)}` : label
 }
 
 export function GroupsBody({ memberships }: { memberships: Membership[] }) {
@@ -140,7 +141,7 @@ export function AccessBody({
           message="No resource access yet — resources are granted to groups; ask an admin to add you to one with the access you need."
         />
       }
-      nothingFound={<StateView state="nothing_found" message="No resources match this search." />}
+      nothingFound="No resources match this search."
       body={{
         columns: accessColumns,
         rowKey: (item) => `${item.resource_type}:${item.resource_id}`,

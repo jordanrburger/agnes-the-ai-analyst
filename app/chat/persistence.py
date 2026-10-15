@@ -1371,6 +1371,17 @@ class ChatRepository:
             )
         return None
 
+    def recently_active_session_ids(self, user_email: str, since: datetime) -> list[tuple[str, str | None, bool]]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.recently_active_session_ids(user_email, since)
+        rows = self._conn.execute(
+            "SELECT s.id, s.agent_id, s.is_co_session FROM chat_sessions s WHERE s.user_email = ? "
+            "AND (s.started_at >= ? OR EXISTS (SELECT 1 FROM chat_messages m "
+            "WHERE m.session_id = s.id AND m.created_at >= ?))",
+            [user_email, since.replace(tzinfo=None), since.replace(tzinfo=None)],
+        ).fetchall()
+        return [(r[0], r[1], bool(r[2])) for r in rows]
+
     def list_delegated_children(self, parent_id: str, user_email: str, *, limit: int = 20) -> list[ChatSession]:
         if self._sessions_pg is not None:
             return self._sessions_pg.list_delegated_children(parent_id, user_email, limit=limit)

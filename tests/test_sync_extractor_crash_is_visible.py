@@ -79,16 +79,24 @@ class TestExtractorCrashFallback:
         assert msg.strip()
         assert "server log" in msg.lower()
 
-    def test_it_never_raises_and_never_blocks_the_run(self, captured, monkeypatch):
+    def test_it_never_raises_and_never_blocks_the_run(self, captured, monkeypatch, caplog):
         """This runs on the failure path — it must not turn a failed sync into
         a crashed request."""
+        attempts: list = []
 
         class _Boom:
-            def set_error(self, *a, **k):
+            def set_error(self, key, *a, **k):
+                attempts.append(key)
                 raise RuntimeError("db gone")
 
         monkeypatch.setattr(sync_api, "sync_state_repo", lambda: _Boom())
-        sync_api._record_extractor_crash(table_configs=[{"id": "orders", "name": "orders"}], returncode=1, stderr="x")
+        with caplog.at_level("WARNING", logger=sync_api.logger.name):
+            result = sync_api._record_extractor_crash(
+                table_configs=[{"id": "orders", "name": "orders"}], returncode=1, stderr="x"
+            )
+        assert result is None
+        assert attempts == ["orders"]
+        assert "could not record extractor crash in sync_state: db gone" in caplog.text
 
 
 class TestRealExtractorPathReachesIt:

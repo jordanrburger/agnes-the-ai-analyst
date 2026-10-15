@@ -292,8 +292,15 @@ turn on form responses and keep other people's answers private:
 (CLI: `agnes artifact settings <id> --form-responses`).
 
 The document sends an answer with `Agnes.respond({title, body})`. Call it
-only from a click handler, after `DOMContentLoaded`: it opens a confirmation
-window, which a browser blocks without a user gesture. The reader sees the
+only from a click handler or a form's `submit` handler, after
+`DOMContentLoaded`: it opens a confirmation window, which a browser blocks
+without a user gesture. The document is sandboxed without form submission, so
+the helper turns a submit button click into a synthetic `submit` event on
+the form; call `event.preventDefault()` in the handler as usual, and call
+`respond` directly in it, not after an `await`. Enter in a form field sends
+nothing: only the button does. The console still shows `Blocked form
+submission ... 'allow-forms'` on every send; that is the browser's own
+refused submission and is expected. The reader sees the
 text and presses Save there; the document is never told the outcome, and it
 never writes anything itself. Check `Agnes.formResponses()` first and handle
 the rejections `popup_blocked`, `too_large`, `not_enabled` and

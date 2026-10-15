@@ -86,12 +86,6 @@ export function stateBadge(state: string): { label: string; color: StateTone } {
   return { label: 'Not approved', color: 'gray-inverse' }
 }
 
-export function fmtTime(value: string | null | undefined): string {
-  if (!value) return ''
-  const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString()
-}
-
 export function approverLabel(block: ApprovalBlock): string {
   if (!block.approved_by) return ''
   const who =

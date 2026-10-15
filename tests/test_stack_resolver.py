@@ -16,7 +16,6 @@ from app.resource_types import ResourceType
 from app.services.stack_resolver import StackResolver
 from tests._system_db import migrated_system_db
 
-
 # -------- Fixtures ---------------------------------------------------------
 
 
@@ -357,6 +356,10 @@ class TestSubscribeHonoursStatus:
         subscribe as before rather than trip a lookup that does not apply."""
         _grant(conn, "g_sales", "collection", "col_1", "available")
         StackResolver(conn).add_to_stack("u1", ResourceType.COLLECTION, "col_1")
+        row = conn.execute(
+            "SELECT resource_id FROM user_stack_subscriptions WHERE user_id='u1' AND resource_type='collection'"
+        ).fetchall()
+        assert row == [("col_1",)]
 
 
 class TestEveryoneScopeReachesAGrouplessAccount:

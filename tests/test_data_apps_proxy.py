@@ -25,7 +25,7 @@ import yaml
 from cryptography.fernet import Fernet
 from starlette.websockets import WebSocketDisconnect
 
-from src.data_apps.runner_client import RunnerUnavailable
+from src.data_apps.runner_client import RunnerError, RunnerUnavailable
 
 
 @pytest.fixture(autouse=True)
@@ -257,6 +257,14 @@ def _create_app_row(slug="s", owner_id="owner1", state="running", sleep_mode="re
         app_id = repo.create(slug=slug, name=slug.upper(), owner_user_id=owner_id, sleep_mode=sleep_mode)
         if state != "created":
             repo.set_state(app_id, state)
+        if sleep_mode == "pause":
+            from app.api.data_apps import _mint_container_git_token, _mint_service_token
+            from src.repositories import users_repo
+
+            owner = users_repo().get_by_id(owner_id)
+            service_id, _ = _mint_service_token(slug, owner)
+            _mint_container_git_token(slug, slug, owner)
+            repo.update(app_id, service_token_id=service_id)
     finally:
         conn.close()
     return app_id
@@ -1989,3 +1997,88 @@ def test_ws_handshake_carries_viewer_headers(monkeypatch, client_granted, fake_r
     headers = captured["additional_headers"]
     assert set(headers) == {VIEWER_HEADER}  # only ours; the caller's forged one never reaches upstream
     assert _decode_assertion(headers[VIEWER_HEADER], "s", row["service_token_id"])["sub"] == "owner1"
+
+
+@pytest.mark.parametrize("mode", ["internal", "moved", "draft", "external"])
+def test_due_pause_wake_rotates_only_pinned_internal_apps(proxy_env, client_granted, fake_runner, monkeypatch, mode):
+    from datetime import datetime, timedelta
+
+    from app.api.data_apps import _mint_container_git_token, _mint_service_token
+    from src.repositories import data_apps_repo
+
+    repo = data_apps_repo()
+    if mode == "draft":
+        parent = repo.create(slug="parent", name="Parent", owner_user_id="owner1")
+        app_id = repo.create_draft(
+            parent_app_id=parent, slug="due", branch="moving", owner_user_id="owner1", sleep_mode="pause"
+        )
+    else:
+        repo_mode = "internal" if mode == "moved" else mode
+        app_id = repo.create(slug="due", name="Due", owner_user_id="owner1", repo_mode=repo_mode, sleep_mode="pause")
+    monkeypatch.setattr("app.api.data_apps.resolve_ref", lambda slug, ref="HEAD": "live-sha")
+    repo.record_deploy(app_id, "pushed-but-undeployed" if mode == "moved" else "live-sha")
+    owner = {"id": "owner1", "email": "owner@test.local"}
+    token_id, _ = _mint_service_token("due", owner)
+    git_id, _ = _mint_container_git_token("parent" if mode == "draft" else "due", "due", owner)
+    repo.update(app_id, service_token_id=token_id)
+    repo.set_state(app_id, "sleeping")
+    future = datetime.now(UTC) + timedelta(days=363)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return future if tz is None else future.astimezone(tz)
+
+    monkeypatch.setattr("app.api.data_apps.datetime", _Clock)
+    response = client_granted.get("/apps/due/", headers={"accept": "application/json"})
+    assert response.status_code == 503
+    if mode == "internal":
+        assert [call[0] for call in fake_runner.up_calls] == ["due"]
+        assert fake_runner.resume_calls == []
+        assert repo.get(app_id)["service_token_id"] != token_id
+    else:
+        assert fake_runner.up_calls == []
+        assert fake_runner.resume_calls == ["due"]
+        assert repo.get(app_id)["service_token_id"] == token_id
+
+
+@pytest.mark.parametrize(
+    ("container", "resumed", "state"),
+    [("paused", True, "running"), ("running", False, "running"), ("absent", False, "error")],
+)
+def test_failed_renewal_on_pause_wake_reconciles_with_the_container(
+    proxy_env, client_granted, fake_runner, monkeypatch, container, resumed, state
+):
+    from datetime import datetime, timedelta
+
+    from app.api.data_apps import _mint_container_git_token, _mint_service_token
+    from src.repositories import data_apps_repo
+
+    repo = data_apps_repo()
+    app_id = repo.create(slug="due", name="Due", owner_user_id="owner1", sleep_mode="pause")
+    monkeypatch.setattr("app.api.data_apps.resolve_ref", lambda slug, ref="HEAD": "live-sha")
+    repo.record_deploy(app_id, "live-sha")
+    owner = {"id": "owner1", "email": "owner@test.local"}
+    token_id, _ = _mint_service_token("due", owner)
+    _mint_container_git_token("due", "due", owner)
+    repo.update(app_id, service_token_id=token_id)
+    repo.set_state(app_id, "sleeping")
+    future = datetime.now(UTC) + timedelta(days=363)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return future if tz is None else future.astimezone(tz)
+
+    monkeypatch.setattr("app.api.data_apps.datetime", _Clock)
+
+    def refuse(slug, spec, config_json):
+        raise RunnerError(400, "image_not_allowed")
+
+    monkeypatch.setattr(fake_runner, "up", refuse)
+    fake_runner._status = {"container": container, "ready": container == "running"}
+    client_granted.get("/apps/due/", headers={"accept": "application/json"})
+    assert fake_runner.resume_calls == (["due"] if resumed else [])
+    row = repo.get(app_id)
+    assert row["state"] == state
+    assert row["service_token_id"] == token_id

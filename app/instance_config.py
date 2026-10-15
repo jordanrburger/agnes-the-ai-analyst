@@ -718,6 +718,9 @@ def get_data_source_type() -> str:
     return os.environ.get("DATA_SOURCE") or "local"
 
 
+SLACK_RECHECK_MAX_SECONDS = 86400
+
+
 def get_slack_transport() -> str:
     """Inbound Slack transport for this instance: "http" (default) | "socket".
 
@@ -2728,6 +2731,10 @@ def get_metric_governance_enabled() -> bool:
     return feature_enabled("features", "metric_governance_enabled", default=False)
 
 
+def get_company_decisions_enabled() -> bool:
+    return feature_enabled("company_decisions", "enabled", default=False)
+
+
 def get_mcp_source_url_runtime_enforce() -> bool:
     return feature_enabled(
         "mcp",
@@ -3999,6 +4006,7 @@ SESSION_ANALYSIS_CLUSTERING_BOUNDS: dict[str, tuple[int, int, int]] = {
     "min_conversations": (100, 10, 100_000),
     "max_topics": (500, 2, 2000),
     "refit_interval_days": (7, 1, 365),
+    "cold_refit_interval_days": (30, 1, 3650),
     "random_seed": (42, 0, 2**31 - 1),
     "max_embed_per_run": (2000, 1, 50_000),
 }

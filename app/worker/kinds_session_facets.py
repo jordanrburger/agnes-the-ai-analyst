@@ -64,7 +64,12 @@ from src.corporate_memory.llm_client import build_memory_extractor
 from src.observability.llm_context import current_llm_context, llm_context
 from src.repositories import chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
 from src.repository_errors import RequiresPostgresBackend
-from src.session_analysis.extract import FacetExtractionError, extract_facets
+from src.session_analysis.extract import (
+    FacetExtractionError,
+    FacetsProviderRefused,
+    extract_facets,
+    provider_refusal,
+)
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import render_transcript
 from src.session_analysis.reconcile import reconcile_recorded_feedback
@@ -424,6 +429,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
         primary_model=conv.get("primary_model"),
         external_outcome_rating=_external_outcome_rating(conv.get("feedback_json")),
         user_id=str(conv["user_id"]) if conv.get("user_id") else None,
+        agent_id=str(conv["agent_id"]) if conv.get("agent_id") else None,
     )
 
 
@@ -608,6 +614,7 @@ def run_session_facets(payload: dict) -> dict:
     failed = 0
     transient_failures = 0
     exhausted = False
+    provider_refusals: list[FacetsProviderRefused] = []
 
     def _one(record):
         """Extract and store one conversation. Returns True on a stored row.
@@ -627,13 +634,17 @@ def run_session_facets(payload: dict) -> dict:
         cache hits next time.
         """
         remaining = deadline - time.monotonic()
-        if remaining < MIN_CALL_TIMEOUT_SECONDS:
+        if remaining < MIN_CALL_TIMEOUT_SECONDS or provider_refusals:
             return None
         try:
             result = extract_facets(
                 record, extractor, model=model, timeout_s=remaining, knowledge_signals=knowledge_signals
             )
         except FacetExtractionError as exc:
+            refusal = provider_refusal(exc, model)
+            if refusal is not None:
+                provider_refusals.append(refusal)
+                return None
             # One bad conversation must not abort the tick. Whether it should
             # also hold the watermark depends on whether it can ever succeed.
             transient = _is_transient(exc)
@@ -766,6 +777,15 @@ def run_session_facets(payload: dict) -> dict:
         feedback_repo=chat_message_feedback_repo(),
         watermarks=watermarks,
     )
+
+    if provider_refusals:
+        logger.error(
+            "session-facets: the provider refused model %r for every conversation (%s); "
+            "holding the walk and failing the job",
+            model,
+            provider_refusals[0].kind,
+        )
+        raise provider_refusals[0] from provider_refusals[0].cause
 
     return {
         "status": "ok",

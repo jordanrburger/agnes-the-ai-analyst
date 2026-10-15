@@ -6,8 +6,9 @@ import { ApiError, unwrap } from '../../../api/errors'
 import type { components } from '../../../api/schema'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
-import { timeAgo, TrackedConnectionCard, type ConnectionModule } from './shared'
+import { TrackedConnectionCard, type ConnectionModule } from './shared'
 import { StateView } from '../../../patterns/StateView'
+import { Timestamp } from '../../../patterns'
 
 type SsoConfig = components['schemas']['SsoConfigStatus']
 type OktaStatus = components['schemas']['OktaSourceStatus']
@@ -593,12 +594,16 @@ function OktaConnection({ api }: { api: ApiClient }) {
   if (s.last_failure_outcome)
     facts.push({
       label: 'Last failure',
-      value: s.last_failure_at
-        ? `${timeAgo(String(s.last_failure_at))} (${s.last_failure_outcome})`
-        : s.last_failure_outcome,
+      value: s.last_failure_at ? (
+        <>
+          <Timestamp value={String(s.last_failure_at)} /> ({s.last_failure_outcome})
+        </>
+      ) : (
+        s.last_failure_outcome
+      ),
     })
   else if (s.last_success_at)
-    facts.push({ label: 'Last refresh', value: timeAgo(String(s.last_success_at)) })
+    facts.push({ label: 'Last refresh', value: <Timestamp value={String(s.last_success_at)} /> })
 
   return (
     <TrackedConnectionCard
@@ -922,12 +927,16 @@ function EntraConnection({ api }: { api: ApiClient }) {
   if (s.last_failure_outcome)
     facts.push({
       label: 'Last failure',
-      value: s.last_failure_at
-        ? `${timeAgo(String(s.last_failure_at))} (${s.last_failure_outcome})`
-        : s.last_failure_outcome,
+      value: s.last_failure_at ? (
+        <>
+          <Timestamp value={String(s.last_failure_at)} /> ({s.last_failure_outcome})
+        </>
+      ) : (
+        s.last_failure_outcome
+      ),
     })
   else if (s.last_success_at)
-    facts.push({ label: 'Last refresh', value: timeAgo(String(s.last_success_at)) })
+    facts.push({ label: 'Last refresh', value: <Timestamp value={String(s.last_success_at)} /> })
 
   return (
     <TrackedConnectionCard

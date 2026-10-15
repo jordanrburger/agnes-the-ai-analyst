@@ -147,15 +147,6 @@ class FakeImages:
         return object()
 
 
-class FakeNetwork:
-    """Stands in for a docker network object — `attrs` is what the real
-    SDK exposes, and `Internal` is the flag the sidecar has to check."""
-
-    def __init__(self, name, kw):
-        self.name = name
-        self.attrs = {"Internal": bool(kw.get("internal"))}
-
-
 class FakeDocker:
     def __init__(self):
         self.run_calls = []
@@ -244,7 +235,11 @@ def SPEC(tmp, **over):
 
 
 def _up(c, tmp, **over):
-    return c.post(f"/sandboxes/{NAME}/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp, **over)})
+    return c.post(
+        f"/sandboxes/{NAME}/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp, **over)},
+    )
 
 
 # --- token gating ---------------------------------------------------------
@@ -495,7 +490,11 @@ def test_stream_replays_only_when_asked(client):
     c.get(f"/sandboxes/{NAME}/stream", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"})
     assert cont.attach_params["logs"] == 0
 
-    c.get(f"/sandboxes/{NAME}/stream", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, params={"replay": "true"})
+    c.get(
+        f"/sandboxes/{NAME}/stream",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        params={"replay": "true"},
+    )
     assert cont.attach_params["logs"] == 1
 
 
@@ -509,7 +508,11 @@ def test_stream_delivers_frames_already_buffered_by_the_header_parse(client):
     _up(c, tmp)
     cont = fake.by_name[NAME]
     cont.buffer_all_frames_before_handoff = True
-    r = c.get(f"/sandboxes/{NAME}/stream", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, params={"replay": "true"})
+    r = c.get(
+        f"/sandboxes/{NAME}/stream",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        params={"replay": "true"},
+    )
     assert r.status_code == 200
     frames = [json.loads(line) for line in r.text.splitlines() if line.strip()]
     assert [base64.b64decode(f["data"]) for f in frames] == [b'{"type":"runner_ready"}\n', b"stderr-line\n"]
@@ -551,13 +554,31 @@ def test_stream_waits_out_a_slow_replay_of_a_stopped_container(client, monkeypat
     window, never between two frames that arrive closer together than that."""
     import socket as socketlib
     import threading
-    import time
     from types import SimpleNamespace
 
     from services.apps_runner import sandbox_api
+    from tests._wait import wait_until
 
     monkeypatch.setattr(sandbox_api, "_EXIT_POLL_SECONDS", 0.05)
     monkeypatch.setattr(sandbox_api, "_EXIT_DRAIN_IDLE_SECONDS", 0.4)
+    clock = [0.0]
+    watcher_reads: list[float] = []
+
+    def _monotonic():
+        if threading.current_thread().name.startswith("chatsbx-exitwatch-"):
+            watcher_reads.append(clock[0])
+        return clock[0]
+
+    monkeypatch.setattr(sandbox_api, "time", SimpleNamespace(monotonic=_monotonic))
+    read_frames: list[int] = []
+    real_demux = sandbox_api._demuxed_frames
+
+    def _counting_demux(read):
+        for frame in real_demux(read):
+            yield frame
+            read_frames.append(1)
+
+    monkeypatch.setattr(sandbox_api, "_demuxed_frames", _counting_demux)
     c, fake, tmp = client
     _up(c, tmp)
     cont = fake.by_name[NAME]
@@ -571,8 +592,12 @@ def test_stream_waits_out_a_slow_replay_of_a_stopped_container(client, monkeypat
 
     def _trickle():
         for i in range(4):
-            time.sleep(0.2)  # shorter than the idle window
+            clock[0] += 0.3
+            seen = len(watcher_reads)
+            wait_until(lambda seen=seen: len(watcher_reads) > seen + 1)
             writer.sendall(_mux(1, f"line{i}\n".encode()))
+            wait_until(lambda i=i: len(read_frames) == i + 1)
+        clock[0] += 0.5
 
     t = threading.Thread(target=_trickle)
     t.start()
@@ -642,7 +667,12 @@ def test_stream_of_a_running_container_is_not_cut_short(client, monkeypatch):
 
 def test_stream_absent_container_is_404(client):
     c, _, _ = client
-    assert c.get(f"/sandboxes/{NAME}/stream", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}).status_code == 404
+    assert (
+        c.get(
+            f"/sandboxes/{NAME}/stream", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+        ).status_code
+        == 404
+    )
 
 
 def test_stdin_writes_bytes_to_the_attach_socket(client):
@@ -790,16 +820,32 @@ def test_pause_resume_rm_and_status(client):
     _up(c, tmp)
     cont = fake.by_name[NAME]
 
-    assert c.get(f"/sandboxes/{NAME}/status", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}).json()["container"] == "running"
+    assert (
+        c.get(
+            f"/sandboxes/{NAME}/status", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+        ).json()["container"]
+        == "running"
+    )
 
-    assert c.post(f"/sandboxes/{NAME}/pause", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}).json() == {"status": "paused"}
+    assert c.post(
+        f"/sandboxes/{NAME}/pause", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+    ).json() == {"status": "paused"}
     assert cont.paused is True
-    assert c.get(f"/sandboxes/{NAME}/status", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}).json()["container"] == "paused"
+    assert (
+        c.get(
+            f"/sandboxes/{NAME}/status", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+        ).json()["container"]
+        == "paused"
+    )
 
-    assert c.post(f"/sandboxes/{NAME}/resume", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}).json() == {"status": "running"}
+    assert c.post(
+        f"/sandboxes/{NAME}/resume", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+    ).json() == {"status": "running"}
     assert cont.unpaused is True
 
-    assert c.post(f"/sandboxes/{NAME}/rm", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}).json() == {"status": "removed"}
+    assert c.post(
+        f"/sandboxes/{NAME}/rm", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+    ).json() == {"status": "removed"}
     assert cont.removed is True
 
 
@@ -816,19 +862,33 @@ def test_status_absent_and_exit_code(client):
 
 def test_pause_absent_is_404(client):
     c, _, _ = client
-    assert c.post(f"/sandboxes/{NAME}/pause", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}).status_code == 404
+    assert (
+        c.post(
+            f"/sandboxes/{NAME}/pause", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+        ).status_code
+        == 404
+    )
 
 
 def test_resume_absent_is_404(client):
     c, _, _ = client
-    assert c.post(f"/sandboxes/{NAME}/resume", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}).status_code == 404
+    assert (
+        c.post(
+            f"/sandboxes/{NAME}/resume", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+        ).status_code
+        == 404
+    )
 
 
 def test_rm_with_grace_stops_before_removing(client):
     c, fake, tmp = client
     _up(c, tmp)
     cont = fake.by_name[NAME]
-    r = c.post(f"/sandboxes/{NAME}/rm", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"grace_sec": 5})
+    r = c.post(
+        f"/sandboxes/{NAME}/rm",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"grace_sec": 5},
+    )
     assert r.status_code == 200
     assert cont.stopped_with == 5
     assert cont.removed is True
@@ -881,7 +941,11 @@ def test_age_seconds_unparseable_is_zero():
 
 def test_probe_reports_daemon_and_image(client):
     c, fake, _ = client
-    r = c.get("/sandboxes/probe", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, params={"image": "agnes-chat-sandbox:dev"})
+    r = c.get(
+        "/sandboxes/probe",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        params={"image": "agnes-chat-sandbox:dev"},
+    )
     assert r.status_code == 200
     assert r.json() == {"ok": True, "daemon": True, "image": True, "detail": "docker sandbox runner ready"}
     assert fake.pinged is True
@@ -889,7 +953,11 @@ def test_probe_reports_daemon_and_image(client):
 
 def test_probe_reports_missing_image(client):
     c, _, _ = client
-    r = c.get("/sandboxes/probe", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, params={"image": "agnes-chat-sandbox:nope"})
+    r = c.get(
+        "/sandboxes/probe",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        params={"image": "agnes-chat-sandbox:nope"},
+    )
     assert r.status_code == 200
     body = r.json()
     assert body["ok"] is False and body["daemon"] is True and body["image"] is False

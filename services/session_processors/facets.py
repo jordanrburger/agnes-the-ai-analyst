@@ -27,10 +27,11 @@ import duckdb
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMTimeoutError
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
-from services.session_pipeline.lib import CONVERSATION_TURN_TYPES, parse_jsonl
+from services.session_pipeline.lib import CONVERSATION_TURN_TYPES, parse_jsonl, thread_id_of
+from services.session_processors.telemetry_merge import store_owns_file
 from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
 from src.corporate_memory.llm_client import build_memory_extractor, configured_memory_model
-from src.session_analysis.extract import extract_facets
+from src.session_analysis.extract import FacetExtractionError, extract_facets, provider_refusal
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import render_transcript
 from src.session_analysis.record import (
@@ -326,9 +327,9 @@ class FacetsProcessor:
         # parameter for the same reason.
         turns = parse_jsonl(session_path)
         if not turns:
-            return ProcessorResult(items_count=0)
+            return ProcessorResult(items_count=0, free=True)
 
-        thread_id = next((str(t["sessionId"]) for t in turns if t.get("sessionId")), session_key)
+        thread_id = thread_id_of(turns) or session_key
 
         # Chat sessions are NOT this driver's corpus, even though they share a
         # directory. `run_processor` exports recently-active chat sessions as
@@ -353,13 +354,20 @@ class FacetsProcessor:
         # feedback verdicts (Rule 1), real token costs, and recorded error
         # status from the llm_calls ledger, none of which survives the export.
         if session_key.rsplit("/", 1)[-1] == f"{_CHAT_SESSION_PREFIX}{thread_id}.jsonl":
-            return ProcessorResult(items_count=0)
+            return ProcessorResult(items_count=0, free=True)
+
+        if store_owns_file(session_key, session_path.name, turns):
+            return ProcessorResult(items_count=0, free=True)
 
         raw_user_id = kwargs.get("user_id")
         record = record_from_turns(turns, thread_id=thread_id, user_id=str(raw_user_id) if raw_user_id else None)
+        return self.analyse(record)
+
+    def analyse(self, record: ConversationRecord, *, force: bool = False) -> ProcessorResult:
+        thread_id = record.thread_id
         if not record.has_conversation:
             logger.debug("facets: %s holds no conversation, skipping", thread_id)
-            return ProcessorResult(items_count=0)
+            return ProcessorResult(items_count=0, free=True)
 
         repo = self._repo_factory()
         # (conversation_end, prompt_version) — the version half is what makes a
@@ -369,7 +377,7 @@ class FacetsProcessor:
         # session, so `get_cache_keys` here would re-read every stored
         # analyst key per candidate.
         cached = repo.get_cache_key("analyst", thread_id)
-        if already_extracted(cached, record.conversation_end, self.version):
+        if not force and already_extracted(cached, record.conversation_end, self.version):
             refs = _pending_refs(thread_id, record.conversation_end) if self._knowledge_signals else None
             if refs is not None:
                 _settle_capture(
@@ -386,17 +394,23 @@ class FacetsProcessor:
                     ),
                 )
             logger.debug("facets: %s unchanged, skipping", thread_id)
-            return ProcessorResult(items_count=0)
+            return ProcessorResult(items_count=0, free=refs is None)
 
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.
-        facets = extract_facets(
-            record,
-            self._extractor,
-            model=self._model,
-            timeout_s=_call_budget(),
-            knowledge_signals=self._knowledge_signals,
-        )
+        try:
+            facets = extract_facets(
+                record,
+                self._extractor,
+                model=self._model,
+                timeout_s=_call_budget(),
+                knowledge_signals=self._knowledge_signals,
+            )
+        except FacetExtractionError as exc:
+            refusal = provider_refusal(exc, self._model)
+            if refusal is None:
+                raise
+            raise refusal from refusal.cause
         stored = repo.upsert(facets.to_row())
         if not stored:
             # See SessionFacetsRepositoryPg.upsert: a concurrent pass already
