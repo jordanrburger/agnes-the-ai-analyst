@@ -289,3 +289,11 @@ def test_superseding_by_the_decider_replaces_the_old_decision_at_once(env):
     old = client.get(f"{BASE}/{original['id']}", headers=_h(tokens["owner"])).json()
     assert old["status"] == "superseded"
     assert client.get(f"{BASE}/{original['id']}", headers=_h(tokens["reader"])).status_code == 404
+    assert client.get(f"{BASE}/{replacement.json()['id']}", headers=_h(tokens["reader"])).json()["supersedes"] is None
+    assert client.get(f"{BASE}/{replacement.json()['id']}", headers=_h(tokens["owner"])).json()["supersedes"] == {
+        "id": original["id"],
+        "title": "Travel policy",
+    }
+    listed = client.get(BASE, headers=_h(tokens["owner"])).json()["items"]
+    assert [i["supersedes"] for i in listed] == [{"id": original["id"], "title": "Travel policy"}]
+

@@ -36,6 +36,22 @@ def get_decision(user: Any, decision_id: str, *, person_credential: bool) -> dic
     return row
 
 
+def visible_predecessors(user: Any, rows: list[dict[str, Any]], *, person_credential: bool) -> dict[str, dict[str, Any]]:
+    view = visibility(user, person_credential=person_credential)
+    repo = company_decisions_repo()
+    found: dict[str, dict[str, Any] | None] = {}
+    for row in rows:
+        predecessor_id = row.get("supersedes_id")
+        if predecessor_id and predecessor_id not in found:
+            predecessor = repo.get(predecessor_id)
+            found[predecessor_id] = predecessor if predecessor is not None and can_see(view, predecessor) else None
+    return {
+        row["id"]: found[row["supersedes_id"]]
+        for row in rows
+        if row.get("supersedes_id") and found[row["supersedes_id"]] is not None
+    }
+
+
 def _person_row(user: Any, decision_id: str) -> dict[str, Any]:
     return get_decision(user, decision_id, person_credential=True)
 

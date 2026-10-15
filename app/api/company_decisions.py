@@ -86,6 +86,11 @@ class CompanyDecisionReaffirmIn(BaseModel):
     review_by: date | None = None
 
 
+class CompanyDecisionRef(BaseModel):
+    id: str
+    title: str
+
+
 class CompanyDecisionOut(BaseModel):
     id: str
     title: str
@@ -104,6 +109,7 @@ class CompanyDecisionOut(BaseModel):
     rejected_by: str | None
     reject_note: str | None
     supersedes_id: str | None
+    supersedes: CompanyDecisionRef | None
     superseded_at: datetime | None
     retired_at: datetime | None
     retired_by: str | None
@@ -139,12 +145,22 @@ def _decision_domains(owned: set[str] | None) -> list[DecisionDomainOut] | None:
     return sorted((DecisionDomainOut(id=r["id"], name=r["name"]) for r in rows if r is not None), key=lambda d: d.name)
 
 
-def _out(row: dict[str, Any], owned: set[str] | None, user: Any) -> CompanyDecisionOut:
+def _out(
+    row: dict[str, Any],
+    owned: set[str] | None,
+    user: Any,
+    predecessors: dict[str, dict[str, Any]] | None = None,
+    person_credential: bool = True,
+) -> CompanyDecisionOut:
+    if predecessors is None:
+        predecessors = service.visible_predecessors(user, [row], person_credential=person_credential)
+    predecessor = predecessors.get(row["id"])
     today = datetime.now(UTC).date()
     overdue = row["status"] == ACTIVE and row["review_by"] is not None and row["review_by"] < today
     fields = {k: row[k] for k in CompanyDecisionOut.model_fields if k in row}
     return CompanyDecisionOut(
         **fields,
+        supersedes=None if predecessor is None else CompanyDecisionRef(id=predecessor["id"], title=predecessor["title"]),
         binding=row["status"] == ACTIVE,
         review_overdue=overdue,
         can_manage=owns(owned, row["domain_id"]),
@@ -209,8 +225,9 @@ def list_decisions(
     )
     owned = _managed(user, person_credential)
     domains = _decision_domains(owned)
+    predecessors = service.visible_predecessors(user, rows, person_credential=person_credential)
     return CompanyDecisionListOut(
-        items=[_out(r, owned, user) for r in rows],
+        items=[_out(r, owned, user, predecessors) for r in rows],
         has_more=more,
         decision_domain_ids=None if domains is None else sorted(d.id for d in domains),
         decision_domains=domains,
@@ -225,7 +242,7 @@ def get_decision(decision_id: str, request: Request, user: Any = Depends(get_cur
     """
     person_credential = _person_credential(request, user)
     row = _run(service.get_decision, user, decision_id, person_credential=person_credential)
-    return _out(row, _managed(user, person_credential), user)
+    return _out(row, _managed(user, person_credential), user, person_credential=person_credential)
 
 
 @router.post("", response_model=CompanyDecisionOut, status_code=201)

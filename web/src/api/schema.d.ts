@@ -36493,6 +36493,7 @@ export interface components {
             status: string;
             /** Superseded At */
             superseded_at: string | null;
+            supersedes: components["schemas"]["CompanyDecisionRef"] | null;
             /** Supersedes Id */
             supersedes_id: string | null;
             /** Title */
@@ -36511,6 +36512,13 @@ export interface components {
         CompanyDecisionReaffirmIn: {
             /** Review By */
             review_by?: string | null;
+        };
+        /** CompanyDecisionRef */
+        CompanyDecisionRef: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
         };
         /** CompanyDecisionRejectIn */
         CompanyDecisionRejectIn: {

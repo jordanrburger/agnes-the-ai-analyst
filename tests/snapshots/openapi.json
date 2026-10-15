@@ -19127,6 +19127,16 @@
             ],
             "title": "Superseded At"
           },
+          "supersedes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompanyDecisionRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "supersedes_id": {
             "anyOf": [
               {
@@ -19161,6 +19171,7 @@
           "rejected_by",
           "reject_note",
           "supersedes_id",
+          "supersedes",
           "superseded_at",
           "retired_at",
           "retired_by",
@@ -19238,6 +19249,24 @@
           }
         },
         "title": "CompanyDecisionReaffirmIn",
+        "type": "object"
+      },
+      "CompanyDecisionRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "CompanyDecisionRef",
         "type": "object"
       },
       "CompanyDecisionRejectIn": {
