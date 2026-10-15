@@ -280,11 +280,19 @@ operator's installed CLI (it may be another release):
 
 ```bash
 S=$PWD/.claude/skills/agnes-rc-regression/scripts
-(set -a; . $RUN/rc.env; set +a; python -I $S/fetch_live.py --out $RUN/coverage/live --state $RUN/state.json)
-(cd $RUN/src && PYTHONPATH=$RUN/src python $S/cli_commands.py --out $RUN/coverage/live/cli_commands.json)
-(cd $RUN/src && PYTHONPATH=$RUN/src python $S/app_routes.py --out $RUN/coverage/live/app_routes.json --mcp-out $RUN/coverage/live/mcp_registered.json)
-python -I $S/build_inventory.py --run-dir $RUN
+(
+  set -euo pipefail
+  rm -f "${RUN:?}"/coverage/live/*.json
+  (set -a; . "$RUN/rc.env"; set +a; python -I "$S/fetch_live.py" --out "$RUN/coverage/live" --state "$RUN/state.json")
+  (cd "$RUN/src" && PYTHONPATH="$RUN/src" python "$S/cli_commands.py" --out "$RUN/coverage/live/cli_commands.json")
+  (cd "$RUN/src" && PYTHONPATH="$RUN/src" python "$S/app_routes.py" --out "$RUN/coverage/live/app_routes.json" --mcp-out "$RUN/coverage/live/mcp_registered.json")
+  python -I "$S/build_inventory.py" --run-dir "$RUN"
+)
+[ $? -eq 0 ] || echo "inventory failed: stop" >&2
 ```
+
+The block clears the previous live files first and stops at the first
+failing step, so the inventory is never built from stale or partial input.
 
 `cli_commands.py` lists hidden commands too and puts each command's options in
 the row's note, so its check covers them. `app_routes.py` adds what `/openapi.json` hides: WebSocket routes, routes

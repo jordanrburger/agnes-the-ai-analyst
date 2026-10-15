@@ -163,7 +163,7 @@ def flags(config: Path):
         yield {
             "id": f"FLAG-{flag['name']}",
             "surface": "flag",
-            "item": f"{flag['name']}={flag['effective']}",
+            "item": f"{flag['name']}={flag.get('value_label') if flag.get('value_label') is not None else flag['effective']}",
             "owner": "C7",
             "source": "server-config",
             "note": flag.get("source", ""),
