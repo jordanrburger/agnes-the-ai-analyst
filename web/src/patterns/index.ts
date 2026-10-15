@@ -25,6 +25,8 @@ export {
   type BuilderConversation,
   type BuilderLinkOption,
   type BuilderLinkProps,
+  type BuilderPreview,
+  type BuilderShellContent,
   type BuilderShellProps,
   type BuilderTurnReply,
   type BuilderTurnRequest,
