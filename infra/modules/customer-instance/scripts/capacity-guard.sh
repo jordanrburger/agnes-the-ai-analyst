@@ -29,26 +29,46 @@ USAGE
   exit 2
 }
 
+# shellcheck disable=SC2016
+readonly MODULE_VMS_JQ='
+  def customer_instance_calls($prefix):
+    (.module_calls // {}) | to_entries[]
+    | ($prefix + "module." + .key) as $path
+    | (if (.value.source // "" | test("(^|/)infra/modules/customer-instance(/|[?]|$)")) then $path else empty end),
+      (.value.module // {} | customer_instance_calls($path + "."));
+  [.configuration.root_module // {} | customer_instance_calls("")] as $modules
+  | [.resource_changes[]?
+      | select(.type == "google_compute_instance" and .mode == "managed")
+      | . + {module_vm: (
+          .name == "vm"
+          and ((.module_address // "" | gsub("\\[[^\\]]*\\]"; "")) as $module | $modules | index($module)) != null
+        )}]
+'
+
+readonly CHANGING_VMS_JQ='
+  | .[]
+  | select(
+      (.change.actions | index("create"))
+      or (.change.actions == ["update"] and .change.before.machine_type != .change.after.machine_type)
+    )
+'
+
+skipped_vms() {
+  jq -r "${MODULE_VMS_JQ}${CHANGING_VMS_JQ}"'| select(.module_vm | not) | .address' "$1"
+}
+
 vms_needing_capacity() {
-  jq -c '
-    .resource_changes[]?
-    | select(.type == "google_compute_instance" and .mode == "managed")
-    | select(
-        (.change.actions | index("create"))
-        or (.change.actions == ["update"] and .change.before.machine_type != .change.after.machine_type)
-      )
+  jq -c "${MODULE_VMS_JQ}${CHANGING_VMS_JQ}"'
+    | select(.module_vm)
     | ((.change.after.reservation_affinity // [])[0] // null) as $affinity
     | (.change.after_unknown.reservation_affinity // false) as $unknown
-    | (.address | test("(^|\\.)google_compute_instance\\.vm\\[")) as $module_vm
     | {
         address,
-        module_vm: $module_vm,
         project: .change.after.project,
         zone: .change.after.zone,
         machine_type: (.change.after.machine_type | split("/") | last),
         affinity: (
-          if $unknown == true and $affinity == null and $module_vm then "ANY_RESERVATION"
-          elif $unknown == true and $affinity == null then "UNKNOWN"
+          if $unknown == true and $affinity == null then "ANY_RESERVATION"
           elif ([$unknown | .. | select(. == true)] | length) > 0 then "UNKNOWN"
           elif $affinity == null then "ANY_RESERVATION"
           else $affinity.type end
@@ -63,9 +83,9 @@ vms_needing_capacity() {
 }
 
 vm_locations() {
-  jq -r '
-    [.resource_changes[]?
-      | select(.type == "google_compute_instance" and .mode == "managed")
+  jq -r "$MODULE_VMS_JQ"'
+    | [.[]
+      | select(.module_vm)
       | (.change.after // .change.before)
       | select(. != null)
       | "\(.project) \(.zone)"]
@@ -148,18 +168,18 @@ roll_back_unless_reserved() {
 }
 
 reserve() {
-  local plan=$1 id vms vm address project zone machine_type affinity reservation index=0
+  local plan=$1 id skipped vms vm address project zone machine_type affinity reservation index=0
   id=$(run_id "$plan")
+  skipped=$(skipped_vms "$plan")
   vms=$(vms_needing_capacity "$plan")
+  while IFS= read -r address; do
+    [[ -n "$address" ]] && echo "capacity-guard: $address is not a customer-instance VM; it is not checked." >&2
+  done <<<"$skipped"
   trap roll_back_unless_reserved EXIT
   trap 'exit 130' INT TERM
   while IFS= read -r vm; do
     [[ -n "$vm" ]] || continue
     address=$(jq -r .address <<<"$vm")
-    if [[ $(jq -r .module_vm <<<"$vm") != true ]]; then
-      echo "capacity-guard: $address is not a customer-instance VM; it is not checked." >&2
-      continue
-    fi
     project=$(jq -r .project <<<"$vm")
     zone=$(jq -r .zone <<<"$vm")
     machine_type=$(jq -r .machine_type <<<"$vm")

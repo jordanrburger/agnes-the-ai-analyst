@@ -280,8 +280,8 @@ reservation the old one released.
   running VM until the apply finishes.
 
 **The capacity guard.** `scripts/capacity-guard.sh` in the module reads the
-plan and refuses to let an apply start when GCE has no capacity for a VM the
-plan creates, replaces or resizes. Consumers get it with `terraform init`
+plan and refuses to let an apply start when GCE has no capacity for a VM of
+this module that the plan creates, replaces or resizes. Consumers get it with `terraform init`
 under `.terraform/modules/<module name>/infra/modules/customer-instance/scripts/`.
 It needs `jq` and an authenticated `gcloud` with `compute.reservations.*` on
 the project (both are on GitHub-hosted Ubuntu runners). Run it around every
@@ -327,8 +327,9 @@ if [[ -f plan.json ]]; then "$CAPACITY_GUARD" release plan.json; fi
   VM in parallel. `only-reservations` refuses the targeted plan if it would
   change anything else. If GCE refuses the reservation, the targeted apply
   fails and the VM stays.
-- `reserve` checks every VM of this module (`google_compute_instance.vm`)
-  the plan creates, replaces or resizes; it names any other VM in the plan
+- `reserve` checks every VM of this module the plan creates, replaces or
+  resizes. It recognises the module by its call's `source`
+  (`…/infra/modules/customer-instance`), and names any other VM in the plan
   and leaves it unchecked. A VM
   pointing at a reservation must find it with the planned machine type. For
   a VM without one, `reserve` creates a temporary reservation
@@ -348,6 +349,11 @@ if [[ -f plan.json ]]; then "$CAPACITY_GUARD" release plan.json; fi
   fails the job. If the runner is lost before `release` runs, list the
   leftovers with
   `gcloud compute reservations list --filter="name ~ ^agnes-capacity-guard-"`.
+
+Reservations are not available for every machine type: GCE refuses some
+(the A-series accelerator shapes among them), and legacy shared-core types are
+reported unsupported. For such a shape the targeted apply or `reserve` fails,
+and the apply does not start.
 
 A temporary reservation is consumed automatically, so another running VM of
 the same shape in the same project and zone that holds no reservation can take
