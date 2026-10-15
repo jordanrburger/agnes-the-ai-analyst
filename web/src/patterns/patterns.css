@@ -245,8 +245,11 @@ tr.is-checked:hover,
 }
 
 .index-page .page-header--plain .page-header__subtitle {
-  display: -webkit-box;
   min-height: 2lh;
+}
+
+.index-page .page-header--plain .page-header__subtitle--text {
+  display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

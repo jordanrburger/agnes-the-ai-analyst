@@ -19,7 +19,7 @@ describe('PageHeader media and badges', () => {
       'page-header__back',
       'page-header__eyebrow',
       'page-header__title',
-      'page-header__subtitle',
+      'page-header__subtitle page-header__subtitle--text',
     ])
     expect(container.querySelector('.page-header__media')).toBeNull()
     expect(container.querySelector('.page-header__badges')).toBeNull()
