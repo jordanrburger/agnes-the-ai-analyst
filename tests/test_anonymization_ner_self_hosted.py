@@ -85,9 +85,9 @@ def test_unlisted_host_is_refused(cfg, monkeypatch):
 @pytest.mark.parametrize(
     "entry, url, allowed",
     [
-        ("llm.internal:443", "https://llm.internal", True),  # scheme default port
+        ("llm.internal:443", "https://llm.internal", True),   # scheme default port
         ("llm.internal:80", "http://llm.internal", True),
-        ("llm.internal:443", "http://llm.internal", False),  # other scheme's default
+        ("llm.internal:443", "http://llm.internal", False),   # other scheme's default
         ("llm.internal:8443", "https://llm.internal:8443", True),
         ("llm.internal", "https://llm.internal:8443", True),  # bare entry, any port
         ("llm.internal:8443", "https://llm.internal:9999", False),  # the pin holds
