@@ -196,7 +196,7 @@ def test_agent_builder_header_and_section_summary_fit_the_phone(open_page, seede
 
 
 def test_login_form_comes_first_and_footer_does_not_cover_it(open_page):
-    page = open_page("/login", PHONE, None)
+    page = open_page("/_legacy/login", PHONE, None)
     page.wait_for_selector(".login-card h2")
 
     assert page.evaluate(_SCROLL_OVERFLOW) <= 0
@@ -218,7 +218,7 @@ def test_login_form_comes_first_and_footer_does_not_cover_it(open_page):
 
 
 def test_login_keeps_the_fixed_footer_on_a_desktop_viewport(open_page):
-    page = open_page("/login", {"width": 1440, "height": 900}, None)
+    page = open_page("/_legacy/login", {"width": 1440, "height": 900}, None)
     page.wait_for_selector(".login-card h2")
 
     assert page.evaluate(_SCROLL_OVERFLOW) <= 0

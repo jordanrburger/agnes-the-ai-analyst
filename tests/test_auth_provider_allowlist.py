@@ -137,7 +137,7 @@ class TestLockoutRescue:
         # the lockout scenario. Login page must still offer usable methods and
         # the shared-router password grant must answer.
         client = make_client("keboola")
-        html = client.get("/login").text
+        html = client.get("/_legacy/login").text
         assert "Sign in with Email Link" in html
         resp = client.post("/auth/token", data={"email": "nobody@example.com", "password": "x"})
         assert resp.status_code != 404
@@ -179,6 +179,6 @@ class TestEndpointGating:
 
     def test_login_page_hides_excluded_buttons(self, make_client):
         client = make_client("email")
-        html = client.get("/login").text
+        html = client.get("/_legacy/login").text
         assert "Sign in with Email Link" in html
         assert "Sign in with Email &amp; Password" not in html and "Sign in with Email & Password" not in html
