@@ -9,7 +9,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { Pager } from './Pager'
 
-async function renderAt(path: string, page: number, totalPages: number) {
+async function renderAt(
+  path: string,
+  page: number,
+  totalPages: number,
+  range?: { total: number; pageSize: number; noun?: string; reachable?: number },
+) {
   const rootRoute = createRootRoute()
   const route = createRoute({
     getParentRoute: () => rootRoute,
@@ -17,7 +22,11 @@ async function renderAt(path: string, page: number, totalPages: number) {
     component: () => (
       <>
         <p>Notes</p>
-        <Pager label="Pages" page={page} totalPages={totalPages} />
+        {range ? (
+          <Pager label="Pages" page={page} range={range} />
+        ) : (
+          <Pager label="Pages" page={page} totalPages={totalPages} />
+        )}
       </>
     ),
   })
@@ -47,6 +56,24 @@ describe('Pager', () => {
 
   it('offers only a way forward on the first page', async () => {
     await renderAt('/notes', 1, 2)
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+  })
+
+  it('stops at the last page the server can still serve', async () => {
+    await renderAt('/notes?page=5', 5, 0, { total: 1204, pageSize: 100, reachable: 500 })
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+  })
+
+  it('counts its pages from the server total when given a range', async () => {
+    const forward = await renderAt('/notes?page=12', 12, 0, { total: 1204, pageSize: 100 })
+    const links = screen.getAllByRole('link')
+    expect(links).toHaveLength(2)
+    fireEvent.click(links[1]!)
+    await waitFor(() => expect(forward.state.location.search).toEqual({ page: 13 }))
+  })
+
+  it('stops at the last page of the server total', async () => {
+    await renderAt('/notes?page=13', 13, 0, { total: 1204, pageSize: 100 })
     expect(screen.getAllByRole('link')).toHaveLength(1)
   })
 

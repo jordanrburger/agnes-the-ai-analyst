@@ -20,7 +20,12 @@ from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import Facets
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION, ConversationRecord
-from src.session_analysis.signals import EXCERPTABLE_KINDS, KnowledgeSignalRef, parse_knowledge_signals
+from src.session_analysis.signals import (
+    EXCERPTABLE_KINDS,
+    PERSONAL_KIND,
+    KnowledgeSignalRef,
+    parse_knowledge_signals,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +51,8 @@ def _drafts(
     skipped = 0
     failed = 0
     for ordinal, ref in enumerate(refs):
+        if ref.kind == PERSONAL_KIND:
+            continue
         if ref.kind not in EXCERPTABLE_KINDS:
             drafts.append(missing_knowledge_draft(ref, ordinal))
             continue
@@ -118,7 +125,7 @@ def capture_signals(
             thread_id=record.thread_id,
             conversation_end=record.conversation_end,
             prompt_version=prompt_version,
-            knowledge_signals=[ref.to_dict() for ref in refs],
+            knowledge_signals=[ref.to_dict() for ref in refs if ref.kind != PERSONAL_KIND],
             max_attempts=MAX_CAPTURE_ATTEMPTS,
         )
         logger.warning(

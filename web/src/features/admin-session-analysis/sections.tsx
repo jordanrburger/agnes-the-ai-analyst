@@ -300,7 +300,11 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
       title: 'Why conversations failed',
       body: <FailureTable rows={summary.by_failure_type} />,
     },
-    { id: 'sentiment', title: 'Sentiment', body: <SentimentTable rows={summary.by_sentiment} /> },
+    {
+      id: 'sentiment',
+      title: 'Sentiment in multi-turn conversations',
+      body: <SentimentTable rows={summary.by_sentiment} />,
+    },
     { id: 'corpus', title: 'By corpus', body: <SourceTable rows={summary.by_source} /> },
     {
       id: 'tools',

@@ -6369,6 +6369,7 @@ async def marketplace_flea_agent_detail(
     )
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/documentation/api", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/documentation/api", response_class=HTMLResponse)
 async def documentation_api(
     request: Request,
@@ -6526,6 +6527,7 @@ def _pkg_builder_return(from_: str | None, edit_pkg_id: str | None) -> tuple[str
     return ("/library", "Library")
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/data-packages/new", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/data-packages/new", response_class=HTMLResponse)
 async def admin_package_builder(
     request: Request,
@@ -6554,9 +6556,14 @@ async def admin_package_builder(
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
-@router.get("/admin/data-packages/{pkg_id}/edit", response_class=HTMLResponse)
-async def admin_package_builder_edit(
-    pkg_id: str,
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/data-packages/{{package_id}}/edit",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+@router.get("/admin/data-packages/{package_id}/edit", response_class=HTMLResponse)
+def admin_package_builder_edit(
+    package_id: str,
     request: Request,
     user: dict = Depends(require_admin),
     from_: str | None = Query(None, alias="from"),
@@ -6572,11 +6579,11 @@ async def admin_package_builder_edit(
     """
     from src.repositories import data_packages_repo
 
-    if data_packages_repo().get(pkg_id) is None:
+    if data_packages_repo().get(package_id) is None:
         raise HTTPException(status_code=404, detail="data_package_not_found")
     ctx = _build_context(request, user=user)
-    ctx["edit_pkg_id"] = pkg_id
-    ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, pkg_id)
+    ctx["edit_pkg_id"] = package_id
+    ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, package_id)
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
@@ -8377,19 +8384,8 @@ _SEMANTIC_LAYER_ADMIN_TAB_LABELS = {
     "feedback": "Feedback",
 }
 
-# Column headers for the cross-domain grid, in the report's own order
-# (src.semantic.coverage.DOMAINS). The keys travel to the client as-is; only
-# the labels differ.
-_COVERAGE_DOMAIN_LABELS = {
-    "semantic": "Semantic",
-    "metrics": "Metrics",
-    "glossary": "Glossary",
-    "skill": "Skill",
-    "agent": "Agent",
-    "knowledge_base": "Knowledge base",
-}
 
-
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/semantic-layer", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/semantic-layer", response_class=HTMLResponse)
 async def admin_semantic_layer_page(
     request: Request,
@@ -8438,11 +8434,7 @@ async def admin_semantic_layer_page(
     connected sources, so a scope the picker offers is always a scope something
     is actually scored on.
     """
-    from app.api.semantic_sources_refresh import get_sync_status_summary
-    from app.resource_types import RESOURCE_TYPES, ResourceType
-    from src.models.semantic_feedback import FEEDBACK_STATUSES
-    from src.repositories import source_connections_repo
-    from src.semantic.coverage import DOMAINS, LOCAL_BUCKET_ID, LOCAL_BUCKET_NAME, TAG_RESOURCE_TYPE_BY_DOMAIN
+    from app.api.semantic_layer_coverage import semantic_layer_page_context
 
     ctx = _build_context(request, user=user)
 
@@ -8459,71 +8451,20 @@ async def admin_semantic_layer_page(
         for tab in _SEMANTIC_LAYER_ADMIN_TABS
     ]
     ctx["active_tab"] = active_tab
-    ctx["coverage_domains"] = [{"key": key, "label": _COVERAGE_DOMAIN_LABELS[key]} for key in DOMAINS]
-    # The Feedback tab's filter reads the API's own vocabulary rather than a
-    # hand-typed copy: a status the select offers but the endpoint rejects
-    # would 400 on click, and one it drops would hide reports.
-    ctx["feedback_statuses"] = list(FEEDBACK_STATUSES)
-
-    # The tagging form: one option group per taggable resource type, each
-    # projected by the SAME `list_blocks` delegate the RBAC grant form uses.
-    # Ordered as the report's columns are, so the picker and the grid read in
-    # the same direction.
-    tag_types = []
-    for domain in ("skill", "agent", "knowledge_base"):
-        resource_type = TAG_RESOURCE_TYPE_BY_DOMAIN[domain]
-        spec = RESOURCE_TYPES[ResourceType(resource_type)]
-        items = []
-        for block in spec.list_blocks():
-            for item in block.get("items") or []:
-                items.append(
-                    {
-                        "resource_id": item.get("resource_id"),
-                        "label": f"{block.get('name')} · {item.get('name')}" if block.get("name") else item.get("name"),
-                    }
-                )
-        tag_types.append(
-            {
-                "key": resource_type,
-                "label": spec.display_name,
-                "id_format": spec.id_format,
-                # NOT "items": Jinja resolves `tag_type.items` on a dict to
-                # dict.items (the METHOD), so the template would iterate a
-                # bound builtin and blow up at render time.
-                "resources": items,
-            }
-        )
-    ctx["tag_types"] = tag_types
-    ctx["tag_sources"] = [
-        {"id": c["id"], "name": c.get("name") or c["id"], "source_type": c.get("source_type") or ""}
-        for c in source_connections_repo().list()
-    ]
+    page = semantic_layer_page_context()
+    ctx["coverage_domains"] = page["domains"]
+    ctx["feedback_statuses"] = page["feedback_statuses"]
+    ctx["tag_types"] = page["tag_types"]
+    ctx["tag_sources"] = page["sources"]
     ctx["prefill_tag_source"] = request.query_params.get("tag_source") or ""
     ctx["prefill_tag_type"] = request.query_params.get("tag_type") or ""
-
-    # The Mute tab's scope picker. Two selects — source and domain, each with
-    # an "any" option — compose all three scope forms (`domain:<d>`,
-    # `source:<s>`, `source:<s>:domain:<d>`) without asking the admin to learn
-    # the string grammar. The domain list is the report's own, so the picker
-    # cannot offer a domain nothing is scored on; the source list adds the
-    # synthetic local bucket, which IS a row in the report even though it is
-    # not a connection.
-    ctx["mute_domains"] = [{"key": key, "label": _COVERAGE_DOMAIN_LABELS[key]} for key in DOMAINS]
-    ctx["mute_sources"] = [{"id": LOCAL_BUCKET_ID, "label": LOCAL_BUCKET_NAME}] + [
-        {"id": source["id"], "label": source["name"] + (f" ({source['source_type']})" if source["source_type"] else "")}
-        for source in ctx["tag_sources"]
-    ]
-
-    # The whole-sweep status the strip renders, and what its "Sync now"
-    # button triggers: since #1707 Block 3 step 4 there is ONE scheduled
-    # semantic refresh over every registered source, not a per-connector one.
-    # Composed, not raw: the sweep summary is in-memory and therefore empty
-    # after every redeploy, so this carries a durable fallback derived from
-    # the sources' own `last_sync_at` for the strip to label as what it is.
-    ctx["semantic_refresh_summary"] = get_sync_status_summary()
+    ctx["mute_domains"] = page["domains"]
+    ctx["mute_sources"] = page["mute_sources"]
+    ctx["semantic_refresh_summary"] = page["sync"]
     return templates.TemplateResponse(request, "admin_semantic_layer.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/ontology", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/ontology", response_class=HTMLResponse)
 async def admin_ontology_page(
     request: Request,
@@ -8688,6 +8629,7 @@ async def admin_telemetry_page(
     return templates.TemplateResponse(request, "admin_usage.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/sessions", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/sessions", response_class=HTMLResponse)
 async def admin_sessions_page(
     request: Request,

@@ -422,7 +422,7 @@ def _duckdb_predates_pg_default() -> bool:
     from app.auth.scheduler_token import SCHEDULER_USER_EMAIL
     from src.repositories import users_repo
 
-    if _sm._OVERLAY_PATH.exists():
+    if _sm._overlay_path().exists():
         # use_pg() returned False, so an existing overlay necessarily reads
         # as DuckDB — a persisted legacy or deliberately-migrated state.
         return True

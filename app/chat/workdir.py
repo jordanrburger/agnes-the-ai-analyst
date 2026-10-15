@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 #: can never drift onto two different directories.
 UPLOADS_DIRNAME = "uploads"
 
-AGENT_MEMORY_FILENAME = "agent-memory.md"
+AGENT_MEMORY_FILENAME = "agent_memory.md"
 
 #: Marker ``_sync_visible_uploads`` writes inside its own ``uploads/``, so a
 #: reader (``KaiEngineProvider._uploads_dir``) can tell "the server synced
@@ -703,15 +703,22 @@ class WorkdirManager:
         A failure must never deny someone their chat session — they lose their
         corporate memory for this spawn, not the session.
         """
+        from app.chat.turn_record import mark_user_delivery_pending, record_user_delivery, record_user_delivery_failed
+
         materialize = self._materialize_memory_rules
         if materialize is None:
+            record_user_delivery_failed(user_email)
             return
+        mark_user_delivery_pending(user_email)
         try:
             written = materialize(user_email, ws)
             if written:
                 logger.info("workdir: materialized %d corporate-memory rule file(s) for %s", written, user_email)
         except Exception:
             logger.warning("workdir: corporate-memory reconcile failed for %s", user_email, exc_info=True)
+            record_user_delivery_failed(user_email)
+            return
+        record_user_delivery(user_email)
 
     def run_init(self, user_email: str, workspace: Path | None = None) -> None:
         ws = workspace or self.user_workspace(user_email)
@@ -818,7 +825,7 @@ class WorkdirManager:
         # an upload got no link — and then a file pasted mid-conversation
         # landed in a directory this session could not see.
         (ws / UPLOADS_DIRNAME).mkdir(parents=True, exist_ok=True)
-        (ws / ".claude" / AGENT_MEMORY_FILENAME).unlink(missing_ok=True)
+        (ws / ".claude" / "rules" / AGENT_MEMORY_FILENAME).unlink(missing_ok=True)
         entries = [e for e in WORKSPACE_LINK_ENTRIES if e != "CLAUDE.local.md"]
         if include_personal_override:
             entries.append("CLAUDE.local.md")
