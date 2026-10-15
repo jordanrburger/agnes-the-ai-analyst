@@ -4,7 +4,7 @@ import { KeboolaWordmark } from './KeboolaWordmark'
 
 export function LoginSplit({ features, children }: { features: ReactNode; children: ReactNode }) {
   return (
-    <main className="login-page">
+    <div className="login-page">
       <div className="login-split">
         <div className="login-features">
           <div className="features-content">
@@ -19,7 +19,7 @@ export function LoginSplit({ features, children }: { features: ReactNode; childr
           <div className="login-card">{children}</div>
         </div>
       </div>
-    </main>
+    </div>
   )
 }
 
