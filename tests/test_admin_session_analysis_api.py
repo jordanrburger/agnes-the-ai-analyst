@@ -262,6 +262,7 @@ class _FakeRepo:
             "succeeded": 1,
             "technical_failures": 1,
             "behavioral_failures": 0,
+            "probes": 0,
             "by_category": [
                 {
                     "task_category": "data-analysis",
@@ -944,7 +945,6 @@ def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch)
             user_acknowledgment=False,
             follow_up_question=False,
             task_completed=True,
-            estimated_satisfaction=3,
             user_sentiment="neutral",
             task_success_confidence=0.9,
             explicit_feedback="",
@@ -972,6 +972,13 @@ def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch)
     assert upserted[0]["thread_id"] == "th-1"
     assert resp.json()["row"]["thread_id"] == "th-1"
     assert received_knowledge_signals == [False]
+
+    repo.upsert = lambda row: False
+    refused = seeded_app["client"].post(
+        "/api/admin/session-analysis/facets/analyst/th-1/reextract",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert refused.status_code == 409
 
 
 def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seeded_app, monkeypatch):
@@ -1006,7 +1013,6 @@ def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seede
             user_acknowledgment=False,
             follow_up_question=False,
             task_completed=True,
-            estimated_satisfaction=3,
             user_sentiment="neutral",
             task_success_confidence=0.9,
             explicit_feedback="",

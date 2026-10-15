@@ -59,6 +59,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from src import url_safety
 from src.ingest.member_identity import is_reserved_member_stable_id
+from src.sharepoint_access import acl_facets
 from src.sharepoint_access.scope import ReadScope, Sql, merge_params
 
 logger = logging.getLogger(__name__)
@@ -3333,7 +3334,7 @@ class GraphPgRepository:
         unchanged below, out of caution, even though the same admin
         short-circuit makes them vacuous too. The non-fast-path SQL text
         below (non-admin, or `all_evidence=True`) is unchanged."""
-        vis = scope.claim_visible("c2")
+        own_vis = scope.fact_claim_visible("c2", "cand.subject_id")
         vis3 = scope.claim_visible("c3")
         vis_ec = scope.claim_visible("ec")
         revealed_visible = scope.revealed_with_evidence(
@@ -3422,7 +3423,7 @@ class GraphPgRepository:
                    OR (
                         NOT {all_ev_sql}
                         AND (
-                            EXISTS (SELECT 1 FROM claims c2 WHERE c2.fact_id = cand.subject_id AND {vis})
+                            {own_vis}
                             OR EXISTS (SELECT 1 FROM endpoint_claims ec WHERE ec.subject_id = cand.subject_id AND {vis_ec})
                         )
                    )
@@ -3442,7 +3443,7 @@ class GraphPgRepository:
                    )
             )
             """,
-            merge_params(vis, vis3, vis_ec),
+            merge_params(own_vis, vis3, vis_ec),
         )
 
     def count_visible_nodes_by_type(self, scope: ReadScope) -> Dict[str, int]:
@@ -3741,18 +3742,16 @@ class GraphPgRepository:
         """
         if not types:
             return {}
-        shortcuts = scope.membership_shortcuts_valid
-        claim_vis = Sql("TRUE") if shortcuts else scope.claim_visible("c")
+        if not scope.membership_shortcuts_valid:
+            return acl_facets.top_values(self._engine, scope, corpus_ids, types, limit_per_type, q)
         withheld = scope.facet_withheld("f.id")
         counted_labels = scope.facet_labels("fact_id IN (SELECT fact_id FROM counted)")
         top_labels = scope.facet_labels("fact_id IN (SELECT fact_id FROM top)")
         params: Dict[str, Any] = {
             "types": list(types),
             "limit_per_type": limit_per_type,
-            **merge_params(claim_vis, withheld, counted_labels, top_labels),
+            **merge_params(withheld, counted_labels, top_labels),
         }
-        membership_on = "EXISTS (SELECT 1 FROM graph_collection_stats)" if shortcuts else "FALSE"
-        claims_on = "NOT EXISTS (SELECT 1 FROM graph_collection_stats)" if shortcuts else str(claim_vis)
         corpus_filter = ""
         membership_filter = ""
         if corpus_ids is not None:
@@ -3769,13 +3768,13 @@ class GraphPgRepository:
             WITH counted_from_membership AS (
                 SELECT fact_id, SUM(documents_count) AS n
                 FROM node_collection_membership
-                WHERE {membership_filter}{membership_on}
+                WHERE {membership_filter}EXISTS (SELECT 1 FROM graph_collection_stats)
                 GROUP BY fact_id
             ),
             scoped_claims AS (
                 SELECT DISTINCT c.fact_id, c.corpus_file_id
                 FROM claims c
-                WHERE {corpus_filter}c.fact_id IS NOT NULL AND {claims_on}
+                WHERE {corpus_filter}c.fact_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM graph_collection_stats)
             ),
             counted_from_claims AS (
                 SELECT fact_id, COUNT(DISTINCT corpus_file_id) AS n
@@ -3824,7 +3823,8 @@ class GraphPgRepository:
         """
         if not corpus_ids or not fact_ids:
             return {}
-        claim_vis = Sql("TRUE") if scope.membership_shortcuts_valid else scope.claim_visible("c")
+        if not scope.membership_shortcuts_valid:
+            return acl_facets.membership(self._engine, scope, corpus_ids, fact_ids)
         labels = scope.facet_labels("fact_id = ANY(:fact_ids)")
         withheld = scope.facet_withheld("f.id")
         sql = sa.text(
@@ -3834,14 +3834,10 @@ class GraphPgRepository:
             FROM claims c
             JOIN nodes f ON f.id = c.fact_id
             LEFT JOIN ({labels}) a ON a.fact_id = f.id
-            WHERE c.corpus_id = ANY(:corpus_ids) AND c.fact_id = ANY(:fact_ids) AND {claim_vis} AND {withheld}
+            WHERE c.corpus_id = ANY(:corpus_ids) AND c.fact_id = ANY(:fact_ids) AND TRUE AND {withheld}
             """
         )
-        params = {
-            "corpus_ids": list(corpus_ids),
-            "fact_ids": list(fact_ids),
-            **merge_params(claim_vis, labels, withheld),
-        }
+        params = {"corpus_ids": list(corpus_ids), "fact_ids": list(fact_ids), **merge_params(labels, withheld)}
         out: Dict[str, Dict[str, List[str]]] = {}
         with self._engine.connect() as conn:
             for r in conn.execute(sql, params).mappings():
@@ -5900,6 +5896,7 @@ class GraphPgRepository:
             with zero claims when it in fact has some pending in this same
             batch (`EdgeEndpointMissing`'s docstring)."""
             nonlocal claims_written, claims_accepted_via_identity
+            acl_facets.lock_claim_files(conn, [_resolve_doc(ev.get("doc_id"), conn) for ev in evidence])
             for ev_idx, ev in enumerate(evidence):
                 doc_id = ev.get("doc_id")
                 quote = ev.get("quote") or ""

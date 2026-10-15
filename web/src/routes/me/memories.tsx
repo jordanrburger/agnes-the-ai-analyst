@@ -11,7 +11,7 @@ import {
 } from '../../features/user-memory/api'
 import { BudgetLine, noteColumns } from '../../features/user-memory/columns'
 import { EditNoteDialog } from '../../features/user-memory/EditNoteDialog'
-import { budgetLine, failureText } from '../../features/user-memory/format'
+import { budgetLine, failureText, writeMode } from '../../features/user-memory/format'
 import { MemoryControls, StartConversationLink } from '../../features/user-memory/MemoryControls'
 import {
   ConfirmAction,
@@ -173,10 +173,9 @@ function UserMemoriesRoute() {
       intro={
         agent.data ? (
           <MemoryControls
-            remembering={(agent.data.memory_write_mode ?? 'propose') !== 'off'}
-            automatic={agent.data.memory_write_mode === 'auto'}
+            mode={writeMode(agent.data.memory_write_mode)}
             savingSetting={setMode.isPending}
-            onRememberingChange={(on) => setMode.mutate(on ? 'propose' : 'off')}
+            onModeChange={(mode) => setMode.mutate(mode)}
             adding={add.isPending}
             onAdd={(content) => add.mutateAsync(content)}
           />
