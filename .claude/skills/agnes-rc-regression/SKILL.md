@@ -264,7 +264,8 @@ S=$PWD/.claude/skills/agnes-rc-regression/scripts
 python -I $S/build_inventory.py --run-dir $RUN
 ```
 
-`app_routes.py` adds what `/openapi.json` hides: WebSocket routes, routes
+`cli_commands.py` lists hidden commands too and puts each command's options in
+the row's note, so its check covers them. `app_routes.py` adds what `/openapi.json` hides: WebSocket routes, routes
 declared with `include_in_schema=False` and routes of mounted sub-apps, and
 with `--mcp-out` every registered MCP foundation tool, so a tool `tools/list`
 hides on the RC (a feature that is off) still gets an inventory row. `build_inventory.py` assigns each

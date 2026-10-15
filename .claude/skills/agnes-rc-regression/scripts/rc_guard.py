@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 import urllib.error
 import urllib.parse
@@ -208,8 +209,14 @@ def tokens_from(env_files: list[Path]) -> list[str]:
         return [os.environ.get("AGNES_RC_TOKEN", "")]
     tokens = []
     for env_file in env_files:
-        values = dict(line.split("=", 1) for line in env_file.read_text().splitlines() if "=" in line)
-        tokens.append(values.get("AGNES_RC_TOKEN", "").strip().strip("'"))
+        found = [
+            shlex.split(line, posix=True)[0].split("=", 1)[1]
+            for line in env_file.read_text().splitlines()
+            if line.strip().startswith("AGNES_RC_TOKEN=")
+        ]
+        if len(found) != 1:
+            raise ValueError("an --env-file must assign AGNES_RC_TOKEN exactly once")
+        tokens.append(found[0])
     return tokens
 
 

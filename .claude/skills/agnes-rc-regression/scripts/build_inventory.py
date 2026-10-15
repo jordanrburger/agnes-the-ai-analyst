@@ -119,7 +119,8 @@ def mcp_tools(live: Path):
 
 
 def cli_commands(live: Path):
-    for name in json.loads((live / "cli_commands.json").read_text()):
+    for command in json.loads((live / "cli_commands.json").read_text()):
+        name = command["name"]
         first = name.split(" ")[0]
         owner = CLI_OWNERS.get(
             first,
@@ -140,13 +141,16 @@ def cli_commands(live: Path):
             }
             else "C8",
         )
+        notes = (["hidden"] if command["hidden"] else []) + (
+            ["options: " + " ".join(command["options"])] if command["options"] else []
+        )
         yield {
-            "id": f"CLI-{name.replace(' ', '.')}",
+            "id": f"CLI-{name.replace(' ', '.')}" if name else "CLI-root",
             "surface": "cli",
-            "item": f"agnes {name}",
-            "owner": owner,
+            "item": f"agnes {name}".strip(),
+            "owner": owner if name else "C6",
             "source": "cli",
-            "note": "",
+            "note": "; ".join(notes),
         }
 
 
