@@ -123,7 +123,10 @@ class PersonalAgentSettingsPgRepository:
             return
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("UPDATE personal_agent_settings SET updated_at = CURRENT_TIMESTAMP WHERE user_id = ANY(:ids)"),
+                sa.text(
+                    "UPDATE personal_agent_settings SET updated_at = CURRENT_TIMESTAMP "
+                    "WHERE user_id = ANY(:ids) AND backfill_state = 'pending'"
+                ),
                 {"ids": ids},
             )
 
