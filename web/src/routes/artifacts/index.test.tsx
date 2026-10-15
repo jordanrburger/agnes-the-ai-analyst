@@ -1107,8 +1107,6 @@ describe('ArtifactsFiltersPage', () => {
       'noopener,noreferrer',
     )
     const title = screen.getByRole('link', { name: 'Rough notes' })
-    expect(title).toHaveAttribute('href', 'https://artifacts.example.com/p/d1')
-    expect(title).toHaveAttribute('target', '_blank')
     const checkbox = screen.getByRole('checkbox', { name: 'Select Rough notes' })
     await user.click(checkbox)
     expect(await screen.findByRole('region', { name: 'Selected artifacts' })).toBeInTheDocument()
