@@ -131,8 +131,8 @@ Artifacts on never replaces a dev VM that did not ask for it. Serving a host
 still needs a DNS record for it and Caddy on that VM (`tls_mode = "caddy"`;
 a dev VM defaults to `tls_mode = "none"`, which starts no Caddy).
 Plan fails when Artifacts is enabled with no host anywhere, when two VMs
-resolve the same host, or when a VM's host equals its `domain` /
-`domain_alias`.
+resolve the same host, or when a reader host equals any VM's `domain` /
+`domain_alias` (names compare case-insensitively, ignoring a trailing dot).
 
 ```hcl
 module "customer" {
