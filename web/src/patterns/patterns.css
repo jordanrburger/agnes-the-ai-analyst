@@ -810,6 +810,14 @@ tr.is-expired,
   gap: 16px;
 }
 
+.form-page--narrow {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 592px;
+  margin: 48px auto;
+  padding: 0 16px;
+}
+
 .url-tabs__panel {
   display: flex;
   flex-direction: column;
