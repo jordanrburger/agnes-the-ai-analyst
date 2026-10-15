@@ -2,6 +2,8 @@ export type Requirement = 'available' | 'required'
 
 export const MAX_QUESTIONS = 12
 
+export const MAX_QUESTION_LENGTH = 200
+
 export const STATUSES = [
   { value: 'prod', label: 'Prod — ready for analyst use' },
   { value: 'poc', label: 'POC — try-before-you-buy' },
@@ -93,7 +95,7 @@ export function applyPatch(
   if (patch.name != null && draft.name === sent.name) next = withName(next, patch.name)
   if (patch.description != null && draft.description === sent.description)
     next.description = patch.description
-  if (patch.example_questions?.length && draft.questions === sent.questions)
+  if (patch.example_questions != null && draft.questions === sent.questions)
     next.questions = patch.example_questions.slice(0, MAX_QUESTIONS).join('\n')
   if (patch.tables) next.tables = union(draft.tables, patch.tables)
   if (patch.groups) {

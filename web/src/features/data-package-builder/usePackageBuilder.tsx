@@ -15,6 +15,7 @@ import { dataPackageBuilderApi, type Grant, type StoredPackage } from './api'
 import {
   EMPTY_DRAFT,
   MAX_QUESTIONS,
+  MAX_QUESTION_LENGTH,
   questionList,
   applyPatch,
   sameDraft,
@@ -25,6 +26,8 @@ import {
 } from './draft'
 import { PackageForm } from './PackageForm'
 import { createFailureText, createPackage, updateFailureText, updatePackage } from './save'
+
+const EVERYONE_SCOPE = 'everyone'
 
 const STARTERS = [
   'Our sales pipeline tables',
@@ -103,13 +106,23 @@ export function usePackageBuilder(
   const [confirming, setConfirming] = useState(false)
   const [message, setMessage] = useState<Message | null>(null)
   const sent = useRef<PackageDraft>(EMPTY_DRAFT)
+  const reload = useRef<{ submitted: PackageDraft; keep: boolean } | null>(null)
+  const groupGrants = useMemo(
+    () => (stored.data?.grants ?? []).filter((grant) => grant.scope !== EVERYONE_SCOPE),
+    [stored.data],
+  )
+  const everyone = (stored.data?.grants ?? []).length > groupGrants.length
 
   useEffect(() => {
     if (!stored.data) return
-    const next = storedDraft(stored.data.pkg, stored.data.grants)
-    setDraft(next)
+    const next = storedDraft(stored.data.pkg, groupGrants)
+    const pending = reload.current
+    reload.current = null
     setSaved(next)
-  }, [stored.data])
+    setDraft((current) =>
+      pending && (pending.keep || !sameDraft(current, pending.submitted)) ? current : next,
+    )
+  }, [stored.data, groupGrants])
 
   const send = useCallback(
     (request: BuilderTurnRequest<PackageDraft>, signal: AbortSignal) => {
@@ -148,12 +161,13 @@ export function usePackageBuilder(
         .finally(() => setSaving(false))
       return
     }
-    updatePackage(client, packageId, submitted, saved, stored.data?.grants ?? [])
+    updatePackage(client, packageId, submitted, saved, groupGrants)
       .then(async (failed) => {
         setMessage({
           tone: failed ? 'warn' : 'neutral',
           text: updateFailureText(failed) ?? 'Changes saved.',
         })
+        reload.current = { submitted, keep: failed > 0 }
         await stored.refetch()
       })
       .catch((error: unknown) => setMessage({ tone: 'warn', text: saveError(error, false) }))
@@ -172,7 +186,16 @@ export function usePackageBuilder(
       })
       return
     }
-    const questionCount = questionList(draft.questions).length
+    const questions = questionList(draft.questions)
+    const questionCount = questions.length
+    const tooLong = questions.find((question) => question.length > MAX_QUESTION_LENGTH)
+    if (tooLong) {
+      setMessage({
+        tone: 'warn',
+        text: `An example question is longer than ${MAX_QUESTION_LENGTH} characters: “${tooLong.slice(0, 60)}…”. Shorten it and save again.`,
+      })
+      return
+    }
     if (questionCount > MAX_QUESTIONS) {
       setMessage({
         tone: 'warn',
@@ -216,6 +239,12 @@ export function usePackageBuilder(
       {message && (
         <Note tone={message.tone} action={message.link}>
           {message.text}
+        </Note>
+      )}
+      {everyone && (
+        <Note tone="neutral">
+          This package is also shared with everyone in the workspace. Change that on the
+          package&apos;s page — the groups below do not include it.
         </Note>
       )}
       <PackageForm
