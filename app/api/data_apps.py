@@ -1031,7 +1031,8 @@ def _app_credentials(row: dict) -> list[tuple[str, dict]]:
 
 def credential_due(row: dict) -> bool:
     credentials = _app_credentials(row)
-    if not any(kind == "service" and not token.get("revoked_at") for kind, token in credentials):
+    live_kinds = {kind for kind, token in credentials if not token.get("revoked_at")}
+    if not {"service", "container_git"} <= live_kinds:
         return True
     now = datetime.now(UTC)
     refresh = _credential_window_days("credential_refresh_days")

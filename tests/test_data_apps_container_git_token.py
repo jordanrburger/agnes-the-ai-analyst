@@ -267,6 +267,16 @@ def test_credential_due_checks_both_credentials_and_legacy_age(data_apps_git_env
     row = repo.get(row["id"])
     start = datetime.now(UTC)
     assert not credential_due(row)
+    git_tokens = [
+        token
+        for token in access_token_repo().list_for_user("owner1", include_revoked=False)
+        if token["name"] == _container_git_token_name("sales", "sales")
+    ]
+    for token in git_tokens:
+        access_token_repo().revoke(token["id"])
+    assert credential_due(row)
+    _mint_container_git_token("sales", "sales", owner)
+    assert not credential_due(row)
     monkeypatch.setattr("app.api.data_apps.datetime", _clock_at(start + timedelta(days=MAX_PAT_TTL_DAYS - 31)))
     assert not credential_due(row)
     monkeypatch.setattr("app.api.data_apps.datetime", _clock_at(start + timedelta(days=MAX_PAT_TTL_DAYS - 29)))
