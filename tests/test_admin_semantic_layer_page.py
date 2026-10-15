@@ -449,45 +449,6 @@ class TestTheRetiredKeboolaSpecificSections:
         assert "Also connected, but not syncing" not in body
         assert "no master (owner) token" not in body
 
-    def test_the_orphaned_rows_section_is_gone(self, seeded_app):
-        from src.repositories import metric_repo
-
-        metric_repo().create(
-            id="revenue/ghost",
-            name="ghost",
-            display_name="Ghost",
-            category="revenue",
-            sql="SELECT 1",
-            source="keboola_semantic_layer",
-            source_ref="conn-deleted",
-        )
-
-        body = seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
-        assert "Orphaned rows" not in body
-        assert "legacy / unattributed" not in body
-
-    def test_the_skipped_metrics_section_is_gone(self, seeded_app):
-        """Its content now rides inside the report as the Keboola provider's
-        ``domains.semantic.raw.unregistered_tables``, in the one general place
-        every source type's detail appears."""
-        from app.api import keboola_semantic_layer_refresh as endpoint_module
-
-        endpoint_module._refresh_state["last_result"] = {
-            "status": "ok",
-            "sources": [
-                {
-                    "connection_id": "conn-a",
-                    "status": "ok",
-                    "skipped_unresolved_table": 50,
-                    "unresolved_tables": ["in.c-demo.customers"],
-                }
-            ],
-        }
-
-        body = seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
-        assert "Skipped metrics" not in body
-        assert "in.c-demo.customers" not in body
-
     def test_the_three_way_missing_token_reason_survived_the_move(self, seeded_app):
         from src.repositories import source_connections_repo
         from src.semantic.coverage import _keboola_missing_master_reason

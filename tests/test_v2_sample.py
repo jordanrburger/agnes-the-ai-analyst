@@ -713,17 +713,24 @@ class TestRemoteRowLiveSample:
         assert len(data["rows"]) == 3
 
     def test_remote_wins_over_a_stale_parquet_left_by_a_materialized_era(self, reload_db, monkeypatch):
-        """A row flipped materialized→remote can leave its old parquet on
-        disk. `query_mode='remote'` means every read goes live — serving the
-        stale (possibly empty) copy would silently show outdated data, so the
-        mode check must run BEFORE parquet resolution."""
+        import os
+        from pathlib import Path
+
+        import duckdb as _duckdb
+
+        from app import utils as app_utils
         from app.api import v2_sample
 
-        monkeypatch.setattr(
-            "app.api.v2_sample.resolve_local_parquet_glob",
-            lambda *a, **kw: pytest.fail("remote row must not resolve a local parquet"),
-            raising=False,
-        )
+        stale_dir = Path(os.environ["DATA_DIR"]) / "extracts" / "snowflake" / "data"
+        stale_dir.mkdir(parents=True, exist_ok=True)
+        stale = stale_dir / "sf_flipped.parquet"
+        _duckdb.execute(f"COPY (SELECT 'stale' AS origin) TO '{stale}' (FORMAT PARQUET)")
+        assert app_utils.resolve_local_parquet_glob("sf_flipped", "snowflake", registry_name="sf_flipped") == str(stale)
+
+        def _refuse(*a, **kw):
+            pytest.fail("remote row must not resolve a local parquet")
+
+        monkeypatch.setattr("app.utils.resolve_local_parquet_glob", _refuse)
         conn = reload_db.get_system_db()
         try:
             _ensure_admin1(conn)

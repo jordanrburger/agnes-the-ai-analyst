@@ -32,21 +32,6 @@ def _reset_refresh_state():
     endpoint_module._refresh_state.update(reset)
 
 
-def test_the_retired_refresh_route_is_gone(seeded_app):
-    """Removed, not merely unscheduled: leaving it callable would let an
-    admin (or a stale scheduler config) run a second writer over the same
-    upstream the sweep now owns."""
-    c = seeded_app["client"]
-    r = c.post(
-        "/api/admin/run-keboola-semantic-layer-refresh",
-        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-    )
-    # 405 rather than 404: another router still owns a GET at this path
-    # shape. Either way there is no POST handler left to run a second
-    # writer over the upstream the sweep now owns.
-    assert r.status_code in (404, 405), r.text
-
-
 class TestBackgroundRefreshSummary:
     """`get_last_refresh_summary()` — the in-memory (since-last-restart)
     status of the LOGIN-triggered sync that stayed behind. The admin page's

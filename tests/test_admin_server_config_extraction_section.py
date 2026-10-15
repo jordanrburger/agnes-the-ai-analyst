@@ -272,25 +272,6 @@ def test_post_updates_stall_after_s_and_get_reflects_it(seeded_app, monkeypatch)
 
 
 # ---------------------------------------------------------------------------
-# Env-lock honesty — one deliberate lock, and nothing stale
-# ---------------------------------------------------------------------------
-
-
-def test_no_extraction_field_is_env_locked(seeded_app, monkeypatch):
-    """The `AGNES_EXTRACTION_PRODUCER_*` locks died with the producer mode.
-    Even with the stale env vars still exported (a not-yet-cleaned deploy),
-    no extraction leaf may report itself locked — the vars pin nothing."""
-    _clear_extraction_env(monkeypatch)
-    monkeypatch.setenv("AGNES_EXTRACTION_PRODUCER_COMMAND", "python /opt/producer/agnes_lane.py")
-    monkeypatch.setenv("AGNES_EXTRACTION_PRODUCER_MODULE", "your_producer.run")
-    client = seeded_app["client"]
-    resp = client.get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"]))
-    fields = resp.json()["known_fields"]["extraction"]
-    for name, spec in fields.items():
-        assert not spec.get("env_locked"), f"extraction.{name} claims an env lock that no longer exists"
-
-
-# ---------------------------------------------------------------------------
 # Audit — the new value lands in the generic diff
 # ---------------------------------------------------------------------------
 

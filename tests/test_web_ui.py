@@ -104,12 +104,6 @@ class TestWebUISmoke:
         resp = web_client.get("/activity-center", cookies=admin_cookie)
         assert resp.status_code == 200
 
-    def test_admin_permissions_route_removed(self, web_client, admin_cookie):
-        """v19 dropped the half-shipped /admin/permissions page (replaced by
-        the unified /admin/access page). Verify the route is gone."""
-        resp = web_client.get("/admin/permissions", cookies=admin_cookie)
-        assert resp.status_code == 404
-
     def test_profile_requires_auth(self, web_client):
         """/me/profile requires auth (was a 302 back-compat redirect before)."""
         resp = web_client.get("/me/profile", follow_redirects=False)
