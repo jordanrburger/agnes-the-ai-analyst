@@ -1093,14 +1093,26 @@ describe('ArtifactsFiltersPage', () => {
     expect(document.querySelectorAll('[data-preview="unavailable"]')).toHaveLength(1)
   })
 
-  it('ticks cards in the grid for bulk actions without opening the details', async () => {
+  it('opens the artifact from a click anywhere on its grid card, and ticks it only from the checkbox', async () => {
     window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const user = userEvent.setup()
     const { history } = mount()
     await screen.findByText('Rough notes')
     await user.click(screen.getByRole('checkbox', { name: 'Select Rough notes' }))
     expect(await screen.findByRole('region', { name: 'Selected artifacts' })).toBeInTheDocument()
+    expect(open).not.toHaveBeenCalled()
+    await user.click(screen.getByText('Rough notes summary'))
+    expect(open).toHaveBeenCalledWith(
+      'https://artifacts.example.com/p/d1',
+      '_blank',
+      'noopener,noreferrer',
+    )
+    const title = screen.getByRole('link', { name: 'Rough notes' })
+    expect(title).toHaveAttribute('href', 'https://artifacts.example.com/p/d1')
+    expect(title).toHaveAttribute('target', '_blank')
     expect(history.location.search).not.toContain('sel=')
+    open.mockRestore()
   })
 
   it('lists content systems in their own tab, document types before writing styles', async () => {

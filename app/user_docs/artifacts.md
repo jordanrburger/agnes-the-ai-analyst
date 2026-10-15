@@ -628,7 +628,10 @@ artifact is a card that opens with a small preview of how it looks now, or
 in this browser. A preview loads once its card comes on screen and is let go
 when it scrolls away, so a long grid stays quick. It is read
 only: live data and the reader menu load only when you open the artifact
-itself. Select a card to see its details, as with a row. Each card has a checkbox
+itself. Select a card, anywhere outside its checkbox and buttons, to open the
+artifact in a new tab; its **…** menu has **Show details** for the details
+beside the list. A trashed artifact cannot be opened, so its card shows the
+details instead. Each card has a checkbox
 in the corner of its preview, shown on hover and on every card once you have
 ticked one, for the same actions on several artifacts as in the list. When an artifact has an uploaded or extracted
 [cover image](#cover-image-and-link-previews), the card shows it instead of the live preview. A card shows a plain

@@ -36,6 +36,7 @@ import {
 import { ArtifactDrawer } from './ArtifactDrawer'
 import {
   ArtifactCard,
+  readerUrl,
   columns,
   ownerName,
   type DetailsFocus,
@@ -1070,6 +1071,7 @@ export function ArtifactsFiltersPage({
             : 'indeterminate',
       onChange: (on) => setChecked(on ? new Set(visibleIds) : new Set()),
     }).filter((col) => !(docked && (col.id === 'made_by' || col.id === 'status')))
+    const cards = narrow || layout === 'grid'
     return (
       <IndexBody<ArtifactRowData>
         columns={tableColumns}
@@ -1077,7 +1079,7 @@ export function ArtifactsFiltersPage({
         rowKey={(r) => r.id}
         state={ready}
         messages={messages}
-        view={narrow || layout === 'grid' ? 'cards' : 'table'}
+        view={cards ? 'cards' : 'table'}
         card={(row) => (
           <ArtifactCard
             row={row}
@@ -1085,7 +1087,11 @@ export function ArtifactsFiltersPage({
             preview={layout === 'grid' ? <ArtifactPreview row={row} api={api} /> : undefined}
           />
         )}
-        onRowActivate={(row) => showDetails(row)}
+        onRowActivate={(row) => {
+          const url = cards ? readerUrl(row) : null
+          if (url) window.open(url, '_blank', 'noopener,noreferrer')
+          else showDetails(row)
+        }}
         selectedKey={search.sel}
         footer={footer}
         groups={groupRows(drawn, display.group, me, [...selectedTags, ...tags.map((t) => t.tag)])}
