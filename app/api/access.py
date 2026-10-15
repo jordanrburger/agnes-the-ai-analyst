@@ -2185,6 +2185,21 @@ class TableAccessDiagnosis(BaseModel):
     readable: bool = True
 
 
+class AddablePackage(BaseModel):
+    id: str
+    name: str | None = None
+
+
+class TableStackHint(BaseModel):
+    """A table the caller cannot read yet but is entitled to: data packages
+    already granted to them carry it and are not in their stack, so a
+    subscription is all that is missing. Only ever names packages the caller
+    can already browse."""
+
+    table_id: str
+    available_in: list[AddablePackage]
+
+
 class EffectiveAccessResponse(BaseModel):
     is_admin: bool
     items: list[EffectiveAccessItem]
@@ -2197,6 +2212,16 @@ class EffectiveAccessResponse(BaseModel):
     # carry zero `resource_type='table'` rows at all). Additive: `items`
     # keeps its existing shape and meaning untouched.
     tables: list[TableAccessDiagnosis] = []
+    table_stack_hint: TableStackHint | None = None
+
+
+def _table_stack_hint(user: dict, table: str | None, conn: duckdb.DuckDBPyConnection) -> TableStackHint | None:
+    if not table:
+        return None
+    from src.rbac import unsubscribed_package_hint
+
+    hint = unsubscribed_package_hint(user, table, conn)
+    return TableStackHint(**hint) if hint else None
 
 
 def _table_access_diagnoses(
@@ -2633,6 +2658,13 @@ me_router = APIRouter(prefix="/api/me", tags=["me"])
     response_model=EffectiveAccessResponse,
 )
 def my_effective_access(
+    table: str | None = Query(
+        default=None,
+        description=(
+            "Registered table id or name. When the caller cannot read it but a data package already "
+            "granted to them carries it, `table_stack_hint` names that package."
+        ),
+    ),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
     scope: ReadScope = Depends(get_read_scope),
@@ -2650,6 +2682,15 @@ def my_effective_access(
     ``surface='stack'`` admin token (the ``agnes init`` default) audits
     itself as filtered, exactly like a live ``agnes query`` call with that
     same token would be (§12: "policies follow the credential surface").
+
+    ``table`` asks the one question the positive-only ``tables`` list cannot
+    answer: "I cannot read this table — is it one subscription away?". When
+    the caller cannot read it but a data package already granted to them
+    carries it and is not in their stack, ``table_stack_hint`` names those
+    packages. Every other case leaves it null — the table does not exist, no
+    package granted to the caller carries it, the caller already reads it, or
+    the instance runs auto-membership — so a table the caller is not entitled
+    to answers exactly like one that does not exist.
     """
     # A RESTRICTED principal answers this itself rather than being indexed.
     # `get_current_user` returns `AgentPrincipal` / `SessionPrincipal` /
@@ -2732,4 +2773,5 @@ def my_effective_access(
         is_admin=is_user_admin(user_id),
         tables=tables,
         items=list(grouped.values()),
+        table_stack_hint=_table_stack_hint(user, table, conn),
     )
