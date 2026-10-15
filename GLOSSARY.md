@@ -701,6 +701,10 @@ _Avoid_: Conversation analytics, observability (alone), session telemetry (that 
 One structured fact Session Analysis records about one conversation, such as what the person wanted, whether it succeeded, why it failed, or how the person reacted. It holds no names or literal data values.
 _Avoid_: Tag, label, annotation (a Semantic Annotation), metadata
 
+**User Sentiment**:
+The Conversation Facet for how the person reacted to the answers, judged only from what they wrote after their first request: no reaction, positive, neutral, negative or frustrated. **No reaction** means they wrote nothing after the request, or nothing that shows how they took it; it is the default and is never counted as neutral. Sentiment is reported over conversations with more than one turn, and no reaction is one of the levels counted there.
+_Avoid_: Satisfaction, mood, tone
+
 **Conversation Topic** _(not built yet)_:
 A recurring kind of request on one instance, found by grouping similar conversations, with a short name and description. It keeps its identity and name from one regrouping to the next unless the conversations behind it really change. Each conversation keeps its own short label beneath its Topic.
 _Avoid_: Topic (alone; an Artifact Topic is a different thing), cluster, intent, task category

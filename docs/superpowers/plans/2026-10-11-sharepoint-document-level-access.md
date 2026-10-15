@@ -213,13 +213,14 @@ builds a SharePoint-only restriction for it. O2, O3 and O4 were decided on 2026-
 | 2 | Permission store and discovery | tables, rate limiter, SharePoint REST client, mapper, first walk, membership snapshots | 1 | 472 ACL sets `ok` on mirror-a (467 roots, 3 fixture roots, `C/c-notes.docx` (unique since 2026-10-12 for S28), the drive root); persona snapshots equal SharePoint and Entra; the N1 and N9 counts and log lines (S27, S28 data part) | L |
 | 3 | Predicate on search and collections | `readable_sp_sets`, converted text surfaces, readiness on the connection page | 2 | S03, S06, S07, S08 (text), S21, F01; latency within budget | L |
 | 4 | Fact graph and aliases | per-file graph visibility, alias provenance by file, readable facets | 3 | S01, S04, S08 step 3, S23 | L |
+| 4b | Library facets by ACL set | `node_collection_acl_membership` (fact counts per collection and ACL set), kept by Postgres triggers on `claims`, `sp_file_bindings` and `corpus_files`; exact per-reader facets, typeahead and fact count | 4 | S04; leak matrix equal to main in both modes; responses equal to the exact claims scan on the 1M bench | M |
 | 5 | Freshness | `sp-delta` with two cursors, webhook generation, recovery, reconcile, `410` path, staleness | 2 | S10–S15, S19, S22, F02, F03, F07–F09 with timings | L |
 | 6a | Derived content | digest, memory and agent-memory manifests, manifest before auto-apply, pull | 3 | S05, S29 | M |
 | 6b | Chat runtime | per-turn marks, delegation, builder warning and channel notice | 3 | S02, S09, S20, S24, F04, F11 | M |
 | 7 | Folder Reindex | O4(b) | 3, 5 | S16, S17, F05, F10, F12 | M |
 | 8 | Retirement | zones, mirrored mode, sweep, old keys, `read_model` | all, plus the customer on `document` for 2 weeks | upgrade test on a clone | M |
 
-Slices 0 and 1 can be built in parallel; 2 follows 1 (it reads `sp_origin`). 4, 6a and 6b follow 3; 5 follows 2 and can run in parallel with 3; 7 follows 3 and 5.
+Slices 0 and 1 can be built in parallel; 2 follows 1 (it reads `sp_origin`). 4, 6a and 6b follow 3; 4b follows 4; 5 follows 2 and can run in parallel with 3; 7 follows 3 and 5.
 
 ## 5. Shared end-to-end environment
 
@@ -474,7 +475,7 @@ slice 2's walk, `document` mode:
    claims and delete aliases left without a source (code map §2.4 lists the five delete paths). Legacy rows without
    a file are hidden for SharePoint collections when `scope.sp_enforced` (a residual mode check listed in
    §2) until re-extraction (a backfill job re-runs fact extraction per collection, budgeted).
-4. Library facets and typeahead: labels from aliases with a readable file source; counts from readable claims with
+4. Superseded by slice 4b: do not build `node_file_membership`. Original text: Library facets and typeahead: labels from aliases with a readable file source; counts from readable claims with
    tiers and `wrong`/`restricted` corrections. The per-collection membership tables cannot express per-file access:
    add per-file membership (`node_file_membership`), and make one writer at ingest maintain it and
    `node_collection_membership` together (or turn the collection table into a view over it).
@@ -482,6 +483,39 @@ slice 2's walk, `document` mode:
 **Check.** S01 (O1(b): `p-none` gets no hit and `404`), S04 (with the fixture ontology's `client` type), S08 step 3
 (a `revealed` correction does not show Orvantis to `p-none`), S23 (single-source alias gone) and a new case: an
 alias that only one deleted file carried disappears while its entity stays through other files.
+
+---
+
+## Slice 4b: Library facets by ACL set
+
+Delivered by #4362 (PR #4537). It replaces the per-file membership that slice 4 task 4 proposed
+(`node_file_membership`): counting per file did not scale, so facts are counted per collection and ACL set instead.
+
+**Tasks.**
+
+1. Table `node_collection_acl_membership (corpus_id, acl_set_id, fact_id, documents_count)`. Key `0` stands for
+   files that are not SharePoint-origin; a SharePoint file counts under its verified ACL set and not at all
+   while it is not verified. Only claims without an audience count; a collection where the reader has audience
+   classes falls back to the exact claims scan for that collection.
+2. Postgres statement triggers keep the table in the same transaction as every write to `claims`,
+   `sp_file_bindings` and `corpus_files` (a row trigger before a file delete, and on truncate), so the table
+   cannot drift from the claims, also through cascades, consolidation and ad hoc SQL. Python write paths are
+   unchanged.
+3. Locks: a shared advisory lock per collection for claim writes, an exclusive one for binding and file
+   changes, and an exclusive lock per file bucket (64 buckets per collection) for claim writes, all taken in one
+   sorted order. The multi-file ingest path takes its locks up front. Writes to the three tables are refused
+   outside READ COMMITTED.
+4. The migration fills the table in one transaction. `POST /api/admin/graph/stats/rebuild` rebuilds it.
+5. Readers in `document` mode count from the table; `collection` mode emits the same SQL as before.
+
+**Check.** S04; the leak matrix equal to main in both modes; responses equal to the exact claims scan on the 1M
+bench; an equivalence test against a full recompute and concurrency tests in both orders.
+
+**Measured cost** (1M bench, also in `collection` mode): about +0.8 ms per single-row claim insert (0.78 ms of
+it fixed per statement, 56 µs per row), 1.9× for a 100k bulk insert, 2–3× for an ACL set change, about +27 µs
+per `corpus_files` update, about 15 s backfill per 2.4M claims while writes wait.
+
+**Follow-up.** Batch claim inserts per file, so the fixed per-statement cost is paid once per file.
 
 ---
 
@@ -691,13 +725,23 @@ lost; every SharePoint file still bound; the leak matrix unchanged before and af
 ## 6. Rollout on the customer instance
 
 1. Slice 0 as soon as it is merged (no setting).
-2. Slices 1 and 2 deployed; `read_model` stays `collection`. The first walk runs; the connection page shows ACL set
+2. What deploying slices 1 and 2 means on the customer instance (it happens in step 5, together with the rest): `read_model` stays `collection`. The first walk runs; the connection page shows ACL set
    status, ignored entries (N9), redeemed organization links (N1) and the measured rate. Users see no change. Consent (design §6), added to the customer's
    existing app, which already has Graph `Sites.Selected` with `read` site grants and a certificate:
    SharePoint-API `Sites.Selected` (the existing site grants cover it) and Graph `User.Read.All`.
-3. Slices 3–7 deployed (6a, 6b and 7 are built alongside 4 and 5); Run B of the whole test plan passes on the test
-   tenant.
-4. Before the switch, confirm with the customer's IT that they use neither restricted site access nor restricted
+3. Slices 3–7 and 4b are merged. Run B of the whole test plan passes on the test tenant.
+4. Validation on the dev instance at scale, before the customer deploy:
+   - move fact extraction on dev to the RTX machine (the dev instance has no facts yet);
+   - connect dev to the production mirror (1:8 replica) and extract it;
+   - measure the performance cost against the numbers in slice 4b: ingest and extraction time, the first walk,
+     an ACL set change, the migration backfill, and read latency in `collection` and `document` mode;
+   - switch dev to `document` and check that it behaves as expected (the leak matrix personas, Library, search,
+     chat).
+   The numbers go into the go/no-go for the customer deploy. A cost that is too high is fixed before the deploy
+   (first candidate: the batching follow-up of slice 4b).
+5. Deploy to the customer instance. This is the first deploy of the slices there, so step 2 happens now:
+   `read_model` stays `collection`, consent, then the first walk with numbers approved before it starts.
+6. Before the switch, confirm with the customer's IT that they use neither restricted site access nor restricted
    content discovery on the connected sites (Agnes cannot read either with read-only consent and treats an unread
    policy as not restricted, design §3.4). Announce (D18), then switch the customer instance to `document`. TEAG-314's reworded negative test (O1(b)) runs
    there with `p-none`-like users, read-only.
@@ -709,5 +753,5 @@ lost; every SharePoint file still bound; the leak matrix unchanged before and af
    After the first walk on the customer instance, and before the switch, check on the connection panel whether a
    connected site defines a custom permission level without "Open Items". If one does, discuss how the level is used
    with the customer's IT before the switch (§1, decided 2026-10-13).
-5. Slice 8 after two weeks on `document` without a rollback.
-6. Libraries with sensitive documents are added after slice 8 (§2).
+7. Slice 8 after two weeks on `document` without a rollback.
+8. Libraries with sensitive documents are added after slice 8 (§2).

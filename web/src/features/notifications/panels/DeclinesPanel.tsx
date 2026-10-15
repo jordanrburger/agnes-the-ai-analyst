@@ -52,6 +52,7 @@ export function DeclinesPanel({
   const stateKey = ['inbox-sharing', agentId] as const
   const state = useQuery({ queryKey: stateKey, queryFn: () => client.state(agentId), retry: false })
   const dismiss = useMutation({
+    meta: { errorShownInline: true },
     mutationFn: (groupId: string) => client.dismiss(agentId, groupId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: stateKey })
