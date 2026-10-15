@@ -158,64 +158,18 @@ class AgentMemoriesPgRepository:
 
     def revert(self, id: str) -> None:
         with self._engine.begin() as conn:
-            owner = conn.execute(sa.text("SELECT agent_id FROM agent_memories WHERE id = :id"), {"id": id}).scalar()
-            if owner is None:
-                return
-            _lock_agent_memories(conn, owner)
-            reverted = (
-                conn.execute(
-                    sa.text(
-                        """
-                        UPDATE agent_memories
-                        SET status = 'pending', activated_at = NULL
-                        FROM (
-                            SELECT id AS note_id, activated_at AS was_activated_at
-                            FROM agent_memories
-                            WHERE id = :id AND status = 'active'
-                            FOR UPDATE
-                        ) AS prior
-                        WHERE agent_memories.id = prior.note_id
-                        RETURNING agent_memories.agent_id, agent_memories.replaces_id, prior.was_activated_at
-                        """
-                    ),
-                    {"id": id},
-                )
-                .mappings()
-                .first()
-            )
-            if reverted is None or not reverted["replaces_id"] or reverted["was_activated_at"] is None:
-                return
-            conn.execute(
-                sa.text(
-                    """
-                    WITH RECURSIVE lineage(id) AS (
-                        SELECT CAST(:replaced AS TEXT)
-                        UNION
-                        SELECT m.id FROM agent_memories m
-                        JOIN lineage l ON m.replaces_id = l.id
-                        WHERE m.agent_id = :agent_id
-                    )
-                    UPDATE agent_memories
-                    SET status = 'active', archived_at = NULL
-                    WHERE agent_id = :agent_id AND status = 'archived' AND id <> :id
-                      AND archived_at = :retired_at
-                      AND id IN (SELECT id FROM lineage)
-                    """
-                ),
-                {
-                    "replaced": reverted["replaces_id"],
-                    "agent_id": reverted["agent_id"],
-                    "retired_at": reverted["was_activated_at"],
-                    "id": id,
-                },
-            )
+            _revert_with_lineage(conn, id)
+
+    def undo(self, id: str) -> bool:
+        with self._engine.begin() as conn:
+            if not _revert_with_lineage(conn, id):
+                return False
+            _archive(conn, id)
+        return True
 
     def archive(self, id: str) -> None:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE agent_memories SET status = 'archived', archived_at = :archived_at WHERE id = :id"),
-                {"archived_at": datetime.now(UTC), "id": id},
-            )
+            _archive(conn, id)
 
     def restore(self, id: str) -> bool:
         with self._engine.begin() as conn:
@@ -352,4 +306,76 @@ def _retire_lineage(conn: Any, *, agent_id: str, replaced: str, keep_id: str, no
             """
         ),
         {"now": now, "replaced": replaced, "agent_id": agent_id, "keep_id": keep_id},
+    )
+
+
+def _archive(conn: Any, id: str) -> None:
+    conn.execute(
+        sa.text("UPDATE agent_memories SET status = 'archived', archived_at = :archived_at WHERE id = :id"),
+        {"archived_at": datetime.now(UTC), "id": id},
+    )
+
+
+def _revert_with_lineage(conn: Any, id: str) -> bool:
+    owner = conn.execute(sa.text("SELECT agent_id FROM agent_memories WHERE id = :id"), {"id": id}).scalar()
+    if owner is None:
+        return False
+    _lock_agent_memories(conn, owner)
+    reverted = _revert_to_pending(conn, id)
+    if reverted is None:
+        return False
+    if reverted["replaces_id"] and reverted["was_activated_at"] is not None:
+        _reactivate_replaced(
+            conn,
+            agent_id=reverted["agent_id"],
+            replaced=reverted["replaces_id"],
+            retired_at=reverted["was_activated_at"],
+            keep_id=id,
+        )
+    return True
+
+
+def _revert_to_pending(conn: Any, id: str) -> Any:
+    return (
+        conn.execute(
+            sa.text(
+                """
+                UPDATE agent_memories
+                SET status = 'pending', activated_at = NULL
+                FROM (
+                    SELECT id AS note_id, activated_at AS was_activated_at
+                    FROM agent_memories
+                    WHERE id = :id AND status = 'active'
+                    FOR UPDATE
+                ) AS prior
+                WHERE agent_memories.id = prior.note_id
+                RETURNING agent_memories.agent_id, agent_memories.replaces_id, prior.was_activated_at
+                """
+            ),
+            {"id": id},
+        )
+        .mappings()
+        .first()
+    )
+
+
+def _reactivate_replaced(conn: Any, *, agent_id: str, replaced: str, retired_at: datetime, keep_id: str) -> None:
+    conn.execute(
+        sa.text(
+            """
+            WITH RECURSIVE lineage(id) AS (
+                SELECT CAST(:replaced AS TEXT)
+                UNION
+                SELECT m.id FROM agent_memories m
+                JOIN lineage l ON m.replaces_id = l.id
+                WHERE m.agent_id = :agent_id
+            )
+            UPDATE agent_memories
+            SET status = 'active', archived_at = NULL
+            WHERE agent_id = :agent_id AND status = 'archived' AND id <> :id
+              AND archived_at = :retired_at
+              AND id IN (SELECT id FROM lineage)
+            """
+        ),
+        {"replaced": replaced, "agent_id": agent_id, "retired_at": retired_at, "id": keep_id},
     )

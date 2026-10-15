@@ -82,6 +82,7 @@ class TestAdminEndpoint:
     def test_name_at_the_limit_is_accepted(self, seeded_app):
         r = _patch_user(seeded_app, "analyst1", "x" * 120)
         assert r.status_code == 200, r.text
+        assert users_repo().get_by_id("analyst1")["name"] == "x" * 120
 
     def test_omitting_the_name_leaves_it_alone(self, seeded_app):
         r = seeded_app["client"].patch(
@@ -118,7 +119,7 @@ class TestAdminSetNameCommand:
 
 class TestAdminUserDetailPage:
     def _page(self, seeded_app, user_id: str) -> str:
-        r = seeded_app["client"].get(f"/admin/users/{user_id}", headers=_auth(seeded_app["admin_token"]))
+        r = seeded_app["client"].get(f"/_legacy/admin/users/{user_id}", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200, r.status_code
         return r.text
 

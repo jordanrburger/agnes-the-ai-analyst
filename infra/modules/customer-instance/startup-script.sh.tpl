@@ -952,6 +952,11 @@ usermod -aG docker agnes-applier
 mkdir -p /data/state /data/postgres
 chown -R agnes-applier:agnes-applier /data/state
 
+AGNES_CONFIG_HASH=""
+if command -v agnes_release_config_files >/dev/null 2>&1; then
+    AGNES_CONFIG_HASH=$(agnes_config_hash "$APP_DIR") || AGNES_CONFIG_HASH=""
+fi
+
 # Tighten instance.yaml to 0600 — but ONLY when the invariant that makes 0600
 # safe actually holds. The file carries the Postgres URL with its password
 # inline plus any operator-set connector credentials, and root's umask would
@@ -1163,12 +1168,6 @@ if [ -z "$${OAUTH_SECRET_NAME}" ]; then OAUTH_SECRET_NAME="google-oauth-client-s
 GOOGLE_CLIENT_ID=$(gcloud secrets versions access latest --secret="$${OAUTH_ID_SECRET_NAME}" 2>/dev/null || echo "")
 GOOGLE_CLIENT_SECRET=$(gcloud secrets versions access latest --secret="$${OAUTH_SECRET_NAME}" 2>/dev/null || echo "")
 
-# Optional app-level secrets injected via the caller's `runtime_secret_env` map
-# (e.g. ANTHROPIC_API_KEY, SLACK_BOT_TOKEN). Module auto-grants
-# secretAccessor for each map key. Missing / 403 / empty -> silent fallback to ""
-# so the operator can wire a secret name before the value exists; the app
-# surfaces its own missing-key error at startup (e.g. _chat_anthropic_key_ok).
-#
 # Two hardening steps before a value reaches the .env heredoc below:
 # - A MULTILINE value (a PEM, an SA-key JSON) is refused — blanked with a
 #   warning — because written raw it corrupts every following .env line, and
@@ -2393,6 +2392,15 @@ done
 if [ "$COMPOSE_UP_OK" != "1" ]; then
     echo "ERROR: docker compose up failed after 3 attempts"
     exit 1
+fi
+if [ -n "$AGNES_CONFIG_HASH" ] && [ "$EFFECTIVE_AGNES_TAG" = "$IMAGE_TAG" ]; then
+    printf '%s\n' "$AGNES_CONFIG_HASH" > /data/state/config-hash.new \
+        && chmod 0644 /data/state/config-hash.new \
+        && mv -f /data/state/config-hash.new /data/state/config-hash \
+        || echo "WARNING: could not record the config hash in /data/state/config-hash — /api/version reports config_hash=unknown" >&2
+else
+    rm -f /data/state/config-hash
+    echo "INFO: config hash not recorded (resolver missing, or AGNES_TAG=$EFFECTIVE_AGNES_TAG differs from the extracted $IMAGE_TAG) — /api/version reports config_hash=unknown"
 fi
 %{ if data_apps_enabled ~}
 # --- container-metadata-hardening begin (extracted + executed by tests/test_startup_container_metadata_hardening.py) ---

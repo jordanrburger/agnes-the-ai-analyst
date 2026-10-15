@@ -40,6 +40,7 @@ from app.auth.dependencies import get_current_user
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.services.stack_resolver import StackResolver
+from src.sharepoint_access import turn_marks
 from src.sharepoint_access.scope import read_scope_for_request
 
 logger = logging.getLogger(__name__)
@@ -395,6 +396,7 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
     first_file = None
     if file_count == 1:
         f0 = files[0]
+        turn_marks.note_files([f0.get("id")])
         first_file = {
             "filename": f0.get("filename"),
             "file_type": f0.get("file_type"),

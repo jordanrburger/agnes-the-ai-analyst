@@ -35,7 +35,8 @@ class TestSyncStateRepository:
         repo = SyncStateRepository(db_conn)
         repo.update_sync(table_id="orders", rows=100, file_size_bytes=500, hash="h1")
         last = repo.get_last_sync("orders")
-        assert last is not None
+        assert last == repo.get_table_state("orders")["last_sync"]
+        assert repo.get_last_sync("customers") is None
 
     def test_get_all_states(self, db_conn):
         from src.repositories.sync_state import SyncStateRepository

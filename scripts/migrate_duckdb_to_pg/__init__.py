@@ -73,6 +73,8 @@ MigrationTask = GenericCopyTask
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
     "admin_queue_notification_state": ["queue_key"],
+    "personal_agents": ["user_id"],
+    "personal_agent_spend": ["attempt_id"],
     "admin_queue_backlog": ["queue_key", "item_id"],
     "notification_inbox_seen": ["user_id"],
     "chat_broker_tickets": ["token"],
@@ -80,6 +82,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_turns": ["chat_id", "turn_id"],
     "client_session_events": ["part", "session_id", "event_key"],
     "telemetry_batches": ["received_on", "id"],
+    "private_client_sessions": ["client_session_id", "user_id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
     "purchased_access_groups": ["access_id", "group_id"],
     "wallet_notice_settings": ["user_id"],
@@ -166,6 +169,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # fact-graph alias provenance (0084) — per-corpus join table over
     # node_aliases, likewise PG-only with no DuckDB source.
     "node_alias_sources": ["type", "natural_key", "corpus_id"],
+    "node_alias_file_sources": ["type", "natural_key", "corpus_file_id"],
     # external SSO login (0079) — PG-only with no DuckDB source; the
     # identity table's PK IS the bound user (one external identity per
     # user), and sso_config keeps its default "id" PK.
@@ -186,6 +190,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # per-type companion to graph_collection_stats (0110) — PG-only with no
     # DuckDB source; keyed by (collection, type), not "id".
     "node_collection_type_counts": ["corpus_id", "type"],
+    "node_collection_acl_membership": ["corpus_id", "acl_set_id", "fact_id"],
     # conversation-corpus push sink resume point (0118) — PG-only with no
     # DuckDB source; keyed by the sink's name, not "id".
     "export_watermarks": ["name"],
@@ -259,6 +264,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "sp_membership_snapshot_members": ["user_id", "generation", "principal_kind", "principal_ref"],
     "sp_walk_items": ["connection_id", "drive_id", "epoch", "item_id"],
     "sp_walk_reads": ["connection_id", "drive_id", "epoch", "item_id"],
+    "artifact_follows": ["user_id", "artifact_id"],
+    "personal_agent_settings": ["user_id"],
 }
 
 

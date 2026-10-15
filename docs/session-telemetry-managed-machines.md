@@ -57,7 +57,10 @@ each person run `agnes telemetry enable`.
   ```
 
   Assigning moves the identity's existing sessions to that account.
-- Only `agnes.user` and `user.email` are read. There is no device attribute.
+- Only `agnes.user` and `user.email` are read for attribution. The one other
+  resource attribute read is `os.type`, kept on the session as `os_type`
+  (`darwin`, `linux`, `windows`) so a rollout that misbehaves on one platform
+  can be checked from the session overviews. There is no device attribute.
 - **Claude desktop app, Code tab.** The desktop app starts its bundled Claude
   Code with its own `OTEL_SERVICE_NAME=claude-code-desktop` and
   `OTEL_RESOURCE_ATTRIBUTES`, and settings cannot override either (measured on
@@ -233,6 +236,12 @@ member, and the CLI acts on it:
   hand-edited settings file). When enabling fails, the step is an `error`, so
   the next session opens with Claude telling the person.
 - `agnes telemetry status` and `agnes doctor` show `required by server`.
+- `agnes admin telemetry required` (`GET /api/admin/telemetry/required`, MCP
+  `admin_telemetry_required`) lists the members of those groups with when
+  their last session arrived and whether they hold a telemetry token; a member
+  with no session in the last 7 days (`--stale-after-days`) is marked stale.
+  That is the check to run before anyone is chased: a stale member's `agnes
+  update` will have reported an `error` step on their own machine.
 
 The policy is read on every call: adding a group or a member takes effect at
 the next `agnes onboard` or `agnes update`, without a restart. A member can

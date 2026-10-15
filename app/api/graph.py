@@ -60,7 +60,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.auth.access import require_admin, require_graph_enabled
+from app.auth.access import require_admin, require_graph_enabled, require_graph_for_agent
 from app.auth.dependencies import get_current_user
 from app.auth.read_scope import get_read_scope
 from src.audit_helpers import identity_for_audit, log_safe
@@ -73,6 +73,7 @@ from src.repositories.graph_pg import (
     IngestReservedStableId,
     IngestUnresolvedDocIds,
 )
+from src.sharepoint_access import turn_marks
 from src.sharepoint_access.admin_surface import filter_corrections, redact_ingest_runs, subject_visible
 from src.sharepoint_access.scope import ReadScope
 
@@ -81,8 +82,19 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/api/graph",
     tags=["graph"],
-    dependencies=[Depends(require_graph_enabled)],
+    dependencies=[Depends(require_graph_enabled), Depends(require_graph_for_agent)],
 )
+
+
+class GraphTypeCount(BaseModel):
+    type: str
+    count: int
+
+
+class GraphTypeMapOut(BaseModel):
+    types: List[GraphTypeCount]
+    total: int
+    edge_types: List[GraphTypeCount]
 
 
 class GraphSearchRequest(BaseModel):
@@ -166,10 +178,12 @@ def facts_facets(
         raise HTTPException(status_code=422, detail="no facet types requested")
     if len(wanted) > 12:
         raise HTTPException(status_code=422, detail="too many facet types (max 12)")
-    return {"facets": graph_repo().facet_values(scope, types=wanted, limit_per_type=limit_per_type)}
+    facets = graph_repo().facet_values(scope, types=wanted, limit_per_type=limit_per_type)
+    turn_marks.note_graph_result(scope, facets)
+    return {"facets": facets}
 
 
-@router.get("/type-map")
+@router.get("/type-map", response_model=GraphTypeMapOut)
 def facts_type_map(scope: ReadScope = Depends(get_read_scope)) -> Dict[str, Any]:
     """Live counts per node type AND per edge (relationship) type over
     everything the caller can see — the head of the Library's Knowledge
@@ -252,6 +266,7 @@ def facts_search(
         action="graph.search",
         params={"type": body.type, "result_count": len(result.get("subjects", [])), "limit": body.limit},
     )
+    turn_marks.note_graph_result(scope, result)
     return result
 
 
@@ -292,6 +307,7 @@ def facts_neighbors(
         resource=f"fact:{body.subject_id}",
         params={"node_count": len(result.get("nodes", [])), "edge_count": len(result.get("edges", []))},
     )
+    turn_marks.note_graph_result(scope, result)
     return result
 
 
@@ -343,6 +359,7 @@ def facts_edges(
             "include_claims": body.include_claims,
         },
     )
+    turn_marks.note_graph_result(scope, result)
     return result
 
 
@@ -389,6 +406,7 @@ def facts_claims(
             "limit_applied": bool(result.get("limit_applied")),
         },
     )
+    turn_marks.note_graph_result(scope, result)
     return result
 
 
@@ -1060,7 +1078,7 @@ legacy_router = APIRouter(
     prefix="/api/facts",
     tags=["graph"],
     include_in_schema=False,
-    dependencies=[Depends(require_graph_enabled)],
+    dependencies=[Depends(require_graph_enabled), Depends(require_graph_for_agent)],
 )
 
 for _route in list(router.routes):

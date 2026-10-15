@@ -1188,7 +1188,7 @@ def test_workspace_carries_the_agent_persona_skill_and_memories(seeded_app, kai_
     with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
         claude_md = tar.extractfile("CLAUDE.md").read().decode("utf-8")
         skill = tar.extractfile(".claude/skills/agnes-agent-context/SKILL.md").read().decode("utf-8")
-        memory = tar.extractfile(".claude/agent-memory.md").read().decode("utf-8")
+        memory = tar.extractfile(".claude/rules/agent_memory.md").read().decode("utf-8")
 
     assert claude_md.startswith("You are the revenue analyst.")
     assert "Data access (Agnes platform)" in claude_md, "the persona must carry the data-access rails"

@@ -353,7 +353,6 @@ def test_signin_regrant_pass_preserves_an_admins_optin(repo, monkeypatch):
     )
     repo.add_grant("t-signin", "grp-a", allow_mutating=True)
 
-    monkeypatch.setattr(kprov, "tool_registry_repo", lambda: repo, raising=False)
     from src import repositories as repos_pkg
 
     monkeypatch.setattr(repos_pkg, "tool_registry_repo", lambda: repo)

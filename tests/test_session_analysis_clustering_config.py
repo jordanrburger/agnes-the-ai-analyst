@@ -29,6 +29,7 @@ def test_on_by_default_with_session_analysis(monkeypatch):
         "min_conversations": 100,
         "max_topics": 500,
         "refit_interval_days": 7,
+        "cold_refit_interval_days": 30,
         "refit_drift_threshold": 0.20,
         "random_seed": 42,
         "max_embed_per_run": 2000,

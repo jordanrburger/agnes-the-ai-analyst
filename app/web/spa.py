@@ -66,6 +66,7 @@ from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.router import (
     _artifacts_enabled,
     _build_context,
+    _company_decisions_available,
     _detail_back,
     _get_or_mint_web_csrf,
     _issue_reporting_available,
@@ -145,13 +146,14 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "contribute_skill": get_contribute_skill_enabled,
     "mcp_connector_ui": get_mcp_connector_ui_enabled,
     "metric_governance": get_metric_governance_enabled,
+    "company_decisions": _company_decisions_available,
     "news": get_news_enabled,
     "corporate_memory_v2": _corporate_memory_available,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
 }
-NOT_FOUND_GUARDS: Final = frozenset({"metric_governance"})
+NOT_FOUND_GUARDS: Final = frozenset({"metric_governance", "company_decisions"})
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
     "wallet_settings": wallet_settings_visible,
@@ -349,6 +351,12 @@ def _recipe_slug_exists(slug: str, user: dict[str, Any]) -> bool:
     return visible_recipe_by_slug(slug, user) is not None
 
 
+def _recipe_exists(recipe_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import recipes_repo
+
+    return recipes_repo().get(recipe_id) is not None
+
+
 def _doc_page_exists(slug: str, user: dict[str, Any]) -> bool:
     from app import documentation
 
@@ -490,6 +498,18 @@ def _certified_query_exists(ref: str, user: dict[str, Any]) -> bool:
     return False
 
 
+def _company_decision_readable(_: str, decision_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    from src.company_decisions import service
+    from src.company_decisions.errors import DecisionError
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        service.get_decision(user, decision_id, person_credential=True)
+    except (DecisionError, RequiresPostgresBackend):
+        return False
+    return True
+
+
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from contextlib import contextmanager
 
@@ -558,8 +578,14 @@ ENTITIES: dict[str, EntityLookup] = {
         not_found="certified_query_not_found",
         splat_exists=_certified_query_readable,
     ),
+    "company_decision": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="decision_not_found",
+        splat_exists=_company_decision_readable,
+    ),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
+    "recipe": EntityLookup(exists=_recipe_exists, not_found="recipe_not_found"),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
     "memory_proposal": EntityLookup(
         exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied
@@ -1180,11 +1206,13 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             if len(params) > 1 and lookup.exists_params is not None:
                 found = await run_in_threadpool(lookup.exists_params, request.path_params, user)
             elif splat and lookup.splat_exists is not None:
-                found = lookup.splat_exists(value, request.path_params[_SPLAT_PARAM], user, request.query_params)
+                found = await run_in_threadpool(
+                    lookup.splat_exists, value, request.path_params[_SPLAT_PARAM], user, request.query_params
+                )
             elif lookup.exists_for_query is not None:
-                found = lookup.exists_for_query(value, user, request.query_params)
+                found = await run_in_threadpool(lookup.exists_for_query, value, user, request.query_params)
             else:
-                found = lookup.exists(value, user)
+                found = await run_in_threadpool(lookup.exists, value, user)
             if not found:
                 raise HTTPException(status_code=404, detail=lookup.not_found)
             if lookup.denied is not None:

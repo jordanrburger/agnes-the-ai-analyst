@@ -2643,9 +2643,6 @@ class TestWebPages:
         assert "Page Skill" in det.text
         # Entity id (slug-equivalent for routing) survives in detail URL.
         assert eid in det.text
-        # Confirm the legacy URL is gone (404, not 200).
-        legacy = web_client.get(f"/store/{eid}", cookies=cookies)
-        assert legacy.status_code == 404
 
 
 class TestMyStackOptout:

@@ -173,7 +173,6 @@ def _enable(monkeypatch, mod, memory=False, **cfg_overrides):
                 "user_acknowledgment": False,
                 "follow_up_question": False,
                 "task_completed": True,
-                "estimated_satisfaction": 4,
                 "user_sentiment": "neutral",
                 "task_success_confidence": 0.8,
                 "explicit_feedback": "",
@@ -409,7 +408,6 @@ def test_a_call_near_the_deadline_gets_only_the_remainder(monkeypatch):
                 "user_acknowledgment": False,
                 "follow_up_question": False,
                 "task_completed": True,
-                "estimated_satisfaction": 4,
                 "user_sentiment": "neutral",
                 "task_success_confidence": 0.8,
                 "explicit_feedback": "",
@@ -605,7 +603,6 @@ def test_recovered_session_is_not_forced_into_a_technical_failure():
         user_acknowledgment=False,
         follow_up_question=False,
         task_completed=True,
-        estimated_satisfaction=4,
         user_sentiment="neutral",
         task_success_confidence=0.8,
         explicit_feedback="",
@@ -686,6 +683,31 @@ def test_a_permanent_failure_does_not_pin_the_page_forever(monkeypatch):
 
     assert out["failed"] == 2
     assert marks.value is not None, "a permanent failure pinned the watermark"
+
+
+def test_a_model_the_provider_does_not_serve_fails_the_job_and_holds_the_page(monkeypatch):
+    import app.worker.kinds_session_facets as mod
+    from connectors.llm.exceptions import LLMModelNotFoundError
+    from src.session_analysis.extract import FacetExtractionError, FacetsProviderRefused
+
+    _facets, marks = _enable(monkeypatch, mod, max_concurrent=1)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
+    attempts = []
+
+    def _unknown_model(record, extractor, *, model, timeout_s=None, knowledge_signals=False):
+        attempts.append(record.thread_id)
+        raise FacetExtractionError("nope") from LLMModelNotFoundError("model 'claude-haiku-5.5' not available")
+
+    monkeypatch.setattr(mod, "extract_facets", _unknown_model)
+
+    with pytest.raises(FacetsProviderRefused, match="claude-haiku-5.5") as refused:
+        run_session_facets({})
+
+    assert (refused.value.kind, refused.value.model) == ("model_not_found", "test-model")
+    assert isinstance(refused.value.__cause__, LLMModelNotFoundError)
+
+    assert marks.value is None, "a refused model advanced the walk past conversations it never analysed"
+    assert attempts == ["c0"]
 
 
 def test_a_transient_failure_still_holds_the_page(monkeypatch):

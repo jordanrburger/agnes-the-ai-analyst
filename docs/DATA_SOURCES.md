@@ -533,7 +533,10 @@ raises `remote_scan_too_large`; the result is never returned short, because a
 plausible number that is quietly missing rows is the worst possible answer.
 Warehouse compute is bounded by `remote_query_timeout_seconds` (default 120).
 `bytes_scanned` in the query response therefore means *returned* bytes for
-Databricks rows and *scanned* bytes for BigQuery ones.
+Databricks rows and *scanned* bytes for BigQuery ones. A `dry_run` request
+(`agnes query --dry-run`) checks a Databricks statement and shows the
+warehouse-native SQL, but reports `estimated_bytes: null`: there is nothing to
+estimate with.
 
 **What a remote row cannot do.** The statement runs entirely on the
 warehouse, so it cannot see anything that only exists on this server:

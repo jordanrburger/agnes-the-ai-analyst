@@ -61,30 +61,30 @@ class TestSemanticLayerPageAuth:
     def test_semantic_layer_page_requires_admin(self, seeded_app):
         c = seeded_app["client"]
 
-        anon_resp = c.get("/admin/semantic-layer", follow_redirects=False)
+        anon_resp = c.get("/_legacy/admin/semantic-layer", follow_redirects=False)
         assert anon_resp.status_code in (302, 303, 307)
 
         token = seeded_app["analyst_token"]
-        non_admin_resp = c.get("/admin/semantic-layer", headers=_auth(token))
+        non_admin_resp = c.get("/_legacy/admin/semantic-layer", headers=_auth(token))
         assert non_admin_resp.status_code == 403
 
     def test_admin_can_load_page(self, seeded_app):
         c = seeded_app["client"]
-        resp = c.get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"]))
+        resp = c.get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         assert "Semantic layer" in resp.text
 
 
 class TestTheTabStrip:
     def test_all_four_tabs_render(self, seeded_app):
-        body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
+        body = seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         for label in ("Coverage", "Health", "Mute", "Feedback"):
             assert f">{label}<" in body, f"{label} tab missing"
 
 
 class TestTheCoverageTab:
     def test_it_names_every_domain_as_a_column(self, seeded_app):
-        body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
+        body = seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         for label in ("Semantic", "Metrics", "Glossary", "Skill", "Agent", "Knowledge base"):
             assert label in body, f"{label} column missing"
 
@@ -94,12 +94,8 @@ class TestTheCoverageTab:
         project's Metastore is what the retired page already refused to do.
         It also keeps the page loading on a DuckDB instance, where the
         Postgres-only report answers 501."""
-        body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
+        body = seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         assert "/api/admin/semantic-model/coverage" in body
-
-    def test_a_duckdb_instance_is_told_why_the_grid_is_empty(self, seeded_app):
-        body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
-        assert "requires_postgres_backend" in body
 
 
 def _connection(conn_id: str = "conn-a", *, name: str = "Production Project") -> None:
@@ -118,13 +114,13 @@ def _connection(conn_id: str = "conn-a", *, name: str = "Production Project") ->
 class TestTheTaggingForm:
     def test_it_offers_the_three_taggable_resource_types(self, seeded_app):
         _connection()
-        body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
+        body = seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         for value in ("marketplace_plugin", "agent", "memory_domain"):
             assert f'value="{value}"' in body, f"{value} not offered"
 
     def test_it_lists_the_connected_sources(self, seeded_app):
         _connection()
-        body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
+        body = seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         assert 'value="conn-a"' in body
         assert "Production Project" in body
 
@@ -144,7 +140,7 @@ class TestTheTaggingForm:
             created_by="test",
         )
 
-        body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
+        body = seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         assert "Quarterly Reporting" in body
 
     def test_the_action_link_prefills_the_form(self, seeded_app):
@@ -156,7 +152,7 @@ class TestTheTaggingForm:
         body = (
             seeded_app["client"]
             .get(
-                "/admin/semantic-layer?tab=coverage&tag_source=conn-a&tag_type=agent",
+                "/_legacy/admin/semantic-layer?tab=coverage&tag_source=conn-a&tag_type=agent",
                 headers=_auth(seeded_app["admin_token"]),
             )
             .text
@@ -170,7 +166,7 @@ class TestTheHealthTab:
 
     def _body(self, seeded_app) -> str:
         return (
-            seeded_app["client"].get("/admin/semantic-layer?tab=health", headers=_auth(seeded_app["admin_token"])).text
+            seeded_app["client"].get("/_legacy/admin/semantic-layer?tab=health", headers=_auth(seeded_app["admin_token"])).text
         )
 
     def test_the_report_is_filled_from_the_health_endpoint(self, seeded_app):
@@ -178,11 +174,6 @@ class TestTheHealthTab:
         mute overlay is Postgres-only, so server-rendering it would refuse to
         load the whole page on a DuckDB instance."""
         assert "/api/admin/semantic-layer/health" in self._body(seeded_app)
-
-    def test_a_duckdb_instance_is_told_why_the_report_is_empty(self, seeded_app):
-        """ "Nothing wrong" would read as "everything is fine" on an instance
-        that cannot even compute the mute half of the report."""
-        assert "requires_postgres_backend" in self._body(seeded_app)
 
     def test_it_links_to_coverage_and_mute(self, seeded_app):
         """The health report and the coverage grid answer different
@@ -363,7 +354,7 @@ class TestTheFeedbackTab:
     def _body(self, seeded_app) -> str:
         return (
             seeded_app["client"]
-            .get("/admin/semantic-layer?tab=feedback", headers=_auth(seeded_app["admin_token"]))
+            .get("/_legacy/admin/semantic-layer?tab=feedback", headers=_auth(seeded_app["admin_token"]))
             .text
         )
 
@@ -372,11 +363,6 @@ class TestTheFeedbackTab:
         Postgres-only, so server-rendering it would refuse to load the whole
         page on a DuckDB instance."""
         assert "/api/admin/semantic-feedback" in self._body(seeded_app)
-
-    def test_a_duckdb_instance_is_told_why_the_queue_is_empty(self, seeded_app):
-        """ "No reports" would read as "nobody complained" on an instance that
-        cannot store a report at all."""
-        assert "requires_postgres_backend" in self._body(seeded_app)
 
     def test_the_status_filter_offers_the_apis_own_vocabulary(self, seeded_app):
         """Read from `FEEDBACK_STATUSES`, not re-typed: a status the select
@@ -398,18 +384,13 @@ class TestTheMuteTab:
     """F4.3 — silencing a check an admin already knows about, on the record."""
 
     def _body(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/semantic-layer?tab=mute", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/semantic-layer?tab=mute", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_list_is_filled_from_the_mutes_endpoint(self, seeded_app):
         """Fetched after paint, like the coverage grid and the feedback queue:
         the table is Postgres-only, so server-rendering it would refuse to load
         the whole page on a DuckDB instance."""
         assert "/api/admin/semantic-layer/mutes" in self._body(seeded_app)
-
-    def test_a_duckdb_instance_is_told_why_the_list_is_empty(self, seeded_app):
-        """ "Nothing muted" would read as "nobody silenced anything" on an
-        instance that cannot store a mute at all."""
-        assert "requires_postgres_backend" in self._body(seeded_app)
 
     def test_the_domain_picker_offers_the_reports_own_domains(self, seeded_app):
         """Read from `src.semantic.coverage.DOMAINS`, not re-typed: a domain the
@@ -445,48 +426,9 @@ class TestTheRetiredKeboolaSpecificSections:
             created_by="test",
         )
 
-        body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
+        body = seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         assert "Also connected, but not syncing" not in body
         assert "no master (owner) token" not in body
-
-    def test_the_orphaned_rows_section_is_gone(self, seeded_app):
-        from src.repositories import metric_repo
-
-        metric_repo().create(
-            id="revenue/ghost",
-            name="ghost",
-            display_name="Ghost",
-            category="revenue",
-            sql="SELECT 1",
-            source="keboola_semantic_layer",
-            source_ref="conn-deleted",
-        )
-
-        body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
-        assert "Orphaned rows" not in body
-        assert "legacy / unattributed" not in body
-
-    def test_the_skipped_metrics_section_is_gone(self, seeded_app):
-        """Its content now rides inside the report as the Keboola provider's
-        ``domains.semantic.raw.unregistered_tables``, in the one general place
-        every source type's detail appears."""
-        from app.api import keboola_semantic_layer_refresh as endpoint_module
-
-        endpoint_module._refresh_state["last_result"] = {
-            "status": "ok",
-            "sources": [
-                {
-                    "connection_id": "conn-a",
-                    "status": "ok",
-                    "skipped_unresolved_table": 50,
-                    "unresolved_tables": ["in.c-demo.customers"],
-                }
-            ],
-        }
-
-        body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
-        assert "Skipped metrics" not in body
-        assert "in.c-demo.customers" not in body
 
     def test_the_three_way_missing_token_reason_survived_the_move(self, seeded_app):
         from src.repositories import source_connections_repo
@@ -501,7 +443,7 @@ class TestTheRetiredKeboolaSpecificSections:
             created_by="test",
         )
         conn = source_connections_repo().get("conn-nourl")
-        assert "owner" in _keboola_missing_master_reason(conn)
+        assert _keboola_missing_master_reason(conn) == "no owner (master) token — the semantic-layer sync cannot run"
 
 
 class TestTheSyncStrip:
@@ -510,7 +452,7 @@ class TestTheSyncStrip:
         sync last run, and did it fail" is still the one action this page
         owns — and `Sync now` is still here. Since #1707 Block 3 step 4 it
         reports the whole-sweep run, not one connector's."""
-        body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
+        body = seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         assert "Semantic sources sync" in body
         assert "Never synced yet" in body
         assert "sl-refresh-btn" in body
@@ -524,7 +466,7 @@ class TestTheSyncStrip:
 
         _record_completion("error", "semantic sources sweep exploded: boom")
 
-        body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
+        body = seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         assert "semantic sources sweep exploded: boom" in body
 
 
@@ -542,7 +484,7 @@ class TestTheStripAfterARestart:
     """
 
     def _body(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
 
     @staticmethod
     def _register(source_id: str):

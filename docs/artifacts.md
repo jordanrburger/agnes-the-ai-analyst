@@ -113,22 +113,46 @@ and backups, is in the on-prem runbook:
   **per-VM prefix** `agnes/artifacts/<vm name>`, so instances sharing the
   one bucket never share object keys).
 
-Which VM gets a reader host: the module-wide `artifacts_host` applies to
-the **prod VM only** (a module call's variables reach every VM, and two VMs
-cannot both answer one hostname). A dev VM opts in with its own
-`artifacts_host`; `prod_instance.artifacts_host` overrides the module-wide
-value. Plan fails when Artifacts is enabled with no host anywhere, when two
-VMs resolve the same host, or when a VM's host equals its `domain` /
-`domain_alias`.
+Which VM gets a reader host, first match wins:
+
+1. the VM's own `artifacts_host` (`prod_instance.artifacts_host`,
+   `dev_instances[].artifacts_host`);
+2. on the **prod VM only**, the module-wide `artifacts_host` (a module
+   call's variables reach every VM, and two VMs cannot both answer one
+   hostname);
+3. on the **prod VM only**, `artifacts.<prod_instance.domain>`;
+4. nothing: a dev VM without its own `artifacts_host`, or a prod VM with an
+   empty `domain` and no explicit host, serves no Artifacts.
+
+So an instance whose prod reader host is `artifacts.<domain>` needs only
+`artifacts_enabled = true` in Terraform; set a host explicitly when it is
+anything else. A dev VM stays opt-in: nothing is derived for it, so turning
+Artifacts on never replaces a dev VM that did not ask for it. Serving a host
+still needs a DNS record for it and TLS on that VM: `tls_mode = "caddy"`
+with a non-empty VM `domain` (the reader-host site block has no `tls`
+directive, so Caddy's automatic HTTPS gets it a public ACME certificate
+whatever the primary site's issuer is; an explicit reader host does not stand
+in for the domain), or corporate-PKI cert-file mode (`tls_mode = "none"` with
+certificate files that `agnes-tls-rotate.sh` keeps on disk and that cover the
+reader host). A dev VM defaults to `tls_mode = "none"` without certificates,
+which starts no Caddy.
+Plan fails when Artifacts is enabled with no host anywhere, when two VMs
+resolve the same host, or when a reader host equals any VM's `domain` /
+`domain_alias` (names compare case-insensitively, ignoring a trailing dot).
 
 ```hcl
 module "customer" {
   # ...
-  artifacts_enabled = true
-  artifacts_host    = "hub.agnes.example.com"      # prod
+  artifacts_enabled = true                         # prod: artifacts.agnes.example.com
+  prod_instance = {
+    name   = "agnes-prod"
+    domain = "agnes.example.com"
+  }
   dev_instances = [{
     name           = "agnes-dev"
-    artifacts_host = "hub.dev.agnes.example.com"   # optional, dev opt-in
+    tls_mode       = "caddy"
+    domain         = "dev.agnes.example.com"
+    artifacts_host = "hub.dev.agnes.example.com"   # dev opt-in; nothing is derived for a dev VM
   }]
 }
 ```
@@ -146,7 +170,8 @@ serves Artifacts, and the same apply deletes the HMAC key and both secrets;
 the bucket and its objects are untouched, so rolling back is setting `s3`
 again.
 
-The `artifacts_hosts` output lists the resolved host per VM (`""` = off).
+The `artifacts_hosts` output lists the resolved host per VM, derived ones
+included (`""` = off); each needs a DNS record pointing at its VM.
 The module does **not** manage DNS for any hostname (not even the primary
 `domain`); DNS is operator-managed the same way the main domain already is.
 
@@ -1983,6 +2008,186 @@ and `agnes artifact watch add|list|remove`, and the MCP tools
 create a channel or a watch (`403 watch_requires_user_credential`): a standing
 subscription is set up by a person. An admin may list every user's watches on
 an artifact (`GET /api/artifacts/{id}/watches?all=true`, audited) for support.
+
+## Follows and the event feed
+
+A **follow** is a person's own interest in an artifact. It is separate from a
+**watch**, which is a delivery subscription (a channel plus the changes routed
+into it): a follow decides which events concern a person, a watch decides where
+a delivery goes. Both belong to the person; an owner never sees who follows.
+Off by default behind the `personal_artifact_agent` switch (`docs/feature-flags.md`):
+with it off no event is recorded, no follow is created and every follow route
+answers `409 personal_artifact_agent_disabled`. Postgres only (`501` on a
+DuckDB-backed instance).
+
+**Events.** Every version published, status change, comment, reply, mention and
+named share writes a row to `artifact_events` in the same transaction as the
+change, so a change that rolls back leaves no event. The row's `position` (the
+reader's cursor) is stamped after commit by the `artifact-event-sequence` job
+(also queued every minute by the scheduler), in commit order, so a transaction
+that commits late always gets a later position than one a reader already passed.
+A `version` event is recorded for every live version published, whether or not
+the head moved (`detail.head_moved`, with `from_version` and `to_version` when it
+did), and for a head change on its own. A `status` event is recorded only for a
+real move between `draft` and `final`: trashing, restoring and expiry are not
+status events for followers, and the feed hides an artifact the reader can no
+longer open. `version`, `status` and `comment` events have the `followers` audience; `mention`
+and `share` have the `recipient` audience and reach only the person named.
+`artifact-follow-maintenance` (hourly) deletes events older than
+`artifacts.follows.events_retention_days` (90) and requeues backfills stuck in
+`running` for over an hour.
+
+**How a follow is made.** Creating or publishing an artifact, commenting or
+replying on it, being mentioned in a comment, being named in a share and opening
+it in a browser each follow it for the person, strongest source first:
+`manual`, `created`, `published`, `share`, `mention`, `comment`, `reply`,
+`open`. Only `open` expires (`artifacts.follows.open_expiry_days`, 14); any other
+source on the same artifact clears the expiry. Opening is recorded only on the
+head document fetch of a signed-in human: a browser navigation
+(`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`), no prefetch or
+`Origin` header, not an admin view-as, and only when the person can read the
+artifact through their own access (a public-link-only reader does not follow).
+An agent credential (`AgentPrincipal`, an actor carrying `agent_id` or
+`principal`, an `agent_pat` token) never creates a follow and is refused on every
+follow route with `403 follow_requires_user_credential`.
+
+**States.** `active`; `suppressed` after an unfollow, which no automatic
+interaction clears and only a manual follow does; `skipped_limit` when an
+automatic follow was refused at `artifacts.follows.max_per_user` (500) and kept
+so the person can see it. At the cap a new automatic follow is skipped, an old
+one is never evicted. A person can turn automatic following off in
+`/api/me/personal-agent/settings` (`auto_follow`).
+
+**Backfill.** The first automatic follow of a person queues
+`artifact-follow-backfill`: it follows, newest first and up to the cap,
+artifacts they created, commented or replied on, were mentioned in or were
+shared in the last `artifacts.follows.backfill_days` (30), skipping what they
+cannot read, trashed artifacts, suppressed ones and artifacts made by an agent.
+Historical comments do not record whether an agent wrote them, so they are taken
+as the human author's. The job is idempotent: a retry after a crash repeats
+without adding anything.
+
+**The feed.** `GET /api/me/artifact-events?after=&limit=` (`agnes artifact
+events`, MCP `artifact_events`) returns events after a cursor, built by
+`src/artifacts/feed.py::authorized_feed`, the only place access is applied.
+It scans at most `artifacts.follows.feed_scan_limit` (1000) candidates in
+position order, and drops a caller's own actions, events on an artifact they can
+no longer read, and `comment` and `mention` events whose thread they cannot read
+or which was deleted. `next_after` advances to the last scanned position even
+when everything was dropped. A follow only delivers events committed after it
+began and, once expired, before it expired; an unfollow cancels the `mention` and `share` events
+sent to the person before it; a mention or share addressed to them afterwards is
+still delivered.
+
+Surfaces: `GET|POST /api/me/artifact-follows`, `DELETE
+/api/me/artifact-follows/{artifact_id}`, `GET /api/me/artifact-events`,
+`GET|PATCH /api/me/personal-agent/settings`; CLI `agnes artifact follow
+list|add|remove|settings` and `agnes artifact events`; MCP `artifact_follow_list`,
+`artifact_follow_add`, `artifact_follow_remove`, `artifact_events`,
+`personal_agent_settings`. Audit: `artifact.follow.add`,
+`artifact.follow.remove`, `personal_agent.settings.update`.
+
+## Personal artifact agent
+
+Each person who follows an artifact gets a **personal agent**, an ordinary agent
+profile they own (`My artifact agent`, memory writes off, never shareable:
+`409 personal_agent_not_shareable`), provisioned by the `personal-agent-provision`
+job the first time a follow is made. It watches the person's event feed and tells
+them in Agnes when something matters. Same switch as follows
+(`personal_artifact_agent`); decision record
+[ADR 0013](adr/0013-personal-agent-autonomous-wakes.md).
+
+**A wake is a worker job, not a chat.** The `personal-agent-sweep` job (every
+minute) claims, for each person whose agent is active, one durable batch of the
+feed events past their checkpoint: ten minutes after the oldest (`batch_window_minutes`),
+at once for a mention or a share. At most one batch is open per person, at most
+`max_wakes_per_day` start per UTC day and `instance_concurrency` run at once.
+The batch records its exact event positions; a filtered position is covered too,
+so the checkpoint never stalls on an event the person cannot see. The
+`personal-agent-wake` job then runs a bounded Messages loop with the agent's
+pinned model (default `claude-haiku-5-5`, SDK retries off): no session, no
+workspace, no sandbox. At most `max_model_calls` model calls, `max_tool_calls`
+tool calls and `wake_deadline_seconds` seconds; what is left over is
+`unfinished` and the batch is deferred with a `retry_at`.
+
+**What the agent can do.** Its tools are server functions, all evaluated as the
+owner with the admin flag removed and re-checked on every call: `artifact_get`,
+`artifact_read`, `artifact_diff`, `artifact_comments`, `artifact_versions`
+(`src/personal_agent/owner_reads.py`, the same `effective_level` and
+`user_can_read_thread` rules as the reader host) and three that only stage
+intents, `note`, `digest_add` and `message_owner`. An unknown tool name is
+refused. An event wake has no path to write an artifact, a rule or a setting, so
+text in a comment cannot make it change anything; the only effect outward is a
+message to the owner. Titles, comments, notes and content are fenced as
+untrusted. The final model text is never relayed: silence is a recorded
+disposition, not an inference.
+
+**Atomic finish.** `finalize` is one transaction: dispositions for every member
+event (`messaged`, `digest`, `unimportant`, `inaccessible`, `unfinished`), staged
+intents to `final` or `dropped` (a dependency on an artifact or thread the owner
+can no longer read drops it), the outbox, digest and note rows, the agent run
+(`trigger_kind` `event`, shown with cost under the agent's runs) and the
+checkpoint, which advances only when no member is `unfinished`. A retry of a
+crashed wake takes over with its new lease and reuses semantic keys (message: the
+artifact and sorted event ids; note: the artifact; digest: the event), so it never
+duplicates a message. Notes whose artifact is no longer readable leave later
+prompts.
+
+**Delivery.** `personal-agent-deliver` rechecks switch, pause, account and every
+dependency, then publishes to the Agnes inbox. Slack and Telegram are used only
+for `importance: high` and only when linked; the gate runs again immediately
+before each of those sends, each destination is tracked on its own and an
+unconfirmed send is `uncertain`, never resent. A link in the message that does
+not point at this instance's own hosts is replaced by `[link removed]` before a
+Slack or Telegram send. At most `max_messages_per_day` per UTC day, counted and
+claimed under a per-person lock so concurrent deliveries cannot exceed it. Existing mention and share notifications stay
+active and are not replaced.
+
+**Money.** `personal_agent_spend` reserves the upper bound of every model call
+(settled this month + outstanding reservations + the call's cap in tokens at model
+price, cache writes included) under a per-person lock before the call and
+settles it with the real usage. A call whose outcome is unknown keeps its
+reservation; a reservation unsettled for five wake deadlines becomes `unknown`.
+At `autonomous_budget_usd` (2) per calendar month wakes are deferred to the first
+of the next month and the settings show `pause_reason: budget`.
+
+**Pause and rules.** A person pauses with `PATCH /api/me/personal-agent/settings
+{"paused": true}`: no further model calls, staged messages are dropped, the batch
+is deferred without a `retry_at` and resumes when they resume. Standing rules are
+proposed by chatting with the personal agent and applied only by the person: the
+MCP tools `personal_agent_rule_set` and `personal_agent_rule_remove` need
+interactive approval, show the rule text, and the server accepts them only for a
+chat session of the caller's own personal agent, on a web or chat surface, with
+an open turn of that person and no schedule, trigger, delegation or API run
+behind it. Even then they only create a pending change (`state: proposed`, at
+most 20 at a time); the rule or removal takes effect when the person confirms it
+with `POST /api/me/personal-agent/rules/{rule_id}/confirmation` (`agnes personal-agent
+rules confirm ID`) or drops it with `.../reject`. Both are refused
+(`require_human_credential`: `403 sandbox_credential_not_allowed`) to an agent
+session and to any credential that carries one, are CLI and REST only, and are never MCP tools, so
+an agent cannot approve its own proposal. A confirm re-checks the target rule and
+the length limit. The rule's `source_message_id` is the executing turn's human
+message, taken from the turn record, never from the arguments. Rules are
+versioned (a replacement supersedes the old one) and limited to
+`personal_agent.rules_max_chars` (4000) in total. Only active rules reach a wake's
+prompt.
+
+Settings (`/admin/server-config`, section `personal_agent`): `model`,
+`autonomous_budget_usd`, `max_wakes_per_day`, `batch_window_minutes`,
+`max_model_calls`, `max_tool_calls`, `max_input_tokens`, `max_output_tokens`,
+`wake_deadline_seconds`, `instance_concurrency`, `max_messages_per_day`,
+`rules_max_chars`.
+
+Surfaces: `GET /api/me/personal-agent` (binding, month spend, rules, the latest
+wakes with their disposition counts), `GET|POST /api/me/personal-agent/rules`,
+`DELETE /api/me/personal-agent/rules/{rule_id}` (both answer `202` with the
+proposal), `POST /api/me/personal-agent/rules/{rule_id}/confirmation|reject`; CLI
+`agnes personal-agent runs|rules [confirm|reject ID]` and `agnes artifact follow settings --pause|--resume`; MCP
+`personal_agent_status`, `personal_agent_rules`, `personal_agent_rule_set`,
+`personal_agent_rule_remove`. Audit: `personal_agent.rule.set`,
+`personal_agent.rule.remove`, `personal_agent.rule.confirm`,
+`personal_agent.rule.reject`, `personal_agent.settings.update`; the three
+`personal-agent-*` job kinds write `job.run`.
 
 ## Comments
 

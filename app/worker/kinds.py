@@ -1473,6 +1473,48 @@ def _run_artifacts_index(payload: dict) -> dict:
     return run_index_job(payload)
 
 
+def _run_artifact_follow_backfill(payload: dict) -> dict:
+    from src.artifacts.follows import run_backfill_job
+
+    return run_backfill_job(payload)
+
+
+def _run_personal_agent_provision(payload: dict) -> dict:
+    from src.personal_agent.provisioning import run_provision_job
+
+    return run_provision_job(payload)
+
+
+def _run_personal_agent_wake(payload: dict, claim: ClaimContext) -> dict:
+    from src.personal_agent.wake import run_wake
+
+    return run_wake(payload, claim)
+
+
+def _run_personal_agent_sweep(payload: dict) -> dict:
+    from src.personal_agent.batches import run_sweep_job
+
+    return run_sweep_job(payload)
+
+
+def _run_personal_agent_deliver(payload: dict) -> dict:
+    from src.personal_agent.delivery import run_deliver_job
+
+    return run_deliver_job(payload)
+
+
+def _run_artifact_follow_maintenance(payload: dict) -> dict:
+    from src.artifacts.follows import run_maintenance_job
+
+    return run_maintenance_job(payload)
+
+
+def _run_artifact_event_sequence(payload: dict) -> dict:
+    from src.artifacts.events import run_sequence_job
+
+    return run_sequence_job(payload)
+
+
 def _run_artifacts_code_review(payload: dict) -> dict:
     """``artifacts-code-review`` — see ``src.artifacts.code_review.run_code_review_job``."""
     from src.artifacts.code_review import run_code_review_job
@@ -1906,18 +1948,26 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
         raise RuntimeError("sharepoint-folder-reindex: sharepoint.enabled is false — refusing to run")
 
     from app.auth.access import can_access_collection
-    from connectors.sharepoint.folder_reindex import run_folder_reindex
+    from connectors.sharepoint.folder_reindex import (
+        FolderReindexFailed,
+        ReindexFailure,
+        read_scope_for_job,
+        run_folder_reindex,
+    )
     from src.agent_scope_intersection import resolve_caller_authority
 
+    scope = read_scope_for_job(payload)
+    if scope is None:
+        raise FolderReindexFailed(ReindexFailure.ACCESS_REVOKED)
     agent_id = payload.get("requested_by_agent")
     if agent_id:
         allowed = resolve_caller_authority(str(agent_id), payload.get("requested_by_caller")).get(
             "collection", frozenset()
         )
-        return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed)
+        return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed, read_scope=scope)
     requested_by = str(payload["requested_by"])
     return run_folder_reindex(
-        payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id)
+        payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id), read_scope=scope
     )
 
 
@@ -2587,6 +2637,70 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-follow-backfill",
+            handler=_run_artifact_follow_backfill,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-provision",
+            handler=_run_personal_agent_provision,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-wake",
+            handler=_run_personal_agent_wake,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+            takes_claim=True,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-sweep",
+            handler=_run_personal_agent_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-deliver",
+            handler=_run_personal_agent_deliver,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-follow-maintenance",
+            handler=_run_artifact_follow_maintenance,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-event-sequence",
+            handler=_run_artifact_event_sequence,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

@@ -234,7 +234,7 @@ def test_page_renders_as_the_target(va):
     client = va["client"]
     assert _enter(client).status_code == 303
 
-    r = client.get("/me/profile")
+    r = client.get("/_legacy/me/profile")
 
     assert r.status_code == 200
     assert ANALYST_EMAIL in r.text

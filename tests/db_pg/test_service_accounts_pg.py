@@ -52,9 +52,8 @@ def _client():
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_session_mint_refused_for_a_service_account_on_pg(_env):
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     from app.auth.jwt import create_access_token
     from src.repositories import users_repo
     from src.service_accounts import ServiceAccountInteractiveLoginError
@@ -65,13 +64,12 @@ def test_session_mint_refused_for_a_service_account_on_pg(_env):
         create_access_token("svc-1", "svc@service.local")
 
 
+@pytest.mark.pg_only
 def test_pat_mint_still_works_for_a_service_account_on_pg(_env):
     """The whole point of the feature: an admin must still be able to mint a
     durable PAT FOR the service account. typ="pat" is explicit at every real
     call site (app/api/admin_service_accounts.py), so it must sail through
     the exact same function that just refused typ="session" above."""
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     from app.auth.jwt import create_access_token
     from src.repositories import users_repo
 
@@ -113,9 +111,8 @@ def test_session_mint_never_crashes_on_an_unknown_or_fabricated_user_id(_env):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_password_reset_request_does_not_mint_a_token_for_a_service_account(_env):
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     from src.repositories import users_repo
 
     client = _client()
@@ -129,9 +126,8 @@ def test_password_reset_request_does_not_mint_a_token_for_a_service_account(_env
     assert row["reset_token"] is None, "no reset token may be minted for a service account"
 
 
+@pytest.mark.pg_only
 def test_password_setup_request_does_not_mint_a_token_for_a_service_account(_env):
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     from src.repositories import users_repo
 
     client = _client()
@@ -151,9 +147,8 @@ def test_password_setup_request_does_not_mint_a_token_for_a_service_account(_env
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_add_member_to_admin_group_refused_for_a_service_account_on_pg(_env):
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import user_group_members_repo, user_groups_repo, users_repo
     from src.service_accounts import ServiceAccountAdminGroupForbidden
@@ -169,12 +164,11 @@ def test_add_member_to_admin_group_refused_for_a_service_account_on_pg(_env):
     assert user_group_members_repo().has_membership("svc-admin", admin_group["id"]) is False
 
 
+@pytest.mark.pg_only
 def test_add_member_to_a_non_admin_group_still_works_for_a_service_account_on_pg(_env):
     """The guard is scoped to Admin specifically — a service account MUST be
     addable to any ordinary group, since scoped group grants are the entire
     point of the feature."""
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     from src.repositories import user_group_members_repo, user_groups_repo, users_repo
 
     users_repo().create_service_account(id="svc-scoped", email="svc-scoped@service.local", name="Svc")
@@ -219,9 +213,8 @@ def test_add_member_to_admin_group_is_unaffected_for_a_human_row(_env):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_search_recent_includes_service_accounts_deliberately(_env):
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     from src.repositories import users_repo
 
     users_repo().create(id="human-1", email="human@example.com", name="Human")
@@ -239,9 +232,8 @@ def test_search_recent_includes_service_accounts_deliberately(_env):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_service_account_pat_authenticates_scoped_by_its_own_group_grant(_env):
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     import hashlib
     import uuid
 
@@ -266,11 +258,10 @@ def test_service_account_pat_authenticates_scoped_by_its_own_group_grant(_env):
     assert user["id"] == "svc-pat"
 
 
+@pytest.mark.pg_only
 def test_deactivating_a_human_leaves_a_service_account_pat_working(_env):
     """The killer criterion: deactivating an unrelated human account must
     have zero effect on a service account's own PATs."""
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     import hashlib
     import uuid
 
@@ -301,12 +292,11 @@ def test_deactivating_a_human_leaves_a_service_account_pat_working(_env):
     assert user["id"] == "svc-independent"
 
 
+@pytest.mark.pg_only
 def test_deactivating_the_service_account_itself_kills_its_pat(_env):
     """The symmetric case: `users.active` is the SAME flip for a service
     account as for a human — pat_resolver's existing active check does the
     rest with zero new code."""
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     import hashlib
     import uuid
 

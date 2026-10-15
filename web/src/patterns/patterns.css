@@ -389,6 +389,10 @@ tr.is-checked:hover,
   margin-top: 8px;
 }
 
+.pattern-section__body :where(p) + :where(:not(p, ul, ol)) {
+  margin-top: 12px;
+}
+
 .pattern-section :is(.data-table, .ds-table) {
   border: 0;
   border-radius: 0;
@@ -545,6 +549,11 @@ svg[class~='tw:text-warning'] {
 .note--neutral {
   background: var(--ds-surface);
   color: var(--ds-text-secondary);
+}
+
+.pattern-section__body .note--neutral {
+  border-color: transparent;
+  background: var(--ds-surface-sunken);
 }
 
 .note--neutral b {
@@ -3263,8 +3272,20 @@ p.connection__result {
 }
 
 .collapsible-list__detail {
-  padding: 0 0 12px 22px;
+  margin: 0 0 12px 22px;
+  padding: 10px 14px;
+  background: var(--ds-surface-dim);
+  border-radius: var(--ds-radius-md);
   color: var(--ds-text-secondary);
+  overflow-x: auto;
+}
+
+.collapsible-list__detail > :first-child {
+  margin-top: 0;
+}
+
+.collapsible-list__detail > :last-child {
+  margin-bottom: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3488,6 +3509,18 @@ p.connection__result {
   border-radius: var(--ds-radius-card);
   border: 1px solid var(--ds-border);
   background: var(--ds-surface);
+}
+
+.pattern-section__body > .fact-strip {
+  padding: 0 0 14px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.index-page > .kpi-tiles,
+.index-page > .fact-strip {
+  margin-bottom: 14px;
 }
 
 .fact-strip__fact {
@@ -4485,6 +4518,31 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   margin: 8px 0 -24px;
 }
 
+.kpi-tile-link {
+  display: block;
+  border-radius: var(--ds-radius-card);
+  color: inherit;
+  text-decoration: none;
+}
+
+.kpi-tile-link > * {
+  height: 100%;
+}
+
+.kpi-tile-link:hover > * {
+  background: var(--ds-state-hover);
+}
+
+.kpi-tile-link:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: 2px;
+}
+
+.kpi-tile-link[aria-current='true'] > * {
+  background: var(--ds-state-selected-bg);
+  box-shadow: inset 0 0 0 1px var(--ds-primary);
+}
+
 .kpi-spark .recharts-xAxis,
 .kpi-spark .recharts-xAxis-tick-labels {
   display: none;
@@ -4621,10 +4679,32 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   min-height: 0;
 }
 
+.builder-shell__blocked {
+  width: 100%;
+  max-width: 640px;
+  margin: 48px auto;
+}
+
+.builder-link {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.builder-link__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.builder-link__row > :first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
 .builder-shell__panes {
   min-height: 560px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-card);
 }
 
 .builder-shell__stack {
@@ -4885,4 +4965,18 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
 
 .pager__link:hover {
   text-decoration: underline;
+}
+
+.load-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+  font-size: 14px;
+  color: var(--ds-text-muted);
+}
+
+.load-more > :only-child {
+  margin-left: auto;
 }

@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+import pytest
+
+from tests.db_pg.test_agent_share_approval_pg import _auth, _make_owner_and_group, _pg_client
+
+pytestmark = pytest.mark.pg_only
+
+
+@pytest.fixture(autouse=True)
+def _switch_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "personal_artifact_agent" else real(name)
+    )
+
+
+def test_provisioning_is_idempotent_and_keeps_pause(tmp_path, monkeypatch, pg_engine):
+    _pg_client(tmp_path, monkeypatch, pg_engine)
+    _make_owner_and_group()
+    from src.personal_agent.provisioning import ensure_personal_agent, run_provision_job
+    from src.repositories import agents_repo, personal_agents_repo
+
+    first = ensure_personal_agent("owner1")
+    second = ensure_personal_agent("owner1")
+    assert first["agent_id"] == second["agent_id"]
+    agent = agents_repo().get_by_id(first["agent_id"])
+    assert agent["owner_user_id"] == "owner1"
+    assert agent["memory_write_mode"] == "off"
+    assert agent["is_default"] is False
+    assert agent["model"] == "claude-haiku-5-5"
+
+    personal_agents_repo().set_state("owner1", "paused", "user")
+    run_provision_job({"user_id": "owner1"})
+    kept = personal_agents_repo().get("owner1")
+    assert kept["state"] == "paused"
+    assert kept["agent_id"] == first["agent_id"]
+
+
+def test_personal_agent_cannot_be_shared(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    from src.personal_agent.provisioning import ensure_personal_agent
+
+    agent_id = ensure_personal_agent("owner1")["agent_id"]
+
+    shared = client.put(
+        f"/api/sharing/agent/{agent_id}",
+        json={"group_ids": [env["group_id"]]},
+        headers=_auth(env["owner_token"]),
+    )
+    assert shared.status_code == 409
+    assert shared.json()["detail"] == "personal_agent_not_shareable"
+
+    granted = client.post(
+        "/api/admin/grants",
+        json={"group_id": env["group_id"], "resource_type": "agent", "resource_id": agent_id},
+        headers=_auth(admin_token),
+    )
+    assert granted.status_code == 409
+
+
+def test_provisioning_takes_the_first_free_slug(tmp_path, monkeypatch, pg_engine):
+    _pg_client(tmp_path, monkeypatch, pg_engine)
+    _make_owner_and_group()
+    from src.personal_agent.provisioning import ensure_personal_agent
+    from src.repositories import agents_repo
+
+    for index, slug in enumerate(("artifact-agent", "artifact-agent-2")):
+        agents_repo().create(id=f"taken-{index}", owner_user_id="owner1", name="Mine", slug=slug)
+    agents_repo().soft_delete("taken-1")
+
+    binding = ensure_personal_agent("owner1")
+
+    created = agents_repo().get_by_id(binding["agent_id"])
+    assert created["slug"] not in ("artifact-agent", "artifact-agent-2")
+    assert created["slug"].startswith("artifact-agent-")
+
+
+def test_sweep_provisions_people_who_follow_without_an_agent(state_backend, monkeypatch, pg_engine):
+    from datetime import UTC, datetime
+
+    import sqlalchemy as sa
+
+    from tests.db_pg._personal_agent_wake_util import PERSON, build_world, make_artifact, rows
+
+    svc = build_world(state_backend, monkeypatch, pg_engine)
+    artifact = make_artifact(svc)
+    from src.personal_agent.batches import sweep
+    from src.repositories import artifact_follows_repo
+
+    follows = artifact_follows_repo()
+    with follows.engine.begin() as conn:
+        follows.upsert(
+            conn,
+            user_id=PERSON,
+            artifact_id=artifact["id"],
+            source="manual",
+            expires_at=None,
+            now=datetime.now(UTC),
+        )
+        conn.execute(sa.text("DELETE FROM personal_agents WHERE user_id = :uid"), {"uid": PERSON})
+        conn.execute(sa.text("DELETE FROM jobs WHERE kind = 'personal-agent-provision'"))
+
+    sweep(datetime.now(UTC))
+
+    queued = rows(pg_engine, "SELECT payload_json FROM jobs WHERE kind = 'personal-agent-provision'")
+    assert any(PERSON in str(job["payload_json"]) for job in queued)
+
+
+def test_pending_share_request_for_a_personal_agent_cannot_be_approved(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    from src.personal_agent.provisioning import ensure_personal_agent
+    from src.repositories import resource_grants_repo, share_requests_repo
+
+    agent_id = ensure_personal_agent("owner1")["agent_id"]
+    request = share_requests_repo().create(
+        resource_type="agent", resource_id=agent_id, requested_group_id=env["group_id"], requested_by="owner1"
+    )
+
+    decided = client.patch(
+        f"/api/admin/share-requests/{request['id']}",
+        json={"decision": "approve"},
+        headers=_auth(admin_token),
+    )
+
+    assert decided.status_code == 409
+    assert decided.json()["detail"] == "personal_agent_not_shareable"
+    assert [g for g in resource_grants_repo().list_all(resource_type="agent") if g["resource_id"] == agent_id] == []

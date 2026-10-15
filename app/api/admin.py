@@ -1187,8 +1187,17 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "object_store",
         "limits",
         "reports",
+        "follows",
     }
 )
+
+_ARTIFACTS_EDITABLE_FOLLOWS_KEYS: dict[str, tuple[int, int]] = {
+    "max_per_user": (1, 100000),
+    "open_expiry_days": (1, 3650),
+    "backfill_days": (1, 3650),
+    "events_retention_days": (1, 3650),
+    "feed_scan_limit": (1, 100000),
+}
 
 _ARTIFACTS_EDITABLE_REPORTS_KEYS: frozenset[str] = frozenset(
     {"recommended_design_system", "recommended_content_system"}
@@ -1421,8 +1430,30 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             )
     if "reports" in patch:
         _validate_artifacts_reports(patch["reports"])
+    if "follows" in patch:
+        _validate_artifacts_follows(patch["follows"])
     if "object_store" in patch:
         _validate_artifacts_object_store(patch["object_store"])
+
+
+def _validate_artifacts_follows(follows: Any) -> None:
+    if not isinstance(follows, dict):
+        raise HTTPException(status_code=422, detail="artifacts.follows must be an object")
+    extra = sorted(k for k in follows if k not in _ARTIFACTS_EDITABLE_FOLLOWS_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"artifacts.follows.{extra[0]} cannot be changed here; only "
+                f"{', '.join(_ARTIFACTS_EDITABLE_FOLLOWS_KEYS)} are."
+            ),
+        )
+    for key, value in follows.items():
+        low, high = _ARTIFACTS_EDITABLE_FOLLOWS_KEYS[key]
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
+            raise HTTPException(
+                status_code=422, detail=f"artifacts.follows.{key} must be an integer from {low} to {high}"
+            )
 
 
 def _validate_artifacts_reports(reports: Any) -> None:
@@ -2173,6 +2204,16 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
         not isinstance(message_cap, int) or isinstance(message_cap, bool) or message_cap <= 0
     ):
         raise HTTPException(status_code=422, detail="chat.max_message_chars must be a positive integer")
+    from app.instance_config import SLACK_RECHECK_MAX_SECONDS
+
+    recheck = chat.get("slack_recheck_seconds")
+    if recheck is not None and (
+        not isinstance(recheck, int) or isinstance(recheck, bool) or not 0 < recheck <= SLACK_RECHECK_MAX_SECONDS
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=f"chat.slack_recheck_seconds must be an integer from 1 to {SLACK_RECHECK_MAX_SECONDS}",
+        )
     cap = chat.get("concurrency_per_user")
     if cap is None:
         return
@@ -2721,6 +2762,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agent_runtime",
     "knowledge",
     "agents",
+    "personal_agent",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -2789,6 +2831,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "viewer_results_per_query"),
         ("reports", "recommended_design_system"),
         ("reports", "recommended_content_system"),
+        ("follows", "max_per_user"),
+        ("follows", "open_expiry_days"),
+        ("follows", "backfill_days"),
+        ("follows", "events_retention_days"),
+        ("follows", "feed_scan_limit"),
     ),
     "observability": (("otlp", "endpoint"),),
     "data_apps": (("deploy_wait_seconds",),),
@@ -2950,6 +2997,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "voice": "live",
     "data_apps": "live",
     "agents": "live",
+    "personal_agent": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -2965,6 +3013,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "certified_queries": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
+    "company_decisions": "live",
     "semantic_layer": "live",
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
@@ -2981,6 +3030,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
+    ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
     ("chat", "sidecar_max_parts"): "live",
     ("chat", "sidecar_continuation_streak_cap"): "live",
@@ -3288,6 +3338,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Seconds a gateway's claim on a chat lasts when durable chat turns are on "
                 "(chat_durable_turns). Another server can take the chat only after the claim "
                 "lapses or is released. Read on every call, so a save applies without a restart."
+            ),
+        },
+        "slack_recheck_seconds": {
+            "kind": "int",
+            "default": 15,
+            "hint": (
+                "Seconds between the gateway's checks of the Slack tokens in the vault. A saved token "
+                "is picked up at once; this check catches a missed change and retries the bot identity "
+                "lookup. Socket Mode connect, disconnect and recovery deadlines stay at the fixed 15 s "
+                "lease ttl. Whole seconds from 1 to 86400; read on every check, so a save applies without a restart."
             ),
         },
         "durable_turn_retention_days": {
@@ -3778,6 +3838,82 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "personal_agent": {
+        "model": {
+            "kind": "string",
+            "default": "claude-haiku-5-5",
+            "hint": (
+                "The model a new personal artifact agent is pinned to. An existing agent keeps the model it is pinned to. Read when an agent is provisioned and on every wake, so a save applies without a restart."
+            ),
+        },
+        "autonomous_budget_usd": {
+            "kind": "float",
+            "default": 2.0,
+            "hint": (
+                "Most a person's personal agent may spend in USD per calendar month on its own wakes. Spend is reserved before each model call; when the cap is reached wakes are deferred to the next month. Read on every call."
+            ),
+        },
+        "max_wakes_per_day": {
+            "kind": "int",
+            "default": 24,
+            "hint": (
+                "Most wakes one person's personal agent starts in a UTC day. Mentions and shares are still delivered when the limit is reached. Read on every sweep."
+            ),
+        },
+        "batch_window_minutes": {
+            "kind": "int",
+            "default": 10,
+            "hint": (
+                "How many minutes events for one person are collected before a wake handles them together. Read on every sweep."
+            ),
+        },
+        "max_model_calls": {
+            "kind": "int",
+            "default": 3,
+            "hint": ("Most model calls in one wake. Read on every wake."),
+        },
+        "max_tool_calls": {
+            "kind": "int",
+            "default": 6,
+            "hint": ("Most tool calls in one wake. Read on every wake."),
+        },
+        "max_input_tokens": {
+            "kind": "int",
+            "default": 10000,
+            "hint": (
+                "Upper bound on the input tokens of one model call in a wake; also used to reserve spend. Read on every wake."
+            ),
+        },
+        "max_output_tokens": {
+            "kind": "int",
+            "default": 1000,
+            "hint": (
+                "Upper bound on the output tokens of one model call in a wake; also used to reserve spend. Read on every wake."
+            ),
+        },
+        "wake_deadline_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": ("Seconds one wake may run before its unfinished events are deferred. Read on every wake."),
+        },
+        "instance_concurrency": {
+            "kind": "int",
+            "default": 4,
+            "hint": ("Most wakes running at the same time on the instance. Read on every sweep."),
+        },
+        "max_messages_per_day": {
+            "kind": "int",
+            "default": 10,
+            "hint": ("Most messages one person's personal agent delivers in a UTC day. Read on every delivery."),
+        },
+        "rules_max_chars": {
+            "kind": "int",
+            "default": 4000,
+            "hint": (
+                "Most characters of standing rules one person may keep for their personal agent. Read on every rule change."
+            ),
+        },
+    },
     "agents": {
         "run_start_deadline_seconds": {
             "kind": "int",
@@ -4113,6 +4249,43 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "follows": {
+            "kind": "object",
+            "hint": "Artifact follows and the event feed behind the personal artifact agent.",
+            "fields": {
+                "max_per_user": {
+                    "kind": "int",
+                    "default": 500,
+                    "hint": (
+                        "Most active follows one person keeps. An automatic follow past the cap is skipped, "
+                        "never an older one dropped. Read per call."
+                    ),
+                },
+                "open_expiry_days": {
+                    "kind": "int",
+                    "default": 14,
+                    "hint": "Days a follow created only by opening an artifact lasts. Read per call.",
+                },
+                "backfill_days": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "How far back a person's first follow looks for comments, replies, mentions and "
+                        "shares to follow. Read per call."
+                    ),
+                },
+                "events_retention_days": {
+                    "kind": "int",
+                    "default": 90,
+                    "hint": "Days an artifact event is kept before the daily purge removes it. Read per call.",
+                },
+                "feed_scan_limit": {
+                    "kind": "int",
+                    "default": 1000,
+                    "hint": "Most events one feed read scans before it returns. Read per call.",
+                },
+            },
+        },
         "object_store": {
             "kind": "object",
             "hint": (
@@ -4296,6 +4469,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "job does any work. Turn it off to keep facets without topics."
                     ),
                 },
+                "cold_refit_interval_days": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "Days between cold refits. Routine refits start from the current "
+                        "topics so they stay stable; a cold refit starts from scratch so early "
+                        "topics cannot lock in. Clamped 1-3650. Read on every fit, no restart."
+                    ),
+                },
             },
         },
     },
@@ -4304,6 +4486,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("semantic_layer", "annotations_enabled", False),
             "hint": "Merge approved semantic annotations into every reader of a source-owned semantic model.",
+        },
+    },
+    "company_decisions": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("company_decisions", "enabled", False),
+            "hint": "Turn on the company decision log. Postgres-only.",
         },
     },
     "corporate_memory_v2": {
@@ -5065,6 +5254,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reader's own frozen results after the reader confirms them. OFF answers 409 feature_disabled "
                 "on every action route and refuses declarations. Turn on only once every gateway, API process "
                 "and worker runs a release that carries it."
+            ),
+        },
+        "personal_artifact_agent_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "personal_artifact_agent_enabled", False),
+            "hint": (
+                "Personal artifact agent: record artifact changes as events and follow artifacts automatically "
+                "from what a person creates, publishes, comments on, is mentioned in or is shared. OFF records "
+                "nothing and answers 409 personal_artifact_agent_disabled on the follow routes. Turn on only "
+                "once every API process and worker runs a release that carries it."
             ),
         },
         "stack_auto_membership": {
@@ -7592,6 +7791,25 @@ def _gate_bigquery_data_project(before: dict, prospective: dict, *, leased: bool
     )
 
 
+_MODEL_ID_FIELDS: tuple[tuple[str, str], ...] = (
+    ("ai", "model"),
+    ("session_analysis", "model"),
+    ("corporate_memory_v2", "model"),
+)
+
+
+def _model_id_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
+    from src.llm_pricing import unknown_claude_model_warning
+
+    warnings = []
+    for section, key in _MODEL_ID_FIELDS:
+        patch = sections.get(section)
+        warning = unknown_claude_model_warning(patch.get(key)) if isinstance(patch, dict) else None
+        if warning:
+            warnings.append(f"{section}.{key}: {warning}")
+    return warnings
+
+
 @router.post("/server-config", response_model=ServerConfigUpdateResponse)
 def update_server_config(
     request: ServerConfigUpdateRequest,
@@ -7877,6 +8095,7 @@ def update_server_config(
         # The gated leaves this save treated as CHANGED (also in the audit row): a clearing or a resend of the
         # stored value is not one, which a client's own diff cannot tell.
         "danger_fields": danger_fields,
+        "warnings": _model_id_warnings(request.sections),
     }
 
 
@@ -15850,6 +16069,46 @@ def run_session_collector(
     return {"ok": rc == 0, "details": {"rc": rc, **stats}}
 
 
+def _first_provider_refusal(errors_detail: list[dict]) -> str | None:
+    from src.session_analysis.extract import parse_provider_refusal
+
+    for entry in errors_detail:
+        error = str(entry.get("error") or "")
+        if parse_provider_refusal(error) is not None:
+            return error[:_PROVIDER_REFUSAL_AUDIT_CHARS]
+    return None
+
+
+_PROVIDER_REFUSAL_AUDIT_CHARS = 1000
+
+
+def record_session_processor_run(user: dict, processor: str, stats: dict, job_error: Exception | None = None) -> dict:
+    audit_params: dict = {
+        "processor": processor,
+        "scanned": stats.get("scanned", 0),
+        "processed": stats.get("processed", 0),
+        "skipped": stats.get("skipped", 0),
+        "capped": stats.get("capped", 0),
+        "errors": stats.get("errors", 0),
+        "items_extracted": stats.get("items_extracted", 0),
+    }
+    if "store" in stats:
+        audit_params["store"] = stats["store"]
+    if job_error is not None:
+        audit_params["unhandled_error"] = f"{type(job_error).__name__}: {job_error}"
+    refused = _first_provider_refusal(stats.get("errors_detail") or [])
+    if refused is not None:
+        audit_params["provider_refused"] = refused
+    log_safe(
+        user_id=user.get("id"),
+        client_kind=client_kind_from_user(user),
+        action=f"run_session_processor:{processor}",
+        resource=f"job:session-processor:{processor}",
+        params=audit_params,
+    )
+    return audit_params
+
+
 @router.post("/run-session-processor")
 def run_session_processor(
     processor: str = Query(..., description="Processor name (e.g. 'verification', 'usage')"),
@@ -15934,7 +16193,12 @@ def run_session_processor(
     stats: dict = {}
     job_error: Exception | None = None
     try:
-        stats = _run_processor(job_conn, proc, max_sessions_per_run=session_processor_cap)
+        if processor == "facets":
+            from services.session_processors.facets_store import run_facets_tick
+
+            stats = run_facets_tick(job_conn, proc, max_sessions_per_run=session_processor_cap)
+        else:
+            stats = _run_processor(job_conn, proc, max_sessions_per_run=session_processor_cap)
         # Rebuild daily rollups after a successful usage run so the
         # marketplace / admin dashboards see fresh aggregates. Backend-aware
         # (#728 — the free-function DuckDB-only producer left rollups
@@ -15965,25 +16229,7 @@ def run_session_processor(
         # wedge the processor permanently until process restart.
         proc_lock.release()
 
-    audit_params: dict = {
-        "processor": processor,
-        "scanned": stats.get("scanned", 0),
-        "processed": stats.get("processed", 0),
-        "skipped": stats.get("skipped", 0),
-        "capped": stats.get("capped", 0),
-        "errors": stats.get("errors", 0),
-        "items_extracted": stats.get("items_extracted", 0),
-    }
-    if job_error is not None:
-        audit_params["unhandled_error"] = f"{type(job_error).__name__}: {job_error}"
-
-    audit_repo().log(
-        user_id=user.get("id"),
-        client_kind=client_kind_from_user(user),
-        action=f"run_session_processor:{processor}",
-        resource=f"job:session-processor:{processor}",
-        params=audit_params,
-    )
+    audit_params = record_session_processor_run(user, processor, stats, job_error)
 
     if job_error is not None:
         raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])

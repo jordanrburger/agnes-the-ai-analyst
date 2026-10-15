@@ -24,6 +24,15 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, BeforeValidator, Field
 
+from app.api.admin_sessions_models import (
+    SessionAnnotation,
+    SessionFacetsResponse,
+    SessionKpisResponse,
+    SessionListResponse,
+    SessionSavedView,
+    SessionSavedViewsResponse,
+    SessionSearchResponse,
+)
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
 from services.session_pipeline.lib import parse_jsonl_text
@@ -65,91 +74,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/sessions", tags=["admin-sessions"])
-
-
-class SessionsOutcomesAvailability(BaseModel):
-    available: bool
-    reason: str | None = None
-    extraction_enabled: bool
-
-
-class SessionsAnnotationsAvailability(BaseModel):
-    available: bool
-    reason: str | None = None
-
-
-class SessionsListResponse(BaseModel):
-    rows: list[dict[str, Any]]
-    outcomes: SessionsOutcomesAvailability
-    annotations: SessionsAnnotationsAvailability
-    total: int
-    limit: int
-    offset: int
-    next_offset: int | None = None
-
-
-class SessionsSearchReport(BaseModel):
-    q: str
-    candidates: int
-    considered: int
-    scanned: int
-    scanned_bytes: int
-    unreadable: int
-    unsearched: int
-    matched: int
-    complete: bool
-    stopped: list[str]
-
-
-class SessionsSearchResponse(BaseModel):
-    rows: list[dict[str, Any]]
-    outcomes: SessionsOutcomesAvailability
-    annotations: SessionsAnnotationsAvailability
-    search: SessionsSearchReport
-    limit: int
-
-
-class SessionsKpisTrend(BaseModel):
-    bucket: str
-    points: list[dict[str, Any]]
-
-
-class SessionsKpisResponse(BaseModel):
-    sessions_total: int
-    distinct_users: int
-    error_sessions: int
-    tool_calls_total: int
-    tool_errors_total: int
-    tool_error_rate: float
-    tokens_total: int
-    cost_usd_total: float | None = None
-    session_coverage: str
-    measured_sessions: int
-    unmeasured_sessions: int
-    cost_basis: Any = None
-    default_priced_sessions: int
-    per_model_sessions: int
-    cache_accounting: str
-    duration_seconds: Any = None
-    trend: SessionsKpisTrend
-    failing_tools: list[dict[str, Any]]
-
-
-class SessionsFacetCount(BaseModel):
-    value: str | None = None
-    count: int
-
-
-class SessionsFacetsResponse(BaseModel):
-    users: list[SessionsFacetCount]
-    models: list[SessionsFacetCount]
-    sources: list[SessionsFacetCount]
-    tags: list[dict[str, Any]]
-    tags_read_failed: bool
-
-
-class SessionsViewsResponse(BaseModel):
-    views: list[dict[str, Any]]
 
 
 # ---------------------------------------------------------------------------
@@ -595,7 +519,7 @@ def _provenance(d: dict, turns: dict[str, dict], owners: dict[str, dict]) -> dic
     session_id = d.get("session_id")
     facts = turns.get(session_file)
     if session_id is not None and session_file.rsplit("/", 1)[-1] == f"chat-{session_id}.jsonl":
-        return {"source": "chat", "client": "chat", "identity": "verified", "subagent_tokens": None}
+        return {"source": "chat", "client": "chat", "identity": "verified", "subagent_tokens": None, "os_type": None}
     if d.get("origin"):
         owner = owners.get(session_file) or {}
         return {
@@ -603,9 +527,10 @@ def _provenance(d: dict, turns: dict[str, dict], owners: dict[str, dict]) -> dic
             "client": owner.get("client"),
             "identity": identity_of(owner.get("owner_source"), owner.get("owner_user_id")),
             "subagent_tokens": (facts or {}).get("subagent_tokens", 0),
+            "os_type": owner.get("os_type"),
         }
     client = None if facts is None else ("codex" if facts["codex"] else "claude_code")
-    return {"source": "upload", "client": client, "identity": "verified", "subagent_tokens": None}
+    return {"source": "upload", "client": client, "identity": "verified", "subagent_tokens": None, "os_type": None}
 
 
 def _decorate_rows(rows: list[dict], repo: Any) -> list[dict]:
@@ -682,7 +607,7 @@ def _attach_verdicts(store: Any | None, out: list[dict]) -> bool:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/list", response_model=SessionsListResponse)
+@router.get("/list", response_model=SessionListResponse)
 def list_sessions(
     since_minutes: int = Query(default=10080, ge=1, le=525600),  # default 7d
     username: str | None = None,
@@ -855,7 +780,7 @@ def _match_in_verdict(verdict: dict | None, folded: str) -> str | None:
     return None
 
 
-@router.get("/search", response_model=SessionsSearchResponse)
+@router.get("/search", response_model=SessionSearchResponse)
 def search_sessions(
     q: str = Query(
         min_length=MIN_SEARCH_TERM_LENGTH,
@@ -1068,7 +993,7 @@ def search_sessions(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/kpis", response_model=SessionsKpisResponse)
+@router.get("/kpis", response_model=SessionKpisResponse)
 def kpis(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
     username: str | None = None,
@@ -1206,7 +1131,7 @@ def kpis(
     }
 
 
-@router.get("/facets", response_model=SessionsFacetsResponse)
+@router.get("/facets", response_model=SessionFacetsResponse)
 def facets(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
@@ -1320,7 +1245,7 @@ def _annotation_key(username: str, session_file: str, *, store: Any | None = Non
     return f"{candidates[0]}/{session_file}"
 
 
-@router.put("/{username}/{session_file}/annotation")
+@router.put("/{username}/{session_file}/annotation", response_model=SessionAnnotation)
 def put_annotation(
     username: str,
     session_file: str,
@@ -1639,7 +1564,7 @@ def _view_for_response(row: dict) -> dict:
     }
 
 
-@router.get("/views", response_model=SessionsViewsResponse)
+@router.get("/views", response_model=SessionSavedViewsResponse)
 def list_views(user: dict = Depends(require_admin)):
     """This caller's saved filter sets, by name.
 
@@ -1651,7 +1576,7 @@ def list_views(user: dict = Depends(require_admin)):
     return {"views": [_view_for_response(v) for v in store.list_for_user(user.get("id") or "")]}
 
 
-@router.post("/views")
+@router.post("/views", response_model=SessionSavedView)
 def save_view(
     body: dict = Body(default_factory=dict),
     user: dict = Depends(require_admin),

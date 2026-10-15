@@ -286,7 +286,6 @@ def test_resolve_seed_file_rejects_path_traversal(monkeypatch, tmp_path: Path):
 @pytest.fixture
 def admin_client(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DISABLE_GUARDRAILS", "1")
     from app.main import app
 
     client = TestClient(app)
@@ -478,7 +477,6 @@ def test_put_in_git_mode_409(admin_client, monkeypatch):
 
 def test_endpoints_require_admin(monkeypatch, tmp_path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DISABLE_GUARDRAILS", "1")
     from app.main import app
 
     client = TestClient(app)
@@ -611,7 +609,6 @@ def test_picker_value_binds(admin_client, tmp_path, monkeypatch):
 
 def test_iwt_files_requires_admin(monkeypatch, tmp_path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DISABLE_GUARDRAILS", "1")
     from app.main import app
 
     client = TestClient(app)

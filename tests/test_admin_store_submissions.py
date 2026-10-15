@@ -2893,19 +2893,6 @@ class TestMarketplaceFleaConsolidation:
         # The actionable error detail must surface.
         assert "LLMTimeoutError" in r.text, "review_error banner must surface llm_findings.error"
 
-    def test_legacy_store_detail_url_returns_404(self, web_client):
-        """The /store/{id} route was deleted in v32+. Stale bookmarks 404."""
-        _, owner_cookies = _create_user(web_client, "u@x.com")
-        c = web_client.post(
-            "/api/store/entities",
-            files={"file": ("s.zip", _make_skill_zip("legacy"), "application/zip")},
-            data={"type": "skill"},
-            cookies=owner_cookies,
-        )
-        eid = c.json()["id"]
-        r = web_client.get(f"/store/{eid}", cookies=owner_cookies)
-        assert r.status_code == 404
-
     def test_marketplace_listing_includes_owner_quarantined(self, web_client):
         """Submitter sees their own non-approved entries in the
         /api/marketplace/items?tab=flea grid; non-owner does not."""

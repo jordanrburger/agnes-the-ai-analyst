@@ -27,6 +27,7 @@ import {
   type Tone,
 } from './model'
 import { StateView } from '../../patterns/StateView'
+import { formatTimestamp } from '../../patterns/timeFormat'
 
 const C = {
   text: 'var(--ds-text-primary)',
@@ -61,15 +62,6 @@ export interface ShareDialogProps {
   onClose: () => void
   onSaved: (result: SavedResult) => void
   onDeclinesSeen: () => void
-}
-
-function fmtDate(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  return d.toLocaleDateString(document.documentElement.lang || 'en', {
-    day: 'numeric',
-    month: 'short',
-  })
 }
 
 export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: ShareDialogProps) {
@@ -115,7 +107,10 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
     if (pickerKey > 0) document.getElementById('share-dialog-search')?.focus()
   }, [pickerKey])
 
-  const rows = useMemo(() => (model ? buildRows(model, fmtDate) : []), [model])
+  const rows = useMemo(
+    () => (model ? buildRows(model, (iso) => formatTimestamp(iso)) : []),
+    [model],
+  )
   const summary = model ? changeSummary(model) : null
   const options = model ? availableGroups(model, query) : []
 

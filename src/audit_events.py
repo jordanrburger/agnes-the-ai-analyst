@@ -117,6 +117,11 @@ CATALOG: dict[str, AuditEvent] = {
         "knowledge.digest_download", "read", "A knowledge digest bundle was downloaded."
     ),
     "manifest.fetch": AuditEvent("manifest.fetch", "read", "An `agnes pull` manifest was fetched."),
+    "query.dry_run": AuditEvent(
+        "query.dry_run",
+        "read",
+        "A query was dry-run: checked, planned and estimated without being executed.",
+    ),
     "query.hybrid": AuditEvent("query.hybrid", "read", "A hybrid (BigQuery + local) query ran."),
     "query.internal": AuditEvent("query.internal", "read", "An internal/server-side query ran."),
     "query.local": AuditEvent("query.local", "read", "A local-scope query ran."),
@@ -296,7 +301,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "chat.question_answer": AuditEvent("chat.question_answer", "mutation", "A chat Q&A turn completed."),
     "chat.secrets.update": AuditEvent("chat.secrets.update", "mutation", "A chat sandbox's secrets were updated."),
-    "ai.key.update": AuditEvent("ai.key.update", "mutation", "The AI key saved from the admin page was set or removed."),
+    "ai.key.update": AuditEvent(
+        "ai.key.update", "mutation", "The AI key saved from the admin page was set or removed."
+    ),
     "ai.key.read": AuditEvent("ai.key.read", "read", "Whether an AI key is saved from the admin page was read."),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
     "chat.tool_call": AuditEvent("chat.tool_call", "mutation", "A chat sandbox tool call ran."),
@@ -316,6 +323,11 @@ CATALOG: dict[str, AuditEvent] = {
     "graph.split": AuditEvent("graph.split", "mutation", "A graph node was split."),
     "graph.stats.rebuild": AuditEvent(
         "graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."
+    ),
+    "graph.alias_provenance.rebuild": AuditEvent(
+        "graph.alias_provenance.rebuild",
+        "mutation",
+        "Per-document provenance of fact-graph aliases was rebuilt from existing claims.",
     ),
     "graph.search": AuditEvent("graph.search", "read", "The node graph was searched by type/attribute filters."),
     "graph.neighbors": AuditEvent("graph.neighbors", "read", "The node graph was traversed from one subject."),
@@ -400,6 +412,9 @@ CATALOG: dict[str, AuditEvent] = {
     "rebuild_registry": AuditEvent("rebuild_registry", "mutation", "The table registry was rebuilt."),
     "register_table": AuditEvent("register_table", "mutation", "A table was registered."),
     "session.upload": AuditEvent("session.upload", "mutation", "A session file was uploaded."),
+    "session.private": AuditEvent(
+        "session.private", "mutation", "An analyst marked one of their Claude Code or Codex sessions private, erasing its content."
+    ),
     "session.retract": AuditEvent(
         "session.retract", "mutation", "An analyst removed a session transcript they had uploaded."
     ),
@@ -555,7 +570,9 @@ CATALOG: dict[str, AuditEvent] = {
         "wallet.mandate.read", "read", "Spending Mandates were listed, or one was read with its usage."
     ),
     "wallet.mandate.updated": AuditEvent(
-        "wallet.mandate.updated", "mutation", "A Spending Mandate's task, amount, cap, expiry or allowed spenders were edited."
+        "wallet.mandate.updated",
+        "mutation",
+        "A Spending Mandate's task, amount, cap, expiry or allowed spenders were edited.",
     ),
     "wallet.mandate.revoke": AuditEvent("wallet.mandate.revoke", "mutation", "A Spending Mandate was revoked."),
     "wallet.overview.read": AuditEvent(
@@ -603,10 +620,14 @@ CATALOG: dict[str, AuditEvent] = {
         "Agnes resolved an Agent Wallet notice itself because the condition it reported recovered.",
     ),
     "wallet.notice_settings.read": AuditEvent(
-        "wallet.notice_settings.read", "read", "A person read their own Agent Wallet email preference and hidden notice kinds."
+        "wallet.notice_settings.read",
+        "read",
+        "A person read their own Agent Wallet email preference and hidden notice kinds.",
     ),
     "wallet.notice_settings.update": AuditEvent(
-        "wallet.notice_settings.update", "mutation", "A person changed their own Agent Wallet email preference or the notice kinds they hide."
+        "wallet.notice_settings.update",
+        "mutation",
+        "A person changed their own Agent Wallet email preference or the notice kinds they hide.",
     ),
     "wallet.trend.read": AuditEvent(
         "wallet.trend.read", "read", "The Agent Wallet daily spend trend for a period was read."
@@ -676,7 +697,9 @@ CATALOG: dict[str, AuditEvent] = {
         "wallet.status.read", "read", "An agent read its Spending Mandate balance and recent Wallet Purchases."
     ),
     "wallet.history.read": AuditEvent(
-        "wallet.history.read", "read", "A person's own Wallet Purchase history was read, by them or by their chat agent."
+        "wallet.history.read",
+        "read",
+        "A person's own Wallet Purchase history was read, by them or by their chat agent.",
     ),
     "wallet.discover.read": AuditEvent(
         "wallet.discover.read",
@@ -1647,6 +1670,35 @@ CATALOG: dict[str, AuditEvent] = {
     "metric.revoke": AuditEvent(
         "metric.revoke", "mutation", "A metric owner or admin revoked the approval of a business metric."
     ),
+    "decision.record": AuditEvent(
+        "decision.record",
+        "mutation",
+        "A person with decision rights recorded a company decision, pending when it names another decider.",
+    ),
+    "decision.confirm": AuditEvent(
+        "decision.confirm", "mutation", "The named decider confirmed a decision recorded in their name."
+    ),
+    "decision.reject": AuditEvent(
+        "decision.reject",
+        "mutation",
+        "A pending company decision was rejected by its decider, withdrawn by its recorder, "
+        "or rejected automatically when its decider confirmed it after its predecessor stopped being active.",
+    ),
+    "decision.update": AuditEvent(
+        "decision.update", "mutation", "A decision owner edited a decision's title, rationale or review date."
+    ),
+    "decision.supersede": AuditEvent(
+        "decision.supersede", "mutation", "A decision owner recorded a decision that replaces an earlier one."
+    ),
+    "decision.retire": AuditEvent(
+        "decision.retire", "mutation", "A decision owner ended a company decision without a replacement."
+    ),
+    "decision.reaffirm": AuditEvent(
+        "decision.reaffirm", "mutation", "A decision owner confirmed a decision still holds."
+    ),
+    "decision.browse": AuditEvent(
+        "decision.browse", "read", "Someone listed or read company decisions, the binding choices agents follow."
+    ),
     "certification_request.file": AuditEvent(
         "certification_request.file",
         "mutation",
@@ -1674,7 +1726,9 @@ CATALOG: dict[str, AuditEvent] = {
         "A metric owner or admin changed whether reports may refresh the metric's numbers when a reader opens them.",
     ),
     "certified_query.create": AuditEvent(
-        "certified_query.create", "mutation", "A certified query (a parameterised SELECT answering a question) was created."
+        "certified_query.create",
+        "mutation",
+        "A certified query (a parameterised SELECT answering a question) was created.",
     ),
     "certified_query.update": AuditEvent(
         "certified_query.update", "mutation", "A certified query's text, parameters or metric link was changed."
@@ -1948,7 +2002,9 @@ CATALOG: dict[str, AuditEvent] = {
         "A combined search ran across documents, the knowledge base, and the table catalog.",
     ),
     "source_access.refused": AuditEvent(
-        "source_access.refused", "read", "A source-native (passthrough) data request was refused with a structured reason."
+        "source_access.refused",
+        "read",
+        "A source-native (passthrough) data request was refused with a structured reason.",
     ),
     "source_access.token_refresh_failed": AuditEvent(
         "source_access.token_refresh_failed",
@@ -2015,6 +2071,11 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.proposal_retargeted",
         "mutation",
         "An admin moved a semantic-layer proposal to memory: the semantic proposal closed and a memory proposal opened.",
+    ),
+    "memory.source_gap_promoted": AuditEvent(
+        "memory.source_gap_promoted",
+        "mutation",
+        "An admin promoted a source gap found in conversation into a memory or semantic-layer proposal for review.",
     ),
     "memory.open_question_answered": AuditEvent(
         "memory.open_question_answered",
@@ -2827,6 +2888,37 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.watch.delete": AuditEvent(
         "artifact.watch.delete", "mutation", "A user stopped watching an artifact through one of their channels."
     ),
+    "artifact.follow.add": AuditEvent(
+        "artifact.follow.add", "mutation", "A user followed an artifact by hand, clearing any earlier unfollow."
+    ),
+    "artifact.follow.remove": AuditEvent(
+        "artifact.follow.remove", "mutation", "A user unfollowed an artifact, cancelling its undelivered events."
+    ),
+    "personal_agent.settings.update": AuditEvent(
+        "personal_agent.settings.update",
+        "mutation",
+        "A user changed their personal artifact agent settings (automatic following, digest time, time zone).",
+    ),
+    "personal_agent.rule.set": AuditEvent(
+        "personal_agent.rule.set",
+        "mutation",
+        "A user's chat turn proposed a standing rule for their personal artifact agent; it takes effect only when the user confirms it (the rule text is not recorded).",
+    ),
+    "personal_agent.rule.remove": AuditEvent(
+        "personal_agent.rule.remove",
+        "mutation",
+        "A user's chat turn proposed removing a standing rule of their personal artifact agent; it takes effect only when the user confirms it.",
+    ),
+    "personal_agent.rule.confirm": AuditEvent(
+        "personal_agent.rule.confirm",
+        "mutation",
+        "A user confirmed a proposed standing rule or removal for their personal artifact agent with their own credential.",
+    ),
+    "personal_agent.rule.reject": AuditEvent(
+        "personal_agent.rule.reject",
+        "mutation",
+        "A user rejected a proposed standing rule or removal for their personal artifact agent.",
+    ),
     "artifact.watch.list_all": AuditEvent(
         "artifact.watch.list_all", "read", "An admin listed every user's watches on an artifact (support)."
     ),
@@ -3095,6 +3187,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "telemetry.ingest_status.read": AuditEvent(
         "telemetry.ingest_status.read", "read", "An admin read the session telemetry ingest status."
+    ),
+    "telemetry.required.read": AuditEvent(
+        "telemetry.required.read", "read", "An admin listed the members of the groups that must send session telemetry."
     ),
     "telemetry.identities.read": AuditEvent(
         "telemetry.identities.read", "read", "An admin listed client identities seen by session telemetry."

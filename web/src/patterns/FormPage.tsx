@@ -135,6 +135,17 @@ export interface FormSection {
   onSubmit: (values: FormValues) => Promise<unknown>
 }
 
+export interface FormBodySection {
+  id: string
+  title: string
+  description?: ReactNode
+  badges?: ReactNode
+  intro?: ReactNode
+  body: (onDirtyChange: (dirty: boolean) => void) => ReactNode
+}
+
+export type FormPageSection = FormSection | FormBodySection
+
 export interface SubmitConfirm {
   title: string
   body?: ReactNode
@@ -164,7 +175,7 @@ export interface FormPageProps<T> {
   query: QueryLike<T>
   header: (data: T) => PageHeaderProps
   notes?: (data: T) => ReactNode
-  sections: (data: T) => FormSection[]
+  sections: (data: T) => FormPageSection[]
   danger?: (data: T) => DangerAction[]
   tabs?: FormPageTabs<T>
   loading: ReactNode
@@ -802,11 +813,43 @@ function SectionForm({
   )
 }
 
+function SectionBody({
+  section,
+  onDirtyChange,
+}: {
+  section: FormBodySection
+  onDirtyChange: (id: string, dirty: boolean) => void
+}) {
+  const { id } = section
+  const report = useCallback((dirty: boolean) => onDirtyChange(id, dirty), [id, onDirtyChange])
+  useEffect(() => () => onDirtyChange(id, false), [id, onDirtyChange])
+  return (
+    <>
+      {section.intro && <div className="form-page__intro">{section.intro}</div>}
+      {section.body(report)}
+    </>
+  )
+}
+
+function SectionContent({
+  section,
+  onDirtyChange,
+}: {
+  section: FormPageSection
+  onDirtyChange: (id: string, dirty: boolean) => void
+}) {
+  return 'body' in section ? (
+    <SectionBody section={section} onDirtyChange={onDirtyChange} />
+  ) : (
+    <SectionForm section={section} onDirtyChange={onDirtyChange} />
+  )
+}
+
 function Section({
   section,
   onDirtyChange,
 }: {
-  section: FormSection
+  section: FormPageSection
   onDirtyChange: (id: string, dirty: boolean) => void
 }) {
   return (
@@ -816,7 +859,7 @@ function Section({
       badges={section.badges}
       meta={section.description}
     >
-      <SectionForm section={section} onDirtyChange={onDirtyChange} />
+      <SectionContent section={section} onDirtyChange={onDirtyChange} />
     </SectionCard>
   )
 }
@@ -894,7 +937,7 @@ function useDirtySections() {
 }
 
 export interface FormSections {
-  body: (section: FormSection, recordKey: string) => ReactNode
+  body: (section: FormPageSection, recordKey: string) => ReactNode
   guard: ReactNode
   dirty: boolean
   onDirtyChange: (id: string, dirty: boolean) => void
@@ -904,7 +947,7 @@ export function useFormSections(): FormSections {
   const { dirty, onDirtyChange } = useDirtySections()
   return {
     body: (section, recordKey) => (
-      <SectionForm
+      <SectionContent
         key={`${recordKey}:${section.id}`}
         section={section}
         onDirtyChange={onDirtyChange}

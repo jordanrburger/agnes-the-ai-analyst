@@ -30,7 +30,10 @@ approximation — the relative shape (cached vs uncached) still holds.
 
 from __future__ import annotations
 
+import difflib
+import re
 from dataclasses import dataclass
+from typing import Any
 
 CACHE_WRITE_MULTIPLIER = 1.25
 CACHE_READ_MULTIPLIER = 0.1
@@ -113,6 +116,30 @@ def _resolve(model: str | None) -> tuple[str | None, ModelPrice]:
 
 def known_model(model: str | None) -> bool:
     return _resolve(model)[0] is not None
+
+
+_SNAPSHOT_SUFFIX = re.compile(r"(-\d{8}|@[\w.-]+|-v\d+(:\d+)?)")
+
+
+def _known_model_id(model_id: str) -> bool:
+    return any(
+        model_id == known
+        or (model_id.startswith(known) and _SNAPSHOT_SUFFIX.fullmatch(model_id[len(known) :]) is not None)
+        for known in PRICES
+    )
+
+
+def unknown_claude_model_warning(model: Any) -> str | None:
+    if not isinstance(model, str):
+        return None
+    candidate = model.strip()
+    bare = candidate.lower().removeprefix("anthropic.")
+    if not bare.startswith("claude") or _known_model_id(bare):
+        return None
+    dashed = re.sub(r"[._]", "-", bare)
+    suggestion = dashed if _known_model_id(dashed) else next(iter(difflib.get_close_matches(bare, PRICES, n=1)), None)
+    hint = f"; did you mean {suggestion}?" if suggestion else "."
+    return f"{candidate} isn't a known model id{hint} If the provider does not serve it, every call that uses it fails."
 
 
 def resolve_price(model: str | None) -> ModelPrice:

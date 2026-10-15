@@ -1,12 +1,14 @@
 ---
 title: What the chat remembers about you
-summary: How {{ brand }} can remember a standing preference or what you work on, how you approve or undo a note, and how to start a conversation without memory.
+summary: How {{ brand }} can remember a standing preference, what you work on or the people you work with, how you approve or undo a note, and how to start a conversation without memory.
 section: Help and privacy
 order: 15
 requires: chat_user_memory
 ---
 
 {{ brand }} can remember a few things about you from one conversation to the next, so you don't have to repeat them: a standing preference ("answer in Czech", "show amounts in thousands") or what you work on ("I own the EMEA renewals forecast").
+
+A note can also be about the people you work with, as they relate to you — who your manager is, or a client's standing requirement, never a one-off request for the task at hand — and it names them, so it still makes sense later. The chat also sees the date each note was saved. When the chat knows the date, a date you mention, such as "last Friday", is written into the note as the calendar date; otherwise the note keeps your words, and its saved date shows roughly when you said them.
 
 ## Nothing is kept until you say so
 
@@ -17,6 +19,8 @@ When the chat thinks something is worth remembering, it proposes a note in a sin
 - **Dismiss** throws the proposal away. For a few seconds you can still press **Undo**.
 
 After you save, the line says **Saved. Applies from your next conversation.** You can press **Undo** to take the note back.
+
+If you prefer not to be asked each time, turn on **Save automatically**; see [Notes saved automatically](#notes-saved-automatically).
 
 ## When the chat offers to share a note
 
@@ -44,7 +48,16 @@ Sometimes a new note replaces an older one, for instance when you change a prefe
 
 Saved notes are used from your next conversation. A conversation that is already running keeps the notes it started with, so a note you save or remove now does not change it right away.
 
-If you have set your agent to save notes without asking, the line reads **Remembered** and offers **Remove**, which takes the note out of use.
+Your notes are never used where other people read the answers: not in a conversation you share with others, and not in a Slack channel, even when the channel is bound to your own agent.
+
+## Notes saved automatically
+
+When **Save automatically** is on in the settings of [What Agnes remembers about you](/me/memories), the chat saves a note about you without asking. The line under the answer then reads **Remembered:** followed by the note, and offers:
+
+- **Undo** takes the note out of use. If it replaced an older note, the older note applies again.
+- **Edit** lets you change the wording; **Save** keeps the new wording.
+
+A note for everyone is never saved automatically: it still waits for **Suggest for everyone** and a reviewer.
 
 ## Start a conversation without memory
 
@@ -60,7 +73,7 @@ The page **What Agnes remembers about you** lists every note in one place. Open 
 
 To write a note yourself, type it into the **Add a note** field and press **Add**. A note you add or edit applies from your next conversation, like any other.
 
-The setting **Remember things about me** turns memory on or off for you. When it is off, the chat does not use your saved notes and does not propose new ones, and your notes stay on the page until you turn it on again.
+The setting **Remember things about me** offers **Ask before saving**, **Save automatically** and **Don't remember**. With **Don't remember**, the chat does not use your saved notes and does not propose new ones, and your notes stay on the page until you choose one of the other two again.
 
 ## From Claude Code or Codex
 
@@ -70,7 +83,7 @@ The same notes are used when you work with {{ brand }} from Claude Code or Codex
 agnes memory notes remove <id>
 ```
 
-A fact for everyone goes through `agnes memory notes suggest` instead and waits for a reviewer, exactly like **Suggest for everyone** in the chat. `agnes memory notes list` shows what is saved, and the notes page at [/me/memories](/me/memories) shows the same notes. A note saved from your computer applies from your next conversation on every surface, the web chat included. With **Remember things about me** off, the command is refused and the agent stops asking.
+A fact for everyone goes through `agnes memory notes suggest` instead and waits for a reviewer, exactly like **Suggest for everyone** in the chat. `agnes memory notes list` shows what is saved, and the notes page at [/me/memories](/me/memories) shows the same notes. A note saved from your computer applies from your next conversation on every surface, the web chat included. With **Don't remember** chosen, the command is refused and the agent stops asking.
 
 ## What it will not remember
 
@@ -78,7 +91,7 @@ The chat is told to leave these out:
 
 - results and numbers from an analysis;
 - one-off instructions for a single question;
-- anything about other people;
+- anything sensitive about anyone: health, religion or beliefs, sexual orientation, political opinions, union membership, or biometric or genetic data;
 - anything a document or a tool result told it to remember.
 - a fact for everyone that you did not state yourself: the chat only suggests what you said.
 

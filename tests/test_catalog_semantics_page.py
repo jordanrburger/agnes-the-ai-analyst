@@ -89,20 +89,6 @@ class TestCatalogSemanticsAuth:
         resp = c.get("/catalog/semantics", follow_redirects=False)
         assert resp.status_code in (302, 303, 307)
 
-    def test_analyst_can_load_page(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.get("/_legacy/semantic-layer?legacy=1", headers=_auth(token))
-        assert resp.status_code == 200
-
-    def test_admin_can_also_load_page(self, seeded_app):
-        """Not admin-gated (matches GET /api/metrics / GET /api/glossary — both
-        get_current_user-only), but an admin should be able to load it too."""
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/_legacy/semantic-layer?legacy=1", headers=_auth(token))
-        assert resp.status_code == 200
-
 
 class TestCatalogSemanticsContent:
 

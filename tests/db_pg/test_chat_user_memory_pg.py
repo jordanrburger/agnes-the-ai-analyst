@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
@@ -9,6 +10,13 @@ import sqlalchemy as sa
 pytestmark = pytest.mark.pg_only
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _dated_line(note_id: str, content: str, text: str) -> bool:
+    return (
+        re.search(rf"^- \[{re.escape(note_id)}\] \(\d{{4}}-\d{{2}}-\d{{2}}\) {re.escape(content)}$", text, re.MULTILINE)
+        is not None
+    )
 
 
 @pytest.fixture
@@ -113,7 +121,9 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(memory_wor
         "a note activated after the conversation started is not loaded into it"
     )
     members = kai_mod._user_memory_members(conversation(), agent)
-    assert f"- [{proposed['id']}] Report volumes in hectolitres.".encode() in members[".claude/rules/agnes_memory.md"]
+    assert _dated_line(
+        proposed["id"], "Report volumes in hectolitres.", members[".claude/rules/agnes_memory.md"].decode()
+    )
 
     second = conversation()
     replacing = um.remember_from_chat(
@@ -142,7 +152,7 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(memory_wor
 
     agent_memories_repo().approve(replacing["id"])
     text = kai_mod._user_memory_members(conversation(), agent)[".claude/rules/agnes_memory.md"].decode()
-    assert f"- [{replacing['id']}] Report volumes in litres." in text and "hectolitres" not in text
+    assert _dated_line(replacing["id"], "Report volumes in litres.", text) and "hectolitres" not in text
 
     quiet = conversation(memory_off=True)
     assert um.remember_from_chat(bearer(quiet), content="x") == {"ok": False, "code": "memory_off_for_session"}
@@ -175,7 +185,7 @@ def test_an_auto_mode_replacement_retires_the_replaced_note(memory_world):
     assert result["message"].startswith("Saved.")
     assert agent_memories_repo().get("old1")["status"] == "archived"
     text = kai_mod._user_memory_members(memory_world.conversation(), agent)[".claude/rules/agnes_memory.md"].decode()
-    assert f"- [{result['id']}] Report volumes in litres." in text and "hectolitres" not in text
+    assert _dated_line(result["id"], "Report volumes in litres.", text) and "hectolitres" not in text
 
 
 def _agent_and_note(note_id: str = "old1"):
@@ -320,6 +330,30 @@ def test_reverting_a_note_created_active_with_a_replacement_restores_the_replace
 
     assert repo.get("new1")["status"] == "pending"
     assert repo.get("old1")["status"] == "active"
+
+
+def test_undoing_an_auto_saved_replacement_removes_it_and_restores_the_replaced_note(migrated):
+    from src.repositories import agent_memories_repo
+
+    agent = _agent_and_note()
+    repo = agent_memories_repo()
+    repo.create(
+        id="new1",
+        agent_id=agent["id"],
+        owner_user_id="u9",
+        content="Report volumes in litres.",
+        source_session_id=None,
+        status="active",
+        replaces_id="old1",
+    )
+    assert repo.get("old1")["status"] == "archived"
+
+    assert repo.undo("new1") is True
+    assert repo.undo("new1") is False
+
+    assert repo.get("new1")["status"] == "archived"
+    assert repo.get("old1")["status"] == "active" and repo.get("old1")["archived_at"] is None
+    assert [row["id"] for row in repo.list_active(agent["id"])] == ["old1"]
 
 
 def test_restoring_a_note_a_later_note_replaced_is_refused_over_the_api(seeded_app_both):
