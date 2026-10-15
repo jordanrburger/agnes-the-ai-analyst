@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+import importlib.util
+import pathlib
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+SCRIPT = REPO_ROOT / "scripts" / "dev" / "ui_review_gate.py"
+
+_spec = importlib.util.spec_from_file_location("ui_review_gate", SCRIPT)
+assert _spec and _spec.loader
+gate = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gate)
+
+ROUTE = "web/src/routes/me/personal-agent.tsx"
+
+
+def test_first_ui_edit_is_refused_until_the_actor_has_read_the_catalogue_and_playbook():
+    state: dict = {}
+    refused = gate.pre_edit_decision(ROUTE, state, "main")
+    assert refused["hookSpecificOutput"]["permissionDecision"] == "deny"
+    for doc in gate.REQUIRED_READING:
+        gate.record_read(doc, state, "main")
+    assert gate.pre_edit_decision(ROUTE, state, "main") is None
+    assert gate.pre_edit_decision(ROUTE, state, "subagent-1") is not None
+
+
+def test_edits_outside_ui_and_to_ui_tests_are_never_gated():
+    for rel in ("src/db.py", "web/src/routes/me/personal-agent.test.tsx", "web/src/routeTree.gen.ts", None):
+        assert gate.pre_edit_decision(rel, {}, "main") is None
+
+
+def test_turn_with_unreviewed_ui_changes_is_held_once_and_released_by_a_review():
+    paths, digest = [ROUTE], "abc"
+    held = gate.stop_decision(paths, digest, {}, stop_hook_active=False)
+    assert held["decision"] == "block" and ROUTE in held["reason"]
+    assert gate.stop_decision(paths, digest, {}, stop_hook_active=True) is None
+    assert gate.stop_decision(paths, digest, {"reviewed": "abc"}, stop_hook_active=False) is None
+    assert gate.stop_decision(paths, "changed", {"reviewed": "abc"}, stop_hook_active=False) is not None
+    assert gate.stop_decision([], "", {}, stop_hook_active=False) is None

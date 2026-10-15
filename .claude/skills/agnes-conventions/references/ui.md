@@ -5,6 +5,18 @@ Applies to any change under `web/src/`, `app/web/templates/` or
 agent looks and behaves like every other Agnes page without the person having
 to correct it. `agnes-reviewer-ui` walks the same list at review time.
 
+Two Claude Code hooks (`scripts/dev/ui_review_gate.py`, wired in
+`.claude/settings.json`) make this the default rather than a choice:
+
+- **Before the first UI edit.** An edit to a UI file is refused until the agent
+  making it (the main session, or each subagent on its own) has read
+  `web/src/patterns/README.md` and this file in this session.
+- **Before finishing a turn.** When UI files differ from the merge base with
+  main (committed or not) and `agnes-reviewer-ui` has not reviewed that exact
+  state, the turn cannot end until the agent runs it and fixes what it finds.
+  It asks once per turn, so a review that leaves something unfixed never traps
+  the session; the agent tells the person what was left and why.
+
 ## Procedure
 
 1. **Read the catalogue first.** `web/src/patterns/README.md`, then
@@ -63,8 +75,9 @@ to correct it. `agnes-reviewer-ui` walks the same list at review time.
 
 ## Before you finish
 
-- Walk your own diff against the reviewer's list in
-  `.claude/agents/agnes-reviewer-ui.md`.
+- Run `agnes-reviewer-ui` on your changes (the Stop hook asks for it anyway)
+  and fix every finding that cites a rule. Tell the person about anything you
+  leave, and why.
 - Run the guards that cover UI: `pnpm --dir web test` for the files under
   `web/src/patterns/*guard*.test.ts`, and the smoke lane from the builder's
   rules.

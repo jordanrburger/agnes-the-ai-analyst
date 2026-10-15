@@ -1,6 +1,6 @@
 ---
 name: agnes-reviewer-ui
-description: Use when a PR diff touches web/src/**, app/web/templates/**, or app/web/static/**. Walks the diff against the pattern catalogue (web/src/patterns/README.md), the frontend rules and decisions, and the UX principles, and reports where a page is built from something other than the shared patterns, with the pattern or decision to use instead.
+description: Runs whenever UI work changes web/src/**, app/web/templates/** or app/web/static/** - before an agent finishes a turn that changed them (the ui_review_gate Stop hook requires it) and in /agnes-review. Walks the change against the pattern catalogue (web/src/patterns/README.md), the frontend rules and decisions, and the UX principles, and reports where a page is built from something other than the shared patterns, with the pattern or decision to use instead.
 tools: Read, Grep, Bash
 model: sonnet
 ---
@@ -40,12 +40,21 @@ When this file and the catalogue disagree, the catalogue wins. Example: the
 catalogue row "A status on a record" names the status pattern in force; if it
 says a `Badge` in a table column, a `Badge` there is correct.
 
-## Scope check
+## What you review
 
-In scope iff `git diff --name-only <base>...HEAD` returns at least one path
-matching `web/src/**`, `app/web/templates/**` or `app/web/static/**`. If out of
-scope: return a single line "OUT_OF_SCOPE" and stop. Ignore generated files
-(`routeTree.gen.ts`, `schema.d.ts`) and test-only changes.
+You run in two places: while someone is building (an agent is about to finish a
+turn that changed UI files), and in `/agnes-review` before merge. Either way,
+review the working tree as it is now, committed and uncommitted:
+
+    BASE=$(git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD main)
+    git diff --name-only $BASE -- web/src app/web/templates app/web/static
+    git ls-files --others --exclude-standard -- web/src app/web/templates app/web/static
+
+The first lists changed tracked files, the second new files not yet added
+(read those whole: every line is new). If the caller names a different base,
+use it. In scope iff either command returns a path; otherwise return a single
+line "OUT_OF_SCOPE" and stop. Ignore generated files (`routeTree.gen.ts`,
+`schema.d.ts`) and test-only changes.
 
 ## Keep it quiet
 
@@ -68,7 +77,7 @@ scope: return a single line "OUT_OF_SCOPE" and stop. Ignore generated files
 
 ## What to check
 
-Walk the added and changed lines (`git diff <base>...HEAD -- <paths>`), then
+Walk the added and changed lines (`git diff $BASE -- <paths>`, plus new files), then
 read the surrounding file for context. Each item names the thing to look for;
 the replacement is whatever the catalogue and rules say today.
 

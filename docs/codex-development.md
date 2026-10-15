@@ -72,6 +72,11 @@ hook in `.claude/settings.json` needs a matching entry in `.codex/hooks.json`.
 - **Implicit rule skills are unreliable.** Codex does not always pick up the
   `frontend-patterns` skill on its own; the pre-edit hook is what delivers the
   rule.
+- **The UI review gate is Claude Code only.** `scripts/dev/ui_review_gate.py`
+  refuses a first UI edit until the catalogue and UI playbook are read, and
+  holds a turn that changed UI files until `agnes-reviewer-ui` has reviewed
+  them. Codex gets the frontend rules from the pre-edit hook but neither gate;
+  run `$agnes-review` on UI work yourself.
 - **Network in the sandbox.** Reviewers call `gh`; your Codex sandbox may need
   to approve that network access.
 - **Claude Code may learn to read `.agents/skills/`.** If it does, the thin

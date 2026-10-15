@@ -22,7 +22,10 @@ def _load(name: str, rel: str):
 sync = _load("sync_codex_kit", "scripts/dev/sync_codex_kit.py")
 codex_hook = _load("codex_hook", "scripts/codex_hook.py")
 
-HOOK_EVENTS_NOT_PORTED: dict[str, str] = {}
+HOOK_EVENTS_NOT_PORTED: dict[str, str] = {
+    "Stop": "the UI review gate holds a Claude Code turn for agnes-reviewer-ui; Codex runs $agnes-review by hand",
+    "SubagentStop": "records that agnes-reviewer-ui ran, for the Claude Code UI review gate only",
+}
 
 
 def test_codex_layer_is_in_sync():
