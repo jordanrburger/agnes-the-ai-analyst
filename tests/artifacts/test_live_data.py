@@ -696,6 +696,41 @@ def test_a_failing_viewer_query_reports_per_query_and_keeps_the_rest(svc, repos,
     assert out["results"]["regions"]["rows"] == [[1]]
 
 
+def test_a_viewer_refresh_runs_its_queries_four_at_a_time_as_the_viewer(svc, repos, live, runner, monkeypatch):
+    import contextvars
+    import threading
+
+    queries = [{"name": f"q{i}", "sql": f"SELECT {i} AS n FROM orders"} for i in range(16)]
+    pub = _artifact(svc, repos, mode="viewer", queries=queries)
+    marker: contextvars.ContextVar[str | None] = contextvars.ContextVar("marker", default=None)
+    marker.set("request")
+    barrier = threading.Barrier(4, timeout=30)
+    guard = threading.Lock()
+    state = {"running": 0, "peak": 0, "markers": set()}
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        with guard:
+            state["running"] += 1
+            state["peak"] = max(state["peak"], state["running"])
+            state["markers"].add(marker.get())
+        barrier.wait()
+        try:
+            plain_run(sql, **kwargs)
+            return FakeResult(rows=[[int(sql.split()[1])]])
+        finally:
+            with guard:
+                state["running"] -= 1
+
+    monkeypatch.setattr(runner, "run", run)
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+    assert state["peak"] == 4
+    assert state["markers"] == {"request"}
+    assert {c["user"]["id"] for c in runner.calls} == {"u2"}
+    assert [name for name in out["results"]] == [f"q{i}" for i in range(16)]
+    assert all(out["results"][f"q{i}"]["rows"] == [[i]] for i in range(16))
+
+
 POLICIED = {"policied_tables": ["orders"], "note": "filtered by an access policy"}
 
 
@@ -1517,12 +1552,18 @@ def test_an_older_viewer_run_cannot_overwrite_a_newer_one_between_check_and_writ
     BEFORE its write. The newer run must not be able to commit in that gap
     (the commit lock holds it), so the older run writes first and the newer
     one then replaces it — the final cache holds the newer result."""
+    import contextvars
     import threading
 
     pub = _artifact(svc, repos, mode="viewer")
+    run_by: contextvars.ContextVar[str] = contextvars.ContextVar("run_by")
 
     def run(sql, **kw):
-        return FakeResult(rows=[[threading.current_thread().name]])
+        return FakeResult(rows=[[run_by.get()]])
+
+    def refresh_as(name):
+        run_by.set(name)
+        live.refresh_viewer(pub, viewer=VIEWER)
 
     runner.run = run  # type: ignore[method-assign]
     in_gap = threading.Event()
@@ -1541,10 +1582,10 @@ def test_an_older_viewer_run_cannot_overwrite_a_newer_one_between_check_and_writ
         return value
 
     monkeypatch.setattr(live, "_viewer_cached", cached)
-    older = threading.Thread(name="older", target=lambda: live.refresh_viewer(pub, viewer=VIEWER))
+    older = threading.Thread(name="older", target=refresh_as, args=("older",))
     older.start()
     assert in_gap.wait(10)
-    newer = threading.Thread(name="newer", target=lambda: live.refresh_viewer(pub, viewer=VIEWER))
+    newer = threading.Thread(name="newer", target=refresh_as, args=("newer",))
     newer.start()
     newer.join(0.5)
     assert newer.is_alive(), "the newer run must wait for the older run's commit"
