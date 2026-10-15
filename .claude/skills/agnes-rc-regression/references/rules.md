@@ -29,7 +29,8 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
   `printf` inside the same command (mode 0600, under $RUN/<charter>/).
 - NEVER print, echo, log or save a token, password, cookie, reset/invite/setup
   token or Authorization header, except into the approved mode-0600 credential
-  stores: `$RUN/rc.env`, `$RUN/baseline.env`, `$RUN/rc.auth`,
+  stores: `$RUN/rc.token.json`, `$RUN/baseline.token.json`, `$RUN/rc.env`,
+  `$RUN/baseline.env`, `$RUN/rc.auth`,
   `$RUN/baseline.auth`, `$RUN/state.json`, `$RUN/state.baseline-instance.json`,
   your persona header files `$RUN/<charter>/*.auth`, and the CLI's own token
   store inside `$RUN/<charter>/`: every CLI call runs with exactly

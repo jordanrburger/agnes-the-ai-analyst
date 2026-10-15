@@ -57,15 +57,20 @@ agnes --profile <rc-profile> auth login --server <rc-instance> --no-browser
 agnes --profile <baseline-profile> auth login --server <baseline-instance> --no-browser
 umask 077
 for pair in rc:<rc-profile> baseline:<baseline-profile>; do
-  jq -er 'select(.access_token != null and .server != null) | "AGNES_RC_URL=\(.server | @sh)\nAGNES_RC_TOKEN=\(.access_token | @sh)"' \
-    "${AGNES_CONFIG_DIR:-$HOME/.config/agnes}/profiles/${pair#*:}/token.json" > "$RUN/${pair%%:*}.env" \
-    || { echo "no token for ${pair#*:}" >&2; rm -f "$RUN/${pair%%:*}.env"; }
+  i=${pair%%:*}
+  jq -e 'select(.access_token != null and .server != null) | {server, access_token}' \
+    "${AGNES_CONFIG_DIR:-$HOME/.config/agnes}/profiles/${pair#*:}/token.json" > "$RUN/$i.token.json" \
+    && jq -r '"AGNES_RC_URL=\(.server | @sh)\nAGNES_RC_TOKEN=\(.access_token | @sh)"' "$RUN/$i.token.json" > "$RUN/$i.env" \
+    || { echo "no token for ${pair#*:}" >&2; rm -f "${RUN:?}/${i:?}.token.json" "${RUN:?}/${i:?}.env"; }
 done
 if [ -s "$RUN/rc.env" ] && [ -s "$RUN/baseline.env" ]; then echo "credentials set"; else echo "setup incomplete: stop" >&2; false; fi
 for i in rc baseline; do (set -a; . "$RUN/$i.env"; set +a; printf 'Authorization: Bearer %s\n' "$AGNES_RC_TOKEN" > "$RUN/$i.auth"); done
 ```
 
-`$RUN/rc.auth` and `$RUN/baseline.auth` (mode 0600) are header files: every
+`$RUN/rc.token.json` and `$RUN/baseline.token.json` are the run's copy of the
+credential, taken once: the env and header files derive from them and the
+leak check reads them, so signing the CLI profile in again during the run
+changes nothing for the run. `$RUN/rc.auth` and `$RUN/baseline.auth` (mode 0600) are header files: every
 curl call reads the token from them with `curl -s -H @$RUN/rc.auth …`, so the
 token never appears on a command line, in `ps`, in shell tracing or in a
 helper that echoes its arguments. Python scripts read `AGNES_RC_TOKEN` from
@@ -332,8 +337,7 @@ When an agent finishes, before reading its report, the lead runs two guards:
 
 ```bash
 S=.claude/skills/agnes-rc-regression/scripts
-P="${AGNES_CONFIG_DIR:-$HOME/.config/agnes}/profiles"
-python -I $S/rc_guard.py leakcheck --token-file "$P/<rc-profile>/token.json" --token-file "$P/<baseline-profile>/token.json" <the agent's output file> $RUN/<id>
+python -I $S/rc_guard.py leakcheck --token-file $RUN/rc.token.json --token-file $RUN/baseline.token.json <the agent's output file> $RUN/<id>
 (set -a; . $RUN/rc.env; set +a; python -I $S/rc_guard.py verify $RUN/baseline/guard.rc.json --allow rcqa-<run_id>-uiadmin@example.com)
 ```
 
@@ -605,11 +609,11 @@ drift=0; for i in rc baseline; do (set -a; . $RUN/$i.env; set +a; python -I $S/r
 ```
 
 The lead then deletes `$RUN/state.json`,
-`$RUN/state.baseline-instance.json`, `$RUN/rc.env`, `$RUN/baseline.env`,
+`$RUN/state.baseline-instance.json`, `$RUN/rc.token.json`, `$RUN/baseline.token.json`, `$RUN/rc.env`, `$RUN/baseline.env`,
 `$RUN/rc.auth`, `$RUN/baseline.auth`, every persona header file the agents
 created (`find "$RUN" -name '*.auth' -delete`) and every CLI credential store
 under the run (`find "$RUN" -path '*/.config/agnes' -prune -exec rm -rf {} +`),
-checks that `find "$RUN" \( -name token.json -o -name '*.auth' -o -name
+checks that `find "$RUN" \( -name '*token.json' -o -name '*.auth' -o -name
 '*.env' \)` prints nothing, and records the result in
 `$RUN/triage/final_cleanup.md`. The admin PATs themselves stay in the
 operator's CLI profiles until the operator removes them: `agnes profile remove
