@@ -209,6 +209,11 @@ def _decide(request_id: str, *, decision: str, user: dict, note: Optional[str] =
         # requests fall through to decide()'s 404 below.
         pending = share_requests_repo().get(request_id)
         if pending is not None and pending["status"] == "pending":
+            if pending["resource_type"] == "agent":
+                from src.personal_agent.provisioning import is_personal_agent
+
+                if is_personal_agent(pending["resource_id"]):
+                    raise HTTPException(status_code=409, detail="personal_agent_not_shareable")
             reason = _stale_reason(pending)
             if reason:
                 raise HTTPException(status_code=409, detail=reason)

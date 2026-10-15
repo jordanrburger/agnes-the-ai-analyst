@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_THIS = "0321_agents_memory_auto_default"
+_THIS = "0324_agents_memory_auto_default"
 
 
 def _cfg(db_url: str):

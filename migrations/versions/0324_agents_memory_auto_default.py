@@ -1,7 +1,7 @@
 """agents.memory_auto_notice_at: default agents save personal memory automatically
 
-Revision ID: 0321_agents_memory_auto_default
-Revises: 0320_session_facets_user_agent
+Revision ID: 0324_agents_memory_auto_default
+Revises: 0323_pa_rule_proposals
 Create Date: 2026-10-15
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0321_agents_memory_auto_default"
-down_revision: str | Sequence[str] | None = "0320_session_facets_user_agent"
+revision: str = "0324_agents_memory_auto_default"
+down_revision: str | Sequence[str] | None = "0323_pa_rule_proposals"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
