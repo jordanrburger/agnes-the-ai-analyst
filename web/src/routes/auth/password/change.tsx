@@ -1,9 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { passwordApi, requireMatch } from '../../../features/password/api'
 import { Note } from '../../../patterns'
 import { FormPage, type FormSection } from '../../../patterns/FormPage'
 import { toast } from '../../../patterns/toast'
+import { handoff } from '../../__root'
 
 export const Route = createFileRoute('/auth/password/change')({
   component: PasswordChangeRoute,
@@ -14,8 +15,13 @@ const PROFILE = { href: '/me/profile', label: 'Back to Profile' }
 function PasswordChangeRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => passwordApi(api), [api])
+  const loaded = bootstrap.password !== undefined
   const hasPassword = bootstrap.password?.has_password ?? false
-  const query = { data: hasPassword, isPending: false, isError: false }
+  const query = { data: hasPassword, isPending: !loaded, isError: false }
+
+  useEffect(() => {
+    if (!loaded) handoff.go(window.location.pathname + window.location.search)
+  }, [loaded])
 
   const changeSection: FormSection = {
     id: 'change',

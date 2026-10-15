@@ -41,7 +41,7 @@ function PasswordResetRoute() {
         required: true,
       },
     ],
-    values: { email: '' },
+    values: { email },
     submitLabel: 'Send Reset Link',
     onSubmit: async (values) => {
       setDone(follow(await client.requestReset(String(values.email ?? ''))))
