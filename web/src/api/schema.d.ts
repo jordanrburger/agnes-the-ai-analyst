@@ -834,37 +834,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/mcp-sources/new": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Mcp Builder
-         * @description Connect a tool server, in the same builder shell the other four use.
-         *
-         *     /admin/mcp-sources stays the LIST. What moved here is the create path,
-         *     which was the least builder-shaped surface in the product: a modal with
-         *     eleven fields, then a second page to introspect, curate the tools and grant
-         *     them — an order the admin was expected to know, with no way to find out
-         *     whether the server was even reachable until step three.
-         *
-         *     It suits the shell better than it looks. The procedure is fixed, so the
-         *     conversation sequences work and reports what the server said rather than
-         *     inventing anything; the exact values still arrive by paste, into fields,
-         *     because a URL and an env var name are values from another system.
-         */
-        get: operations["admin_mcp_builder_admin_mcp_sources_new_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/mcp-sources/{source_id}": {
         parameters: {
             query?: never;
@@ -44340,6 +44309,25 @@ export interface components {
             /** Type */
             type?: string | null;
         };
+        /** McpPatch */
+        McpPatch: {
+            /** Args */
+            args?: string[] | null;
+            /** Auth Method */
+            auth_method?: string | null;
+            /** Auth Secret Env */
+            auth_secret_env?: string | null;
+            /** Command */
+            command?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Scope */
+            scope?: string | null;
+            /** Transport */
+            transport?: string | null;
+            /** Url */
+            url?: string | null;
+        };
         /** McpTurnRequest */
         McpTurnRequest: {
             draft?: components["schemas"]["McpDraft"] | null;
@@ -44350,6 +44338,18 @@ export interface components {
              * @default
              */
             message: string;
+        };
+        /** McpTurnResponse */
+        McpTurnResponse: {
+            /** Engine */
+            engine: string;
+            patch: components["schemas"]["McpPatch"];
+            /** Reply */
+            reply: string;
+            /** Slots */
+            slots: components["schemas"]["BuilderSlotOut"][];
+            /** Suggestions */
+            suggestions: string[];
         };
         /** MemberAccess */
         MemberAccess: {
@@ -56944,37 +56944,6 @@ export interface operations {
             };
         };
     };
-    admin_mcp_builder_admin_mcp_sources_new_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_mcp_source_detail_page_admin_mcp_sources__source_id__get: {
         parameters: {
             query?: never;
@@ -64808,7 +64777,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["McpTurnResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -64857,7 +64826,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceIntrospection"];
                 };
             };
             /** @description Not authenticated */

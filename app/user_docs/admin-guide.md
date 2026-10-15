@@ -225,14 +225,15 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   amber seven days before and red once it has passed, and a sync the host
   rejects says which token to check instead of a bare git error.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
-  tools to people. **+ Connect an MCP server** opens a catalog of popular
-  servers; pick one, connect it, choose which of its tools to turn on and
-  grant it to groups in one pass. A list at the top of the panel shows where
-  you are: **Connect**, **Choose tools**, **Who can use it** and **Done**, or
-  **Connect**, **Client details** and **Sign-in ready** for a service that
-  signs people in through OAuth. A step you skip, such as granting access
-  later, stays unticked on the last screen. A server that is not listed is
-  added by its URL from the catalog's footer. A service that signs each person in through
+  tools to people. **+ Connect an MCP server** opens a builder: describe the
+  server in the conversation on the left and it fills in the configuration on
+  the right, which you can also edit by hand — **Connection**,
+  **Authentication**, **Tools** and **Access**. **Check connection** reads the
+  tools the server offers; read-only tools arrive on, tools that write or are
+  not marked arrive off. Groups you add get the read-only tools you turned on;
+  tools that write stay admin-only until you allow them per tool on the source
+  page. **Register** saves the source and opens its page, or its sign-in page
+  for a service that signs people in through OAuth. A service that signs each person in through
   OAuth needs the instance's public URL first: set `public_url` under
   **Server** in [Server config](/admin/server-config).
   A server added by URL that signs people in through OAuth is registered
