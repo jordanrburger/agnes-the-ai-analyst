@@ -447,7 +447,16 @@ function describeOktaTest(t: OktaTest): { ok: boolean; text: string } {
   const n = t.groups.length
   const base = `${t.login} is in ${n} group${n === 1 ? '' : 's'}.`
   const skipped = t.groups.filter((g) => !g.mirrored).length
-  return { ok: true, text: skipped ? `${base} ${skipped} would be skipped.` : base }
+  const text = skipped ? `${base} ${skipped} would be skipped.` : base
+  const admin = t.admin_group
+  if (!admin) return { ok: true, text }
+  if (admin.readable === false)
+    return {
+      ok: false,
+      text: `${text} The admin group ${admin.id} cannot be read, so nobody gets Admin from it. ${admin.hint}`,
+    }
+  const who = admin.login_is_member ? `${t.login} would be an admin.` : `${t.login} is not in it.`
+  return { ok: true, text: `${text} Admin group ${admin.name || admin.id}: ${who}` }
 }
 
 function OktaConnection({ api }: { api: ApiClient }) {
@@ -484,6 +493,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
     group_prefix?: string
     groups?: string[]
     membership_mode?: string
+    admin_group?: string
   }): Promise<string> => {
     const body = {
       domain: s.domain,
@@ -760,6 +770,14 @@ function OktaConnection({ api }: { api: ApiClient }) {
                 .map((g) => g.trim())
                 .filter(Boolean),
             }),
+        },
+        {
+          label: 'Admin group',
+          value: s.admin_group,
+          placeholder: '00g1abc',
+          hint: 'Optional. Members of this Okta group (by group ID) get the Admin role; removing them in Okta removes it. Admins added by hand are never removed.',
+          allowEmpty: true,
+          onSave: (v) => saveConfig({ admin_group: v }),
         },
       ]}
       test={{

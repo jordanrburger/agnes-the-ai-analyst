@@ -45952,6 +45952,63 @@
         "title": "OkResponse",
         "type": "object"
       },
+      "OktaAdminGroupReport": {
+        "properties": {
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "login_is_member": {
+            "title": "Login Is Member",
+            "type": "boolean"
+          },
+          "member_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Count"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readable"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "member_count",
+          "readable",
+          "login_is_member",
+          "error_code",
+          "hint"
+        ],
+        "title": "OktaAdminGroupReport",
+        "type": "object"
+      },
       "OktaBinding": {
         "properties": {
           "attempted_at": {
@@ -46050,6 +46107,17 @@
       },
       "OktaConfigBody": {
         "properties": {
+          "admin_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Group"
+          },
           "client_id": {
             "title": "Client Id",
             "type": "string"
@@ -46131,6 +46199,10 @@
       },
       "OktaSourceStatus": {
         "properties": {
+          "admin_group": {
+            "title": "Admin Group",
+            "type": "string"
+          },
           "bound_users": {
             "title": "Bound Users",
             "type": "integer"
@@ -46247,6 +46319,7 @@
           "group_prefix",
           "groups",
           "membership_mode",
+          "admin_group",
           "key_present",
           "public_jwk",
           "vault_ready",
@@ -46352,6 +46425,16 @@
       },
       "OktaTestResult": {
         "properties": {
+          "admin_group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OktaAdminGroupReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "discovery_path": {
             "default": "",
             "title": "Discovery Path",
@@ -86791,7 +86874,7 @@
     },
     "/api/admin/group-sources/okta/config": {
       "put": {
-        "description": "Save the Okta domain, client ID, group prefix, membership mode and optional fallback group IDs. Changing the domain, client ID, mode or group IDs turns the source off. Mode `group` discovers groups by prefix and reads their members; `user` (the default) reads each user's groups. Omitted `groups` and `membership_mode` stay as they are.",
+        "description": "Save the Okta domain, client ID, group prefix, membership mode, optional fallback group IDs and optional admin group. Changing the domain, client ID, mode or group IDs turns the source off. Mode `group` discovers groups by prefix and reads their members; `user` (the default) reads each user's groups. `admin_group` is an Okta group ID: its members get the Admin role (a membership the source writes and removes with the group's); changing it does not turn the source off and takes effect at each person's next refresh. Omitted `groups`, `membership_mode` and `admin_group` stay as they are; an empty `admin_group` clears it.",
         "operationId": "put_okta_config_api_admin_group_sources_okta_config_put",
         "parameters": [
           {

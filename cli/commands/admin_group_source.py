@@ -44,11 +44,29 @@ def _print_test(body: dict) -> None:
             )
             typer.echo(f"  {report['name']}  [{report['id']}]  {outcome}")
         typer.echo(f"{body['login']} is in {len(body['groups'])} of them")
+        _print_admin_group(body)
         return
     typer.echo(f"OK: {body['login']} is Okta user {body['okta_user_id']}")
     for group in body["groups"]:
         marker = "mirrored" if group["mirrored"] else "skipped"
         typer.echo(f"  {group['name']}  [{group['type']}, {marker}]")
+    _print_admin_group(body)
+
+
+def _print_admin_group(body: dict) -> None:
+    report = body.get("admin_group")
+    if not report:
+        return
+    member = "is" if report["login_is_member"] else "is not"
+    if report["readable"] is None:
+        typer.echo(f"Admin group: {report['id']} (per-user mode does not list it; {body['login']} {member} a member)")
+        return
+    if not report["readable"]:
+        reason = report["hint"] or report["error_code"]
+        typer.echo(f"WARNING: Admin group {report['id']} cannot be read, so nobody gets Admin from it. {reason}")
+        return
+    count = "" if report["member_count"] is None else f", {report['member_count']} members"
+    typer.echo(f"Admin group: {report['name']}  [{report['id']}]{count}; {body['login']} {member} a member")
 
 
 @okta_app.command("status")
@@ -65,6 +83,7 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     typer.echo(f"Membership:     {body['membership_mode']}")
     if body["groups"]:
         typer.echo(f"Group IDs:      {', '.join(body['groups'])}")
+    typer.echo(f"Admin group:    {body['admin_group'] or '(none)'}")
     typer.echo(f"Signing key:    {'present' if body['key_present'] else 'missing'}")
     typer.echo(f"Bound accounts: {body['bound_users']}  (conflicts: {body['conflicts']})")
     typer.echo(f"Memberships:    {body['okta_memberships']}")
@@ -99,8 +118,11 @@ def set_config(
     groups: str | None = typer.Option(
         None, "--groups", help="Comma-separated Okta group IDs, used only when listing groups is refused; '' clears"
     ),
+    admin_group: str | None = typer.Option(
+        None, "--admin-group", help="Okta group ID whose members get the Admin role; '' clears"
+    ),
 ) -> None:
-    """Save the Okta domain, client ID, group prefix, membership mode and fallback group IDs. Values not passed stay as they are."""
+    """Save the Okta domain, client ID, group prefix, membership mode, fallback group IDs and admin group. Values not passed stay as they are."""
     current = _status()
     body = {
         "domain": current["domain"] if domain is None else domain,
@@ -111,6 +133,8 @@ def set_config(
         body["membership_mode"] = membership_mode
     if groups is not None:
         body["groups"] = [g.strip() for g in groups.split(",") if g.strip()]
+    if admin_group is not None:
+        body["admin_group"] = admin_group
     resp = api_put(f"{BASE}/config", json=body)
     if resp.status_code != 200:
         _fail(resp)

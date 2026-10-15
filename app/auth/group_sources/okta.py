@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -10,9 +11,12 @@ from app.auth.group_sources.okta_client import GROUPS_SCOPE, OktaClient, OktaNot
 from app.auth.group_sources.okta_config import OktaConfig
 from app.auth.group_sources.types import ExternalGroup, FetchResult, Groups, Unavailable, UserGone
 
+logger = logging.getLogger(__name__)
+
 SOURCE = "okta_sync"
 ADDED_BY = "system:okta-sync"
 GONE_STATUSES = frozenset({"SUSPENDED", "DEPROVISIONED"})
+ADMIN_ENTRY = ExternalGroup(key="system:admin", label="Admin")
 
 _lock = threading.Lock()
 _factory: Callable[[str, str, str], OktaClient] | None = None
@@ -53,6 +57,16 @@ class GroupReport:
 
 
 @dataclass(frozen=True)
+class AdminGroupReport:
+    id: str
+    name: str
+    member_count: int | None
+    readable: bool | None
+    login_is_member: bool
+    error_code: str
+
+
+@dataclass(frozen=True)
 class ProbeResult:
     ok: bool
     error_code: str
@@ -62,6 +76,7 @@ class ProbeResult:
     group_reports: tuple[GroupReport, ...] = ()
     discovery_path: str = ""
     listing_error: str = ""
+    admin_group: AdminGroupReport | None = None
 
 
 def _discard_clients() -> None:
@@ -296,12 +311,51 @@ def fetch(user_id: str, email: str) -> FetchResult:
     )
 
 
+def _may_hold_admin(user_id: str) -> bool:
+    from src.repositories import users_repo
+
+    row = users_repo().get_by_id(user_id)
+    return bool(row) and (row.get("kind") or "human") == "human"
+
+
+def _with_admin_entry(cfg: OktaConfig, user_id: str, result: FetchResult) -> FetchResult:
+    if not cfg.admin_group or not isinstance(result, Groups):
+        return result
+    if all(group.key != f"okta:{cfg.admin_group}" for group in result.groups):
+        return result
+    if not _may_hold_admin(user_id):
+        return result
+    return Groups((*result.groups, ADMIN_ENTRY))
+
+
+def _ensure_with_admin():
+    from app.auth.group_sources.apply import owned_ensure
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_groups_repo
+
+    owned = owned_ensure(SOURCE, ADDED_BY)
+
+    def ensure(group: ExternalGroup) -> dict | None:
+        if group != ADMIN_ENTRY:
+            return owned(group)
+        row = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+        if row is None:
+            logger.warning(
+                "okta group source: the %s group does not exist; the admin group maps to nothing", SYSTEM_ADMIN_GROUP
+            )
+        return row
+
+    return ensure
+
+
 def _apply(user_id: str, email: str) -> str:
     from app.auth.group_sources.apply import apply_fetch
     from src.repositories import group_sync_state_repo
 
+    cfg = okta_config.load()
     started = group_sync_state_repo().db_now()
-    return apply_fetch(SOURCE, ADDED_BY, user_id, fetch(user_id, email), started)
+    result = _with_admin_entry(cfg, user_id, fetch(user_id, email))
+    return apply_fetch(SOURCE, ADDED_BY, user_id, result, started, ensure=_ensure_with_admin())
 
 
 def _synced_names(user_id: str) -> set[str]:
@@ -370,13 +424,8 @@ def probe(login: str, *, cfg: OktaConfig | None = None) -> ProbeResult:
         return ProbeResult(False, exc.code, "", login, ())
     except OktaNotFound:
         return ProbeResult(False, "user_not_found", "", login, ())
-    return ProbeResult(
-        True,
-        "",
-        hits[0].id,
-        hits[0].login,
-        tuple(ProbeGroup(g.id, g.name, g.type, _mirrored(cfg, g.name, g.type)) for g in groups),
-    )
+    mine = tuple(ProbeGroup(g.id, g.name, g.type, _mirrored(cfg, g.name, g.type)) for g in groups)
+    return ProbeResult(True, "", hits[0].id, hits[0].login, mine, admin_group=_admin_report_per_user(cfg, mine))
 
 
 def _probe_groups(cfg: OktaConfig, signing_key: str, login: str) -> ProbeResult:
@@ -393,4 +442,43 @@ def _probe_groups(cfg: OktaConfig, signing_key: str, login: str) -> ProbeResult:
     )
     readable = any(data.loaded for _, data in rows)
     code = "" if readable else next((r.error_code for r in reports if r.error_code), "no_groups_found")
-    return ProbeResult(readable, code, "", address, mine, reports, _listing.get("path", ""), _listing.get("error", ""))
+    return ProbeResult(
+        readable,
+        code,
+        "",
+        address,
+        mine,
+        reports,
+        _listing.get("path", ""),
+        _listing.get("error", ""),
+        _admin_report_per_group(cfg, rows, {g.id for g in mine}),
+    )
+
+
+def _admin_report_per_user(cfg: OktaConfig, mine: tuple[ProbeGroup, ...]) -> AdminGroupReport | None:
+    if not cfg.admin_group:
+        return None
+    hit = next((g for g in mine if g.id == cfg.admin_group), None)
+    if hit is None:
+        return AdminGroupReport(cfg.admin_group, "", None, None, False, "")
+    if hit.mirrored:
+        return AdminGroupReport(cfg.admin_group, hit.name, None, True, True, "")
+    return AdminGroupReport(cfg.admin_group, hit.name, None, False, True, "admin_group_skipped")
+
+
+def _admin_report_per_group(
+    cfg: OktaConfig, rows: list[tuple[str, _GroupData]], member_of: set[str]
+) -> AdminGroupReport | None:
+    if not cfg.admin_group:
+        return None
+    data = next((d for gid, d in rows if gid == cfg.admin_group), None)
+    if data is None:
+        return AdminGroupReport(cfg.admin_group, "", None, False, False, "admin_group_not_read")
+    return AdminGroupReport(
+        cfg.admin_group,
+        data.name or cfg.admin_group,
+        data.member_count if data.loaded else None,
+        data.loaded,
+        cfg.admin_group in member_of,
+        data.error,
+    )

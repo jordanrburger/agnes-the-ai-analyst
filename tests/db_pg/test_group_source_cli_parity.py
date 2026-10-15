@@ -56,6 +56,30 @@ def test_set_keeps_values_that_were_not_passed(cli):
     assert (body["domain"], body["client_id"], body["group_prefix"]) == ("acme.okta.com", "0oaCLIENT", "team-")
 
 
+def test_admin_group_is_set_shown_tested_and_cleared(cli):
+    from app.auth.group_sources import okta
+    from app.auth.group_sources.okta_client import OktaClient
+
+    _run(cli, "set", "--domain", "acme.okta.com", "--client-id", "0oaCLIENT")
+    assert "Admin group:    (none)" in _run(cli, "status").output
+    assert _run(cli, "set", "--admin-group", "Okta Admins").exit_code == 1
+    assert _run(cli, "set", "--admin-group", "00gADM").exit_code == 0
+    assert "Admin group:    00gADM" in _run(cli, "status").output
+    assert _api(cli, "GET").json()["admin_group"] == "00gADM"
+
+    _run(cli, "new-key", "--yes")
+    fake = FakeOkta(public_jwk=_api(cli, "GET").json()["public_jwk"])
+    okta.set_client_factory(lambda domain, client_id, key: OktaClient(domain, client_id, key, http=fake.client()))
+    fake.add_user("00u1", "admin@test.com")
+    fake.set_groups("00u1", [("00gADM", "agnes-admins", "OKTA_GROUP")])
+    tested = _run(cli, "test")
+    assert tested.exit_code == 0, tested.output
+    assert "Admin group: agnes-admins  [00gADM]; admin@test.com is a member" in tested.output
+
+    assert _run(cli, "set", "--admin-group", "").exit_code == 0
+    assert _api(cli, "GET").json()["admin_group"] == ""
+
+
 def test_set_domain_before_the_client_id_exists(cli):
     first = _run(cli, "set", "--domain", "acme.okta.com")
     assert first.exit_code == 0, first.output

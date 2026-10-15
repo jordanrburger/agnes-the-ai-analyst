@@ -1012,6 +1012,11 @@
         <label for="gs-okta-groups">Group IDs (optional fallback)</label>
         <input id="gs-okta-groups" type="text" placeholder="00g1abc, 00g2def" autocomplete="off">
       </div>
+      <div class="iw-form-field">
+        <label for="gs-okta-admin-group">Admin group (optional)</label>
+        <input id="gs-okta-admin-group" type="text" placeholder="00g1abc" autocomplete="off">
+        <div class="field-help">Optional. Members of this Okta group (by group ID) get the Admin role; removing them in Okta removes it. Admins added by hand are never removed.</div>
+      </div>
       <div id="gs-okta-test-result"></div>
       <div id="gs-okta-conflicts"></div>
     </div>
@@ -4549,8 +4554,19 @@ ssoLoad();
     document.getElementById("gs-okta-prefix").value = status.group_prefix;
     document.getElementById("gs-okta-mode").value = status.membership_mode;
     document.getElementById("gs-okta-groups").value = status.groups.join(", ");
+    document.getElementById("gs-okta-admin-group").value = status.admin_group;
     document.getElementById("gs-okta-copy-request").disabled = !status.key_present;
     document.getElementById("gs-okta-disable").disabled = !(status.enabled || status.okta_memberships > 0);
+  }
+
+  function gsOktaAdminGroupText(result) {
+    const report = result.admin_group;
+    if (!report) return "";
+    if (report.readable === false) {
+      return ` Admin group ${report.id} cannot be read, so nobody gets Admin from it. ${report.hint || report.error_code}`;
+    }
+    const who = report.login_is_member ? `${result.login} would be an admin.` : `${result.login} is not in it.`;
+    return ` Admin group ${report.name || report.id}: ${who}`;
   }
 
   function gsOktaRenderTest(result) {
@@ -4564,13 +4580,13 @@ ssoLoad();
         `<li>${escHtml(r.name)}: ${escHtml(r.error_code ? (r.hint || r.error_code) : r.member_count + " members")}</li>`
       ).join("");
       const listing = result.listing_error_code ? ` Listing groups was refused: ${escHtml(result.listing_hint || result.listing_error_code)}` : "";
-      box.innerHTML = `<span class="badge badge--success">Passed</span> Groups found by ${escHtml(result.discovery_path)}; ${escHtml(result.login)} is in ${escHtml(String(result.groups.length))} of them.${listing}<ul>${items}</ul>`;
+      box.innerHTML = `<span class="badge badge--success">Passed</span> Groups found by ${escHtml(result.discovery_path)}; ${escHtml(result.login)} is in ${escHtml(String(result.groups.length))} of them.${listing}${escHtml(gsOktaAdminGroupText(result))}<ul>${items}</ul>`;
       return;
     }
     const rows = result.groups.map((g) =>
       `<li>${escHtml(g.name)} <span class="badge ${g.mirrored ? "badge--success" : "badge--warn"}">${g.mirrored ? "mirrored" : "skipped"}</span></li>`
     ).join("");
-    box.innerHTML = `<span class="badge badge--success">Passed</span> ${escHtml(result.login)} is in ${escHtml(String(result.groups.length))} groups.<ul>${rows}</ul>`;
+    box.innerHTML = `<span class="badge badge--success">Passed</span> ${escHtml(result.login)} is in ${escHtml(String(result.groups.length))} groups.${escHtml(gsOktaAdminGroupText(result))}<ul>${rows}</ul>`;
   }
 
   async function gsOktaCall(method, path, body) {
@@ -4659,6 +4675,7 @@ ssoLoad();
       group_prefix: document.getElementById("gs-okta-prefix").value.trim(),
       membership_mode: document.getElementById("gs-okta-mode").value,
       groups: document.getElementById("gs-okta-groups").value.split(",").map((g) => g.trim()).filter(Boolean),
+      admin_group: document.getElementById("gs-okta-admin-group").value.trim(),
     });
     if (gsOktaFailed(result, "Could not save.", true)) return;
     gsOktaRender(result.body);

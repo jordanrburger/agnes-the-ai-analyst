@@ -30,6 +30,7 @@ Okta admin sends it back; the source cannot be turned on until both are set.
 | 4. Paste the client ID the Okta admin sends back | Client ID, then **Save** | `agnes admin group-source okta set --client-id <id>` |
 | 5. Test: Agnes looks up your own account in Okta and lists the groups it found | **Test** | `agnes admin group-source okta test` (`--login` for another login) |
 | 6. Optionally set a group prefix, then turn the source on | Group prefix, **Save**, then **Turn on** | `agnes admin group-source okta set --group-prefix <prefix>`, then `agnes admin group-source okta enable` |
+| 7. Optionally let one Okta group confer the Admin role, see [below](#giving-an-okta-group-the-admin-role) | Admin group, then **Save** | `agnes admin group-source okta set --admin-group <group id>` |
 
 Turning the source on runs the test for your own login again and enables the
 source only if it passes. The signing key is stored encrypted in the vault, so
@@ -143,14 +144,80 @@ finds them by key or by name.
   skipped.
 - With a group prefix set, only groups whose name starts with it (ignoring
   case) are mirrored.
-- An Okta group never maps to Admin or Everyone. Keys are always `okta:<id>`,
-  so an Okta group called "Admin" is just another group.
+- An Okta group never maps to Everyone, and it maps to Admin only through the
+  one explicit setting in
+  [Giving an Okta group the Admin role](#giving-an-okta-group-the-admin-role).
+  Keys are always `okta:<id>`, so an Okta group called "Admin" is just another
+  group.
 - If a group with that key already exists but was not created by this source,
   it is skipped.
 
 Whether the Okta API returns groups imported from Active Directory has not
 been verified. Run **Test** with a user who is in such a group and check that
 it is listed before relying on it.
+
+## Giving an Okta group the Admin role
+
+By default no Okta group confers Admin. To let Admin follow an Okta group, set
+the **admin group** to that group's Okta group ID, for example
+`00g27txmvahEr5b0B1d8` (the ID ends the group page's URL in the Okta admin
+console). It is the ID and never the name, so renaming the group in Okta cannot
+silently change who is an admin. Empty, the default, turns the mapping
+off; an instance that never sets it behaves exactly as described elsewhere on
+this page.
+
+| | Panel (`/admin/server-config`, Group sources) | CLI |
+|---|---|---|
+| Set | Admin group, then **Save** | `agnes admin group-source okta set --admin-group <group id>` |
+| Clear | empty the field, then **Save** | `agnes admin group-source okta set --admin-group ""` |
+| Show | the field | `agnes admin group-source okta status` (`Admin group:`) |
+| Check | **Test with my login** | `agnes admin group-source okta test` |
+
+Saving it does not turn the source off, and the setting cannot be changed
+through the generic server configuration editor, only here, where the change is
+audited as `group_source.config_update` with the group ID.
+
+What it does:
+
+- A member of that group also holds the Admin role. Agnes writes it in the same
+  refresh as the person's other Okta memberships, as a membership that came
+  from Okta (the same kind as the `okta:<id>` ones), next to the mirrored
+  `okta:<id>` group, which the person keeps. It adds a membership to the
+  existing system Admin group and never creates one; an Okta group that is
+  literally named "Admin" still maps to nothing.
+- The group must be one Agnes reads. In group mode it must be found by the
+  group prefix or listed in the group IDs; in per-user mode a group the prefix
+  skips is not mirrored and so confers nothing. **Test** and `test` report
+  whether the admin group was read (its name and member count in group mode),
+  whether the tested login is in it, and warn plainly when it cannot be read,
+  because then nobody gets Admin from it.
+- Removing someone from the Okta group removes the Admin membership at their
+  next refresh, within about 15 minutes of their next request; the request that
+  starts that refresh is still served with the groups they held. A suspended or
+  deleted Okta user loses every Okta membership, Admin included.
+- When Okta cannot be reached, the refresh changes nothing: nobody gains or
+  loses Admin because of an outage. The admin group follows the same rule as
+  every other Okta group when only it fails: a group Okta refuses or no longer
+  finds is left out of the refresh, and a membership already held from it,
+  Admin included, is kept (see the group-mode notes above).
+- Turning the source off removes every membership that came from Okta, the
+  Admin ones included. Clearing or changing the admin group takes effect the
+  same way as a removal, at each person's next refresh.
+- An Admin membership with any other origin is never touched: one added by
+  hand on Access or with `agnes admin group add-member`, one from Google group
+  sync, and the first admin set up when the instance was deployed. A person who
+  was added by hand and is also in the Okta group keeps the hand-added
+  membership when they leave the Okta group. A person who already holds Admin
+  through Okta cannot be added by hand (`409 User already a member`); add them
+  by hand first, or remove them from the Okta group first.
+- The Admin membership that came from Okta is read-only on Access: it cannot be
+  removed there, change the Okta group instead. The last-admin guard on Access
+  does not apply to a removal that Okta drives, so **keep at least one admin
+  added by hand who is not relying on Okta** (the break-glass admin). If Okta,
+  the app's access or the group is lost, that account is how you get back in.
+- Only people who get Okta groups at all can get Admin this way: accounts with
+  a verified Google or external SSO sign-in (see [Who gets groups](#who-gets-groups)).
+  Service accounts never do.
 
 ## Outcomes
 
@@ -189,7 +256,8 @@ concern one account each and are counted separately, and accounts with
 ## Turning it off
 
 **Turn off** (`agnes admin group-source okta disable`) removes every
-membership that came from Okta, and works even when the source is already off.
+membership that came from Okta, the Admin role mapped by the admin group
+included, and works even when the source is already off.
 The groups themselves and the grants given to them stay, so nothing needs to
 be granted again. Turning the source on again restores memberships within 15
 minutes of each user's next request.

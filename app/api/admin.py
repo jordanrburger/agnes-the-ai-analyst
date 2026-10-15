@@ -1996,7 +1996,9 @@ def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail=f"jira.{key} must be {shape[1]}")
 
 
-_GROUP_SOURCES_OKTA_KEYS = frozenset({"enabled", "domain", "client_id", "group_prefix", "groups", "membership_mode"})
+_GROUP_SOURCES_OKTA_KEYS = frozenset(
+    {"enabled", "domain", "client_id", "group_prefix", "groups", "membership_mode", "admin_group"}
+)
 _GROUP_SOURCES_ENTRA_KEYS = frozenset({"enabled", "tenant_id", "client_id", "group_prefix"})
 _GROUP_SOURCES_KEYS = {"okta": _GROUP_SOURCES_OKTA_KEYS, "entra": _GROUP_SOURCES_ENTRA_KEYS}
 _GROUP_SOURCES_SECRET_HINT = {
@@ -2017,6 +2019,7 @@ def _group_source_expected(source: str) -> dict[str, Any]:
             "group_prefix": stored.group_prefix,
             "groups": stored.groups,
             "membership_mode": stored.membership_mode,
+            "admin_group": stored.admin_group,
         }
     from app.auth.group_sources import entra_config
 

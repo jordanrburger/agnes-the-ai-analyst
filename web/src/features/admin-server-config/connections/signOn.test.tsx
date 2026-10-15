@@ -107,6 +107,7 @@ function okta(over: Record<string, unknown> = {}) {
     group_prefix: '',
     groups: [],
     membership_mode: 'user',
+    admin_group: '',
     key_present: true,
     public_jwk: null,
     vault_ready: true,
@@ -295,6 +296,59 @@ describe('signOn connections', () => {
     await open('card-group-sources-section')
     await userEvent.click(screen.getByRole('button', { name: 'Test with my login' }))
     expect(await screen.findByText(/Okta rejected the client/)).toBeInTheDocument()
+    expect(screen.getByText('Test failed')).toBeInTheDocument()
+  })
+
+  it('saves the Okta admin group by ID without touching the other settings', async () => {
+    const api = apiWith({
+      [`GET ${SSO}`]: PG,
+      [`GET ${OKTA}`]: ok(okta()),
+      [`PUT ${OKTA}/config`]: ok(okta({ admin_group: '00gADMIN' })),
+    })
+    renderIn(api)
+    await screen.findByText('Ready, switched off')
+    await open('card-group-sources-section')
+    const input = screen.getByLabelText('Admin group')
+    await userEvent.type(input, '00gADMIN')
+    const row = input.closest('.connection__key') as HTMLElement
+    await userEvent.click(within(row).getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Saved.')).toBeInTheDocument()
+    expect(api.PUT).toHaveBeenCalledWith(
+      `${OKTA}/config`,
+      expect.objectContaining({
+        body: expect.objectContaining({ domain: 'acme.okta.com', admin_group: '00gADMIN' }),
+      }),
+    )
+  })
+
+  it('warns in the Okta test when the admin group cannot be read', async () => {
+    const api = apiWith({
+      [`GET ${SSO}`]: PG,
+      [`GET ${OKTA}`]: ok(okta({ admin_group: '00gADMIN' })),
+      [`POST ${OKTA}/test`]: ok({
+        ok: true,
+        enabled: false,
+        error_code: '',
+        hint: '',
+        okta_user_id: '00u1',
+        login: 'admin@example.com',
+        groups: [],
+        admin_group: {
+          id: '00gADMIN',
+          name: '',
+          member_count: null,
+          readable: false,
+          login_is_member: false,
+          error_code: 'admin_group_not_read',
+          hint: 'This group is not among the groups Agnes reads.',
+        },
+      }),
+    })
+    renderIn(api)
+    await screen.findByText('Ready, switched off')
+    await open('card-group-sources-section')
+    await userEvent.click(screen.getByRole('button', { name: 'Test with my login' }))
+    expect(await screen.findByText(/nobody gets Admin from it/)).toBeInTheDocument()
     expect(screen.getByText('Test failed')).toBeInTheDocument()
   })
 

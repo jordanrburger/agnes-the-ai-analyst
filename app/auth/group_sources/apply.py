@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 EnsureGroup = Callable[[ExternalGroup], dict[str, Any] | None]
 
 
-def _owned_ensure(source: str, added_by: str) -> EnsureGroup:
+def owned_ensure(source: str, added_by: str) -> EnsureGroup:
     from src.repositories import user_groups_repo
 
     groups = user_groups_repo()
@@ -48,7 +48,7 @@ def apply_fetch(
         repo.record(user_id, source, outcome, applied=True)
         return outcome
     groups = user_groups_repo()
-    ensure_group = ensure or _owned_ensure(source, added_by)
+    ensure_group = ensure or owned_ensure(source, added_by)
     group_ids: list[str] = []
     relabel: list[tuple[str, str]] = []
     for group in result.groups:
