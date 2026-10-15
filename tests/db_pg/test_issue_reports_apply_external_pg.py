@@ -322,7 +322,6 @@ class TestTheExternalKey:
         )
         assert repo.get(issue["id"])["external_key"] == "EXT-123"
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="a push of a second ticket relinks a filed report")
     def test_a_push_of_a_second_ticket_does_not_relink_a_filed_report(self, repo, issue):
         assert repo.mark_external_filed(issue["id"], external_key="SUP-1") is True
 
