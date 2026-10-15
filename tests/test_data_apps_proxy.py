@@ -1999,8 +1999,8 @@ def test_ws_handshake_carries_viewer_headers(monkeypatch, client_granted, fake_r
     assert _decode_assertion(headers[VIEWER_HEADER], "s", row["service_token_id"])["sub"] == "owner1"
 
 
-@pytest.mark.parametrize("mode", ["internal", "draft", "external"])
-def test_due_pause_wake_rotates_only_pinned_internal_apps(proxy_env, client_granted, fake_runner, mode):
+@pytest.mark.parametrize("mode", ["internal", "moved", "draft", "external"])
+def test_due_pause_wake_rotates_only_pinned_internal_apps(proxy_env, client_granted, fake_runner, monkeypatch, mode):
     from datetime import datetime, timedelta
 
     from app.api.data_apps import _mint_container_git_token, _mint_service_token
@@ -2014,7 +2014,10 @@ def test_due_pause_wake_rotates_only_pinned_internal_apps(proxy_env, client_gran
             parent_app_id=parent, slug="due", branch="moving", owner_user_id="owner1", sleep_mode="pause"
         )
     else:
-        app_id = repo.create(slug="due", name="Due", owner_user_id="owner1", repo_mode=mode, sleep_mode="pause")
+        repo_mode = "internal" if mode == "moved" else mode
+        app_id = repo.create(slug="due", name="Due", owner_user_id="owner1", repo_mode=repo_mode, sleep_mode="pause")
+    monkeypatch.setattr("app.api.data_apps.resolve_ref", lambda slug, ref="HEAD": "live-sha")
+    repo.record_deploy(app_id, "pushed-but-undeployed" if mode == "moved" else "live-sha")
     owner = {"id": "owner1", "email": "owner@test.local"}
     token_id, _ = _mint_service_token("due", owner)
     git_id, _ = _mint_container_git_token("parent" if mode == "draft" else "due", "due", owner)

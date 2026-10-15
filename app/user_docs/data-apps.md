@@ -119,8 +119,8 @@ anything that must last — such as submitted answers — in app-owned tables
 
 An always-on internal app, or an internal app using pause mode, restarts briefly
 about once a year to renew its credentials. A pause-mode app loses its in-memory
-state during that restart. A draft or an external-repo app must be redeployed
-within a year or its data access stops. Existing credentials keep working until
+state during that restart. A draft, an external-repo app, or an app whose live branch has a commit
+that was never deployed must be redeployed within a year or its data access stops. Existing credentials keep working until
 they are replaced.
 
 ## Linking an app that runs elsewhere

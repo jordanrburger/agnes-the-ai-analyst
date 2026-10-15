@@ -6942,14 +6942,16 @@ in the scheduler's configured timezone. Runtime and container clone tokens expir
 365 days. The sweep redeploys running internal non-draft apps whose credentials are due
 within `credential_refresh_days` (default 30), including legacy credentials older than
 365 days minus that window. Redeploy uses the pinned `agnes-live` ref and preserves
-`deployed_sha`. Linked apps are excluded; drafts and external-repo apps are never
+`deployed_sha`; an app whose `agnes-live` no longer points at its recorded `deployed_sha`
+(a commit pushed there without a deploy) is not rotated, so rotation never ships code
+nobody deployed. Linked apps are excluded; drafts and external-repo apps are never
 automatically redeployed for rotation, including on a pause wake. A sleeping eligible
 pause-mode app renews on wake by redeploy instead of resume. This restarts the app and
 loses its in-memory state. Other sleeping apps keep the existing wake flow.
 Existing credentials without an expiry remain valid until replaced or revoked.
 
 The sweep takes each app's operation lease, skips busy apps and isolates failures.
-Readiness confirms a successful restart; a failed or timed-out restart records `error`.
+Readiness follows deploy: a ready container makes the app `running`, one still starting leaves it `deploying` for the readiness probe or reap-idle to settle, and an exited container records `error`. When a rotation fails while the previous container is still serving, the app stays `running` with its previous credentials and the next sweep tries again.
 The response contains integer counts `rotated`, `skipped_ineligible`, `skipped_busy`,
 `failed`, and `warned` (credentials, rather than apps). Each rotated app records
 `data_app.credentials_rotate`. Any non-linked app's unrevoked credential expiring within

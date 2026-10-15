@@ -902,10 +902,10 @@ def _mint_container_git_token(repo_slug: str, app_slug: str, owner: dict) -> tup
     stuck in `error`, and nothing in the Agnes log to say why — the rejection
     happens inside the git surface, which does not log a denial.
 
-    Scope follows the REPO, not the app. A draft shares its parent's
-    repository, and the git surface pins `scope`'s slug to the repo being
-    requested — a token minted for the draft's own slug is refused against
-    the parent's repo. Callers pass `repo_slug`, already resolved.
+    - **Scope follows the REPO, not the app.** A draft shares its parent's
+      repository, and the git surface pins `scope`'s slug to the repo being
+      requested — a token minted for the draft's own slug is refused against
+      the parent's repo. Callers pass `repo_slug`, already resolved.
     """
     token_id = str(uuid.uuid4())
     ttl = timedelta(days=MAX_PAT_TTL_DAYS)
@@ -989,7 +989,26 @@ def rotation_eligible(row: dict) -> bool:
         not row.get("is_draft")
         and row.get("repo_mode") == "internal"
         and row.get("state") not in ("linked", "linked_hidden")
+        and _live_branch_is_deployed(row)
     )
+
+
+def _live_branch_is_deployed(row: dict) -> bool:
+    deployed_sha = row.get("deployed_sha")
+    if not deployed_sha:
+        return False
+    try:
+        return resolve_ref(row["slug"], "agnes-live") == deployed_sha
+    except Exception:
+        logger.warning("could not resolve agnes-live for data app %s", row["slug"], exc_info=True)
+        return False
+
+
+def _container_is_ready(slug: str) -> bool:
+    try:
+        return bool(_runner().status(slug).get("ready"))
+    except (RunnerUnavailable, RunnerError):
+        return False
 
 
 def _app_credentials(row: dict) -> list[tuple[str, dict]]:
@@ -3221,9 +3240,12 @@ def rotate_data_app_credentials(user: dict = Depends(require_admin)) -> dict[str
         if row.get("repo_mode") == "linked" or row["state"] in ("linked", "linked_hidden"):
             continue
         rotated = False
-        reason = "ineligible"
+        reason = "not_running"
         try:
-            if row["state"] == "running" and credential_due(row):
+            if row["state"] == "running" and not credential_due(row):
+                reason = "not_due"
+            elif row["state"] == "running":
+                reason = "ineligible"
                 if not rotation_eligible(row):
                     counts["skipped_ineligible"] += 1
                 else:
@@ -3253,8 +3275,11 @@ def rotate_data_app_credentials(user: dict = Depends(require_admin)) -> dict[str
                                         repo.set_state(row["id"], "running")
                                 except Exception:
                                     current = repo.get(row["id"])
-                                    if current and current["state"] == "deploying":
-                                        repo.set_state(row["id"], "error", "credential rotation failed")
+                                    if current and current["state"] in ("deploying", "error"):
+                                        if _container_is_ready(row["slug"]):
+                                            repo.set_state(row["id"], "running", "credential rotation failed")
+                                        else:
+                                            repo.set_state(row["id"], "error", "credential rotation failed")
                                     raise
                                 rotated = True
                                 counts["rotated"] += 1
@@ -3270,7 +3295,7 @@ def rotate_data_app_credentials(user: dict = Depends(require_admin)) -> dict[str
             counts["failed"] += 1
             reason = "rotation_failed"
             logger.exception("credential rotation failed for data app %s", row["slug"])
-        if rotated:
+        if rotated or reason == "not_due":
             continue
         try:
             current = repo.get(row["id"])

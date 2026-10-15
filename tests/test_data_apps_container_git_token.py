@@ -284,9 +284,13 @@ def test_credential_due_checks_both_credentials_and_legacy_age(data_apps_git_env
         ({"repo_mode": "linked"}, False),
         ({"state": "linked"}, False),
         ({"state": "linked_hidden"}, False),
+        ({"deployed_sha": "pushed-but-undeployed"}, False),
+        ({"deployed_sha": None}, False),
     ],
 )
-def test_rotation_eligibility_excludes_moving_refs_and_linked_apps(overrides, eligible):
+def test_rotation_eligibility_excludes_moving_refs_and_linked_apps(monkeypatch, overrides, eligible):
     from app.api.data_apps import rotation_eligible
 
-    assert rotation_eligible({"repo_mode": "internal", "state": "running", **overrides}) is eligible
+    monkeypatch.setattr("app.api.data_apps.resolve_ref", lambda slug, ref="HEAD": "live-sha")
+    row = {"slug": "app", "repo_mode": "internal", "state": "running", "deployed_sha": "live-sha", **overrides}
+    assert rotation_eligible(row) is eligible

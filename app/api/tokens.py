@@ -246,7 +246,9 @@ async def create_telemetry_token(
     name = f"{TELEMETRY_NAME_PREFIX}{payload.device}"
     repo = access_token_repo()
     telemetry_rows = [
-        row for row in repo.list_for_user(user["id"], include_revoked=False) if row.get("scopes") == TELEMETRY_SCOPE
+        row
+        for row in repo.list_for_user(user["id"], include_revoked=False)
+        if row.get("scopes") == TELEMETRY_SCOPE
     ]
     same_device = [row for row in telemetry_rows if row["name"] == name]
     if len(telemetry_rows) - len(same_device) >= MAX_ACTIVE_TELEMETRY_TOKENS:

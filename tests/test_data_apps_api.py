@@ -2902,6 +2902,7 @@ def test_credential_rotation_isolates_failures_honors_leases_and_audits(
         ("renew", "internal"),
         ("bad", "internal"),
         ("busy", "internal"),
+        ("moved", "internal"),
         ("external", "external"),
         ("linked", "linked"),
     ):
@@ -2915,7 +2916,10 @@ def test_credential_rotation_isolates_failures_honors_leases_and_audits(
         git_id, _ = _mint_container_git_token("renew" if slug == "draft" else slug, slug, owner)
         repo.update(app_id, service_token_id=service_id)
         credentials[slug] = (service_id, git_id)
-    repo.record_deploy(ids["renew"], "pinned-sha")
+    for slug in ("renew", "bad", "busy"):
+        repo.record_deploy(ids[slug], "pinned-sha")
+    repo.record_deploy(ids["moved"], "pushed-but-undeployed")
+    monkeypatch.setattr("app.api.data_apps.resolve_ref", lambda slug, ref="HEAD": "pinned-sha")
     conn = get_system_db()
     try:
         for pair in credentials.values():
@@ -2939,7 +2943,7 @@ def test_credential_rotation_isolates_failures_honors_leases_and_audits(
     try:
         response = admin_client.post("/api/data-apps/rotate-credentials")
         assert response.status_code == 200, response.text
-        assert response.json() == {"rotated": 1, "skipped_ineligible": 2, "skipped_busy": 1, "failed": 1, "warned": 8}
+        assert response.json() == {"rotated": 1, "skipped_ineligible": 3, "skipped_busy": 1, "failed": 1, "warned": 10}
     finally:
         release_op_lease("busy", holder)
     renewed = repo.get(ids["renew"])
@@ -2948,8 +2952,9 @@ def test_credential_rotation_isolates_failures_honors_leases_and_audits(
     assert [call[0] for call in fake_runner.up_calls] == ["renew"]
     for token_id in credentials["renew"]:
         assert access_token_repo().get_by_id(token_id)["revoked_at"] is not None
-    assert repo.get(ids["bad"])["state"] == "error"
-    for slug in ("bad", "draft", "external", "busy"):
+    assert repo.get(ids["bad"])["state"] == "running"
+    assert repo.get(ids["moved"])["deployed_sha"] == "pushed-but-undeployed"
+    for slug in ("bad", "draft", "external", "busy", "moved"):
         for token_id in credentials[slug]:
             assert access_token_repo().get_by_id(token_id)["revoked_at"] is None
     events, _ = audit_repo().query(action="data_app.credential_expiring")
@@ -2959,6 +2964,7 @@ def test_credential_rotation_isolates_failures_honors_leases_and_audits(
         for slug, reason in (
             ("draft", "ineligible"),
             ("external", "ineligible"),
+            ("moved", "ineligible"),
             ("busy", "busy"),
             ("bad", "rotation_failed"),
         )
@@ -2985,7 +2991,7 @@ def test_credential_rotation_requires_admin(client_as_user):
     ],
 )
 def test_credential_rotation_follows_deploy_readiness(
-    api_env, admin_client, fake_runner, wait_seconds, status, expected_state, rotated, failed
+    api_env, admin_client, fake_runner, monkeypatch, wait_seconds, status, expected_state, rotated, failed
 ):
     from app import instance_config
     from src.repositories import data_apps_repo
@@ -2997,6 +3003,8 @@ def test_credential_rotation_follows_deploy_readiness(
     repo = data_apps_repo()
     app_id = repo.create(slug="readiness", name="Readiness", owner_user_id="owner1")
     repo.set_state(app_id, "running")
+    repo.record_deploy(app_id, "live-sha")
+    monkeypatch.setattr("app.api.data_apps.resolve_ref", lambda slug, ref="HEAD": "live-sha")
     fake_runner._status = status
     response = admin_client.post("/api/data-apps/rotate-credentials")
     assert response.status_code == 200, response.text
