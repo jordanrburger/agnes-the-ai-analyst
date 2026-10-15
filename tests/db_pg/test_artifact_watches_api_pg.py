@@ -10,7 +10,7 @@ import pytest
 import sqlalchemy as sa
 
 from tests.artifacts.fakes import FakeObjectStore
-from tests.db_pg.test_artifacts_api_pg import _auth, _other_user, _skip_unless_pg
+from tests.db_pg.test_artifacts_api_pg import _auth, _other_user
 
 
 @pytest.fixture(autouse=True)
@@ -42,8 +42,8 @@ def _channel(c, tok, name="hook") -> dict:
     return r.json()
 
 
+@pytest.mark.pg_only
 def test_a_reader_watches_through_their_channel_and_the_owner_sees_nothing(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     reader = _auth(_other_user(state_backend))
     pub = _create(c, owner)
@@ -69,8 +69,8 @@ def test_a_reader_watches_through_their_channel_and_the_owner_sees_nothing(state
     assert c.delete(f"/api/artifacts/{pub['id']}/watches/{watch['id']}", headers=reader).status_code == 204
 
 
+@pytest.mark.pg_only
 def test_all_watches_is_admin_only(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     admin = _auth(seeded_app_both["admin_token"])
     reader = _auth(_other_user(state_backend))
@@ -83,8 +83,8 @@ def test_all_watches_is_admin_only(state_backend, seeded_app_both):
     assert listed.status_code == 200 and listed.json()["scope"] == "all" and len(listed.json()["data"]) == 1
 
 
+@pytest.mark.pg_only
 def test_an_artifact_the_caller_cannot_read_is_404(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     stranger = _auth(_other_user(state_backend))
     pub = _create(c, owner, instance_audience="shared")
@@ -93,8 +93,8 @@ def test_an_artifact_the_caller_cannot_read_is_404(state_backend, seeded_app_bot
     assert r.status_code == 404
 
 
+@pytest.mark.pg_only
 def test_channel_errors_are_typed(state_backend, seeded_app_both, monkeypatch):
-    _skip_unless_pg(state_backend)
     import src.artifacts.watches as w
 
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
@@ -115,8 +115,8 @@ def test_channel_errors_are_typed(state_backend, seeded_app_both, monkeypatch):
     assert c.patch("/api/me/artifact-watch-channels/nope", json={"active": False}, headers=tok).status_code == 404
 
 
+@pytest.mark.pg_only
 def test_update_test_and_delete_a_channel_with_audit_rows(state_backend, seeded_app_both, monkeypatch, pg_engine):
-    _skip_unless_pg(state_backend)
     import src.artifacts.watches as w
 
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
@@ -172,10 +172,10 @@ def _stub_webhook_io(monkeypatch, sent: list) -> None:
     monkeypatch.setattr(ArtifactsService, "_webhook_sender", staticmethod(lambda: _send))
 
 
+@pytest.mark.pg_only
 def test_webhook_test_url_before_saving(state_backend, seeded_app_both, monkeypatch, pg_engine):
     """`POST .../webhooks/test-url`: manage-gated, SSRF-validated, signed
     with a throwaway key, audited without the URL."""
-    _skip_unless_pg(state_backend)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     reader = _auth(_other_user(state_backend))
     pub = _create(c, owner)
@@ -197,8 +197,8 @@ def test_webhook_test_url_before_saving(state_backend, seeded_app_both, monkeypa
     assert rows and not any("receiver.example.com" in str(r[0]) for r in rows)
 
 
+@pytest.mark.pg_only
 def test_webhook_test_url_is_capped_per_hour(state_backend, seeded_app_both, monkeypatch):
-    _skip_unless_pg(state_backend)
     import app.instance_config as ic
 
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
@@ -214,10 +214,10 @@ def test_webhook_test_url_is_capped_per_hour(state_backend, seeded_app_both, mon
     assert capped.status_code == 429 and capped.json()["detail"]["error"] == "quota_exceeded"
 
 
+@pytest.mark.pg_only
 def test_watch_from_the_list_uses_the_default_channel(state_backend, seeded_app_both):
     """The list's Watch toggle posts no channel: the default is used, and a
     reader with none gets a typed 409 so the page can ask."""
-    _skip_unless_pg(state_backend)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     reader = _auth(_other_user(state_backend))
     pub = _create(c, owner)
@@ -237,10 +237,10 @@ def test_watch_from_the_list_uses_the_default_channel(state_backend, seeded_app_
     assert made.status_code == 201 and made.json()["channel_id"] == second["id"]
 
 
+@pytest.mark.pg_only
 def test_a_watch_refuses_retired_and_owner_only_kinds(state_backend, seeded_app_both):
     """A watch carries versions and comments only — `feedback`/`proposal`
     are gone and `read` is for the owner's URL webhooks — whoever asks."""
-    _skip_unless_pg(state_backend)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     reader = _auth(_other_user(state_backend))
     pub = _create(c, owner)

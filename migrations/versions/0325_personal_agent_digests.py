@@ -1,7 +1,7 @@
 """personal agent daily digests, append-only dispositions and missed-change reports
 
-Revision ID: 0324_personal_agent_digests
-Revises: 0323_pa_rule_proposals
+Revision ID: 0325_personal_agent_digests
+Revises: 0324_agents_memory_auto_default
 Create Date: 2026-10-13
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0324_personal_agent_digests"
-down_revision: str | Sequence[str] | None = "0323_pa_rule_proposals"
+revision: str = "0325_personal_agent_digests"
+down_revision: str | Sequence[str] | None = "0324_agents_memory_auto_default"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -10,7 +10,8 @@
     "0317_node_acl_membership",
     "0318_private_client_sessions",
     "0319_session_probe_and_fit_mode",
-    "0320_session_facets_user_agent"
+    "0320_session_facets_user_agent",
+    "0324_agents_memory_auto_default"
   ],
-  "stamp": "0324_personal_agent_digests"
+  "stamp": "0325_personal_agent_digests"
 }

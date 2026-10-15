@@ -389,12 +389,17 @@ notebook. How it writes is set per agent:
 | Mode | What happens |
 |---|---|
 | `off` | The agent cannot write memories. |
-| `propose` (default) | New memories wait for your approval; only approved ones are used in future runs. |
+| `propose` (default for an agent you create) | New memories wait for your approval; only approved ones are used in future runs. |
 | `auto` | New memories take effect immediately. |
 
 Keep `propose` unless you have a good reason. An agent that reads untrusted
 content could otherwise be tricked into remembering something harmful and
 carrying it into every future run.
+
+Your default agent is the exception: its notebook holds what the chat
+remembers about you, and it saves automatically unless you choose otherwise
+on [What Agnes remembers about you](/me/memories). See
+[What the chat remembers about you](/documentation/chat-memory).
 
 **Who a note reaches.** Every note records whose run wrote it.
 
@@ -416,7 +421,7 @@ carrying it into every future run.
 - A conversation reads the notebook when it starts, so sharing or unsharing a
   note reaches a colleague's next conversation, not one already running.
 
-There is no page for memories yet: you review them, and see the current mode
+Other agents have no memory page yet (your default agent's notes are on What Agnes remembers about you): you review them, and see the current mode
 (`agnes agent show <slug>`), with the CLI commands below. The listing shows who
 wrote each note and whether it is shared. The mode itself is changed through
 the agent API (`memory_write_mode`).

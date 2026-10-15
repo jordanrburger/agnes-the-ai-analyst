@@ -145,7 +145,7 @@ def chrome(artifacts_e2e: tuple[str, str]):
     try:
         pw = _sync_playwright().start()
         try:
-            browser = pw.chromium.launch()
+            browser = pw.chromium.launch(ignore_default_args=["--disable-popup-blocking"])
         except _PlaywrightError as exc:
             pw.stop()
             pytest.skip(f"chromium not installed — run `playwright install chromium --with-deps` ({exc})")
@@ -606,6 +606,44 @@ def test_live_data_loads_and_refreshes_from_the_sandboxed_document(artifacts_e2e
     # `Agnes.refresh()` resolved only once the worker job had landed, so the
     # very next read sees the new snapshot.
     assert page.inner_text("#rows") == "rows:1"
+
+
+_FORM_DOC_HTML = """<!doctype html>
+<html><head><meta charset="utf-8"><title>E2E Form Responses</title></head>
+<body>
+<form id="answers">
+  <input id="name" value="Ada">
+  <input id="team" value="Data">
+  <button type="submit" id="send">Send answers</button>
+</form>
+<p id="log">0</p>
+<script>
+document.getElementById("answers").addEventListener("submit", function (event) {
+  event.preventDefault();
+  var log = document.getElementById("log");
+  log.textContent = String(Number(log.textContent) + 1);
+  Agnes.respond({title: "E2E", body: document.getElementById("name").value});
+});
+</script>
+</body></html>
+"""
+
+
+def test_a_form_submit_button_opens_the_confirmation_window_and_enter_does_not(artifacts_e2e, api, page):
+    _, reader_base = artifacts_e2e
+    pub = _create_artifact(api, title="E2E Form Responses", html=_FORM_DOC_HTML, visibility="instance")
+    resp = api.patch(f"/api/artifacts/{pub['id']}", json={"form_responses": True})
+    assert resp.status_code == 200, resp.text
+
+    _goto_through_sign_in_gate(page, _reader_url(reader_base, pub["share_id"]))
+    page.wait_for_function("() => window.Agnes && window.Agnes.formResponses()", timeout=30_000)
+    page.press("#name", "Enter")
+    with page.expect_popup(timeout=10_000) as popup_info:
+        page.click("#send")
+    popup = popup_info.value
+    popup.wait_for_function("() => document.body.innerText.includes('Ada')", timeout=30_000)
+    assert popup.url.split("#")[0].endswith(f"/p/{pub['share_id']}/respond")
+    assert page.inner_text("#log") == "1"
 
 
 def test_viewer_refresh_not_stored_and_public_reader_refused(artifacts_e2e, api, page):
