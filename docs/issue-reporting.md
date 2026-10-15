@@ -283,7 +283,11 @@ give-up as an error (`support attachment <id> failed <n> times (<k> of them
 its own); giving up, it is stamped and not fetched again`). No log line
 carries the file's bytes. The stamp is final: nothing fetches the file again, and a
 re-push of the same comment does not reset it, so support has to attach it to
-a new reply.
+a new reply. The one exception is an instance running more than one process
+(a role split, or `UVICORN_WORKERS` above 1), where two processes can fetch
+one file at once: a stamp, from the give-up or from a refusal, never lands on
+a row the other process has already stored, and a store that lands after a
+stamp clears it.
 
 **What the thread shows for a file that is not here.** A support comment
 links its files by the tracker id, and the page draws a short note with the

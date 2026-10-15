@@ -141,10 +141,8 @@ def test_retries_give_up_after_the_cap(monkeypatch):
     spy = _Spy(outcomes=[False] * 10, target=99)
     monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
     tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    time.sleep(0.6)
+    assert _settled(lambda: tables_service._pending_rebuild == {} and tables_service._rebuild_failures == {})
     assert len(spy.calls) == 3, "exactly the capped number of attempts, then it stops"
-    assert tables_service._pending_rebuild == {}
-    assert tables_service._rebuild_failures == {}
 
 
 def test_best_effort_rebuild_does_a_full_rebuild_on_ducklake_when_asked(monkeypatch):
@@ -275,8 +273,9 @@ def test_giving_up_on_retries_keeps_the_marker_for_the_nightly_sweep(data_dir, m
     monkeypatch.setattr(tables_service, "_MAX_REBUILD_RETRIES", 2)
     monkeypatch.setattr(tables_service, "_best_effort_rebuild", _Spy(outcomes=[False] * 10, target=99))
     tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    time.sleep(0.4)
-    assert tables_service._pending_rebuild == {}, "the in-process retries stopped at the cap"
+    assert _settled(lambda: tables_service._pending_rebuild == {} and tables_service._rebuild_failures == {}), (
+        "the in-process retries stopped at the cap"
+    )
     assert tables_service.pending_rebuild_sources() == ["data_app_a"], "…but the owed rebuild is still recorded"
 
 

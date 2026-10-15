@@ -29,10 +29,12 @@ export function useServerConfig(api: ApiClient) {
     const result = await client.save(patchFor(changes, locator(data)), confirmations)
     await refresh()
     const restart = Object.values(result.sections_effect ?? {}).some((e) => e !== 'live')
-    if (!restart) return `Saved ${plural(changes.length, 'change')}.`
-    return changes.length === 1
-      ? 'Saved 1 change. It applies after Agnes restarts.'
-      : `Saved ${plural(changes.length, 'change')}. Some apply after Agnes restarts.`
+    const saved = !restart
+      ? `Saved ${plural(changes.length, 'change')}.`
+      : changes.length === 1
+        ? 'Saved 1 change. It applies after Agnes restarts.'
+        : `Saved ${plural(changes.length, 'change')}. Some apply after Agnes restarts.`
+    return [saved, ...(result.warnings ?? [])].join(' ')
   }
 
   const importValues = async (

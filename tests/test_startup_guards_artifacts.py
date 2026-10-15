@@ -9,7 +9,9 @@ from app import startup_guards as sg
 
 def test_disabled_is_noop(monkeypatch):
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": False, "host": ""})
-    sg.validate_artifacts()
+    monkeypatch.setattr("app.instance_config.artifacts_object_store_config", lambda: None)
+    monkeypatch.setattr(sg, "_use_pg", lambda: False)
+    assert sg.validate_artifacts() is None
 
 
 def test_enabled_without_host_and_bucket_fails(monkeypatch):
@@ -41,7 +43,8 @@ def test_enabled_and_fully_configured_is_noop(monkeypatch):
         lambda: {"bucket": "pubs", "prefix": "agnes/artifacts"},
     )
     monkeypatch.setattr(sg, "_use_pg", lambda: True)
-    sg.validate_artifacts()
+    assert sg._artifacts_object_store_problems({"bucket": "pubs", "prefix": "agnes/artifacts"}) == []
+    assert sg.validate_artifacts() is None
 
 
 def test_local_backend_needs_no_bucket_and_no_boto3(monkeypatch, tmp_path):
@@ -52,7 +55,9 @@ def test_local_backend_needs_no_bucket_and_no_boto3(monkeypatch, tmp_path):
     )
     monkeypatch.setattr("src.object_store.boto3", None)
     monkeypatch.setattr(sg, "_use_pg", lambda: True)
-    sg.validate_artifacts()
+    settings = {"backend": "local", "root": str(tmp_path / "blobs"), "prefix": "agnes/artifacts"}
+    assert sg._artifacts_object_store_problems(settings) == []
+    assert sg.validate_artifacts() is None
 
 
 def test_local_backend_with_an_unusable_root_fails(monkeypatch, tmp_path):

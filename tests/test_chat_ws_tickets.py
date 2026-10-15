@@ -10,11 +10,10 @@ test_chat_api.py and test_copresence_ws_join.py.
 
 from __future__ import annotations
 
-import time
-
 import pytest
 
 from app.coordination.factory import coordination, reset_coordination_for_tests
+from app.coordination.memory import MemoryCoordinationBackend
 
 
 @pytest.fixture(autouse=True)
@@ -61,7 +60,12 @@ def test_ticket_expiry_honored(monkeypatch):
     explicitly consumed."""
     import app.api.chat as chat_mod
 
+    clock = [1000.0]
+    monkeypatch.setattr(MemoryCoordinationBackend, "_now", staticmethod(lambda: clock[0]))
     monkeypatch.setattr(chat_mod, "_TICKET_TTL_SEC", 1)
+    fresh = chat_mod._issue_ticket("chat_1", "alice@test.com")
     ticket = chat_mod._issue_ticket("chat_1", "alice@test.com")
-    time.sleep(1.3)
+    clock[0] += 0.9
+    assert chat_mod._consume_ticket(fresh) == ("chat_1", "alice@test.com")
+    clock[0] += 0.2
     assert chat_mod._consume_ticket(ticket) is None

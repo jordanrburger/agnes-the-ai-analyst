@@ -44,6 +44,7 @@ from src.repositories import (
     table_registry_repo,
 )
 from src.search.unified import unified_search
+from src.sharepoint_access import turn_marks
 from src.sharepoint_access.scope import ReadScope
 
 #: The chunk leg's note for a genuine OUTAGE (#2151). Per-leg-only, unlike
@@ -469,6 +470,7 @@ async def knowledge_search(
     corpus_slugs = file_corpora_repo().slugs_for_ids(corpus_ids) if corpus_ids else {}
     for hit in results:
         hit["open"] = _open_route(hit, corpus_slugs)
+    turn_marks.note_search_hits(results)
     payload: dict = {"query": q, "results": results, "retrieval": retrieval_mode()}
     # P0 OOM fix, 2026-09: the chunk leg's candidate scan is bounded
     # (`min(knowledge.retrieval.max_candidate_chunks, collections.
@@ -508,7 +510,7 @@ async def download_knowledge_artifact(
     collection grants or ownership via ``require_collection_access``. ETag mirrors
     ``/api/data/{table_id}/download``.
     """
-    from src.knowledge_packaging import artifacts_dir
+    from src.knowledge_packaging import artifact_path, load_state, servable, sharepoint_excluded_now
     from src.repositories import file_corpora_repo
 
     # Grants are not revoked when a collection is soft-deleted (a Library
@@ -519,9 +521,18 @@ async def download_knowledge_artifact(
     if file_corpora_repo().get(corpus_id) is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
 
-    path = artifacts_dir() / f"{corpus_id}.duckdb"
-    if not path.exists():
+    excluded = sharepoint_excluded_now()
+    path = artifact_path(corpus_id, excluded)
+    if not excluded and not path.exists():
         raise HTTPException(status_code=404, detail="Artifact not built yet")
+    if excluded and not (path.exists() and servable(load_state().get(corpus_id) or {})):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "sharepoint_package_withdrawn",
+                "message": "This package was built with SharePoint content and is withdrawn; run agnes pull again later.",
+            },
+        )
 
     stat = path.stat()
     etag = f'"{stat.st_mtime_ns}"'
@@ -661,6 +672,7 @@ async def get_knowledge_digest_content(
     except Exception:
         logger.exception("audit_log write failed for knowledge.digest_download; continuing")
 
+    turn_marks.note_digests([d])
     generated_at = d.get("generated_at")
     return {
         "id": d["id"],

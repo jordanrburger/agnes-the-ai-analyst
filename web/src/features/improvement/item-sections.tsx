@@ -8,12 +8,13 @@ import {
   type Column,
   type DetailHeader,
   type DetailSection,
+  Timestamp,
   type OverflowMenuItem,
 } from '../../patterns'
 import type { ImprovementApi } from './api'
 import { ChecksList } from './checks'
 import { EvidenceTable } from './evidence'
-import { formatDay, ITEM_VERIFICATION_LABELS, label, SharedWithCell } from './format'
+import { ITEM_VERIFICATION_LABELS, label, SharedWithCell } from './format'
 import { ITEMS_PATH, proposalPath } from './paths'
 import type { Domain, ItemDetail, Revision, Usage, UsageResponse } from './types'
 
@@ -31,7 +32,7 @@ export function itemHeader(item: ItemDetail, onRetire: () => void): DetailHeader
     facts: [
       { label: 'Revision', value: String(item.revision) },
       { label: 'Verification', value: label(ITEM_VERIFICATION_LABELS, item.verification) },
-      { label: 'Updated', value: formatDay(item.updated_at) },
+      { label: 'Updated', value: <Timestamp value={item.updated_at} /> },
     ],
     menu: menu.length ? menu : undefined,
   }
@@ -47,7 +48,7 @@ const REVISION_COLUMNS: Column<Revision>[] = [
       row.proposal_id ? <AppLink href={proposalPath(row.proposal_id)}>Open</AppLink> : '–',
   },
   { id: 'by', header: 'By', cell: (row) => row.created_by ?? 'Policy' },
-  { id: 'when', header: 'When', cell: (row) => formatDay(row.created_at) },
+  { id: 'when', header: 'When', cell: (row) => <Timestamp value={row.created_at} /> },
 ]
 
 const OUTCOMES: Record<string, string> = { true: 'Succeeded', false: 'Did not succeed' }
@@ -66,7 +67,7 @@ const USAGE_COLUMNS: Column<Usage>[] = [
     cell: (row) =>
       row.task_succeeded === null ? 'Not analysed' : (OUTCOMES[String(row.task_succeeded)] ?? ''),
   },
-  { id: 'when', header: 'First seen', cell: (row) => formatDay(row.first_seen_at) },
+  { id: 'when', header: 'First seen', cell: (row) => <Timestamp value={row.first_seen_at} /> },
 ]
 
 function usageBody(usage: UseQueryResult<UsageResponse>) {

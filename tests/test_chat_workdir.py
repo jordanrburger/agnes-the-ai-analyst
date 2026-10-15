@@ -253,12 +253,13 @@ def test_graph_free_claude_md_stays_in_its_session_and_keeps_workspace_skills(wo
 def test_prepare_session_dir_removes_an_agent_memory_left_in_the_shared_workspace(workdir_mgr: WorkdirManager):
     workdir_mgr.ensure_user_workdir("u@x")
     ws = workdir_mgr.user_workspace("u@x")
-    (ws / ".claude" / "agent-memory.md").write_text("another agent's notebook")
+    (ws / ".claude" / "rules").mkdir(parents=True, exist_ok=True)
+    (ws / ".claude" / "rules" / "agent_memory.md").write_text("another agent's notebook")
 
     sdir = workdir_mgr.prepare_session_dir("u@x", "chat_other_agent")
 
-    assert not (ws / ".claude" / "agent-memory.md").exists()
-    assert not (sdir / ".claude" / "agent-memory.md").exists()
+    assert not (ws / ".claude" / "rules" / "agent_memory.md").exists()
+    assert not (sdir / ".claude" / "rules" / "agent_memory.md").exists()
 
 
 def test_prepare_session_dir_replaces_dangling_symlinks(workdir_mgr: WorkdirManager):

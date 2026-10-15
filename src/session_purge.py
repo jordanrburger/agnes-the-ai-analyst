@@ -172,6 +172,23 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     return report
 
 
+def purge_session_analysis(thread_ids: Sequence[str]) -> PurgeReport:
+    from src.repositories import improvement_proposals_repo, memory_signals_repo, session_facets_repo
+
+    report = PurgeReport()
+    keys = [(ANALYST_SOURCE, thread_id) for thread_id in dict.fromkeys(thread_ids) if thread_id]
+    if not keys:
+        return report
+    report.facets += _attempt(report, "session_facets", lambda: session_facets_repo().delete_threads(keys))
+    report.memory_signals += _attempt(report, "memory_signals", lambda: memory_signals_repo().delete_threads(keys))
+    report.proposal_evidence += _attempt(
+        report,
+        "improvement_proposal_evidence",
+        lambda: improvement_proposals_repo().delete_evidence_for_threads(keys),
+    )
+    return report
+
+
 def purge_expired_transcripts(retention_days: int, *, now: datetime | None = None) -> PurgeReport:
     if retention_days <= 0:
         return PurgeReport()
@@ -261,11 +278,24 @@ def _unshared_thread_ids(report: PurgeReport, keys: list[str]) -> list[str]:
         return own
     try:
         claimed = usage_repo().session_ids_claimed_by_other_files(derived, keys)
+        held = _held_by_other_owners(derived, _owner_user_ids(keys))
     except Exception:
         logger.exception("session purge: could not tell which session ids other transcripts still use")
         report.failed.append("session_facets")
         return own
-    return list(dict.fromkeys([*own, *(thread_id for thread_id in derived if thread_id not in claimed)]))
+    spared = claimed | held
+    return list(dict.fromkeys([*own, *(thread_id for thread_id in derived if thread_id not in spared)]))
+
+
+def _held_by_other_owners(thread_ids: list[str], owners: list[str]) -> set[str]:
+    from src.repositories import client_sessions_repo
+
+    try:
+        stored = client_sessions_repo().owners_by_client_session_id(thread_ids)
+    except RequiresPostgresBackend:
+        return set()
+    allowed = set(owners)
+    return {thread_id for thread_id, users in stored.items() if not users <= allowed}
 
 
 def _content_thread_ids(session_file: str) -> list[str]:

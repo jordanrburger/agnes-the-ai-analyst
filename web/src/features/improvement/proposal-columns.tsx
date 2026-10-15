@@ -1,9 +1,8 @@
 import { Badge } from '@keboola/design'
-import { TitleCell, type Column, type Facet } from '../../patterns'
+import { TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
 import {
   ACTION_LABELS,
   CheckBadge,
-  formatDay,
   label,
   NextStepCell,
   proposalChange,
@@ -96,6 +95,6 @@ export function proposalColumns(showTarget: boolean, domains: Domain[]): Column<
       header: 'Next step',
       cell: (row) => <NextStepCell proposal={row} domains={domains} />,
     },
-    { id: 'created', header: 'Created', cell: (row) => formatDay(row.created_at) },
+    { id: 'created', header: 'Created', cell: (row) => <Timestamp value={row.created_at} /> },
   ]
 }

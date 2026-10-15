@@ -36,6 +36,8 @@ import {
 import { ArtifactDrawer } from './ArtifactDrawer'
 import {
   ArtifactCard,
+  readerUrl,
+  toggleCheck,
   columns,
   ownerName,
   type DetailsFocus,
@@ -1085,7 +1087,12 @@ export function ArtifactsFiltersPage({
             preview={layout === 'grid' ? <ArtifactPreview row={row} api={api} /> : undefined}
           />
         )}
-        onRowActivate={(row) => showDetails(row)}
+        onRowActivate={(row) => {
+          if (checked.size > 0) return toggleCheck(row, ctx)
+          const url = readerUrl(row)
+          if (url) window.open(url, '_blank', 'noopener,noreferrer')
+          else showDetails(row)
+        }}
         selectedKey={search.sel}
         footer={footer}
         groups={groupRows(drawn, display.group, me, [...selectedTags, ...tags.map((t) => t.tag)])}

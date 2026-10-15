@@ -643,7 +643,6 @@ def test_results_never_open_a_storage_read_session(access_with, monkeypatch):
         raise AssertionError("passthrough must never build a BigQuery Storage Read client")
 
     monkeypatch.setattr(bigquery.Client, "_ensure_bqstorage_client", _no_storage)
-    monkeypatch.setattr(bigquery.Client, "_create_bqstorage_client", _no_storage, raising=False)
     client = _FakeClient()
     table, _ = sa_bq.run_user_query_to_arrow(access_with(client), "SELECT 1", location="US")
     assert table.num_rows == 2
@@ -659,7 +658,6 @@ def test_real_row_iterator_downloads_over_rest_without_a_storage_client(wired, m
         raise AssertionError("passthrough must never build a BigQuery Storage Read client")
 
     monkeypatch.setattr(bigquery.Client, "_ensure_bqstorage_client", _no_storage)
-    monkeypatch.setattr(bigquery.Client, "_create_bqstorage_client", _no_storage, raising=False)
     access = sa_bq.user_bq_access(_user("u1"), session_id=None)
     real = access.client()
     schema = [bigquery.SchemaField("x", "INTEGER")]

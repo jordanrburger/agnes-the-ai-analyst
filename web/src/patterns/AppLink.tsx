@@ -10,7 +10,7 @@ export function AppLink({
   href: string
   className?: string
   children: ReactNode
-  'aria-current'?: 'page' | undefined
+  'aria-current'?: 'page' | 'true' | undefined
   'aria-label'?: string
   title?: string
 }) {

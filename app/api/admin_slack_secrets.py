@@ -12,15 +12,15 @@ mirroring the MCP secret endpoints).
 
 from __future__ import annotations
 
+import asyncio
 import logging
-import os
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.secrets_vault import VaultKeyNotConfiguredError
-from services.slack_bot.secrets import SLACK_SECRET_NAMES
+from services.slack_bot.secrets import SLACK_SECRET_NAMES, announce_slack_secrets_changed, slack_secret
 from src.audit_helpers import log_safe
 from src.repositories import audit_repo, system_secrets_repo
 
@@ -59,12 +59,9 @@ def _audit(actor_id: str, action: str, resource: str) -> None:
 @router.get("/slack-secrets", response_model=SlackSecretsStatus)
 async def list_slack_secrets(user: dict = Depends(require_admin)) -> SlackSecretsStatus:
     """Presence/source status for the three Slack tokens. Never leaks values."""
-    repo = system_secrets_repo()
     out = []
     for name in SLACK_SECRET_NAMES:
-        if os.environ.get(name):
-            source, has_value = "env", True
-        elif repo.has(name):
+        if slack_secret(name):
             source, has_value = "vault", True
         else:
             source, has_value = "unset", False
@@ -93,6 +90,7 @@ async def set_slack_secret(
             detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
         ) from exc
     _audit(user["id"], "slack.secret.set", f"slack_secret:{name}")
+    await asyncio.to_thread(announce_slack_secrets_changed, name)
 
 
 @router.delete("/slack-secrets/{name}", status_code=204)
@@ -100,8 +98,9 @@ async def delete_slack_secret(
     name: str,
     user: dict = Depends(require_admin),
 ):
-    """Drop the vault row for ``name``. Resolution falls back to env / disabled."""
+    """Drop the vault row for ``name``."""
     if name not in SLACK_SECRET_NAMES:
         raise HTTPException(status_code=400, detail="unknown_slack_secret")
     system_secrets_repo().delete(name)
     _audit(user["id"], "slack.secret.clear", f"slack_secret:{name}")
+    await asyncio.to_thread(announce_slack_secrets_changed, name)

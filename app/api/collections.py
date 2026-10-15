@@ -77,6 +77,7 @@ from src.repositories import (
     file_corpora_repo,
     table_registry_repo,
 )
+from src.sharepoint_access import turn_marks
 from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 from src.sql_ident import quote_ident
 
@@ -143,6 +144,42 @@ class UpdateCollectionRequest(BaseModel):
     description: str | None = None
 
 
+class CollectionOut(BaseModel):
+    id: str
+    slug: str
+    name: str
+    description: str | None = None
+    source: dict[str, Any] | None = None
+    created_by: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class CollectionListOut(BaseModel):
+    items: list[CollectionOut]
+
+
+class CollectionFileOut(BaseModel):
+    file_id: str
+    corpus_id: str
+    filename: str
+    sha256: str | None = None
+    file_type: str | None = None
+    size_bytes: int | None = None
+    parent_file_id: str | None = None
+    path: str | None = None
+    processing_status: str
+    processing_detail: dict[str, Any] | None = None
+    created_at: str | None = None
+
+
+class CollectionFileListOut(BaseModel):
+    files: list[CollectionFileOut]
+    total: int
+    limit: int
+    offset: int
+
+
 # ---------------------------------------------------------------------------
 # Slug helpers
 # ---------------------------------------------------------------------------
@@ -202,6 +239,7 @@ def _collection_out(row: dict, *, sources: dict[str, dict] | None = None) -> dic
 
 
 def _file_out(row: dict) -> dict:
+    turn_marks.note_files([row["id"]])
     return {
         "file_id": row["id"],
         "corpus_id": row["corpus_id"],
@@ -368,8 +406,8 @@ def _accessible_corpus_ids(user) -> list[str]:
     return [r["id"] for r in rows if r["id"] in allowed]
 
 
-@router.get("")
-async def list_collections(
+@router.get("", response_model=CollectionListOut)
+def list_collections(
     user=Depends(get_current_user),
 ):
     """List collections accessible to the caller (fail-closed)."""
@@ -594,6 +632,7 @@ async def search_collections(
         return visible_cache[corpus_id]
 
     results = [r for r in results if _chunk_text_visible(r.get("corpus_id"))]
+    turn_marks.note_files(r.get("file_id") for r in results)
     payload: dict = {"results": results, "retrieval": retrieval_mode()}
     if meta["truncated"]:
         # The bounded candidate scan filled its cap — `min(knowledge.
@@ -2046,8 +2085,8 @@ async def upload_files(
     return results
 
 
-@router.get("/{collection_id}/files")
-async def list_files(
+@router.get("/{collection_id}/files", response_model=CollectionFileListOut)
+def list_files(
     collection_id: str,
     limit: int = DEFAULT_FILE_LIST_LIMIT,
     offset: int = 0,
@@ -2548,6 +2587,7 @@ def _readable_file_or_404(collection_id: str, file_id: str, user: dict) -> dict:
     row = _collection_or_grant_file_or_404(collection_id, file_id, user)
     if not read_scope_for_request(user).sp_allows_file(file_id):
         raise HTTPException(status_code=404, detail="file_not_found")
+    turn_marks.note_files([file_id])
     return row
 
 

@@ -133,6 +133,7 @@ export function useMerchantControls(merchant: Merchant | undefined, canControl: 
     enabled: acting !== null && acting !== 'limits',
   })
   const update = useMutation({
+    meta: { errorShownInline: true },
     mutationFn: ({ body }: { action: MerchantAction; body: MerchantStatusBody }) =>
       client.setStatus(merchantId, body),
     onSuccess: (result, { action }) => {

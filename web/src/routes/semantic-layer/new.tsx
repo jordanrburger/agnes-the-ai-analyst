@@ -2,12 +2,14 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import {
+  BuilderLink,
   BuilderShell,
   CodeBlock,
   Note,
   StateView,
   UrlTabs,
   useBuilderConversation,
+  type BuilderLinkOption,
   type BuilderTurnRequest,
 } from '../../patterns'
 import { semanticLayerApi } from '../../features/semantic-layer/api'
@@ -45,6 +47,12 @@ A **semantic model** is the agreed description of what your tables mean — whic
 
 const VIEW_PARAM = 'view'
 
+const BLOCKED = {
+  message:
+    'Authoring a semantic model files it for review, and the review queue is switched off on this instance. Ask an admin to turn the Studio surface on, or to author the model for you. You can still read every definition you have access to in the semantic layer.',
+  action: { label: 'Back to the semantic layer', href: '/semantic-layer' },
+}
+
 function SemanticModelBuilderRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const layer = useMemo(() => semanticLayerApi(api), [api])
@@ -57,6 +65,8 @@ function SemanticModelBuilderRoute() {
   const [saving, setSaving] = useState(false)
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null)
   const [message, setMessage] = useState<SaveMessage | null>(null)
+  const [publishedSlug, setPublishedSlug] = useState<string | null>(null)
+  const packageNames = useRef(new Map<string, string>())
   const sent = useRef<ModelDraft>(EMPTY_DRAFT)
 
   const send = useCallback(
@@ -81,15 +91,39 @@ function SemanticModelBuilderRoute() {
     const submitted = draft
     setSaving(true)
     setMessage(null)
+    setPublishedSlug(null)
     client
       .apply(documentText(submitted), submitted.description || '')
       .then((result) => {
         setSavedSnapshot(JSON.stringify(submitted))
         setMessage(outcomeMessage(result, submitted.name))
+        if (result.outcome === 'applied')
+          setPublishedSlug(
+            (result.model?.slug as string | undefined) || result.slug || submitted.name,
+          )
       })
       .catch((error: unknown) => setMessage(saveErrorMessage(error)))
       .finally(() => setSaving(false))
   }
+
+  const loadPackages = useCallback(
+    () =>
+      client.packages().then((options: BuilderLinkOption[]) => {
+        packageNames.current = new Map(options.map((option) => [option.value, option.label]))
+        return options
+      }),
+    [client],
+  )
+  const linkPackage = useCallback(
+    (packageId: string) =>
+      client
+        .linkPackage(publishedSlug ?? '', packageId)
+        .then(
+          () =>
+            `Linked to ${packageNames.current.get(packageId) ?? packageId} — visible to everyone that package is granted to.`,
+        ),
+    [client, publishedSlug],
+  )
 
   const verb = isAdmin ? 'Publish' : 'Submit for review'
   const blocked = overview.isSuccess && !canAuthor
@@ -105,15 +139,6 @@ function SemanticModelBuilderRoute() {
     >
       Nothing can be saved until this check loads.
     </Note>
-  ) : blocked ? (
-    <Note
-      tone="warn"
-      heading="Authoring is turned off here"
-      action={{ label: 'Back to the semantic layer', href: '/semantic-layer' }}
-    >
-      Only admins can author semantic models while Studio is off on this instance. Ask an admin to
-      turn Studio on, or to author the model for you.
-    </Note>
   ) : (
     <div className="tw:flex tw:flex-col tw:gap-3">
       {message && (
@@ -127,6 +152,17 @@ function SemanticModelBuilderRoute() {
             </ul>
           )}
         </Note>
+      )}
+      {isAdmin && publishedSlug && (
+        <BuilderLink
+          subject={publishedSlug}
+          label="Link to a Data Package"
+          choiceLabel="Data Package"
+          empty="No Data Packages exist yet."
+          loadError="Could not load Data Packages."
+          load={loadPackages}
+          link={linkPackage}
+        />
       )}
       <UrlTabs
         label="Model view"
@@ -156,6 +192,7 @@ function SemanticModelBuilderRoute() {
           <SaveButton verb={verb} saving={saving} disabled={!isSubmittable(draft)} onSave={save} />
         ),
       }}
+      blocked={blocked ? BLOCKED : undefined}
       conversation={conversation}
       intro={INTRO}
       placeholder="Tell me what this model should describe…"

@@ -44,12 +44,18 @@ def test_apply_memory_caps_swallows_pragma_failure(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.db as db_module
 
+    attempted = []
+
     class _BadConn:
-        def execute(self, *args, **kwargs):
+        def execute(self, sql, *args, **kwargs):
+            attempted.append(sql)
             raise duckdb.Error("boom")
 
-    # Must return normally (no exception escapes).
     db_module._apply_memory_caps(_BadConn(), "1GB", label="test")
+
+    assert attempted[0] == "SET memory_limit='1GB'"
+    assert attempted[1].startswith("SET temp_directory=")
+    assert len(attempted) == 2
 
 
 def test_apply_memory_caps_sets_temp_directory(tmp_path, monkeypatch):

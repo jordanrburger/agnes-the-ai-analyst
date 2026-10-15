@@ -17,12 +17,14 @@ from cli.lib.content_export import write_policy
 from cli.lib.private_list import add_private
 from cli.lib.upload_log import (
     failed_log_path,
+    mark_failed_permanent,
     mark_uploaded,
     private_skipped_log_path,
     read_uploaded,
     uploaded_log_path,
 )
 from tests._cli import CliRunner
+from tests._git_worktree import make_repo_with_worktrees
 
 
 runner = CliRunner()
@@ -567,3 +569,147 @@ def test_push_skips_a_claude_transcript_without_messages(tmp_path, monkeypatch):
     uploaded = [c[1]["files"]["file"][0] for c in calls if c[0] == "/api/upload/sessions"]
     assert uploaded == ["real.jsonl"]
     assert set(read_uploaded(tmp_path)) == {"real"}
+
+
+def _big_line(text_len: int, marker: str = "u") -> str:
+    entry = {
+        "type": "assistant",
+        "uuid": f"id-{marker}",
+        "message": {
+            "usage": {"input_tokens": 7, "output_tokens": 9},
+            "content": [{"type": "text", "text": "t" * text_len}],
+        },
+    }
+    return json.dumps(entry) + "\n"
+
+
+def _sent_bodies(calls) -> list[bytes]:
+    return [c[1]["files"]["file"][1].getvalue() for c in calls if c[0] == "/api/upload/sessions"]
+
+
+def _uploaded_names(calls) -> list[str]:
+    return [c[1]["files"]["file"][0] for c in calls if c[0] == "/api/upload/sessions"]
+
+
+def _folder(path):
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def test_push_uploads_a_compacted_copy_of_an_oversized_session(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    monkeypatch.setattr("cli.commands.push._SERVER_SESSION_MAX_BYTES", 20_000)
+    calls = _record_uploads(monkeypatch)
+    original = "".join(_big_line(30_000, str(i)) for i in range(3))
+    transcript = _make_jsonl(tmp_path, "big.jsonl", content=original)
+    _stub_sessions(monkeypatch, [transcript])
+
+    first = json.loads(runner.invoke(push_app, ["--json"]).output)
+    assert (first["sessions"], first["compacted"], first["dropped_permanent"]) == (1, 1, 0)
+    (body,) = _sent_bodies(calls)
+    assert len(body) <= 20_000
+    sent = [json.loads(line) for line in body.decode().splitlines()]
+    assert [e["uuid"] for e in sent] == ["id-0", "id-1", "id-2"]
+    assert all(e["message"]["usage"] == {"input_tokens": 7, "output_tokens": 9} for e in sent)
+    assert sent[0]["message"]["content"][0]["text"].endswith("[26000 characters removed]")
+    assert transcript.read_text(encoding="utf-8") == original
+    assert read_uploaded(tmp_path) == {"big": transcript.stat().st_size}
+
+    json.loads(runner.invoke(push_app, ["--json"]).output)
+    assert len(_sent_bodies(calls)) == 1
+
+    transcript.write_text(original + _big_line(30_000, "3"), encoding="utf-8")
+    third = json.loads(runner.invoke(push_app, ["--json"]).output)
+    assert (third["sessions"], third["compacted"]) == (1, 1)
+    assert len(_sent_bodies(calls)) == 2
+
+
+def test_push_steps_down_after_a_413_until_a_compacted_copy_fits(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    calls: list[tuple[str, dict]] = []
+
+    def _server(endpoint, **kwargs):
+        calls.append((endpoint, kwargs))
+        too_large = len(kwargs["files"]["file"][1].getvalue()) > 2_000
+        return _FakeResp(413 if too_large else 200)
+
+    monkeypatch.setattr("cli.commands.push.api_post", _server)
+    transcript = _make_jsonl(tmp_path, "grew.jsonl", content=_big_line(9_000))
+    _stub_sessions(monkeypatch, [transcript])
+
+    payload = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    sizes = [len(body) for body in _sent_bodies(calls)]
+    assert len(sizes) == 3 and sizes == sorted(sizes, reverse=True) and sizes[-1] <= 2_000
+    assert (payload["sessions"], payload["compacted"], payload["errors"]) == (1, 1, [])
+    assert not failed_log_path(tmp_path).exists()
+
+
+def test_push_gives_up_on_a_session_that_cannot_be_compacted_to_fit(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    monkeypatch.setattr("cli.commands.push._SERVER_SESSION_MAX_BYTES", 100)
+    calls = _record_uploads(monkeypatch)
+    transcript = _make_jsonl(tmp_path, "huge.jsonl", content='{"type":"user","n":1}\n' * 50)
+    _stub_sessions(monkeypatch, [transcript])
+
+    first = json.loads(runner.invoke(push_app, ["--json"]).output)
+    second = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert calls == []
+    assert (first["dropped_permanent"], first["sessions"]) == (1, 0)
+    assert second["skipped_failed"] == 1
+    row = failed_log_path(tmp_path).read_text(encoding="utf-8").strip().split("\t")
+    assert row[1:3] == ["huge", "413"] and row[-1] == "after-compaction"
+
+
+def test_push_retries_a_session_an_older_cli_gave_up_on_as_too_large(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    calls = _record_uploads(monkeypatch)
+    big = _make_jsonl(tmp_path, "sid-big.jsonl")
+    denied = _make_jsonl(tmp_path, "sid-denied.jsonl")
+    _stub_sessions(monkeypatch, [big, denied])
+    mark_failed_permanent(tmp_path, "sid-big", big, 413)
+    mark_failed_permanent(tmp_path, "sid-denied", denied, 403)
+
+    payload = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert _uploaded_names(calls) == ["sid-big.jsonl"]
+    assert (payload["sessions"], payload["skipped_failed"]) == (1, 1)
+
+
+def test_push_never_replaces_an_uploaded_session_with_a_shorter_copy(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    calls = _record_uploads(monkeypatch)
+    shorter = _make_jsonl(tmp_path, "sid-moved.jsonl", content='{"type":"user"}\n')
+    _stub_sessions(monkeypatch, [shorter])
+    mark_uploaded(tmp_path, "sid-moved", shorter.stat().st_size + 500)
+
+    payload = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert _uploaded_names(calls) == []
+    assert (payload["sessions"], payload["skipped_unchanged"]) == (0, 1)
+
+
+def test_push_scans_worktree_sessions_and_accepts_them_as_transcripts(tmp_path, monkeypatch):
+    from cli.lib.session_paths import session_dir
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    workspace = tmp_path / "ws"
+    side = tmp_path / "ws-side"
+    make_repo_with_worktrees(workspace, side)
+    _stub_config(monkeypatch, workspace)
+    calls = _record_uploads(monkeypatch)
+    content = '{"type":"user","event":"x"}\n'
+    _make_jsonl(_folder(session_dir(workspace)), "own-sid.jsonl", content)
+    in_side = _make_jsonl(_folder(session_dir(side)), "side-sid.jsonl", content)
+    _make_jsonl(_folder(session_dir(side)), "own-sid.jsonl", content)
+    unrelated = _make_jsonl(_folder(session_dir(tmp_path / "elsewhere")), "other-sid.jsonl", content)
+
+    runner.invoke(push_app, ["--quiet", "--transcript", str(unrelated)])
+    assert _uploaded_names(calls) == []
+    runner.invoke(push_app, ["--quiet", "--transcript", str(in_side)])
+    assert _uploaded_names(calls) == ["side-sid.jsonl"]
+
+    runner.invoke(push_app, ["--quiet"])
+    assert _uploaded_names(calls) == ["side-sid.jsonl", "own-sid.jsonl"]
+    assert set(read_uploaded(workspace)) == {"own-sid", "side-sid"}

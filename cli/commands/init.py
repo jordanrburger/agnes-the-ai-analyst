@@ -64,6 +64,7 @@ from cli.lib.marketplace import configured_marketplace_host
 from cli.lib.pull import PullResult, _override_server_env, run_pull
 from cli.lib.session_paths import user_settings_path
 from cli.lib.shortcut import install_launcher_shortcut
+from cli.lib.tty import stdin_is_interactive as _stdin_is_interactive
 from cli.server_moved import classify_redirect, is_redirect
 
 # Legacy substring that flags an already-bootstrapped workspace. Pre-rebrand
@@ -262,21 +263,6 @@ def _cleanup_stale_ca_env_vars() -> None:
             line = line.strip()
             if line:
                 typer.echo(line)
-
-
-def _stdin_is_interactive() -> bool:
-    """Is there a human on the other end to answer a prompt?
-
-    A named seam rather than an inline ``sys.stdin.isatty()`` so both branches
-    are reachable from tests: Click's ``CliRunner`` swaps ``sys.stdin`` during
-    ``invoke``, so patching the stream a test can see does not affect the
-    stream the command reads. A closed or detached stdin raises rather than
-    answering, and that is a "no human" too.
-    """
-    try:
-        return sys.stdin.isatty()
-    except (AttributeError, ValueError):
-        return False
 
 
 def _trust_optin_command(server_url: str = "") -> str:

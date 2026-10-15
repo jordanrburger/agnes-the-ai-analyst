@@ -68,9 +68,9 @@ def test_start_pgserver_stops_postmaster_on_cleanup(monkeypatch):
     Boots a real pgserver, so marked ``slow``.
     """
     import tempfile
-    import time
     from pathlib import Path
 
+    from tests._wait import wait_until
     from tests.db_pg.conftest import _resolve_backend, _start_dedicated_pgserver
     from tests.db_pg.pgserver_reaper import OWNER_SENTINEL, _pid_alive
 
@@ -102,13 +102,7 @@ def test_start_pgserver_stops_postmaster_on_cleanup(monkeypatch):
         with pytest.raises(StopIteration):
             next(gen)  # drives the fixture's finally: cleanup() + rmtree
 
-    # `pg_ctl -w stop` waits, so the postmaster should already be gone; the
-    # short grace poll only absorbs scheduler noise. The old behavior took
-    # ~15 s (PANIC on the deleted pidfile), which this deadline rejects.
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and _pid_alive(postmaster_pid):
-        time.sleep(0.1)
-    assert not _pid_alive(postmaster_pid)
+    wait_until(lambda: not _pid_alive(postmaster_pid), timeout=5)
     assert not Path(captured["dir"]).exists()
 
 
@@ -180,11 +174,11 @@ def test_shared_pgserver_serves_every_worker_from_one_postmaster(tmp_path):
     """
     import subprocess
     import sys
-    import time
     from pathlib import Path
 
     import sqlalchemy as sa
 
+    from tests._wait import wait_until
     from tests.db_pg.conftest import _resolve_backend, _start_pgserver, _worker_database_name
     from tests.db_pg.pgserver_reaper import OWNER_SENTINEL, _pid_alive
 
@@ -230,7 +224,4 @@ def test_shared_pgserver_serves_every_worker_from_one_postmaster(tmp_path):
         with pytest.raises(StopIteration):
             next(gw0)  # last handle out
 
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline and _pid_alive(postmaster_pid):
-        time.sleep(0.1)
-    assert not _pid_alive(postmaster_pid), "last worker out must stop the postmaster"
+    wait_until(lambda: not _pid_alive(postmaster_pid), timeout=10)

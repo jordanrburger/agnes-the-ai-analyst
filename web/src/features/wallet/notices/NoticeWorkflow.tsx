@@ -75,6 +75,7 @@ function useNoticeControl<T>(fn: (input: T) => Promise<unknown>) {
   const queryClient = useQueryClient()
   const invalidateWallet = useInvalidateWallet()
   return useMutation({
+    meta: { errorShownInline: true },
     mutationFn: fn,
     onSuccess: () =>
       Promise.all([

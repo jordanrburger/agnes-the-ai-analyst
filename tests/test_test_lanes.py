@@ -384,49 +384,68 @@ class TestBroadLocalRunIsRefused:
         with pytest.raises(pytest.UsageError, match="merge magnet"):
             root_conftest.pytest_configure(_InvocationConfig("impacted", root, ["tests/", "connectors/"]))
 
-    def test_the_smoke_lane_runs(self, root):
-        root_conftest.pytest_configure(_InvocationConfig("smoke", root, ["tests/", "connectors/"]))
+    @pytest.mark.parametrize(
+        "lane,args,impacted,options",
+        [
+            pytest.param("smoke", ["tests/", "connectors/"], None, {}, id="smoke-lane"),
+            pytest.param(
+                "impacted", ["tests/", "connectors/"], (["tests/test_x.py"], "1 file"), {}, id="impacted-that-targets"
+            ),
+            pytest.param("full", ["tests/test_x.py"], None, {}, id="targeted-file"),
+            pytest.param("full", ["tests/db_pg"], None, {}, id="targeted-directory"),
+            pytest.param("full", ["tests/test_x.py::test_y"], None, {}, id="targeted-node"),
+            pytest.param("fast", ["tests/"], None, {"keyword": "slack"}, id="keyword-filter-fast"),
+            pytest.param("full", ["tests/"], None, {"keyword": "slack"}, id="keyword-filter-full"),
+            pytest.param(
+                "fast", ["tests/test_x.py", "tests/db_pg"], (None, "too broad"), {}, id="fast-lane-over-named-files"
+            ),
+            pytest.param(
+                "impacted",
+                ["tests/test_x.py", "tests/db_pg"],
+                (None, "too broad"),
+                {},
+                id="impacted-lane-over-named-files",
+            ),
+            pytest.param(
+                "fast",
+                ["tests/", "connectors/"],
+                (None, "too broad"),
+                {"--shard-files": "shard.txt"},
+                id="fast-lane-over-shard-list",
+            ),
+            pytest.param(
+                "impacted",
+                ["tests/", "connectors/"],
+                (None, "too broad"),
+                {"--shard-files": "shard.txt"},
+                id="impacted-lane-over-shard-list",
+            ),
+            pytest.param(
+                "full", ["tests/", "connectors/"], None, {"--shard-files": "shard.txt"}, id="full-run-over-shard-list"
+            ),
+        ],
+    )
+    def test_a_run_that_is_not_broad_is_allowed(self, root, monkeypatch, lane, args, impacted, options):
+        if impacted is not None:
+            monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: impacted)
+        config = _InvocationConfig(lane, root, args)
+        config.options.update(options)
+        assert root_conftest._broad_local_run(config) is None
+        assert root_conftest.pytest_configure(config) is None
 
-    def test_an_impacted_lane_that_targets_runs(self, root, monkeypatch):
-        monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: (["tests/test_x.py"], "1 file"))
-        root_conftest.pytest_configure(_InvocationConfig("impacted", root, ["tests/", "connectors/"]))
-
-    @pytest.mark.parametrize("args", [["tests/test_x.py"], ["tests/db_pg"], ["tests/test_x.py::test_y"]])
-    def test_a_targeted_run_is_allowed(self, root, args):
-        root_conftest.pytest_configure(_InvocationConfig("full", root, args))
-
-    def test_the_explicit_flag_allows_a_broad_run(self, root):
-        root_conftest.pytest_configure(_InvocationConfig("fast", root, ["tests/"], broad_local=True))
-
-    def test_collect_only_is_allowed(self, root):
-        root_conftest.pytest_configure(_InvocationConfig("fast", root, ["tests/"], collect_only=True))
-
-    def test_ci_is_allowed(self, root, monkeypatch):
-        monkeypatch.setenv("CI", "true")
-        root_conftest.pytest_configure(_InvocationConfig("fast", root, ["tests/"]))
-
-    @pytest.mark.parametrize("lane", ["fast", "full"])
-    def test_a_keyword_filter_is_allowed(self, root, lane):
-        config = _InvocationConfig(lane, root, ["tests/"])
-        config.options["keyword"] = "slack"
-        root_conftest.pytest_configure(config)
-
-    @pytest.mark.parametrize("lane", ["fast", "impacted"])
-    def test_a_lane_over_named_files_is_allowed(self, root, monkeypatch, lane):
-        monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: (None, "too broad"))
-        root_conftest.pytest_configure(_InvocationConfig(lane, root, ["tests/test_x.py", "tests/db_pg"]))
-
-    @pytest.mark.parametrize("lane", ["fast", "impacted"])
-    def test_a_lane_over_a_shard_list_is_allowed(self, root, monkeypatch, lane):
-        monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: (None, "too broad"))
-        config = _InvocationConfig(lane, root, ["tests/", "connectors/"])
-        config.options["--shard-files"] = "shard.txt"
-        root_conftest.pytest_configure(config)
-
-    def test_a_shard_list_is_allowed(self, root):
-        config = _InvocationConfig("full", root, ["tests/", "connectors/"])
-        config.options["--shard-files"] = "shard.txt"
-        root_conftest.pytest_configure(config)
+    @pytest.mark.parametrize("bypass", ["broad-local-flag", "collect-only", "ci"])
+    def test_an_explicit_bypass_lets_a_broad_run_through(self, root, monkeypatch, bypass):
+        config = _InvocationConfig(
+            "fast",
+            root,
+            ["tests/"],
+            broad_local=bypass == "broad-local-flag",
+            collect_only=bypass == "collect-only",
+        )
+        if bypass == "ci":
+            monkeypatch.setenv("CI", "true")
+        assert root_conftest._broad_local_run(config) is not None
+        assert root_conftest.pytest_configure(config) is None
 
 
 _AGENT_INSTRUCTION_FILES = [
