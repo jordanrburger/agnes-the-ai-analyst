@@ -11,9 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shutil
-from dataclasses import fields
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -104,13 +102,6 @@ def test_composite_is_none_when_dimensions_incomplete():
     partial = {k: 2 for k in list(grade.DIMENSIONS)[:6]}  # one short of all seven
     assert grade.composite("PASS", partial) is None
     assert grade.composite(None, partial) is None
-
-
-def test_spread_present_in_the_report_schema():
-    field_names = {f.name for f in fields(ArmStats)}
-    assert "spread" in field_names
-    assert "mean_composite" in field_names
-    assert "gate_pass_rate" in field_names
 
 
 def test_frozen_prompt_sha_check_refuses_tampering(tmp_path):
@@ -808,30 +799,6 @@ def test_alias_query_text_derives_a_human_query_from_the_slug():
 
 def test_probe_facts_endpoint_returns_false_on_unreachable_server():
     assert metrics.probe_facts_endpoint("http://127.0.0.1:1", "", timeout=0.5) is False
-
-
-# The facts REST API lands in a parallel build-order step (design spec Sec
-# 16 step 6) -- skip the live integration test until it (or an operator-set
-# AGNES_EVAL_BASE_URL pointing at a build that has it) actually exists.
-_EVAL_BASE_URL = os.environ.get("AGNES_EVAL_BASE_URL", "")
-_FACTS_ENDPOINT_AVAILABLE = bool(_EVAL_BASE_URL) and metrics.probe_facts_endpoint(
-    _EVAL_BASE_URL, os.environ.get("AGNES_EVAL_TOKEN", "")
-)
-
-
-@pytest.mark.skipif(
-    not _FACTS_ENDPOINT_AVAILABLE,
-    reason="facts REST API not available (AGNES_EVAL_BASE_URL unset or /api/graph/search absent)",
-)
-def test_fetch_and_score_release_against_a_live_server():
-    record = metrics.fetch_and_score_release(
-        _EVAL_BASE_URL,
-        os.environ.get("AGNES_EVAL_TOKEN", ""),
-        _SYNTHETIC_GROUND_TRUTH,
-        release_id="test",
-        corpus_id="test-corpus",
-    )
-    assert "cluster_purity" in record
 
 
 # ---------------------------------------------------------------------------

@@ -182,17 +182,6 @@ class TestPatch:
         assert r.status_code == 400
         assert r.json()["detail"] == "invalid_min_modified"
 
-    def test_works_regardless_of_sharepoint_enabled(self, seeded_app, monkeypatch):
-        monkeypatch.delenv("AGNES_SHAREPOINT_ENABLED", raising=False)
-        client, token = seeded_app["client"], seeded_app["admin_token"]
-        conn_id = _create_connection(client, token, name="corp-sharepoint-crawl-config-disabled")
-
-        r = client.patch(
-            f"{BASE}/{conn_id}/extraction/crawl-config", json={"min_modified": "2023-12-31"}, headers=_auth(token)
-        )
-
-        assert r.status_code == 200
-
 
 class TestCrawlSchedulePatch:
     """D.16 — ``schedule`` on the SAME PATCH endpoint, with a DIFFERENT

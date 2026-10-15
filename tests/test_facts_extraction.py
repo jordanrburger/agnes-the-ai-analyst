@@ -919,10 +919,6 @@ class FakeBatchesEndpoint:
     def results(self, batch_id):
         return iter(self._results.get(batch_id, []))
 
-    def set_ended(self, batch_id: str, results: list) -> None:
-        self._status[batch_id] = "ended"
-        self._results[batch_id] = results
-
 
 def test_group_pending_into_batches_respects_the_request_count_cap():
     works = [_work(file_id=f"cf_{i}") for i in range(5)]

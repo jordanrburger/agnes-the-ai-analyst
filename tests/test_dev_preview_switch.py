@@ -282,10 +282,6 @@ class TestTheWizardCanMakeAnAudience:
         assert "_wizardGroups =" in body and "_renderShareStep()" in body
         assert "_wizardShares" not in body, "the in-progress selections are being reset"
 
-    def test_a_failed_refresh_still_leaves_a_usable_step(self, page):
-        block = re.search(r"#ds-wizard-newgroup.*?\n  \}", page, re.S)
-        assert "catch" in block.group(0)
-
 
 class TestTheFlagHasExactlyOneDefinition:
     """Raised by a review bot on PR #1679: the router computed

@@ -125,17 +125,19 @@ class TestSyncSettings:
     def test_get_sync_settings(self, client):
         resp = client["client"].get("/api/sync/settings", headers=_h(client["analyst"]))
         assert resp.status_code == 200
+        assert resp.json() == {"user_id": "analyst1", "settings": [], "enabled_datasets": []}
 
     def test_update_sync_settings(self, client):
         resp = client["client"].post(
             "/api/sync/settings", json={"datasets": {"sales": True}}, headers=_h(client["analyst"])
         )
         assert resp.status_code == 200
-        assert "sales" in resp.json()["updated"]
+        assert resp.json() == {"updated": {"sales": {"error": "no permission"}}}
 
     def test_table_subscriptions(self, client):
         resp = client["client"].get("/api/sync/table-subscriptions", headers=_h(client["analyst"]))
         assert resp.status_code == 200
+        assert resp.json() == {"user_id": "analyst1", "subscriptions": []}
 
 
 # ---- Web UI ----

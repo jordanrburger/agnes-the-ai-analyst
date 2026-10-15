@@ -655,6 +655,78 @@
     return;
   }
 
+  var ENTER_SUBMITS_TYPES = /^(text|search|url|tel|email|password|date|month|week|time|datetime-local|number|checkbox|radio)$/;
+
+  function isSubmitControl(el) {
+    if (!el || !el.form) { return false; }
+    if (typeof el.matches === "function" && el.matches(":disabled")) { return false; }
+    var tag = el.tagName;
+    if (tag === "BUTTON") { return el.type === "submit"; }
+    return tag === "INPUT" && (el.type === "submit" || el.type === "image");
+  }
+
+  function submitEvent(submitter) {
+    try {
+      return new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: submitter });
+    } catch (unsupported) {
+      var event = new Event("submit", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "submitter", { value: submitter });
+      return event;
+    }
+  }
+
+  var submitting = [];
+
+  function dispatchSubmit(form, submitter) {
+    if (submitting.indexOf(form) !== -1) { return; }
+    submitting.push(form);
+    try {
+      var novalidate = Element.prototype.hasAttribute.call(form, "novalidate") || submitter.formNoValidate;
+      if (!novalidate && !HTMLFormElement.prototype.reportValidity.call(form)) { return; }
+      EventTarget.prototype.dispatchEvent.call(form, submitEvent(submitter));
+    } finally {
+      submitting.splice(submitting.indexOf(form), 1);
+    }
+  }
+
+  function originalTarget(e) {
+    var path = typeof e.composedPath === "function" ? e.composedPath() : null;
+    var node = path && path.length ? path[0] : e.target;
+    if (node && node.nodeType !== 1) { node = node.parentElement; }
+    return node || null;
+  }
+
+  function clickedControl(e) {
+    var path = typeof e.composedPath === "function" ? e.composedPath() : [];
+    for (var i = 0; i < path.length; i++) {
+      var tag = path[i] && path[i].nodeType === 1 ? path[i].tagName : "";
+      if (tag === "BUTTON" || tag === "INPUT") { return path[i]; }
+    }
+    var target = originalTarget(e);
+    return target && typeof target.closest === "function" ? target.closest("button, input") : null;
+  }
+
+  function bridgeFormSubmission() {
+    window.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" || e.isComposing) { return; }
+      var field = originalTarget(e);
+      if (field && field.form && field.tagName === "INPUT" && ENTER_SUBMITS_TYPES.test(field.type)) {
+        e.preventDefault();
+      }
+    }, true);
+
+    window.addEventListener("click", function (e) {
+      var control = clickedControl(e);
+      if (!isSubmitControl(control) || submitting.indexOf(control.form) !== -1) { return; }
+      window.setTimeout(function () {
+        if (e.defaultPrevented || !control.isConnected || !isSubmitControl(control)) { return; }
+        dispatchSubmit(control.form, control);
+      }, 0);
+    }, true);
+  }
+
+  if (formResponses && typeof window.addEventListener === "function") { bridgeFormSubmission(); }
+
   if (hasData) {
     scheduleRenewal(script.getAttribute("data-token-ttl"));
 

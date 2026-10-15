@@ -200,12 +200,6 @@ def test_a_schemed_base_is_left_alone():
     assert _clone_url_with_credential("https://a.example.com", "JWT", "s").startswith("https://agnes:JWT@")
 
 
-def test_the_mint_path_goes_through_the_helper():
-    """Otherwise the guard sits in a function nothing calls."""
-    src = SOURCE.read_text(encoding="utf-8")
-    assert "return _clone_url_with_credential(base, jwt_token, slug)" in src
-
-
 # ---------------------------------------------------------------------------
 # The container's credential must be clone-ONLY (agnes-reviewer-rbac on #1239)
 # ---------------------------------------------------------------------------

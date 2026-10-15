@@ -819,11 +819,6 @@ class TestATierControlIsDrawnOnlyWhereItCanAct:
 
         return access_page_source()
 
-    def _control_cell(self) -> str:
-        src = self._source()
-        start = src.index("const controlCell = (typeKey, tier, opts) => {")
-        return src[start : src.index("\n  };", start)]
-
     def test_both_row_renderers_pass_the_publisher_through(self):
         """The rule lives in one function, so both call sites must feed it.
 
