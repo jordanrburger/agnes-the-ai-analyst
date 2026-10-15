@@ -2098,7 +2098,12 @@ Each person who follows an artifact gets a **personal agent**, an ordinary agent
 profile they own (`My artifact agent`, memory writes off, never shareable:
 `409 personal_agent_not_shareable`), provisioned by the `personal-agent-provision`
 job the first time a follow is made. It watches the person's event feed and tells
-them in Agnes when something matters. Same switch as follows
+them in Agnes when something matters. Its profile carries short standing
+instructions (`AGENT_INSTRUCTIONS` in `src/personal_agent/provisioning.py`) so a
+chat with it can change the digest time, time zone, pause and automatic
+following through `personal_agent_settings`; every `personal-agent-sweep` fills
+them into a personal agent whose instructions are empty and never overwrites
+instructions the owner wrote. Same switch as follows
 (`personal_artifact_agent`); decision record
 [ADR 0013](adr/0013-personal-agent-autonomous-wakes.md).
 
@@ -2188,7 +2193,9 @@ Settings (`/admin/server-config`, section `personal_agent`): `model`,
 in `timezone`; a field that is NULL follows `personal_agent.default_digest_time`
 and `personal_agent.default_timezone` live, and an invalid default falls back to
 `08:00` and `UTC`) the sweep enqueues a `personal-agent-digest` job per person
-whose agent is active and not paused. The job recomputes the effective time and
+whose agent is active and not paused. The upgrade to this behaviour turned
+every stored `08:00` (the old built-in default) into NULL; other stored times
+stay personal. The job recomputes the effective time and
 zone when it runs and does nothing if the local date moved or the time is not
 reached yet. The job claims, in one
 transaction under a per-person lock, the digest items in state `pending` and the

@@ -52,8 +52,7 @@ def ensure_personal_agent(user_id: str) -> dict[str, Any]:
             return binding
         agent_id = _agent_id(user_id)
         agents = agents_repo()
-        existing = agents.get_by_id(agent_id)
-        if existing is None:
+        if agents.get_by_id(agent_id) is None:
             agents.create(
                 id=agent_id,
                 owner_user_id=user_id,
@@ -70,8 +69,6 @@ def ensure_personal_agent(user_id: str) -> dict[str, Any]:
                 is_default=False,
                 status="ready",
             )
-        elif not str(existing.get("system_prompt") or "").strip():
-            agents.update(agent_id, system_prompt=AGENT_INSTRUCTIONS)
         repo.insert(conn, user_id, agent_id)
         return repo.get_in(conn, user_id) or {}
 
@@ -94,6 +91,16 @@ def enqueue_provision(user_ids: list[str]) -> None:
             )
     except Exception:
         log.warning("personal agent: could not enqueue provisioning", exc_info=True)
+
+
+def repair_instructions() -> int:
+    from src.repositories import personal_agents_repo
+
+    try:
+        return personal_agents_repo().fill_blank_agent_prompts(AGENT_INSTRUCTIONS)
+    except Exception:
+        log.warning("personal agent: could not repair agent instructions", exc_info=True)
+        return 0
 
 
 def run_provision_job(payload: dict) -> dict:

@@ -3,12 +3,15 @@
   digest.** Two new settings in `/admin/server-config`, section
   `personal_agent`: `default_digest_time` (`08:00`) and `default_timezone`
   (`UTC`). Everyone who has not chosen their own time or zone follows them,
-  and a change applies at the next digest sweep without a restart.
+  and a change applies at the next digest sweep without a restart. On
+  upgrade, a digest time of `08:00` (the old built-in default) becomes
+  "follow the instance default"; only other times stay pinned as personal.
 - **Change your digest time by telling your artifact agent.** In a chat with
   your personal artifact agent, "send me the digest at 11" or "use Prague
   time" changes the setting after you approve the change; it can also pause or
   resume itself and switch automatic following. Existing personal agents get
-  these standing instructions unless their owner already wrote their own.
+  these standing instructions on the next agent sweep unless they already
+  have instructions of their own.
 
 ### Changed
 - **Your digest time and time zone can go back to the instance default.** The

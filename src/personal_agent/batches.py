@@ -271,9 +271,10 @@ def _claim_for(user_id: str, checkpoint: int, now: datetime) -> bool:
 
 
 def _provision_missing(now: datetime) -> None:
-    from src.personal_agent.provisioning import enqueue_provision
+    from src.personal_agent.provisioning import enqueue_provision, repair_instructions
     from src.repositories import artifact_follows_repo
 
+    repair_instructions()
     try:
         enqueue_provision(artifact_follows_repo().users_missing_personal_agent(now=now, limit=PROVISION_SWEEP_LIMIT))
     except Exception:

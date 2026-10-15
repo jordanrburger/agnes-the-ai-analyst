@@ -361,13 +361,7 @@ export function agentSections({
       title: 'Settings',
       body: form.body(
         settingsSection(settings, onSaveSettings),
-        [
-          settings.auto_follow,
-          settings.digest_local_time,
-          settings.digest_local_time_source,
-          settings.timezone,
-          settings.timezone_source,
-        ].join(':'),
+        JSON.stringify(settingsValues(settings)),
       ),
     })
   }
