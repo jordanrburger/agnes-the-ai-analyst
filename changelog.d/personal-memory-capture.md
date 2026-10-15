@@ -11,3 +11,9 @@
 - **Session analysis signals prompt, next version.** The `user_stated_self` kind is defined in the prompt
   (its structure and guards shipped in the previous version); instances with corporate memory on
   re-extract their corpus once.
+
+### Fixed
+- **A lesson a guest teaches in a shared conversation is credited to the guest.** In a co-session, or a
+  fork of one, session analysis credited every lesson to the conversation's owner. That made one person
+  count twice towards a fact's support and left the guest uncounted. Each lesson now counts for the person
+  who typed it.

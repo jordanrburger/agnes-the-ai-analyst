@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import functools
 import json
 import os
 from collections import Counter
@@ -517,6 +518,14 @@ def _by_other_person(sender_email: Any, owner_email: str | None) -> bool:
     return str(sender_email).strip().lower() != owner_email.strip().lower()
 
 
+def _author_user_id(
+    sender_email: Any, owner_email: str | None, author_id_of: Callable[[str], str | None] | None
+) -> str | None:
+    if author_id_of is None or not _by_other_person(sender_email, owner_email):
+        return None
+    return author_id_of(str(sender_email).strip())
+
+
 def build_conversation_record(
     session: Mapping[str, Any],
     messages: Sequence[Mapping[str, Any]],
@@ -527,6 +536,7 @@ def build_conversation_record(
     content_mode: str,
     anonymizer: Callable[[str], str] | None = None,
     owner_email: str | None = None,
+    author_id_of: Callable[[str], str | None] | None = None,
 ) -> dict[str, Any]:
     """One conversation-corpus record (spec 3.12's field table).
 
@@ -565,6 +575,7 @@ def build_conversation_record(
                 "created_at": created_at_iso,
                 "parts": transformed_parts,
                 "by_other_person": _by_other_person(m.get("sender_email"), owner_email),
+                "author_user_id": _author_user_id(m.get("sender_email"), owner_email, author_id_of),
             }
         )
         if raw_parts:
@@ -731,6 +742,7 @@ def iter_conversations(
     memories_by_session = repo_bundle.memories.list_for_sessions(session_ids)
 
     records: list[dict[str, Any]] = []
+    authors = functools.partial(_resolve_user_id, repo_bundle)
     for row in rows:
         sid = row["id"]
         session_view = {
@@ -752,6 +764,7 @@ def iter_conversations(
             content_mode=repo_bundle.content_mode,
             anonymizer=repo_bundle.anonymizer,
             owner_email=row.get("user_email"),
+            author_id_of=authors,
         )
         records.append(record)
     return records, next_cursor, keys
@@ -804,6 +817,7 @@ def records_for_session_ids(
     memories_by_session = repo_bundle.memories.list_for_sessions(resolved_ids)
 
     records: list[dict[str, Any]] = []
+    authors = functools.partial(_resolve_user_id, repo_bundle)
     for sid in resolved_ids:
         session = sessions_by_id[sid]
         surface = getattr(session, "surface", None)
@@ -832,6 +846,7 @@ def records_for_session_ids(
             content_mode=repo_bundle.content_mode,
             anonymizer=repo_bundle.anonymizer,
             owner_email=getattr(session, "user_email", None),
+            author_id_of=authors,
         )
         records.append(record)
     return records

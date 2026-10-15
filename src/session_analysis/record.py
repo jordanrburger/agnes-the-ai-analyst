@@ -114,6 +114,7 @@ class Message:
     role: str
     content: str
     by_other_person: bool = False
+    author_user_id: str | None = None
 
 
 @dataclass(frozen=True)

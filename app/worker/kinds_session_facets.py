@@ -355,6 +355,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
             role=str(m.get("role") or ""),
             content=str(m.get("content") or ""),
             by_other_person=bool(m.get("by_other_person")),
+            author_user_id=m.get("author_user_id") or None,
         )
         for m in raw_messages
         if isinstance(m, dict)
