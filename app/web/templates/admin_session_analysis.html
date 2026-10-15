@@ -212,6 +212,13 @@
     {% endcall %}
   </div>
 
+  <div id="sa-failure" hidden>
+    {% call ds.info_panel_accent(title="Facet extraction is failing", accent="danger") %}
+      <span id="sa-failure-text"></span>
+      <a href="/admin/server-config#session_analysis">Check the model in Configure</a>.
+    {% endcall %}
+  </div>
+
   <section class="sa-manage" aria-label="Feature management">
     <div class="sa-manage-facts">
       <div class="sa-fact"><span class="sa-fact-label">State</span><span class="sa-fact-value" id="m-state">—</span></div>
@@ -1064,6 +1071,21 @@
     return Math.round(secs / 86400) + 'd ago';
   }
 
+  const FAILURE_REASONS = {
+    model_not_found: 'the provider does not serve model',
+    auth: 'the provider rejected the credentials for model',
+    quota_exhausted: 'the provider budget is spent for model',
+  };
+
+  function renderFailure(failure) {
+    $('sa-failure').hidden = !failure;
+    if (!failure) return;
+    const when = failure.at ? new Date(failure.at).toLocaleString() : 'recently';
+    $('sa-failure-text').textContent =
+      `The ${failure.corpus} run failed: ${FAILURE_REASONS[failure.kind] || 'the provider refused model'} ` +
+      `${failure.model} (${failure.kind.replaceAll('_', ' ')}), last at ${when}. No ${failure.corpus} conversations are analyzed until it is fixed.`;
+  }
+
   async function loadStatus() {
     const resp = await fetch('/api/admin/session-analysis/status');
     if (!resp.ok) return;
@@ -1076,6 +1098,7 @@
       ? st.max_conversations_per_run + ' max' : '—';
     $('m-last').textContent     = fmtAgo(st.last_analyst_run);
     $('m-run').disabled = !st.enabled;
+    renderFailure(st.last_failure);
     // The scheduler re-derives its job rows every minute, so a config save
     // starts (or re-times) the schedule within about a minute.
     $('m-note').textContent = st.enabled

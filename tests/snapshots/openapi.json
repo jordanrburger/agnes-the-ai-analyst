@@ -14277,6 +14277,89 @@
         "title": "BannerResponse",
         "type": "object"
       },
+      "BatchItem": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "defer_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defer Reason"
+          },
+          "dispositions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Dispositions",
+            "type": "object"
+          },
+          "events": {
+            "title": "Events",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "retry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry At"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "created_at",
+          "events",
+          "dispositions"
+        ],
+        "title": "BatchItem",
+        "type": "object"
+      },
       "BigQueryTestConnectionResponse": {
         "properties": {
           "billing_project": {
@@ -30876,6 +30959,55 @@
           "count"
         ],
         "title": "FacetValueCount",
+        "type": "object"
+      },
+      "FacetsFailure": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "corpus": {
+            "enum": [
+              "chat",
+              "analyst"
+            ],
+            "title": "Corpus",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "model_not_found",
+              "auth",
+              "quota_exhausted"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "corpus",
+          "kind",
+          "model",
+          "detail",
+          "at"
+        ],
+        "title": "FacetsFailure",
         "type": "object"
       },
       "FactsConfigPatch": {
@@ -48780,6 +48912,23 @@
             "title": "Digest Local Time",
             "type": "string"
           },
+          "pause_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the agent is not waking: user (you paused it) or budget (monthly cap reached).",
+            "title": "Pause Reason"
+          },
+          "paused": {
+            "default": false,
+            "title": "Paused",
+            "type": "boolean"
+          },
           "timezone": {
             "anyOf": [
               {
@@ -48825,6 +48974,18 @@
             "description": "Local time of the daily digest, HH:MM.",
             "title": "Digest Local Time"
           },
+          "paused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pause or resume the agent's autonomous wakes.",
+            "title": "Paused"
+          },
           "timezone": {
             "anyOf": [
               {
@@ -48839,6 +49000,77 @@
           }
         },
         "title": "PersonalAgentSettingsUpdate",
+        "type": "object"
+      },
+      "PersonalAgentStatus": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "batches": {
+            "items": {
+              "$ref": "#/components/schemas/BatchItem"
+            },
+            "title": "Batches",
+            "type": "array"
+          },
+          "checkpoint_position": {
+            "default": 0,
+            "title": "Checkpoint Position",
+            "type": "integer"
+          },
+          "pause_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pause Reason"
+          },
+          "provisioned": {
+            "title": "Provisioned",
+            "type": "boolean"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/RuleItem"
+            },
+            "title": "Rules",
+            "type": "array"
+          },
+          "spend": {
+            "$ref": "#/components/schemas/SpendState"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "required": [
+          "provisioned",
+          "spend",
+          "rules",
+          "batches"
+        ],
+        "title": "PersonalAgentStatus",
         "type": "object"
       },
       "PhoneCall": {
@@ -54073,6 +54305,97 @@
           }
         },
         "title": "RotateSecretRequest",
+        "type": "object"
+      },
+      "RuleCreate": {
+        "properties": {
+          "replaces": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id of a rule this one replaces.",
+            "title": "Replaces"
+          },
+          "text": {
+            "description": "The standing rule, in plain words.",
+            "maxLength": 10000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "RuleCreate",
+        "type": "object"
+      },
+      "RuleItem": {
+        "properties": {
+          "action": {
+            "default": "set",
+            "description": "set, or remove for a proposed removal of the rule in replaces.",
+            "title": "Action",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The rule this one replaces, or the rule a removal targets.",
+            "title": "Replaces"
+          },
+          "source_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Message Id"
+          },
+          "state": {
+            "description": "proposed (waiting for you to confirm it) or active.",
+            "title": "State",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "text",
+          "created_at",
+          "state"
+        ],
+        "title": "RuleItem",
         "type": "object"
       },
       "RunCorpusDetail": {
@@ -59382,6 +59705,14 @@
             "const": "ok",
             "title": "Status",
             "type": "string"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
           }
         },
         "required": [
@@ -59623,6 +59954,16 @@
             ],
             "title": "Last Analyst Run"
           },
+          "last_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FacetsFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "max_concurrent": {
             "anyOf": [
               {
@@ -59660,7 +60001,8 @@
           "max_concurrent",
           "model",
           "analyzed_count",
-          "last_analyst_run"
+          "last_analyst_run",
+          "last_failure"
         ],
         "title": "SessionAnalysisStatus",
         "type": "object"
@@ -63456,6 +63798,49 @@
           "pending_usd"
         ],
         "title": "SpendDay",
+        "type": "object"
+      },
+      "SpendState": {
+        "properties": {
+          "cap_usd": {
+            "title": "Cap Usd",
+            "type": "number"
+          },
+          "exhausted": {
+            "title": "Exhausted",
+            "type": "boolean"
+          },
+          "outstanding_usd": {
+            "title": "Outstanding Usd",
+            "type": "number"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "remaining_usd": {
+            "title": "Remaining Usd",
+            "type": "number"
+          },
+          "settled_usd": {
+            "title": "Settled Usd",
+            "type": "number"
+          },
+          "unknown_count": {
+            "title": "Unknown Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "period",
+          "cap_usd",
+          "settled_usd",
+          "outstanding_usd",
+          "unknown_count",
+          "remaining_usd",
+          "exhausted"
+        ],
+        "title": "SpendState",
         "type": "object"
       },
       "SpendTrend": {
@@ -136211,6 +136596,367 @@
         "summary": "Get Onboarding Status",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/api/me/personal-agent": {
+      "get": {
+        "description": "Your personal artifact agent: whether it wakes, this month's spend, your standing rules and its latest wakes.",
+        "operationId": "get_personal_agent_api_me_personal_agent_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAgentStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Personal Agent",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/personal-agent/rules": {
+      "get": {
+        "description": "Your standing rules for what your personal agent should tell you about, and the changes proposed to them that wait for you to confirm.",
+        "operationId": "list_rules_api_me_personal_agent_rules_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RuleItem"
+                  },
+                  "title": "Response List Rules Api Me Personal Agent Rules Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Rules",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "post": {
+        "description": "Propose a standing rule, or a replacement for one. Only from your own turn in a chat with your personal agent. The rule takes effect only when you confirm it outside the chat.",
+        "operationId": "set_rule_api_me_personal_agent_rules_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Rule",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/personal-agent/rules/{rule_id}": {
+      "delete": {
+        "description": "Propose removing a standing rule. Only from your own turn in a chat with your personal agent. The rule stays in force until you confirm the removal outside the chat.",
+        "operationId": "remove_rule_api_me_personal_agent_rules__rule_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Rule",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/personal-agent/rules/{rule_id}/confirmation": {
+      "post": {
+        "description": "Confirm a proposed rule or removal so it takes effect. Refused to an agent session, an agent token and any credential that carries a chat session.",
+        "operationId": "confirm_rule_api_me_personal_agent_rules__rule_id__confirmation_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Rule",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/personal-agent/rules/{rule_id}/rejection": {
+      "post": {
+        "description": "Reject a proposed rule or removal. Refused to an agent session, an agent token and any credential that carries a chat session.",
+        "operationId": "reject_rule_api_me_personal_agent_rules__rule_id__rejection_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Rule",
+        "tags": [
+          "artifacts"
         ]
       }
     },

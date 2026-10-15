@@ -1,7 +1,10 @@
 {
   "apply": [
     "0319_session_probe_and_fit_mode",
-    "0320_session_facets_user_agent"
+    "0320_session_facets_user_agent",
+    "0321_personal_agents",
+    "0322_personal_agent_wake_starts",
+    "0323_pa_rule_proposals"
   ],
-  "stamp": "0321_data_app_files_deployments"
+  "stamp": "0324_data_app_files_deployments"
 }

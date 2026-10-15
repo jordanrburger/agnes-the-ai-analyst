@@ -938,6 +938,16 @@ def _watch_remove(ctx: _Ctx) -> None:
         ctx.quoted(channel)
 
 
+def _personal_agent_settings(ctx: _Ctx) -> None:
+    ctx.strong("change your personal agent settings")
+    for label, key in (("Follow automatically", "auto_follow"), ("Paused", "paused")):
+        value = ctx.get(key)
+        if isinstance(value, bool):
+            ctx.fact(label, "yes" if value else "no")
+    ctx.fact("Digest time", _str(ctx.get("digest_local_time")))
+    ctx.fact("Time zone", _str(ctx.get("timezone")))
+
+
 def _follow_add(ctx: _Ctx) -> None:
     _resolve(ctx)
     ctx.strong("follow")
@@ -950,6 +960,39 @@ def _follow_remove(ctx: _Ctx) -> None:
     ctx.strong("stop following")
     ctx.text(" ")
     ctx.target()
+
+
+def _rule_set(ctx: _Ctx) -> None:
+    text = ctx.get("text")
+    ctx.strong("propose this standing rule to your personal agent")
+    if isinstance(text, str) and text.strip():
+        ctx.body = _excerpt(text.strip(), "text", "The rule")
+    else:
+        ctx.refuse("it has no rule text")
+    ctx.fact("Replaces rule", _str(ctx.get("replaces")))
+    ctx.note("The rule takes effect only after you confirm it yourself with `agnes personal-agent rules confirm`.")
+
+
+def _rule_remove(ctx: _Ctx) -> None:
+    rule_id = ctx.get("rule_id")
+    ctx.strong("propose removing a standing rule from your personal agent")
+    current = None
+    user_id = ctx.user.get("id") if isinstance(ctx.user, dict) else None
+    if user_id and isinstance(rule_id, str) and rule_id.strip():
+        try:
+            from src.repositories import personal_agent_rules_repo
+
+            found = personal_agent_rules_repo().get(str(user_id), rule_id.strip())
+            current = found["text"] if found else None
+        except Exception:
+            logger.debug("action approval preview: rule lookup failed", exc_info=True)
+    if current:
+        ctx.body = _excerpt(str(current), "text", "The rule")
+    else:
+        ctx.fact("Rule", _str(rule_id))
+    ctx.note(
+        "The rule stays in force until you confirm the removal yourself with `agnes personal-agent rules confirm`."
+    )
 
 
 def _channel_fields(ctx: _Ctx) -> None:
@@ -1321,7 +1364,10 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_access_request_decide": ("Answer a request for access", _access_request_decide),
     "artifact_code_review": ("Check live-data code for risks", _code_review),
     "artifact_follow_add": ("Follow an artifact", _follow_add),
+    "personal_agent_settings": ("Change your personal agent settings", _personal_agent_settings),
     "artifact_follow_remove": ("Stop following an artifact", _follow_remove),
+    "personal_agent_rule_set": ("Propose a rule for your personal agent", _rule_set),
+    "personal_agent_rule_remove": ("Propose removing a rule from your personal agent", _rule_remove),
     "artifact_watch_add": ("Watch an artifact", _watch_add),
     "artifact_watch_remove": ("Stop watching an artifact", _watch_remove),
     "artifact_watch_channel_add": ("Create a watch channel", _channel_add),

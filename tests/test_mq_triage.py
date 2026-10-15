@@ -242,6 +242,20 @@ def test_the_latest_ejection_skips_the_landing_and_carries_the_group_commit():
     assert removal.before_commit and len(removal.before_commit) == 40
 
 
+def test_a_manual_dequeue_does_not_hide_the_ejection_before_it():
+    events = [
+        {"__typename": "RemovedFromMergeQueueEvent", "createdAt": "2026-10-14T20:32:53Z", "reason": "failed_checks"},
+        {"__typename": "AddedToMergeQueueEvent", "createdAt": "2026-10-15T08:06:21Z"},
+        {"__typename": "RemovedFromMergeQueueEvent", "createdAt": "2026-10-15T08:06:43Z", "reason": "manual"},
+    ]
+    removal = mq.latest_ejection(events)
+    assert removal is not None and removal.reason == "failed_checks"
+    guard = [*events[:2], {**events[2], "actor": {"login": mq.QUEUE_GUARD_ACTOR}}]
+    assert (mq.queue_state(guard).state, mq.queue_state(guard).removal.reason) == ("ejected", "failed_checks")
+    person = [*events[:2], {**events[2], "actor": {"login": "someone"}}]
+    assert mq.queue_state(person).state == "removed_manually"
+
+
 def test_the_timeline_is_read_back_to_its_first_page():
     events = _events("timeline_pr4349.json")
 
@@ -319,7 +333,7 @@ def _verdict(cls: str, culprit: int | None = None, conflicts: bool = False, bloc
     [
         (_verdict(mq.OWN_DEFECT), {}, "fix"),
         (_verdict(mq.OWN_DEFECT), {"own": False}, "none: not an own PR"),
-        (_verdict(mq.OWN_DEFECT), {"state": "queued"}, "dequeue"),
+        (_verdict(mq.OWN_DEFECT), {"state": "queued"}, "fix: queued again"),
         (_verdict(mq.OWN_DEFECT), {"state": "queued", "attempts": 0}, "none: the PR is in the queue"),
         (_verdict(mq.INFRA_CRASH), {"state": "queued"}, "none: the PR is in the queue"),
         (_verdict(mq.OWN_DEFECT), {"state": "landed"}, "none: the PR has landed"),
