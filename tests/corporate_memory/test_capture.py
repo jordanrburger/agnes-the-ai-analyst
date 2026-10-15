@@ -335,3 +335,15 @@ def test_a_degraded_capture_never_stores_a_personal_subject_in_the_shared_ledger
     repo = FakeRepo()
     capture_mod.capture_memory_signals(_facets(extractor), extractor, model="m", deadline=0.0, repo_factory=lambda: repo)
     assert [ref["kind"] for ref in repo.incomplete[0]["knowledge_signals"]] == ["user_corrected"]
+
+
+def test_a_conversation_read_with_the_personal_prompt_is_cached_at_its_version_and_still_captured(memory_on):
+    from src.session_analysis.record import PERSONAL_SIGNALS_PROMPT_VERSION, SIGNALS_PROMPT_VERSION
+
+    extractor = Sequenced(FACETS_REPLY, SIGNAL_REPLY)
+    facets = extract_facets(_record(), extractor, model="m", knowledge_signals=True, personal_signals=True)
+    assert facets.prompt_version == PERSONAL_SIGNALS_PROMPT_VERSION
+    repo = FakeRepo()
+    status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
+    assert status is capture_mod.CaptureStatus.STORED
+    assert repo.calls[0]["prompt_version"] == SIGNALS_PROMPT_VERSION

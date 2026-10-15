@@ -21,7 +21,7 @@ from src.repositories import memory_signals_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import Facets
 from src.session_analysis.llm_model import extractor_model
-from src.session_analysis.record import SIGNALS_PROMPT_VERSION, ConversationRecord
+from src.session_analysis.record import PERSONAL_SIGNALS_PROMPT_VERSION, SIGNALS_PROMPT_VERSION, ConversationRecord
 from src.session_analysis.signals import (
     EXCERPTABLE_KINDS,
     PERSONAL_KIND,
@@ -210,13 +210,13 @@ def capture_memory_signals(
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
 ) -> CaptureStatus:
-    if facets.prompt_version != SIGNALS_PROMPT_VERSION:
+    if facets.prompt_version not in (SIGNALS_PROMPT_VERSION, PERSONAL_SIGNALS_PROMPT_VERSION):
         return CaptureStatus.OFF
     return capture_signals(
         facets.record,
         facets.knowledge_signals,
         extractor,
-        prompt_version=facets.prompt_version,
+        prompt_version=SIGNALS_PROMPT_VERSION,
         model=model,
         arrived_at=arrived_at,
         deadline=deadline,
