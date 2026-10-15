@@ -407,12 +407,16 @@ erase, described with its memory consequences in §7.5.
 ### 7.2 Session analysis
 
 - **One record per Channel Thread**, not per seat, built from the shared
-  transcript. `ConversationRecord` gains the channel id and a speaker on every
-  turn (person or agent). The record has no single `user_id`.
-- **Speakers are credited.** Memory signals carry the user id of the person who
-  said the evidence turn, and "distinct users" thresholds count speakers. (The
-  same gap in co-sessions today, where a lesson a guest typed is credited to the
-  session's owner, gets a minimal fix in memory M9, independent of this spec.)
+  transcript. `ConversationRecord` gains the channel id, and every turn carries
+  its speaker: a person through the existing `Message.author_user_id` (added by
+  memory M9, #4314), an agent through a per-turn agent id. No second
+  person-author field. The record has no single `user_id`.
+- **Speakers are credited.** Memory M9 already makes a signal's `user_id` the
+  author of its evidence turns, so "distinct users" thresholds count the people
+  who spoke (built for co-sessions, commit 21528c245a). Channel threads reuse
+  it with one change: M9 breaks a tie (owner and guest both typed evidence) in
+  the session owner's favour, and a channel thread has no owner, so there the
+  tie goes to the author of the earliest evidence turn.
 - **Agents are credited per turn.** Facets and outcomes are attributed to the
   agent that produced each turn, so the per-agent improvement loop (ruled
   14 Oct) sees each agent's own work.
