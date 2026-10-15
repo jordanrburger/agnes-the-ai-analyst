@@ -585,7 +585,7 @@ def test_command_yes_reasserts_hooks_even_when_template_already_matches(tmp_path
 
     result = runner.invoke(update_workspace_app, ["--workspace", str(ws), "--yes"])
     assert result.exit_code == 0, result.output
-    assert "Nothing to apply" in _clean(result.output)
+    assert not list(ws.rglob("*.bak.*"))
 
     settings = json.loads((ws / ".claude" / "settings.json").read_text(encoding="utf-8"))
     allow = settings.get("permissions", {}).get("allow", [])
@@ -646,4 +646,5 @@ def test_command_already_up_to_date(tmp_path, monkeypatch):
 
     result = runner.invoke(update_workspace_app, ["--workspace", str(ws)])
     assert result.exit_code == 0, result.output
-    assert "Nothing to apply" in _clean(result.output)
+    assert (ws / "a.md").read_bytes() == b"a1\n"
+    assert not list(ws.rglob("*.bak.*"))
