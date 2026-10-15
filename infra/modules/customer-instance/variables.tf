@@ -1079,8 +1079,10 @@ variable "artifacts_enabled" {
     only its own explicit `artifacts_host`) the startup script also turns
     the feature on:
     AGNES_ARTIFACTS_ENABLED, AGNES_ARTIFACTS_HOST (read by the app AND by
-    the shipped Caddyfile's reader-host site block, which then gets its own
-    Let's Encrypt certificate) and the object-store settings, with a
+    the shipped Caddyfile's reader-host site block, which with
+    tls_mode = "caddy" gets its own Let's Encrypt certificate, and in
+    corporate-PKI cert-file mode needs the reader host on the loaded
+    certificate) and the object-store settings, with a
     per-VM prefix `agnes/artifacts/<vm name>` so instances sharing this
     bucket never share object keys. No instance.yaml edit is needed. What
     stays manual: a DNS record for each reader host pointing at that VM's
