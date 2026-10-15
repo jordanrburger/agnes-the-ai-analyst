@@ -131,7 +131,11 @@ class ArtifactEventsPgRepository:
     def purge_older_than(self, cutoff: datetime) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text("DELETE FROM artifact_events WHERE created_at < :cutoff AND position IS NOT NULL"),
+                sa.text(
+                    "DELETE FROM artifact_events WHERE created_at < :cutoff AND position IS NOT NULL "
+                    "AND position <= COALESCE((SELECT MIN(checkpoint_position) FROM personal_agents "
+                    "WHERE state IN ('active', 'paused')), position)"
+                ),
                 {"cutoff": cutoff},
             )
             return int(result.rowcount or 0)

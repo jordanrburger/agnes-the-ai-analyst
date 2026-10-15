@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -7,6 +8,16 @@ from uuid import uuid4
 
 from src.llm_pricing import cost_usd
 from src.personal_agent.settings import setting
+
+log = logging.getLogger(__name__)
+
+EXHAUSTED_KIND = "personal_agent_budget"
+EXHAUSTED_TITLE = "Your artifact agent: budget used up"
+EXHAUSTED_BODY = (
+    "Your artifact agent has no budget left for another wake this month. "
+    "Changes wait and are handled when the budget is raised or on the 1st."
+)
+EXHAUSTED_URL = "/me/personal-agent"
 
 
 def _money(value: float | Decimal) -> Decimal:
@@ -23,6 +34,10 @@ def upper_bound_usd(model: str, max_input: int, max_output: int) -> Decimal:
     return _money(max(as_input, as_cache_write))
 
 
+def _fits(totals: dict[str, Any], bound: Decimal, cap: Decimal) -> bool:
+    return Decimal(totals["settled"]) + Decimal(totals["outstanding"]) + bound <= cap
+
+
 def reserve(user_id: str, batch_id: str | None, model: str, max_input: int, max_output: int) -> str | None:
     from src.repositories import personal_agent_spend_repo
 
@@ -34,7 +49,7 @@ def reserve(user_id: str, batch_id: str | None, model: str, max_input: int, max_
     with repo.engine.begin() as conn:
         repo.lock_user(conn, user_id)
         totals = repo.totals(conn, user_id, period)
-        if Decimal(totals["settled"]) + Decimal(totals["outstanding"]) + bound > cap:
+        if not _fits(totals, bound, cap):
             return None
         repo.insert(
             conn,
@@ -86,6 +101,12 @@ def pinned_model(user_id: str) -> str:
     return str((agent or {}).get("model") or setting("model"))
 
 
+def admission_bound(user_id: str, model: str | None = None) -> Decimal:
+    return upper_bound_usd(
+        model or pinned_model(user_id), int(setting("max_input_tokens")), int(setting("max_output_tokens"))
+    )
+
+
 def month_state(user_id: str, model: str | None = None) -> dict[str, Any]:
     from src.repositories import personal_agent_spend_repo
 
@@ -104,11 +125,30 @@ def month_state(user_id: str, model: str | None = None) -> dict[str, Any]:
         "outstanding_usd": float(outstanding),
         "unknown_count": int(totals["unknown_count"]),
         "remaining_usd": float(remaining),
-        "exhausted": remaining
-        < upper_bound_usd(
-            model or pinned_model(user_id), int(setting("max_input_tokens")), int(setting("max_output_tokens"))
-        ),
+        "exhausted": not _fits(totals, admission_bound(user_id, model), cap),
     }
+
+
+def admits(user_id: str) -> bool:
+    return not month_state(user_id)["exhausted"]
+
+
+def notify_exhausted(user_id: str, now: datetime | None = None) -> None:
+    from app.notifications import publish_notification
+
+    try:
+        publish_notification(
+            user_id,
+            {
+                "kind": EXHAUSTED_KIND,
+                "title": EXHAUSTED_TITLE,
+                "body": EXHAUSTED_BODY,
+                "event_key": f"{EXHAUSTED_KIND}:{current_period(now)}",
+                "url": EXHAUSTED_URL,
+            },
+        )
+    except Exception:
+        log.warning("personal agent: budget notice failed", exc_info=True)
 
 
 def sweep_stale_reservations(now: datetime | None = None) -> int:

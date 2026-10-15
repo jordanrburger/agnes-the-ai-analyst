@@ -66,13 +66,16 @@ class PersonalAgentBatchesPgRepository:
         from_position: int,
         to_position: int,
         positions: list[int],
+        *,
+        retry_at: datetime | None = None,
+        defer_reason: str | None = None,
     ) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
                     "INSERT INTO personal_agent_batches "
-                    "(id, user_id, from_position, to_position, event_positions, state) "
-                    "VALUES (:id, :uid, :from_p, :to_p, CAST(:positions AS jsonb), 'claimed') "
+                    "(id, user_id, from_position, to_position, event_positions, state, retry_at, defer_reason) "
+                    "VALUES (:id, :uid, :from_p, :to_p, CAST(:positions AS jsonb), :state, :retry, :reason) "
                     "ON CONFLICT (user_id) WHERE state IN ('claimed', 'running', 'deferred') DO NOTHING"
                 ),
                 {
@@ -81,6 +84,9 @@ class PersonalAgentBatchesPgRepository:
                     "from_p": int(from_position),
                     "to_p": int(to_position),
                     "positions": json.dumps([int(p) for p in positions]),
+                    "state": "deferred" if defer_reason else "claimed",
+                    "retry": retry_at,
+                    "reason": defer_reason,
                 },
             )
         return bool(result.rowcount)
@@ -100,6 +106,17 @@ class PersonalAgentBatchesPgRepository:
                     "WHERE id = :id AND state = 'deferred'"
                 ),
                 {"id": batch_id},
+            )
+        return bool(result.rowcount)
+
+    def postpone(self, batch_id: str, *, retry_at: datetime, reason: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE personal_agent_batches SET retry_at = :retry, defer_reason = :reason "
+                    "WHERE id = :id AND state = 'deferred'"
+                ),
+                {"id": batch_id, "retry": retry_at, "reason": reason},
             )
         return bool(result.rowcount)
 
@@ -436,32 +453,6 @@ class PersonalAgentBatchesPgRepository:
                 {"id": outbox_id, "state": state},
             )
 
-    def claim_inbox_within_limit(self, outbox_id: str, user_id: str, since: datetime, limit: int) -> str:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtext('personal_agent_delivery:' || CAST(:uid AS TEXT)))"),
-                {"uid": user_id},
-            )
-            sent = int(
-                conn.execute(
-                    sa.text(
-                        "SELECT COUNT(*) FROM personal_agent_outbox WHERE user_id = :uid AND created_at >= :since "
-                        "AND digest_id IS NULL AND inbox_state IN ('sent', 'uncertain')"
-                    ),
-                    {"uid": user_id, "since": since},
-                ).scalar_one()
-            )
-            if sent >= limit:
-                return "limit"
-            result = conn.execute(
-                sa.text(
-                    "UPDATE personal_agent_outbox SET inbox_state = 'uncertain' "
-                    "WHERE id = :id AND inbox_state = 'pending'"
-                ),
-                {"id": outbox_id},
-            )
-        return "claimed" if result.rowcount else "taken"
-
     def inbox_stored(self, user_id: str, event_key: str) -> bool:
         with self._engine.connect() as conn:
             return (
@@ -470,16 +461,4 @@ class PersonalAgentBatchesPgRepository:
                     {"uid": user_id, "key": event_key},
                 ).first()
                 is not None
-            )
-
-    def messages_since(self, user_id: str, since: datetime) -> int:
-        with self._engine.connect() as conn:
-            return int(
-                conn.execute(
-                    sa.text(
-                        "SELECT COUNT(*) FROM personal_agent_outbox WHERE user_id = :uid AND created_at >= :since "
-                        "AND digest_id IS NULL AND inbox_state IN ('sent', 'uncertain')"
-                    ),
-                    {"uid": user_id, "since": since},
-                ).scalar_one()
             )

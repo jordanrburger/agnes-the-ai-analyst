@@ -18,6 +18,7 @@ SWEEP_BATCH_LIMIT = 100
 PROVISION_SWEEP_LIMIT = 50
 STRANDED_AFTER = timedelta(minutes=5)
 STRANDED_RETRY = timedelta(minutes=15)
+BUDGET_RETRY = timedelta(minutes=15)
 TERMINAL_DISPOSITIONS = frozenset({"messaged", "digest", "unimportant", "inaccessible"})
 
 
@@ -39,11 +40,6 @@ class RunSummary:
     tool_calls: int = 0
     error: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
-
-
-def next_period_start(now: datetime) -> datetime:
-    year, month = (now.year + 1, 1) if now.month == 12 else (now.year, now.month + 1)
-    return datetime(year, month, 1, tzinfo=UTC)
 
 
 def day_start(now: datetime) -> datetime:
@@ -234,6 +230,7 @@ def _wake_allowed(user_id: str, now: datetime) -> bool:
 
 def _claim_for(user_id: str, checkpoint: int, now: datetime) -> bool:
     from src.artifacts.feed import authorized_feed
+    from src.personal_agent import spend
     from src.repositories import personal_agent_batches_repo
 
     repo = personal_agent_batches_repo()
@@ -256,13 +253,19 @@ def _claim_for(user_id: str, checkpoint: int, now: datetime) -> bool:
     if not _wake_allowed(user_id, now):
         return False
     batch_id = f"pab_{uuid4().hex}"
+    admitted = spend.admits(user_id)
     if not repo.claim(
         batch_id,
         user_id,
         checkpoint,
         int(feed["next_after"]),
         [int(event["position"]) for event in events],
+        retry_at=None if admitted else now + BUDGET_RETRY,
+        defer_reason=None if admitted else "budget",
     ):
+        return False
+    if not admitted:
+        spend.notify_exhausted(user_id, now)
         return False
     claimed = repo.get(batch_id)
     if claimed is not None:
@@ -293,12 +296,17 @@ def sweep(now: datetime | None = None) -> int:
     for batch in repo.stranded(moment - STRANDED_AFTER, SWEEP_BATCH_LIMIT):
         repo.defer(batch["id"], retry_at=moment + STRANDED_RETRY, reason="wake_failed")
     for batch in repo.deferred_ready(moment, SWEEP_BATCH_LIMIT):
-        if live_reason(str(batch["user_id"])) is not None:
+        owner = str(batch["user_id"])
+        if live_reason(owner) is not None:
             continue
-        if not _under_daily_cap(str(batch["user_id"]), moment):
+        if not _under_daily_cap(owner, moment):
             continue
         if repo.in_flight_count() >= int(setting("instance_concurrency")):
             break
+        if not spend.admits(owner):
+            if repo.postpone(batch["id"], retry_at=moment + BUDGET_RETRY, reason="budget"):
+                spend.notify_exhausted(owner, moment)
+            continue
         if repo.reopen(batch["id"]):
             enqueue_wake(batch)
             started += 1
