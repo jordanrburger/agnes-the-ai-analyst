@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0326_session_failure_issues"
+    "0326_session_failure_issues",
+    "0327_personal_agent_budget_mark"
   ],
-  "stamp": "0327_data_app_files_deployments"
+  "stamp": "0328_data_app_files_deployments"
 }

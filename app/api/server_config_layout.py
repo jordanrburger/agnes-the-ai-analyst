@@ -3141,13 +3141,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Most personal agent wakes running at the same time on this instance.",
     },
-    "personal_agent.max_messages_per_day": {
-        "label": "Messages per person per day",
-        "area": "server",
-        "group": "Personal artifact agent",
-        "tier": "advanced",
-        "help": "Most messages a personal agent sends its owner in a day; the daily digest does not count.",
-    },
     "personal_agent.rules_max_chars": {
         "label": "Standing rules size",
         "area": "server",
