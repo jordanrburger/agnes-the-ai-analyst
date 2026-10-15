@@ -1479,6 +1479,30 @@ def _run_artifact_follow_backfill(payload: dict) -> dict:
     return run_backfill_job(payload)
 
 
+def _run_personal_agent_provision(payload: dict) -> dict:
+    from src.personal_agent.provisioning import run_provision_job
+
+    return run_provision_job(payload)
+
+
+def _run_personal_agent_wake(payload: dict, claim: ClaimContext) -> dict:
+    from src.personal_agent.wake import run_wake
+
+    return run_wake(payload, claim)
+
+
+def _run_personal_agent_sweep(payload: dict) -> dict:
+    from src.personal_agent.batches import run_sweep_job
+
+    return run_sweep_job(payload)
+
+
+def _run_personal_agent_deliver(payload: dict) -> dict:
+    from src.personal_agent.delivery import run_deliver_job
+
+    return run_deliver_job(payload)
+
+
 def _run_artifact_follow_maintenance(payload: dict) -> dict:
     from src.artifacts.follows import run_maintenance_job
 
@@ -2625,6 +2649,43 @@ def register_all_kinds() -> None:
         JobKind(
             name="artifact-follow-backfill",
             handler=_run_artifact_follow_backfill,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-provision",
+            handler=_run_personal_agent_provision,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-wake",
+            handler=_run_personal_agent_wake,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+            takes_claim=True,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-sweep",
+            handler=_run_personal_agent_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-deliver",
+            handler=_run_personal_agent_deliver,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,

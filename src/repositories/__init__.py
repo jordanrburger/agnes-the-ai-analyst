@@ -282,6 +282,10 @@ __all__ = [
     "artifact_events_repo",
     "artifact_follows_repo",
     "personal_agent_settings_repo",
+    "personal_agents_repo",
+    "personal_agent_batches_repo",
+    "personal_agent_spend_repo",
+    "personal_agent_rules_repo",
     "artifact_decisions_repo",
     "report_action_runs_repo",
     # Session facets (0122_session_facets) — Postgres-only
@@ -1085,6 +1089,18 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "personal_agent_settings": {
         PG: ("src.repositories.personal_agent_settings_pg", "PersonalAgentSettingsPgRepository"),
+    },
+    "personal_agents": {
+        PG: ("src.repositories.personal_agents_pg", "PersonalAgentsPgRepository"),
+    },
+    "personal_agent_spend": {
+        PG: ("src.repositories.personal_agent_spend_pg", "PersonalAgentSpendPgRepository"),
+    },
+    "personal_agent_batches": {
+        PG: ("src.repositories.personal_agent_batches_pg", "PersonalAgentBatchesPgRepository"),
+    },
+    "personal_agent_rules": {
+        PG: ("src.repositories.personal_agent_rules_pg", "PersonalAgentRulesPgRepository"),
     },
     "report_action_runs": {
         PG: ("src.repositories.report_action_runs_pg", "ReportActionRunsPgRepository"),
@@ -1972,6 +1988,26 @@ def artifact_follows_repo() -> Any:
 def personal_agent_settings_repo() -> Any:
     """A person's personal-agent preferences (PG-only)."""
     return _build("personal_agent_settings")
+
+
+def personal_agents_repo() -> Any:
+    """A person's personal-agent binding and wake checkpoint (PG-only)."""
+    return _build("personal_agents")
+
+
+def personal_agent_batches_repo() -> Any:
+    """Durable event batches a personal agent wakes on (PG-only)."""
+    return _build("personal_agent_batches")
+
+
+def personal_agent_rules_repo() -> Any:
+    """Standing rules a person gave their personal agent (PG-only)."""
+    return _build("personal_agent_rules")
+
+
+def personal_agent_spend_repo() -> Any:
+    """Durable spend reservations of a personal agent's model calls (PG-only)."""
+    return _build("personal_agent_spend")
 
 
 def artifact_decisions_repo() -> Any:

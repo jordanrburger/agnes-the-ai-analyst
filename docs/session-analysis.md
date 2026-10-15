@@ -229,9 +229,33 @@ served (`LLMModelNotFoundError`, e.g. a mistyped `session_analysis.model` or a
 model not enabled in Vertex Model Garden), the credentials are rejected
 (`LLMAuthError`) or the budget is spent (`LLMQuotaExhaustedError`) — is not a
 per-conversation failure. The chat driver starts no further calls once it sees
-one, holds its watermark, and re-raises it so the `session-facets` job is
-`failed` with the provider's error rather than `done`. A refusal or an
+one, holds its watermark, and fails the `session-facets` job with
+`FacetsProviderRefused` (`src/session_analysis/extract.py`). A refusal or an
 unparseable answer for one conversation still advances past it.
+
+`FacetsProviderRefused` writes its message as
+`provider_refused:<kind>:<model>: <provider's words>`, where `<kind>` is
+`model_not_found`, `auth` or `quota_exhausted`, so the condition is readable
+from storage that already exists. On the chat side that is the failed job's
+`jobs.error`. On the analyst side the processor raises the same exception for
+the session, and both `POST /api/admin/run-session-processor` and the page's
+Run now copy the first such error into a `run_session_processor:facets` audit
+row as `provider_refused`.
+The analyst runner still attempts every session in the tick, so the tick stops
+early on the chat side only. `GET /api/admin/session-analysis/status` reads
+both as `last_failure` (`corpus`, `kind`, `model`, `detail`, `at`; `null` when
+healthy), and `/admin/session-analysis` shows it as an error banner naming the
+model that was requested. Chat clears on the next `session-facets` job that
+finishes `done`. Analyst clears on the next processor run that records no
+refusal.
+
+`/admin/server-config` also warns at save time when `ai.model`,
+`session_analysis.model` or `corporate_memory_v2.model` holds an id that looks
+like a Claude model (starts with `claude`, optionally after `anthropic.`) but
+matches no entry in the price table, and suggests the closest one
+(`claude-haiku-5.5` → `claude-haiku-5-5`). The save still goes through, so a
+model newer than the table is never blocked. Ids for OpenAI-compatible
+providers are not checked.
 
 The chat driver resumes from a keyset watermark in `export_watermarks`
 (`(last_message_at, id)` of the last row on the page, straight from

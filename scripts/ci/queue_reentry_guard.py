@@ -11,6 +11,8 @@ from dataclasses import dataclass
 
 DESCRIPTION = "Take a PR back out of the merge queue until it re-ran what the queue left failed or unfinished."
 RETRY_LABEL = "queue-retry"
+MANUAL_REASON = "manual"
+REMOVALS_READ = 20
 RETEST_CHECK = "ejection-retest"
 CI_WORKFLOW = "ci.yml"
 CANCEL_WAIT_SECONDS = 120
@@ -19,13 +21,14 @@ MAX_FAILURES_LISTED = 5
 TEST_ID = re.compile(r"^(tests|connectors)/\S+\.py::\S")
 
 _TIMELINE = """
-query($owner: String!, $repo: String!, $number: Int!) {
+query($owner: String!, $repo: String!, $number: Int!, $removals: Int!, $before: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       id
       headRefOid
       mergeQueueEntry { state }
-      timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT], last: 1) {
+      timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT], last: $removals, before: $before) {
+        pageInfo { hasPreviousPage startCursor }
         nodes { ... on RemovedFromMergeQueueEvent { createdAt reason beforeCommit { oid } } }
       }
     }
@@ -49,6 +52,13 @@ class Removal:
 class Decision:
     action: str
     reason: str
+
+
+def latest_removal(nodes: list[dict]) -> Removal | None:
+    for node in reversed(nodes):
+        if (node.get("reason") or "").lower() != MANUAL_REASON:
+            return Removal(node["createdAt"], node["reason"], (node.get("beforeCommit") or {}).get("oid"))
+    return None
 
 
 def decide(removal: Removal | None, retest: str, has_retry_label: bool) -> Decision:
@@ -213,7 +223,18 @@ def _failures(repo: str, group_commit: str) -> tuple[list[str], str | None]:
 
 
 def _pull_request(owner: str, name: str, number: int) -> dict:
-    return _graphql(_TIMELINE, owner=owner, repo=name, number=number)["data"]["repository"]["pullRequest"]
+    def page(**before: str) -> dict:
+        return _graphql(_TIMELINE, owner=owner, repo=name, number=number, removals=REMOVALS_READ, **before)["data"][
+            "repository"
+        ]["pullRequest"]
+
+    pr = page()
+    timeline = pr["timelineItems"]
+    while latest_removal(timeline["nodes"]) is None and timeline["pageInfo"]["hasPreviousPage"]:
+        earlier = page(before=timeline["pageInfo"]["startCursor"])["timelineItems"]
+        timeline = {"nodes": [*earlier["nodes"], *timeline["nodes"]], "pageInfo": earlier["pageInfo"]}
+    pr["timelineItems"] = timeline
+    return pr
 
 
 def main() -> int:
@@ -228,12 +249,7 @@ def main() -> int:
     if pr["headRefOid"] != args.head:
         print(f"#{args.pr}: skip (the head moved since this enqueue)")
         return 0
-    nodes = pr["timelineItems"]["nodes"]
-    removal = (
-        Removal(nodes[0]["createdAt"], nodes[0]["reason"], (nodes[0].get("beforeCommit") or {}).get("oid"))
-        if nodes
-        else None
-    )
+    removal = latest_removal(pr["timelineItems"]["nodes"])
     retest = (
         _retest_status(args.repo, args.head, removal.at) if removal and removal.reason == "failed_checks" else "absent"
     )
