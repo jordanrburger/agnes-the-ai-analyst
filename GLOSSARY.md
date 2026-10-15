@@ -56,7 +56,7 @@ Something the Knowledge Graph asserts to a given caller because at least one Cla
 _Avoid_: Using "fact" for a Node, a table, or the extraction stage
 
 **Alias**:
-An identifier an Entity is known by and searched by; one Entity can have several, gathered by Entity Resolution. A caller sees only the Aliases that came from Collections they may read. An Alias is for matching, not for display: a name to show is an Attribute's job.
+An identifier an Entity is known by and searched by; one Entity can have several, gathered by Entity Resolution. A caller sees only the Aliases that came from Collections they may read; under the Document model, an Alias from a SharePoint Collection only through a Document they may read that it came from. An Alias is for matching, not for display: a name to show is an Attribute's job.
 _Avoid_: Natural key, slug, producer id, label, name
 
 **Correction**:
@@ -72,7 +72,7 @@ A Correction saying something is true but must not be shown, such as a legal hol
 _Avoid_: Hidden, private, confidential
 
 **Revealed**:
-A Correction publishing knowledge that is not itself restricted, even though the Documents it came from are: the Entity or Relationship and its Aliases are shown to every signed-in user, while its Quotes and Documents stay withheld.
+A Correction publishing knowledge that is not itself restricted, even though the Documents it came from are: the Entity or Relationship and its Aliases are shown to every signed-in user, while its Quotes and Documents stay withheld. Under the Document model, Revealed does not show knowledge that only SharePoint Documents the caller cannot open support.
 _Avoid_: Public, published, unrestricted
 
 **Graph Review Item**:

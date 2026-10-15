@@ -166,6 +166,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # fact-graph alias provenance (0084) — per-corpus join table over
     # node_aliases, likewise PG-only with no DuckDB source.
     "node_alias_sources": ["type", "natural_key", "corpus_id"],
+    "node_alias_file_sources": ["type", "natural_key", "corpus_file_id"],
     # external SSO login (0079) — PG-only with no DuckDB source; the
     # identity table's PK IS the bound user (one external identity per
     # user), and sso_config keeps its default "id" PK.
@@ -186,6 +187,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # per-type companion to graph_collection_stats (0110) — PG-only with no
     # DuckDB source; keyed by (collection, type), not "id".
     "node_collection_type_counts": ["corpus_id", "type"],
+    "node_collection_acl_membership": ["corpus_id", "acl_set_id", "fact_id"],
     # conversation-corpus push sink resume point (0118) — PG-only with no
     # DuckDB source; keyed by the sink's name, not "id".
     "export_watermarks": ["name"],

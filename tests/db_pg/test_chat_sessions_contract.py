@@ -129,6 +129,15 @@ def test_a_slack_thread_holds_one_session_per_person(repo):
     assert repo.get_slack_thread_session("C1", "100.1").id == first.id
 
 
+def test_recently_active_session_ids_returns_only_the_users_recent_sessions(repo):
+    mine = repo.create_session(user_email="a@x.com", surface=Surface.WEB)
+    repo.create_session(user_email="b@x.com", surface=Surface.WEB)
+    hour_ago = datetime.now(UTC) - timedelta(hours=1)
+
+    assert [r[0] for r in repo.recently_active_session_ids("a@x.com", hour_ago)] == [mine.id]
+    assert repo.recently_active_session_ids("a@x.com", datetime.now(UTC) + timedelta(hours=1)) == []
+
+
 # ── archive / restore ─────────────────────────────────────────────────────
 
 

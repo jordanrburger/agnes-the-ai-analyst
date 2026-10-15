@@ -718,6 +718,9 @@ def get_data_source_type() -> str:
     return os.environ.get("DATA_SOURCE") or "local"
 
 
+SLACK_RECHECK_MAX_SECONDS = 86400
+
+
 def get_slack_transport() -> str:
     """Inbound Slack transport for this instance: "http" (default) | "socket".
 

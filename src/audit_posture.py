@@ -194,6 +194,7 @@ POSTURE: dict[str, str] = {
     # were rebuilt and whether the call was scoped — more than the fallback
     # middleware could say (it never sees the response body).
     "POST /api/admin/graph/stats/rebuild": "graph.stats.rebuild",
+    "POST /api/admin/graph/alias-provenance/rebuild": "graph.alias_provenance.rebuild",
     # -- app.api.admin_session_analysis --
     # A dry-run diagnostic: reports what a backfill would cost, spends and
     # writes nothing. POST only because it takes no cacheable identity.
@@ -1889,6 +1890,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/semantic-feedback": "exempt:ui_support",
     # -- app.api.semantic_layer_coverage --
     "GET /api/admin/semantic-layer/health": "exempt:ui_support",
+    "GET /api/admin/semantic-layer/page-context": "exempt:ui_support",
     "GET /api/admin/semantic-layer/mutes": "exempt:ui_support",
     "GET /api/admin/semantic-model/coverage": "exempt:ui_support",
     # -- app.api.semantic_models --
@@ -2059,6 +2061,7 @@ READ_POSTURE: dict[str, str] = {
     # `GET /api/admin/sharepoint/extraction/runs` above.
     "GET /admin/extraction": "exempt:ui_support",
     "GET /_legacy/admin/extraction": "exempt:ui_support",
+    "GET /_legacy/admin/semantic-layer": "exempt:ui_support",
     "GET /admin/grants": "exempt:ui_support",
     "GET /admin/groups": "exempt:ui_support",
     "GET /admin/groups/{group_id}": "exempt:ui_support",
@@ -2140,6 +2143,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /data-packages": "exempt:ui_support",
     "GET /dashboard": "exempt:ui_support",
     "GET /documentation/api": "exempt:ui_support",
+    "GET /_legacy/documentation/api": "exempt:ui_support",
     "GET /documentation": "exempt:static",
     "GET /documentation/{slug}": "exempt:static",
     "GET /first-time-setup": "exempt:ui_support",
@@ -2423,6 +2427,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/kai/e2b-key": "kai.e2b_key.read",
     "GET /api/admin/telemetry/ingest": "telemetry.ingest_status.read",
     "GET /api/admin/telemetry/identities": "telemetry.identities.read",
+    "GET /api/admin/telemetry/required": "telemetry.required.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -2459,6 +2464,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/telemetry/export",
         "GET /api/admin/telemetry/identities",
         "GET /api/admin/telemetry/ingest",
+        "GET /api/admin/telemetry/required",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",
         "GET /api/admin/users/{user_id}/sessions/download-all",
@@ -2884,6 +2890,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "store_delete": "store.entity.archive",
     "admin_telemetry_ingest_status": "telemetry.ingest_status.read",
     "admin_telemetry_identities": "telemetry.identities.read",
+    "admin_telemetry_required": "telemetry.required.read",
     "admin_telemetry_identity_assign": "telemetry.identity.assign",
     "admin_telemetry_identity_unassign": "telemetry.identity.unassign",
     "admin_store_lint_findings": "exempt:ui_support",

@@ -903,6 +903,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_semantic_coverage",
     "admin_telemetry_ingest_status",
     "admin_telemetry_identities",
+    "admin_telemetry_required",
     "admin_telemetry_identity_assign",
     "admin_telemetry_identity_unassign",
     # Cross-domain, cross-SOURCE completeness (F4.1) — what each connected
@@ -1353,6 +1354,16 @@ def _graph_scope(headers_fn: Callable[[], dict[str, str]]) -> Any:
     token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
     refuse_graph_for_agent(caller_agent_id(caller, verify_token(token)))
     return read_scope_for_request(caller)
+
+
+async def _graph_marked(
+    headers_fn: Callable[[], dict[str, str]], scope: Any, call: Callable[..., Any], *args, **kwargs
+):
+    from src.sharepoint_access import turn_marks
+
+    auth_header = headers_fn().get("Authorization", "")
+    token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
+    return await turn_marks.run_graph_marked(turn_marks.session_for_token(token), scope, call, *args, **kwargs)
 
 
 #: The fact-graph query tools — every one of them 404s (``facts_disabled``)
@@ -3970,9 +3981,10 @@ def register_foundation_tools(
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
         try:
-            return await asyncio.to_thread(
-                graph_repo().search,
+            return await _graph_marked(
+                headers_fn,
                 scope,
+                graph_repo().search,
                 type=type,
                 filters=filters or {},
                 q=q,
@@ -4052,8 +4064,8 @@ def register_foundation_tools(
         scope = _graph_scope(headers_fn)
         wanted = list(types) if types else list(DEFAULT_FACET_TYPES)
         return {
-            "facets": await asyncio.to_thread(
-                graph_repo().facet_values, scope, types=wanted, limit_per_type=limit_per_type
+            "facets": await _graph_marked(
+                headers_fn, scope, graph_repo().facet_values, types=wanted, limit_per_type=limit_per_type
             )
         }
 
@@ -4120,9 +4132,10 @@ def register_foundation_tools(
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
         try:
-            result = await asyncio.to_thread(
-                graph_repo().neighbors,
+            result = await _graph_marked(
+                headers_fn,
                 scope,
+                graph_repo().neighbors,
                 subject_id,
                 edge_types=edge_types,
                 depth=depth,
@@ -4217,9 +4230,10 @@ def register_foundation_tools(
 
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
-        result = await asyncio.to_thread(
-            graph_repo().edges,
+        result = await _graph_marked(
+            headers_fn,
             scope,
+            graph_repo().edges,
             edge_type=edge_type,
             src_type=src_type,
             dst_type=dst_type,
@@ -4278,7 +4292,7 @@ def register_foundation_tools(
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
         try:
-            result = await asyncio.to_thread(graph_repo().claims, scope, subject_id, limit=limit)
+            result = await _graph_marked(headers_fn, scope, graph_repo().claims, subject_id, limit=limit)
         except SubjectNotFound:
             raise ValueError(_GRAPH_NOT_FOUND_HINT.format(subject_id=subject_id)) from None
         return compact_listing(
@@ -4345,7 +4359,7 @@ def register_foundation_tools(
         )
 
     @tool(read_only=True)
-    async def query(sql: str, limit: int = 1000) -> dict:
+    async def query(sql: str, limit: int = 1000, dry_run: bool = False) -> dict:
         """Execute a SQL query against Agnes data. Check SQL that touches modeled data with ``validate_semantic_query`` first; the response may also carry a ``semantic_validation`` field — advisory warnings about the statement, never a block.
 
         For local and materialized tables the query runs against the server-side
@@ -4355,6 +4369,21 @@ def register_foundation_tools(
             sql:   SQL statement.  Use DuckDB dialect for local/materialized;
                    BigQuery dialect for remote tables (check sql_flavor in catalog).
             limit: Maximum rows to return (default 1000).
+            dry_run: ``True`` runs nothing and answers what a real run would
+                   do: the same checks, then ``{"dry_run": true, "engine":
+                   "duckdb" | "bigquery" | "databricks", "estimated_bytes":
+                   int | null, "estimated_bytes_note": str | null,
+                   "scan_cap_bytes", "would_exceed_scan_cap": bool | null,
+                   "rewritten_sql": str | null, "rewritten_sql_withheld":
+                   "access_policy" | null}`` and no rows. Use it before a
+                   BigQuery statement that may be large: ``estimated_bytes`` is
+                   BigQuery's dry-run scan size and ``would_exceed_scan_cap``
+                   says whether the real run would be refused. ``rewritten_sql``
+                   is the statement as it would be sent to the engine, so a
+                   wrong table rewrite is visible; it is withheld when a table
+                   in the statement has an access policy. A statement that reads
+                   BigQuery under your own identity has no estimate. ``limit``
+                   does not apply.
 
         Returns ``{"columns": [...], "rows": [[...], ...], "truncated": bool,
         "row_scope": {"policied_tables": [...], "note": str} | None,
@@ -4374,10 +4403,13 @@ def register_foundation_tools(
         """
         from app.api.query import query_timeout_s
 
+        payload: dict[str, Any] = {"sql": sql, "limit": limit}
+        if dry_run:
+            payload["dry_run"] = True
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/query",
-                json={"sql": sql, "limit": limit},
+                json=payload,
                 headers=headers_fn(),
                 timeout=query_timeout_s() + _QUERY_TOOL_GRACE_S,
             )
@@ -5914,6 +5946,22 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/admin/telemetry/ingest", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="List Required Telemetry Members")
+    async def admin_telemetry_required(stale_after_days: int = 7) -> dict:
+        """Members of the groups that must send session telemetry and when each one's last session arrived (admin only); `stale` when none arrived within `stale_after_days`.
+
+        Mirrors ``GET /api/admin/telemetry/required`` and ``agnes admin telemetry required``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/telemetry/required",
+                headers=headers_fn(),
+                params={"stale_after_days": stale_after_days},
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

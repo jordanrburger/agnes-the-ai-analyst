@@ -5579,6 +5579,60 @@
         "title": "AiKeyStatus",
         "type": "object"
       },
+      "AliasProvenanceRebuildRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "corpus_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corpus Ids"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          }
+        },
+        "title": "AliasProvenanceRebuildRequest",
+        "type": "object"
+      },
+      "AliasProvenanceRebuildResult": {
+        "properties": {
+          "collections": {
+            "title": "Collections",
+            "type": "integer"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "rows_written": {
+            "title": "Rows Written",
+            "type": "integer"
+          },
+          "unresolved": {
+            "title": "Unresolved",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collections",
+          "rows_written",
+          "unresolved",
+          "dry_run"
+        ],
+        "title": "AliasProvenanceRebuildResult",
+        "type": "object"
+      },
       "AllowanceBody": {
         "properties": {
           "daily_usd": {
@@ -20493,19 +20547,35 @@
         "title": "CoverUpdate",
         "type": "object"
       },
+      "CoverageAction": {
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "href"
+        ],
+        "title": "CoverageAction",
+        "type": "object"
+      },
       "CoverageDomainCell": {
         "properties": {
           "action": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/CoverageAction"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Action"
+            ]
           },
           "detail": {
             "title": "Detail",
@@ -20557,6 +20627,58 @@
           "domains"
         ],
         "title": "CoverageSourceRow",
+        "type": "object"
+      },
+      "CoverageTag": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "resource_type": {
+            "title": "Resource Type",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "tagged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagged At"
+          },
+          "tagged_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagged By"
+          }
+        },
+        "required": [
+          "id",
+          "resource_type",
+          "resource_id",
+          "source_id"
+        ],
+        "title": "CoverageTag",
         "type": "object"
       },
       "CoverageTagCreate": {
@@ -50018,8 +50140,127 @@
         "title": "PurchaseTechnicalView",
         "type": "object"
       },
+      "QueryDryRunResponse": {
+        "description": "What ``POST /api/query`` answers when ``dry_run`` is true.\n\nThe statement went through every check a real run applies and nothing was\nexecuted. ``engine`` is where a real run would execute it.\n``estimated_bytes`` is BigQuery's dry-run estimate and is ``null``\nelsewhere, with ``estimated_bytes_note`` saying why.\n``would_exceed_scan_cap`` is the verdict of the same scan cap a real run\nenforces, reported here instead of refused so the estimate stays readable.\n``rewritten_sql`` is the statement as it would be sent to the engine,\nwithout the row-limit wrapper; it is omitted, with\n``rewritten_sql_withheld`` naming the reason, whenever a table the\nstatement touches carries an access policy.",
+        "properties": {
+          "dry_run": {
+            "const": true,
+            "default": true,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "engine": {
+            "enum": [
+              "duckdb",
+              "bigquery",
+              "databricks"
+            ],
+            "title": "Engine",
+            "type": "string"
+          },
+          "estimated_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Bytes"
+          },
+          "estimated_bytes_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Bytes Note"
+          },
+          "rewritten_sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rewritten Sql"
+          },
+          "rewritten_sql_withheld": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rewritten Sql Withheld"
+          },
+          "row_scope": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Scope"
+          },
+          "scan_cap_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Cap Bytes"
+          },
+          "scan_cap_suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Cap Suggestion"
+          },
+          "would_exceed_scan_cap": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Would Exceed Scan Cap"
+          }
+        },
+        "required": [
+          "engine"
+        ],
+        "title": "QueryDryRunResponse",
+        "type": "object"
+      },
       "QueryRequest": {
         "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
           "limit": {
             "default": 1000,
             "title": "Limit",
@@ -51785,6 +52026,124 @@
           "body"
         ],
         "title": "ReplyCreate",
+        "type": "object"
+      },
+      "RequiredGroupRow": {
+        "properties": {
+          "found": {
+            "title": "Found",
+            "type": "boolean"
+          },
+          "members": {
+            "title": "Members",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "found",
+          "members"
+        ],
+        "title": "RequiredGroupRow",
+        "type": "object"
+      },
+      "RequiredMemberRow": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "last_telemetry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Telemetry At"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "telemetry_token": {
+            "title": "Telemetry Token",
+            "type": "boolean"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email",
+          "name",
+          "groups",
+          "last_telemetry_at",
+          "telemetry_token",
+          "stale"
+        ],
+        "title": "RequiredMemberRow",
+        "type": "object"
+      },
+      "RequiredTelemetryResponse": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredGroupRow"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredMemberRow"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "stale_after_days": {
+            "title": "Stale After Days",
+            "type": "integer"
+          },
+          "stale_members": {
+            "title": "Stale Members",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "stale_after_days",
+          "groups",
+          "members",
+          "stale_members"
+        ],
+        "title": "RequiredTelemetryResponse",
         "type": "object"
       },
       "RescopeSurfaceResponse": {
@@ -54282,6 +54641,137 @@
         "title": "SemanticEditOut",
         "type": "object"
       },
+      "SemanticFeedbackItem": {
+        "additionalProperties": true,
+        "properties": {
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sql"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "SemanticFeedbackItem",
+        "type": "object"
+      },
       "SemanticFeedbackListResponse": {
         "properties": {
           "count": {
@@ -54290,8 +54780,7 @@
           },
           "items": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticFeedbackItem"
             },
             "title": "Items",
             "type": "array"
@@ -54471,73 +54960,336 @@
         "title": "SemanticGlossaryDetail",
         "type": "object"
       },
+      "SemanticHealthCoverageSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "missing_count": {
+            "default": 0,
+            "title": "Missing Count",
+            "type": "integer"
+          },
+          "partial_count": {
+            "default": 0,
+            "title": "Partial Count",
+            "type": "integer"
+          }
+        },
+        "title": "SemanticHealthCoverageSummary",
+        "type": "object"
+      },
+      "SemanticHealthDuplicateMetric": {
+        "additionalProperties": true,
+        "properties": {
+          "expressions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Expressions",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SemanticHealthDuplicateMetric",
+        "type": "object"
+      },
+      "SemanticHealthFailingMetric": {
+        "additionalProperties": true,
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "metric_id": {
+            "title": "Metric Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "metric_id",
+          "error"
+        ],
+        "title": "SemanticHealthFailingMetric",
+        "type": "object"
+      },
+      "SemanticHealthInvalidModel": {
+        "additionalProperties": true,
+        "properties": {
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "validation_errors": {
+            "title": "Validation Errors"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "SemanticHealthInvalidModel",
+        "type": "object"
+      },
+      "SemanticHealthMetricRef": {
+        "additionalProperties": true,
+        "properties": {
+          "metric_id": {
+            "title": "Metric Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "metric_id"
+        ],
+        "title": "SemanticHealthMetricRef",
+        "type": "object"
+      },
+      "SemanticHealthMissingRelationship": {
+        "additionalProperties": true,
+        "properties": {
+          "datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "metric_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Name"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "SemanticHealthMissingRelationship",
+        "type": "object"
+      },
+      "SemanticHealthMute": {
+        "additionalProperties": true,
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "muted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Muted At"
+          },
+          "muted_by": {
+            "title": "Muted By",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "muted_by"
+        ],
+        "title": "SemanticHealthMute",
+        "type": "object"
+      },
+      "SemanticHealthOrphanedModel": {
+        "additionalProperties": true,
+        "properties": {
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "SemanticHealthOrphanedModel",
+        "type": "object"
+      },
       "SemanticHealthResponse": {
         "properties": {
           "coverage_summary": {
-            "additionalProperties": true,
-            "title": "Coverage Summary",
-            "type": "object"
+            "$ref": "#/components/schemas/SemanticHealthCoverageSummary"
           },
           "duplicate_metric_names": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthDuplicateMetric"
             },
             "title": "Duplicate Metric Names",
             "type": "array"
           },
           "invalid_models": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthInvalidModel"
             },
             "title": "Invalid Models",
             "type": "array"
           },
           "metrics_fail_to_execute": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthFailingMetric"
             },
             "title": "Metrics Fail To Execute",
             "type": "array"
           },
           "metrics_missing_description": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthMetricRef"
             },
             "title": "Metrics Missing Description",
             "type": "array"
           },
           "metrics_missing_relationships": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthMissingRelationship"
             },
             "title": "Metrics Missing Relationships",
             "type": "array"
           },
           "mutes": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthMute"
             },
             "title": "Mutes",
             "type": "array"
           },
           "orphaned_models": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthOrphanedModel"
             },
             "title": "Orphaned Models",
             "type": "array"
           },
           "orphaned_table_bindings": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthTableBinding"
             },
             "title": "Orphaned Table Bindings",
             "type": "array"
@@ -54620,6 +55372,71 @@
           "name"
         ],
         "title": "SemanticHealthSyncRow",
+        "type": "object"
+      },
+      "SemanticHealthTableBinding": {
+        "additionalProperties": true,
+        "properties": {
+          "binding": {
+            "title": "Binding",
+            "type": "string"
+          },
+          "column_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column Count"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "missing_tables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Tables",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "table_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Id"
+          }
+        },
+        "required": [
+          "binding"
+        ],
+        "title": "SemanticHealthTableBinding",
         "type": "object"
       },
       "SemanticLayerFacet": {
@@ -55167,6 +55984,94 @@
         "title": "SemanticLayerModelCounts",
         "type": "object"
       },
+      "SemanticLayerMuteSource": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "SemanticLayerMuteSource",
+        "type": "object"
+      },
+      "SemanticLayerOption": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "SemanticLayerOption",
+        "type": "object"
+      },
+      "SemanticLayerPageContext": {
+        "properties": {
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerOption"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "feedback_statuses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Feedback Statuses",
+            "type": "array"
+          },
+          "mute_sources": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerMuteSource"
+            },
+            "title": "Mute Sources",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "sync": {
+            "$ref": "#/components/schemas/SemanticLayerSyncSummary"
+          },
+          "tag_types": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerTagType"
+            },
+            "title": "Tag Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "domains",
+          "feedback_statuses",
+          "tag_types",
+          "sources",
+          "mute_sources",
+          "sync"
+        ],
+        "title": "SemanticLayerPageContext",
+        "type": "object"
+      },
       "SemanticLayerSeeAlso": {
         "properties": {
           "kind": {
@@ -55185,6 +56090,29 @@
         "title": "SemanticLayerSeeAlso",
         "type": "object"
       },
+      "SemanticLayerSource": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_type": {
+            "title": "Source Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "source_type"
+        ],
+        "title": "SemanticLayerSource",
+        "type": "object"
+      },
       "SemanticLayerSourceFilter": {
         "properties": {
           "name": {
@@ -55201,6 +56129,63 @@
           "name"
         ],
         "title": "SemanticLayerSourceFilter",
+        "type": "object"
+      },
+      "SemanticLayerSyncSummary": {
+        "properties": {
+          "fallback_last_sync_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Last Sync At"
+          },
+          "fallback_source_count": {
+            "default": 0,
+            "title": "Fallback Source Count",
+            "type": "integer"
+          },
+          "fallback_synced_count": {
+            "default": 0,
+            "title": "Fallback Synced Count",
+            "type": "integer"
+          },
+          "fallback_unavailable": {
+            "default": false,
+            "title": "Fallback Unavailable",
+            "type": "boolean"
+          },
+          "last_completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Completed At"
+          },
+          "last_result": {
+            "title": "Last Result"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          }
+        },
+        "title": "SemanticLayerSyncSummary",
         "type": "object"
       },
       "SemanticLayerTab": {
@@ -55224,6 +56209,55 @@
           "count"
         ],
         "title": "SemanticLayerTab",
+        "type": "object"
+      },
+      "SemanticLayerTagResource": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_id",
+          "label"
+        ],
+        "title": "SemanticLayerTagResource",
+        "type": "object"
+      },
+      "SemanticLayerTagType": {
+        "properties": {
+          "id_format": {
+            "title": "Id Format",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerTagResource"
+            },
+            "title": "Resources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "id_format",
+          "resources"
+        ],
+        "title": "SemanticLayerTagType",
         "type": "object"
       },
       "SemanticMetricDetail": {
@@ -55774,8 +56808,7 @@
           },
           "items": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthMute"
             },
             "title": "Items",
             "type": "array"
@@ -56585,6 +57618,65 @@
           }
         },
         "title": "SemanticSourceUpdate",
+        "type": "object"
+      },
+      "SemanticSourcesRefreshResult": {
+        "additionalProperties": true,
+        "properties": {
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "migrated": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Migrated",
+            "type": "array"
+          },
+          "skipped_disabled": {
+            "default": 0,
+            "title": "Skipped Disabled",
+            "type": "integer"
+          },
+          "skipped_duplicate_project": {
+            "default": 0,
+            "title": "Skipped Duplicate Project",
+            "type": "integer"
+          },
+          "skipped_not_configured": {
+            "default": 0,
+            "title": "Skipped Not Configured",
+            "type": "integer"
+          },
+          "skipped_running": {
+            "default": 0,
+            "title": "Skipped Running",
+            "type": "integer"
+          },
+          "sources": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "synced": {
+            "default": 0,
+            "title": "Synced",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "SemanticSourcesRefreshResult",
         "type": "object"
       },
       "SendSessionMessageBody": {
@@ -83496,9 +84588,82 @@
         ]
       }
     },
+    "/api/admin/graph/alias-provenance/rebuild": {
+      "post": {
+        "description": "Record which document each fact-graph alias came from, for aliases written before\nalias provenance was kept per document. An alias is attributed to a document when it is\nthe only alias of the entity that the document's collection established and every alias\nof the entity has a recorded collection; the rest are counted as ``unresolved``. Writes only the per-document provenance table, so it changes\nnothing a reader sees under the Collection model. ``dry_run`` counts without writing.\nResponse: ``{\"collections\": n, \"rows_written\": n, \"unresolved\": n, \"dry_run\": bool}``.",
+        "operationId": "alias_provenance_rebuild_api_admin_graph_alias_provenance_rebuild_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AliasProvenanceRebuildRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliasProvenanceRebuildResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Alias Provenance Rebuild",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/graph/stats/rebuild": {
       "post": {
-        "description": "Recompute the collection-stats summary from `claims` \u2014 bounded PER\nCOLLECTION (see `GraphPgRepository.rebuild_collection_stats`'s\ndocstring), so this is safe to run on a live, multi-million-claim\ninstance. Response: ``{\"collections_rebuilt\": n}``.",
+        "description": "Recompute the collection-stats summary from `claims` \u2014 bounded PER\nCOLLECTION (see `GraphPgRepository.rebuild_collection_stats`'s\ndocstring), so this is safe to run on a live, multi-million-claim\ninstance. Also recomputes the per-ACL-set membership that SharePoint\ndocument mode reads for Library facets. Response:\n``{\"collections_rebuilt\": n, \"acl_membership_collections_rebuilt\": m}``.",
         "operationId": "facts_stats_rebuild_api_admin_graph_stats_rebuild_post",
         "parameters": [
           {
@@ -94374,7 +95539,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticSourcesRefreshResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -94917,7 +96084,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticFeedbackItem"
+                }
               }
             },
             "description": "Successful Response"
@@ -95222,7 +96391,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticHealthMute"
+                }
               }
             },
             "description": "Successful Response"
@@ -95300,6 +96471,59 @@
           }
         },
         "summary": "Delete Mute"
+      }
+    },
+    "/api/admin/semantic-layer/page-context": {
+      "get": {
+        "description": "The vocabulary /admin/semantic-layer renders around its four reports: the\ncoverage domains, the feedback statuses, what can be tagged to a source,\nthe sources a check can be muted for, and the semantic sync status.",
+        "operationId": "get_semantic_layer_page_context_api_admin_semantic_layer_page_context_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticLayerPageContext"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Semantic Layer Page Context"
       }
     },
     "/api/admin/semantic-model/coverage": {
@@ -95407,7 +96631,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CoverageTag"
+                }
               }
             },
             "description": "Successful Response"
@@ -103863,7 +105089,7 @@
     },
     "/api/admin/slack-secrets/{name}": {
       "delete": {
-        "description": "Drop the vault row for ``name``. Resolution falls back to env / disabled.",
+        "description": "Drop the vault row for ``name``.",
         "operationId": "delete_slack_secret_api_admin_slack_secrets__name__delete",
         "parameters": [
           {
@@ -107837,6 +109063,74 @@
         "summary": "Reprocess Usage",
         "tags": [
           "admin-telemetry"
+        ]
+      }
+    },
+    "/api/admin/telemetry/required": {
+      "get": {
+        "description": "Members of the groups that must send session telemetry, with when each one's last session arrived; `stale` when none arrived within `stale_after_days`.",
+        "operationId": "required_telemetry_api_admin_telemetry_required_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "stale_after_days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Stale After Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequiredTelemetryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Required Telemetry",
+        "tags": [
+          "admin-telemetry-ingest"
         ]
       }
     },
@@ -137605,7 +138899,7 @@
     },
     "/api/query": {
       "post": {
-        "description": "Execute SQL against the server analytics DuckDB.\n\nPlain ``def`` (not ``async def``) so FastAPI auto-offloads the call\nto the anyio thread pool. The body invokes ``analytics.execute(sql)``\nsynchronously, which blocks for the full BQ jobs.query wait when a\nreferenced view resolves through the BQ extension. Under ``async def``\nthat block holds the single uvicorn event loop, freezing every other\nrequest (UI, /api/health, auth) until the query returns. Plain ``def``\nruns each invocation on its own thread, so heavy queries no longer\nstarve unrelated endpoints. See PR #188's CHANGELOG entry for the\nTier 1 event-loop unblocking rollout.\n\nThe body lives in :func:`run_catalog_query`, which the artifacts\nlive-data runner calls too.",
+        "description": "Execute SQL against the server analytics DuckDB.\n\nPlain ``def`` (not ``async def``) so FastAPI auto-offloads the call\nto the anyio thread pool. The body invokes ``analytics.execute(sql)``\nsynchronously, which blocks for the full BQ jobs.query wait when a\nreferenced view resolves through the BQ extension. Under ``async def``\nthat block holds the single uvicorn event loop, freezing every other\nrequest (UI, /api/health, auth) until the query returns. Plain ``def``\nruns each invocation on its own thread, so heavy queries no longer\nstarve unrelated endpoints. See PR #188's CHANGELOG entry for the\nTier 1 event-loop unblocking rollout.\n\nThe body lives in :func:`run_catalog_query`, which the artifacts\nlive-data runner calls too.\n\n``dry_run: true`` answers what a real run would do instead of doing it:\nthe same checks run, nothing executes, and the response\n(``QueryDryRunResponse``) names the engine, the BigQuery scan estimate,\nwhether the scan cap would refuse the statement, and the statement as it\nwould be sent. A statement a real run refuses is refused the same way.\n``rewritten_sql`` is withheld when a table the statement touches carries\nan access policy.",
         "operationId": "execute_query_api_query_post",
         "parameters": [
           {
@@ -137640,7 +138934,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QueryResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/QueryResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/QueryDryRunResponse"
+                    }
+                  ],
+                  "title": "Response Execute Query Api Query Post"
                 }
               }
             },

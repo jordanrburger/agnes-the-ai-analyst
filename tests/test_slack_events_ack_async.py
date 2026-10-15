@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.slack import router as slack_router
+from tests._slack_vault import slack_vault_fixture  # noqa: F401
 
 _SECRET = "ack-async-secret"
 
@@ -37,8 +38,8 @@ def _signed_post(client, payload: dict):
     )
 
 
-def test_events_endpoint_acks_before_slow_dispatch(monkeypatch):
-    monkeypatch.setenv("SLACK_SIGNING_SECRET", _SECRET)
+def test_events_endpoint_acks_before_slow_dispatch(monkeypatch, slack_vault):
+    slack_vault(SLACK_SIGNING_SECRET=_SECRET)
 
     dispatched: list[dict] = []
 
@@ -70,8 +71,8 @@ def test_events_endpoint_acks_before_slow_dispatch(monkeypatch):
     assert elapsed < 3.0, f"ack took {elapsed:.2f}s — should not await dispatch"
 
 
-def test_url_verification_still_returns_challenge(monkeypatch):
-    monkeypatch.setenv("SLACK_SIGNING_SECRET", _SECRET)
+def test_url_verification_still_returns_challenge(monkeypatch, slack_vault):
+    slack_vault(SLACK_SIGNING_SECRET=_SECRET)
     app = FastAPI()
     app.include_router(slack_router)
     with TestClient(app) as client:
@@ -80,8 +81,8 @@ def test_url_verification_still_returns_challenge(monkeypatch):
     assert resp.json() == {"challenge": "xyz"}
 
 
-def test_bad_signature_rejected(monkeypatch):
-    monkeypatch.setenv("SLACK_SIGNING_SECRET", _SECRET)
+def test_bad_signature_rejected(monkeypatch, slack_vault):
+    slack_vault(SLACK_SIGNING_SECRET=_SECRET)
     app = FastAPI()
     app.include_router(slack_router)
     with TestClient(app) as client:
