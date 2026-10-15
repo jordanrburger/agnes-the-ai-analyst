@@ -25,6 +25,8 @@
     "shared": []
   },
   "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
     "skip": "Postgres-only page: ontology drafts live in Postgres-only tables and the fact graph is off by default, so on this DuckDB-backed gate server both heads show only their unavailable state (Jinja an explanatory page, React a blocked state view) and the comparison would audit that, not the builder."
   }
 }
