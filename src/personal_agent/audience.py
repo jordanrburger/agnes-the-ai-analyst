@@ -16,19 +16,19 @@ _checked_group_names: set[str] = set()
 
 
 def _report_unknown(configured: list[str]) -> None:
-    pending = [name for name in configured if name.casefold() not in _checked_group_names]
+    pending = [name for name in configured if name.lower() not in _checked_group_names]
     if not pending:
         return
     try:
         from src.repositories import user_groups_repo
 
-        known = {str(group["name"]).casefold() for group in user_groups_repo().list_all()}
+        known = {str(group["name"]).lower() for group in user_groups_repo().list_all()}
     except Exception:
         log.warning("personal agent audience: could not list groups", exc_info=True)
         return
     for name in pending:
-        _checked_group_names.add(name.casefold())
-        if name.casefold() not in known:
+        _checked_group_names.add(name.lower())
+        if name.lower() not in known:
             log.warning("personal agent audience: group %r does not exist and is ignored", name)
 
 
@@ -49,8 +49,8 @@ def audience_filter() -> AudienceFilter:
     if include_names or exclude_names:
         _report_unknown([*include_names, *exclude_names])
     return AudienceFilter(
-        include=frozenset(name.casefold() for name in include_names),
-        exclude=frozenset(name.casefold() for name in exclude_names),
+        include=frozenset(name.lower() for name in include_names),
+        exclude=frozenset(name.lower() for name in exclude_names),
         include_wins=include_wins(),
     )
 
@@ -64,7 +64,7 @@ def audience_decision(user_id: str) -> tuple[bool, str | None]:
     from src.repositories import user_group_members_repo
 
     groups = (
-        {str(name).casefold() for name in user_group_members_repo().list_group_names_for_user(str(user_id))}
+        {str(name).lower() for name in user_group_members_repo().list_group_names_for_user(str(user_id))}
         if user_id
         else set()
     )

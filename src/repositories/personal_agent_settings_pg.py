@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -90,14 +91,29 @@ class PersonalAgentSettingsPgRepository:
             )
             return [str(row[0]) for row in rows]
 
-    def pending_backfills_with_follows(self) -> list[str]:
+    def pending_backfills_with_follows(
+        self,
+        limit: int,
+        include_groups: Iterable[str] = (),
+        exclude_groups: Iterable[str] = (),
+        include_wins: bool = False,
+    ) -> list[str]:
+        from src.repositories.artifact_follows_pg import audience_clause
+
+        clause, params = audience_clause("s.user_id", include_groups, exclude_groups, include_wins)
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT s.user_id FROM personal_agent_settings s "
                     "WHERE s.backfill_state = 'pending' AND s.auto_follow "
-                    "AND EXISTS (SELECT 1 FROM artifact_follows f WHERE f.user_id = s.user_id) ORDER BY s.user_id"
-                )
+                    "AND EXISTS (SELECT 1 FROM artifact_follows f WHERE f.user_id = s.user_id) "
+                    "AND NOT EXISTS (SELECT 1 FROM jobs j "
+                    "WHERE j.idempotency_key = 'artifact-follow-backfill:' || s.user_id "
+                    "AND j.status IN ('queued', 'running')) "
+                    f"AND {clause} "
+                    "ORDER BY s.user_id LIMIT :limit"
+                ),
+                {"limit": int(limit), **params},
             )
             return [str(row[0]) for row in rows]
 
