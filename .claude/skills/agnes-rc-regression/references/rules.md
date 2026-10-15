@@ -33,8 +33,9 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
   `$RUN/baseline.env`, `$RUN/rc.auth`,
   `$RUN/baseline.auth`, `$RUN/state.json`, `$RUN/state.baseline-instance.json`,
   your persona header files `$RUN/<charter>/*.auth`, and the CLI's own token
-  store inside `$RUN/<charter>/`: every CLI call runs in a clean environment,
-  `env -i PATH="$PATH" LANG="${LANG:-C.UTF-8}" HOME=$RUN/<charter>/home
+  store inside `$RUN/<charter>/`: every CLI call runs from its workspace in a
+  clean environment, `mkdir -p $RUN/<charter>/workspace && cd
+  $RUN/<charter>/workspace && env -i PATH="$PATH" LANG="${LANG:-C.UTF-8}" HOME=$RUN/<charter>/home
   AGNES_CONFIG_DIR=$RUN/<charter>/home/.config/agnes
   AGNES_LOCAL_DIR=$RUN/<charter>/workspace AGNES_SERVER=$AGNES_RC_URL agnes ...`,
   so no exported server, token, marketplace URL, workspace or client
