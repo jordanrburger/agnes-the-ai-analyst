@@ -12602,7 +12602,8 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             from src.repositories import artifact_user_tags_repo
 
             my_tags = artifact_user_tags_repo().tags_on(require_person(user), pub["id"])
-        except Exception:  # noqa: BLE001 — a principal or a missing backend simply gets no tags section
+        except Exception:  # noqa: BLE001 — a principal or a missing backend simply gets no tags
+            logger.debug("artifact tags unavailable for this caller", exc_info=True)
             my_tags = None
 
     return templates.TemplateResponse(

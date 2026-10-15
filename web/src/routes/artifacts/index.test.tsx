@@ -501,8 +501,12 @@ describe('ArtifactsFiltersPage', () => {
   it('sends an old ?sel= link for an artifact to its page', async () => {
     const replace = vi.fn()
     vi.stubGlobal('location', { ...window.location, replace })
-    mount({}, '/artifacts?sel=f1')
-    await waitFor(() => expect(replace).toHaveBeenCalledWith('/artifacts/f1'))
+    mount({}, '/artifacts?q=board&sel=f1')
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        `/artifacts/f1?return=${encodeURIComponent('/artifacts?q=board')}`,
+      ),
+    )
     vi.unstubAllGlobals()
   })
 

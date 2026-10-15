@@ -318,9 +318,11 @@ export function ArtifactsFiltersPage({
   const isLibrary = isDesignSystems || isContentSystems
   const docked = (width === null || width >= DOCK_MIN) && isLibrary && Boolean(search.sel)
   const legacySel = !isLibrary ? search.sel : undefined
+  const legacyBack = encodeURIComponent(searchHref({ ...search, sel: undefined }))
   useEffect(() => {
-    if (legacySel) window.location.replace(`/artifacts/${encodeURIComponent(legacySel)}`)
-  }, [legacySel])
+    if (legacySel)
+      window.location.replace(`/artifacts/${encodeURIComponent(legacySel)}?return=${legacyBack}`)
+  }, [legacySel, legacyBack])
   const list = useInfiniteQuery({
     queryKey: KEYS.list(query),
     queryFn: ({ pageParam }) => api.list({ ...query, offset: pageParam }),
@@ -628,9 +630,8 @@ export function ArtifactsFiltersPage({
   })
   const restore = useMutation({
     mutationFn: (row: ArtifactRowData) => api.restore(row.id),
-    onSuccess: (_d, row) => {
+    onSuccess: () => {
       toast.success('Restored as a draft')
-      if (place === 'trash' && search.sel === row.id) patch({ sel: undefined })
       return refresh()
     },
     onError: fail,
@@ -759,8 +760,6 @@ export function ArtifactsFiltersPage({
             : undefined,
       })
       const doneIds = new Set(done.map((row) => row.id))
-      const leaves = action === 'restore' || (action === 'trash' && place !== 'trash')
-      if (leaves && search.sel && doneIds.has(search.sel)) patch({ sel: undefined })
       if (done.length > 0)
         setChecked((prev) => new Set([...prev].filter((id) => !doneIds.has(id) && failed > 0)))
       return refresh()

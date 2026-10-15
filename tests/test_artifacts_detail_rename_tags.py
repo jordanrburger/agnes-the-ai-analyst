@@ -66,7 +66,10 @@ def test_the_page_lists_your_tags_for_anyone_who_can_read(web_client, viewer_hea
     assert "Your tags" in text and "Only you see your tags." in section
     assert 'data-tag="board"' in section and 'data-tag="q3"' in section
     assert 'href="/artifacts?tags=board"' in section
-    assert 'id="pd-tags-input"' in section
+    assert 'id="pd-tags-input"' in section and 'list="pd-tags-options"' in section
+    assert "maxlength" not in section
+    assert 'id="pd-tags-live"' in section
+    assert text.index('id="pd-tags"') < text.index('id="pd-access"')
 
 
 def test_the_tags_section_is_there_with_no_tags_yet(web_client, owner_headers, fake_service, with_tags):  # noqa: F811
@@ -75,8 +78,27 @@ def test_the_tags_section_is_there_with_no_tags_yet(web_client, owner_headers, f
     assert 'id="pd-tags-input"' in _page(web_client, owner_headers, pub["id"])
 
 
-def test_a_trashed_artifact_has_no_tags_section(web_client, owner_headers, fake_service, with_tags):  # noqa: F811
+def test_a_trashed_artifact_keeps_the_anchor_but_not_the_controls(web_client, owner_headers, fake_service, with_tags):  # noqa: F811
     with_tags(["board"])
     pub = _make_pub(fake_service, "Board pack")
     fake_service.trash(actor={"id": "analyst1"}, artifact_id=pub["id"])
-    assert 'id="pd-tags"' not in _page(web_client, owner_headers, pub["id"])
+    text = _page(web_client, owner_headers, pub["id"])
+    assert 'id="pd-tags"' in text and 'id="pd-tags-input"' not in text
+
+
+def test_an_account_without_tags_still_lands_on_the_section(web_client, owner_headers, fake_service, monkeypatch):  # noqa: F811
+    def unavailable():
+        raise RuntimeError("no tags backend")
+
+    monkeypatch.setattr("src.repositories.artifact_user_tags_repo", unavailable)
+    pub = _make_pub(fake_service, "Board pack")
+    text = _page(web_client, owner_headers, pub["id"])
+    section = text.split('id="pd-tags"', 1)[1].split("</section>", 1)[0]
+    assert "Tags aren't available for this account." in section or "aren&#39;t available" in section
+    assert 'id="pd-tags-input"' not in section
+
+
+def test_an_empty_tag_list_has_no_whitespace_so_it_collapses(web_client, owner_headers, fake_service, with_tags):  # noqa: F811
+    with_tags([])
+    pub = _make_pub(fake_service, "Board pack")
+    assert 'id="pd-tags-list" aria-label="Your tags"></ul>' in _page(web_client, owner_headers, pub["id"])
