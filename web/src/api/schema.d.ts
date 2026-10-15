@@ -32082,6 +32082,8 @@ export interface components {
         AdminTablesOverview: {
             /** Access Policies Enabled */
             access_policies_enabled: boolean;
+            /** Connected Source Types */
+            connected_source_types: string[];
             /** Connected Sources */
             connected_sources: string[];
             /** Data Source Type */

@@ -21,6 +21,7 @@ class AdminTablesOverview(BaseModel):
     delivery: dict[str, TableDelivery]
     source_connections: dict[str, str]
     connected_sources: list[str]
+    connected_source_types: list[str]
     semantic_draft_pending_count: int
     semantic_draft_pending_overflow: bool
     sync_cycle_minutes: int
@@ -29,6 +30,7 @@ class AdminTablesOverview(BaseModel):
 def build_admin_tables_overview() -> AdminTablesOverview:
     from app.instance_config import feature_enabled, get_data_source_type, get_studio_enabled
     from app.web.router import (
+        _connected_source_types,
         _connected_sources,
         _pending_semantic_draft_count,
         _source_connection_names,
@@ -48,6 +50,7 @@ def build_admin_tables_overview() -> AdminTablesOverview:
         },
         source_connections=_source_connection_names(),
         connected_sources=_connected_sources(),
+        connected_source_types=_connected_source_types(),
         semantic_draft_pending_count=draft_count,
         semantic_draft_pending_overflow=draft_overflow,
         sync_cycle_minutes=_sync_cycle_minutes_for_display(),
