@@ -52,20 +52,33 @@ one CLI sign-in per instance that the operator approves in their browser:
 
 ```bash
 RUN=~/agnes-rc-runs/$(date -u +%Y%m%dT%H%M%SZ)-<rc>
-if [ -e "$RUN" ]; then echo "run directory exists: stop" >&2; false; else mkdir -p "$RUN"/{baseline,scope,triage,prompts,coverage/live} && echo "$RUN" > ~/agnes-rc-runs/CURRENT; fi
-agnes --profile <rc-profile> auth login --server <rc-instance> --no-browser
-agnes --profile <baseline-profile> auth login --server <baseline-instance> --no-browser
-umask 077
-for pair in rc:<rc-profile> baseline:<baseline-profile>; do
-  i=${pair%%:*}
-  jq -e 'select(.access_token != null and .server != null) | {server, access_token}' \
-    "${AGNES_CONFIG_DIR:-$HOME/.config/agnes}/profiles/${pair#*:}/token.json" > "$RUN/$i.token.json" \
-    && jq -r '"AGNES_RC_URL=\(.server | @sh)\nAGNES_RC_TOKEN=\(.access_token | @sh)"' "$RUN/$i.token.json" > "$RUN/$i.env" \
-    || { echo "no token for ${pair#*:}" >&2; rm -f "${RUN:?}/${i:?}.token.json" "${RUN:?}/${i:?}.env"; }
-done
-if [ -s "$RUN/rc.env" ] && [ -s "$RUN/baseline.env" ]; then echo "credentials set"; else echo "setup incomplete: stop" >&2; false; fi
-for i in rc baseline; do (set -a; . "$RUN/$i.env"; set +a; printf 'Authorization: Bearer %s\n' "$AGNES_RC_TOKEN" > "$RUN/$i.auth"); done
+(
+  set -euo pipefail
+  umask 077
+  mkdir -p ~/agnes-rc-runs
+  mkdir "$RUN"
+  mkdir -p "$RUN"/{baseline,scope,triage,prompts,coverage/live}
+  P="${AGNES_CONFIG_DIR:-$HOME/.config/agnes}/profiles"
+  for spec in "rc <rc-profile> <rc-instance>" "baseline <baseline-profile> <baseline-instance>"; do
+    read -r i profile server <<< "$spec"
+    agnes --profile "$profile" auth login --server "$server" --no-browser
+    jq -e --arg s "$server" '.access_token != null and (.server | rtrimstr("/")) == ($s | rtrimstr("/"))' \
+      "$P/$profile/token.json" > /dev/null
+    jq '{server, access_token}' "$P/$profile/token.json" > "$RUN/$i.token.json"
+    jq -r '"AGNES_RC_URL=\(.server | @sh)\nAGNES_RC_TOKEN=\(.access_token | @sh)"' "$RUN/$i.token.json" > "$RUN/$i.env"
+    (set -a; . "$RUN/$i.env"; set +a; printf 'Authorization: Bearer %s\n' "$AGNES_RC_TOKEN" > "$RUN/$i.auth")
+  done
+  echo "$RUN" > ~/agnes-rc-runs/CURRENT
+  echo "credentials set"
+)
+[ $? -eq 0 ] || echo "setup failed: stop, and remove $RUN once you have checked it" >&2
 ```
+
+The block runs in a subshell that stops at the first failure: an existing run
+directory (`mkdir` without `-p`), a sign-in the operator did not approve, a
+profile whose saved server is not the instance asked for, or a missing token.
+Nothing after the failure runs, and `CURRENT` points at the run only when
+everything succeeded.
 
 `$RUN/rc.token.json` and `$RUN/baseline.token.json` are the run's copy of the
 credential, taken once: the env and header files derive from them and the
@@ -77,7 +90,7 @@ helper that echoes its arguments. Python scripts read `AGNES_RC_TOKEN` from
 the environment instead.
 
 Use two named profiles (never `default`, whose token lives elsewhere). Do not
-continue past "setup incomplete".
+continue past "setup failed".
 
 The PAT this mints is the operator's own (an admin on a test instance) and
 CLI-scoped: it reads `/api/v2/catalog` through the stack, so the admin catalog
