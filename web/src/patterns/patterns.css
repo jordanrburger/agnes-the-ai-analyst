@@ -4216,6 +4216,11 @@ button.resource-chip:active {
   }
 }
 
+.detail-page__open-head {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
 .note--list {
   display: block;
   padding: 2px 12px 2px 14px;
