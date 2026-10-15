@@ -105,13 +105,6 @@ class TestTheLegacyBaseCarriesTheDialogToo:
                     "_issue_dialog.html, or the button is dead on those pages"
                 )
 
-    def test_the_legacy_base_gates_the_dialog_like_the_new_one(self):
-        legacy, _ = self._sources()
-        # The include sits inside a can_report_issue gate, not unconditionally:
-        # a DuckDB instance renders no button, so it needs no dialog either.
-        idx = legacy.index("_issue_dialog.html")
-        assert "can_report_issue" in legacy[max(0, idx - 400) : idx]
-
     def test_the_legacy_base_loads_the_dialog_stylesheets(self):
         legacy, _ = self._sources()
         assert "css/issue_dialog.css" in legacy

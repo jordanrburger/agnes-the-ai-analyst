@@ -83,6 +83,10 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; linked from the rail's account menu as 'What Agnes remembers'"
     ),
+    "/me/personal-agent": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; linked from the account menu as 'Your artifact agent'"
+    ),
     "/marketplace/guide/curated": (
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; how to get a skill or plugin onto the Curated Marketplace"

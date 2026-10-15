@@ -4,6 +4,7 @@ import { useMemo } from 'react'
 import { FactStrip, IndexPage, IndexSection, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import {
+  captureCounts,
   COST_COLUMNS,
   COUNT_COLUMNS,
   counts,
@@ -18,7 +19,7 @@ import { HEALTH_PATH, improvementTabs } from '../../../features/improvement/path
 
 const DEFAULT_DAYS = 7
 const SUBTITLE =
-  'Whether the improvement loop is running: each job’s last run, what memory costs, the signals arriving, and how reviewers judged each kind of signal.'
+  'Whether the improvement loop is running: each job’s last run, what memory costs, the signals arriving, how many memory signals found in conversations were stored or dropped, and how reviewers judged each kind of signal.'
 
 export const Route = createFileRoute('/admin/improvement/health')({
   validateSearch: (raw: Record<string, unknown>) => windowSearch(raw),
@@ -63,6 +64,10 @@ function HealthRoute() {
             label="Loop health"
             facts={[
               { label: `Signals, last ${days} days`, value: signalsTotal ?? 0 },
+              {
+                label: 'Memory signals stored',
+                value: `${data.captures.stored} of ${data.captures.refs}`,
+              },
               { label: 'Proposals opened and still open', value: openTotal ?? 0 },
               {
                 label: 'Memory checks today',
@@ -103,6 +108,19 @@ function HealthRoute() {
               columns: COUNT_COLUMNS,
               rowKey: (row) => row.name,
               messages: { loading: 'Loading signals', empty: 'No signal in this window.', failed },
+            }}
+          />
+          <IndexSection
+            title="Memory signals from conversations"
+            query={slice(pipeline, (d) => captureCounts(d.captures))}
+            body={{
+              columns: COUNT_COLUMNS,
+              rowKey: (row) => row.name,
+              messages: {
+                loading: 'Loading memory signals from conversations',
+                empty: 'No conversation was captured in this window.',
+                failed,
+              },
             }}
           />
           <IndexSection

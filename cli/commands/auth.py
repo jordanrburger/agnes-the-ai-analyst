@@ -280,6 +280,13 @@ def login(
         max=MAX_LOGIN_TIMEOUT,
         help="Seconds to wait for the browser sign-in to finish (30 to 3600).",
     ),
+    replace: bool = typer.Option(
+        False,
+        "--replace",
+        help="Point the active CLI profile at --server even when it already signs in "
+        "to another server. Without it the CLI asks on a terminal, or stops and "
+        "prints the 'agnes --profile <name> auth login' command.",
+    ),
 ):
     """Sign in via your browser and store a personal access token.
 
@@ -294,7 +301,25 @@ def login(
 
     The server comes from --server, then AGNES_SERVER, then the saved config;
     with none of the three this refuses instead of guessing a local instance.
+
+    One CLI profile signs in to one server. When the active profile already
+    signs in to another server, --server does not re-point it silently: on a
+    terminal you choose a new profile, replace, or cancel; elsewhere the
+    command stops and prints the 'agnes --profile <name>' command. Pass
+    --replace to re-point the active profile.
     """
+    from contextlib import nullcontext
+
+    from cli.lib.login_profile import choose_login_profile, print_profile_usage
+    from cli.profile import activated
+
+    switched_to = choose_login_profile(server, replace)
+    with activated(switched_to) if switched_to else nullcontext():
+        _login(server, password=password, no_browser=no_browser, login_timeout=login_timeout)
+    print_profile_usage(switched_to)
+
+
+def _login(server: str | None, *, password: bool, no_browser: bool, login_timeout: int) -> None:
     server_url = _require_server(server)
 
     if password:
@@ -623,8 +648,7 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         typer.echo(f"Email: {body.get('email') or 'unknown'}")
         web_url = (body.get("instance") or {}).get("web_url") or get_server_url()
         typer.echo(f"Instance: {web_url}")
-        if profile_name != "default":
-            typer.echo(f"Profile: {profile_name}")
+        typer.echo(f"Profile: {profile_name}")
         typer.echo(f"Token: {format_status_line(token)}")
         identity = body.get("external_identity")
         if identity is not None:
@@ -664,8 +688,7 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         typer.echo("Offline (from the cached token):")
         typer.echo(f"Email: {payload.get('email') or 'unknown'}")
         typer.echo(f"Server: {get_server_url()}")
-        if profile_name != "default":
-            typer.echo(f"Profile: {profile_name}")
+        typer.echo(f"Profile: {profile_name}")
         typer.echo(f"Token: {format_status_line(token)}")
         if identity is not None:
             if identity.get("linked"):
@@ -762,12 +785,15 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
     `whoami` when you need the full identity payload (name, features,
     journey) or want a non-zero exit on a rejected credential.
     """
-    payload = _auth_status_payload()
+    from cli.profile import active_profile
+
+    payload = {**_auth_status_payload(), "profile": active_profile()}
     if as_json:
         import json as _json
 
         typer.echo(_json.dumps(payload, indent=2, default=str))
         return
+    typer.echo(f"Profile   : {payload['profile']} ({get_server_url()})")
     if not payload["signed_in"]:
         typer.echo("Signed in: no   (run: agnes auth login)")
         return

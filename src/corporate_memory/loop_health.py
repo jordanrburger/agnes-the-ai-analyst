@@ -69,4 +69,5 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
         "judgement": improvement_proposals_repo().judgement_since(since),
         "embeddings": _embeddings(),
         "kai": signals.external_counts(source=KAI_MEMORY_SOURCE),
+        "captures": signals.capture_health(since=since),
     }

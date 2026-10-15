@@ -306,6 +306,7 @@
        is its second tab, not a different destination. #}
     {% set _on_agents = _path == '/agents' or _path.startswith('/agents/') %}
     {% set _on_artifacts = _path.startswith('/artifacts') %}
+    {% set _on_decisions = _path == '/decisions' or _path.startswith('/decisions/') %}
     {% set _on_wallet = _path == '/wallet' or _path.startswith('/wallet/') %}
     {# The Agents row, captured ONCE and emitted in exactly one zone: with
        New chat and Chats under the flat layout (`named_browse_destinations`),
@@ -444,6 +445,12 @@
         <a class="rail-i {% if _on_artifacts %}on{% endif %}" href="/artifacts" id="nav-artifacts"{% if _on_artifacts %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M8 9h8M8 13h8M8 17h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
             <span class="rail-i-label">Artifacts</span>
+        </a>
+        {% endif %}
+        {% if can_company_decisions %}
+        <a class="rail-i {% if _on_decisions %}on{% endif %}" href="/decisions" id="nav-decisions"{% if _on_decisions %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 21V4M5 4h12l-2.5 4.5L17 13H5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="rail-i-label">Decisions</span>
         </a>
         {% endif %}
         {% if can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
@@ -1031,6 +1038,7 @@
                 <div class="app-user-menu-sep" role="separator"></div>
                 <a class="app-user-menu-item has-ico {% if _path.startswith('/me/activity') %}is-active{% endif %}" role="menuitem" href="/me/activity">{{ _mi('activity') }}<span>Activity center</span></a>
                 {% if can_artifacts %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/artifact-watches') %}is-active{% endif %}" role="menuitem" href="/me/artifact-watches">{{ _mi('eye') }}<span>My watches</span></a>{% endif %}
+                {% if can_personal_agent %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/personal-agent') %}is-active{% endif %}" role="menuitem" href="/me/personal-agent">{{ _mi('activity') }}<span>Your artifact agent</span></a>{% endif %}
                 {% if can_report_issue %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/issues') %}is-active{% endif %}" role="menuitem" href="/me/issues">{{ _mi('inbox') }}<span>My reports</span></a>{% endif %}
                 <div class="app-user-menu-sep" role="separator"></div>
                 {% with theme_toggle_icon=_mi('sun') %}{% include "_theme_toggle.html" %}{% endwith %}
@@ -1105,6 +1113,7 @@
 {% macro _sp(label, href, where, keywords='', sub='', offnav=False) %}{% set _ = _search_pages.append({'label': label, 'href': href, 'where': where, 'keywords': keywords, 'sub': sub, 'offnav': offnav}) %}{% endmacro %}
 {% if can_chat %}{{ _sp('New chat', '/chat', 'Page', 'start conversation ask question') }}{{ _sp('Chats', '/chats', 'Page', 'conversations history archived') }}{% endif %}
 {% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page', 'documents pages dashboards reports published') }}{{ _sp('Artifacts › Design systems', '/artifacts?view=design-systems', 'Page', 'brand theme colors fonts') }}{{ _sp('Artifacts › Content systems', '/artifacts?view=content-systems', 'Page', 'document types writing styles templates') }}{% endif %}
+{% if can_company_decisions %}{{ _sp('Decisions', '/decisions', 'Page', 'decision log policy') }}{% endif %}
 {% if can_agent_profiles %}{{ _sp('Agents', '/agents', 'Page', 'assistants') }}{{ _sp('Agents › Schedules', '/agents/schedules', 'Page', 'scheduled runs automations recurring') }}{{ _sp('New agent', '/agents?new=1', 'Page', 'create build agent') }}{% endif %}
 {{ _sp('Library', '/library', 'Page', 'data knowledge skills plugins files') }}
 {% if named_browse_destinations %}
@@ -1120,6 +1129,7 @@
 {{ _sp('My connections', '/me/connections', 'Account', 'oauth integrations accounts') }}
 {% if can_mcp_connector_ui %}{{ _sp('Connect editor', '/mcp-connect', 'Account', 'mcp token editor') }}{% endif %}
 {% if can_artifacts %}{{ _sp('My watches', '/me/artifact-watches', 'Account', 'notifications following subscriptions') }}{% endif %}
+{% if can_personal_agent %}{{ _sp('Your artifact agent', '/me/personal-agent', 'Account', 'personal agent digest follows rules wakes') }}{% endif %}
 {% if can_notifications %}{{ _sp('Inbox', '/inbox', 'Account', 'notifications needs you updates alerts mentions access requests shares unread') }}{% endif %}
 {% if can_user_memory %}{{ _sp('What Agnes remembers', '/me/memories', 'Account', 'memory facts about me remembered') }}{% endif %}
 {{ _sp('Take ' ~ instance_brand_short ~ ' to your tools', '/how-it-works#connect', 'Help', 'mcp cli claude code connect integrate') }}

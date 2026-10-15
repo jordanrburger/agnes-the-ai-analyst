@@ -971,7 +971,9 @@ class TestExternalReferences:
     def test_a_legacy_format_is_not_parsed_as_an_archive(self, objects_dir):
         entry = _entry(objects_dir, "old.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"x" * 64)
 
-        convert.refuse_external_references(entry.path, entry.name)
+        assert convert.refuse_external_references(entry.path, entry.name) is None
+        with pytest.raises(convert.ConversionError):
+            convert.refuse_external_references(entry.path, "old.docx")
 
     def test_oversized_relationship_parts_are_refused(self, objects_dir, monkeypatch):
         monkeypatch.setattr(convert, "_RELATIONSHIPS_MEMBER_MAX_BYTES", 10)

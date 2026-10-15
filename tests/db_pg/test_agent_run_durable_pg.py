@@ -495,8 +495,8 @@ def test_handed_off_and_deferred_results_are_settled_in_the_shutdown_drain_too(e
         deferred = env.jobs.claim_next(kinds=["agent_run_other"], worker_id="w1")
         deferred_future = loop.create_future()
         deferred_future.set_result(Deferred(run_after=datetime.now(UTC) + timedelta(seconds=30)))
-        hb = asyncio.create_task(asyncio.sleep(3600))
-        hb2 = asyncio.create_task(asyncio.sleep(3600))
+        hb = asyncio.create_task(asyncio.Event().wait())
+        hb2 = asyncio.create_task(asyncio.Event().wait())
         in_flight = {
             handed["id"]: runtime._InFlightJob(
                 job_id=handed["id"],
@@ -598,8 +598,10 @@ def test_a_durable_turn_survives_detaching_the_starter_sink_when_on_detach_is_ki
         )
         chat_id = env.protocol.get_binding(claimed["id"])["chat_id"]
         handle = env.mgr._live[chat_id].handle
-        await asyncio.sleep(0.3)
-        alive_mid_turn = chat_id in env.mgr._live
+        kill_deferred = await _wait_until(
+            lambda: (live := env.mgr._live.get(chat_id)) is not None and live.linger_task is not None, timeout=10
+        )
+        alive_mid_turn = kill_deferred and chat_id in env.mgr._live
         handle.emit({"type": "assistant_message", "content": "the answer"})
         handle.emit({"type": "done"})
         await _wait_until(lambda: env.jobs.get(claimed["id"])["status"] != "running", timeout=10)
@@ -865,7 +867,7 @@ def test_a_timed_out_dispatch_step_is_cancelled_and_leaves_no_live_session(env, 
         set_current_chat_manager(slow)
         claimed = _create_and_claim(env)
         await runtime._run_one(claimed, kind, "w1", {})
-        await asyncio.sleep(0.8)
+        await _wait_until(lambda: slow.cancelled and not env.mgr._live, timeout=10)
         live = list(env.mgr._live)
         await _shutdown(env)
         return claimed, live

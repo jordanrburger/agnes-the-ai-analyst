@@ -1,0 +1,19 @@
+{
+  "path": "/decisions",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Decisions",
+    "chrome": "app",
+    "guard": "company_decisions",
+    "admin": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Postgres-only page: decisions live in a Postgres-only repository; covered by web/src/routes/decisions."
+  }
+}

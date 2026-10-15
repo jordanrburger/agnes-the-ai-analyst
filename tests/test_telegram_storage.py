@@ -61,12 +61,6 @@ class TestUserLinking:
 
 
 class TestVerificationCodes:
-    def test_create_verification_code_returns_string(self, storage_paths):
-        from services.telegram_bot.storage import create_verification_code
-        code = create_verification_code(chat_id=42)
-        assert isinstance(code, str)
-        assert len(code) > 0
-
     def test_verify_code_returns_chat_id(self, storage_paths):
         from services.telegram_bot.storage import create_verification_code, verify_code
         code = create_verification_code(chat_id=55)

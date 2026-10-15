@@ -262,15 +262,15 @@ class TestListCollections:
 
     def test_admin_sees_all_collections(self, seeded_app):
         c = seeded_app["client"]
-        c.post(
+        analysts = c.post(
             "/api/collections",
             json={"name": "Visible Col"},
-            headers=_auth(seeded_app["admin_token"]),
-        )
+            headers=_auth(seeded_app["analyst_token"]),
+        ).json()["id"]
         resp = c.get("/api/collections", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         ids = [col["id"] for col in resp.json()["items"]]
-        assert len(ids) >= 1
+        assert analysts in ids
 
     def test_non_member_analyst_sees_empty_list(self, seeded_app):
         """Analyst with no grants sees zero collections (fail-closed)."""
@@ -352,6 +352,7 @@ class TestGetCollection:
             headers=_auth(seeded_app["analyst_token"]),
         )
         assert resp.status_code == 200
+        assert resp.json()["id"] == corpus_id
 
     def test_missing_collection_returns_404(self, seeded_app):
         resp = seeded_app["client"].get(
@@ -781,7 +782,6 @@ def test_list_collections_session_principal_filters_without_crash(seeded_app):
     ``user['id']`` (it is not subscriptable) and must be RBAC-filtered to its
     intersection — not see every collection.
     """
-    import asyncio
 
     from app.api.collections import list_collections
     from app.auth.session_principal import SessionPrincipal
@@ -797,7 +797,7 @@ def test_list_collections_session_principal_filters_without_crash(seeded_app):
         ["analyst@test.com"],
         {"collection": frozenset({granted})},
     )
-    result = asyncio.run(list_collections(user=principal))
+    result = list_collections(user=principal)
     ids = {c["id"] for c in result["items"]}
     assert granted in ids
     assert other not in ids

@@ -287,6 +287,9 @@ class AgentsRepository:
             [datetime.now(timezone.utc), agent_id],
         )
 
+    def clear_memory_auto_notice(self, agent_id: str) -> None:
+        return None
+
     def _free_default_slug(self, owner_user_id: str) -> str:
         """First unused slug in ``default``, ``default-2``, ``default-3``, …
 
@@ -401,7 +404,7 @@ class AgentsRepository:
             connections_mode="all",
             tables_mode="all",
             memory_mode="all",
-            memory_write_mode="propose",
+            memory_write_mode="auto",
             is_default=True,
             status="ready",
         )

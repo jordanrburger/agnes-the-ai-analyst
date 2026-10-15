@@ -41,6 +41,8 @@ _CORPUS_CHUNKS_UNSCOPED = _Methods(
         "list_for_corpus",
         "list_for_corpus_batch",
         "count_for_corpus",
+        "list_missing_embeddings",
+        "set_missing_embeddings",
     )
 )
 _CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora",))
@@ -68,6 +70,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
     "read_tables": {
         "prefixes": (
             "src/sharepoint_access/scope.py",
+            "src/sharepoint_access/acl_facets.py",
             "src/repositories/sp_origin_pg.py",
             "src/repositories/graph_alias_provenance_pg.py",
             "src/models/",
@@ -202,6 +205,7 @@ READ_TABLES = (
     "node_alias_sources",
     "node_alias_file_sources",
     "node_collection_membership",
+    "node_collection_acl_membership",
     "edge_collection_membership",
     "graph_collection_stats",
     "node_collection_type_counts",
@@ -217,6 +221,7 @@ READ_MODELS = (
     "NodeAliasSource",
     "NodeAliasFileSource",
     "NodeCollectionMembership",
+    "NodeCollectionAclMembership",
     "EdgeCollectionMembership",
     "GraphCollectionStats",
     "NodeCollectionTypeCounts",

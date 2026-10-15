@@ -211,7 +211,7 @@ class TestBootstrap:
         assert ok.status_code == 200
         assert ok.json()["role"] == "admin"
 
-    def test_bootstrap_allowed_when_only_admin_is_scheduler_user(self, tmp_path, monkeypatch):
+    def test_bootstrap_allowed_when_only_admin_is_scheduler_user(self, tmp_path, monkeypatch, shared_app):
         """The synthetic scheduler service user (scheduler@system.local) is
         auto-added to the Admin group when SCHEDULER_API_TOKEN is set. It must
         NOT count as 'an admin exists' — otherwise first-install bootstrap would
@@ -221,7 +221,6 @@ class TestBootstrap:
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-32chars-minimum!!!!!")
         from app.auth.scheduler_token import SCHEDULER_USER_EMAIL, SCHEDULER_USER_NAME
-        from app.main import create_app
         from src.db import SYSTEM_ADMIN_GROUP, get_system_db
         from src.repositories.user_group_members import UserGroupMembersRepository
         from src.repositories.user_groups import UserGroupsRepository
@@ -236,7 +235,7 @@ class TestBootstrap:
         )
         conn.close()
 
-        client = TestClient(create_app())
+        client = TestClient(shared_app)
         resp = client.post(
             "/auth/bootstrap",
             json={"email": "firstadmin@test.com", "password": "newpass123"},
