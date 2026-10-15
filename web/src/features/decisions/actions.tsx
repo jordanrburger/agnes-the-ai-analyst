@@ -60,7 +60,7 @@ export function decisionActions(
   if (!userId) return []
   const acts: DecisionAction[] = []
   const pending = row.status === 'pending'
-  if (pending && row.decided_by_user_id === userId) {
+  if (pending && row.can_confirm) {
     acts.push({
       label: 'Confirm',
       title: 'Confirm this decision?',
@@ -70,6 +70,8 @@ export function decisionActions(
       done: 'Decision confirmed. It is binding now.',
       submit: () => client.confirm(row.id),
     })
+  }
+  if (pending && row.decided_by_user_id === userId) {
     acts.push({
       label: 'Reject',
       title: 'Reject this decision?',

@@ -223,6 +223,7 @@ def test_a_named_decider_without_rights_is_refused(env):
     assert moved["status"] == "pending"
     user_group_members_repo().remove_member("hrhead1", finance_deciders)
     hr_head = create_access_token("hrhead1", "hrhead@example.com")
+    assert client.get(f"{BASE}/{moved['id']}", headers=_h(hr_head)).json()["can_confirm"] is False
     across = client.post(f"{BASE}/{moved['id']}/confirmation", headers=_h(hr_head))
     assert across.status_code == 403
     assert across.json()["detail"]["code"] == "decision_rights_required"

@@ -18889,6 +18889,10 @@
             "title": "Binding",
             "type": "boolean"
           },
+          "can_confirm": {
+            "title": "Can Confirm",
+            "type": "boolean"
+          },
           "can_manage": {
             "title": "Can Manage",
             "type": "boolean"
@@ -19168,7 +19172,8 @@
           "request_id",
           "question_key",
           "source_refs",
-          "can_manage"
+          "can_manage",
+          "can_confirm"
         ],
         "title": "CompanyDecisionOut",
         "type": "object"

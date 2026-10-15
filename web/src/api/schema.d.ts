@@ -36433,6 +36433,8 @@ export interface components {
         CompanyDecisionOut: {
             /** Binding */
             binding: boolean;
+            /** Can Confirm */
+            can_confirm: boolean;
             /** Can Manage */
             can_manage: boolean;
             /** Confirmed At */

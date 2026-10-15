@@ -132,19 +132,30 @@ def record(user: Any, payload: dict[str, Any], *, supersedes_id: str | None = No
     return created, [r["id"] for r in rejected]
 
 
+def _confirm_refusal(user: Any, row: dict[str, Any], owned: set[str] | None) -> str | None:
+    actor = person_id(user)
+    if actor is None or row["decided_by_user_id"] != actor:
+        return "not_the_decider"
+    if not owns(owned, row["domain_id"]):
+        return "decision_rights_required"
+    if row["supersedes_id"] is not None:
+        predecessor = company_decisions_repo().get(row["supersedes_id"])
+        if predecessor is not None and not owns(owned, predecessor["domain_id"]):
+            return "decision_rights_required"
+    return None
+
+
+def may_confirm(user: Any, row: dict[str, Any], owned: set[str] | None) -> bool:
+    return row["status"] == PENDING and _confirm_refusal(user, row, owned) is None
+
+
 def confirm(user: Any, decision_id: str) -> dict[str, Any]:
     row = _person_row(user, decision_id)
     actor = person_id(user)
-    if actor is None or row["decided_by_user_id"] != actor:
-        raise DecisionError("not_the_decider", 403)
-    owned = owned_domain_ids(user)
-    if not owns(owned, row["domain_id"]):
-        raise DecisionError("decision_rights_required", 403)
+    refusal = _confirm_refusal(user, row, owned_domain_ids(user))
+    if refusal is not None:
+        raise DecisionError(refusal, 403)
     repo = company_decisions_repo()
-    if row["supersedes_id"] is not None:
-        predecessor = repo.get(row["supersedes_id"])
-        if predecessor is not None and not owns(owned, predecessor["domain_id"]):
-            raise DecisionError("decision_rights_required", 403)
     try:
         confirmed = repo.confirm(decision_id)
     except DecisionStateError as exc:
