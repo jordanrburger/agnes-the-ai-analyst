@@ -17234,7 +17234,8 @@ export interface paths {
          *     they're a ref + a registry row layered on top of the parent's); the
          *     clone URL handed back points at the parent's repo, since that's the repo
          *     the branch — and thus any push — actually lives in; it carries a minted
-         *     credential only for a PAT or browser caller (``_git_url_for_caller``).
+         *     credential only for a PAT, browser or Kai-engine caller
+         *     (``_git_url_for_caller``).
          *
          *     The draft starts with its parent's data identity and follows later changes
          *     to it (``patch_data_app``).
@@ -17292,7 +17293,7 @@ export interface paths {
         put?: never;
         /**
          * Mint Git Credential
-         * @description Return a git clone URL for the app; for a PAT or browser caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.
+         * @description Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.
          *
          *     A chat-session caller gets the credential-free relay URL
          *     (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no

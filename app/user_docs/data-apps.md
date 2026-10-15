@@ -172,9 +172,9 @@ the deploy, the command fails and the app shows the state **error**; read
 every group that should keep access. A hosted app's code lives in a git
 repository {{ brand }} keeps for it; `agnes app git-credential <slug>` gives
 you a URL with an embedded push credential valid for 24 hours and limited
-to this app's repository. The local agnes MCP server and browser also return
-an embedded credential; when minted by a personal access token, it is revoked
-with that token.
+to this app's repository. A local agnes MCP server signed in with a personal
+access token, and the browser, also return an embedded credential; one minted
+by a personal access token is revoked with that token.
 
 Inside the {{ brand }} chat sandbox git goes through a credential-free relay,
 so no push credential is handed to the conversation. An MCP client connected

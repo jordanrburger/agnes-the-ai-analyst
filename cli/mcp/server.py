@@ -1266,9 +1266,7 @@ def data_app_create(slug: str, name: str, description: str = "") -> dict:
     the user picks "Publish". Deploying an empty repo fails with
     ``deploy_empty_repo``.
 
-    This local MCP server authenticates as a PAT client.
-
-    From a PAT client (agnes CLI or the local agnes MCP server) or the browser,
+    From a PAT client (agnes CLI, or a local agnes MCP server signed in with a PAT) or the browser,
     the URL embeds a push credential valid for 24 hours, limited to this app's
     repository. A credential minted by a PAT is revoked with that PAT.
 
@@ -1313,9 +1311,7 @@ def data_app_create_draft(slug: str, branch: str = "init") -> dict:
     minted. Mirrors
     ``POST /api/data-apps/{slug}/drafts`` and ``agnes app draft create``.
 
-    This local MCP server authenticates as a PAT client.
-
-    From a PAT client (agnes CLI or the local agnes MCP server) or the browser,
+    From a PAT client (agnes CLI, or a local agnes MCP server signed in with a PAT) or the browser,
     the URL embeds a push credential valid for 24 hours, limited to this app's
     repository. A credential minted by a PAT is revoked with that PAT.
 
@@ -1371,9 +1367,7 @@ def data_app_git_credential(slug: str) -> dict:
     ``POST /api/data-apps/{slug}/git-credential`` and
     ``agnes app git-credential``.
 
-    This local MCP server authenticates as a PAT client.
-
-    From a PAT client (agnes CLI or the local agnes MCP server) or the browser,
+    From a PAT client (agnes CLI, or a local agnes MCP server signed in with a PAT) or the browser,
     the URL embeds a push credential valid for 24 hours, limited to this app's
     repository. A credential minted by a PAT is revoked with that PAT.
 

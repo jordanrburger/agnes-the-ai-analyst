@@ -8464,7 +8464,7 @@ def register_foundation_tools(
         after the user picks "Publish". Deploying an empty repo fails with
         `deploy_empty_repo`.
 
-        From a PAT client (agnes CLI or the local agnes MCP server) or the browser,
+        From a PAT client (agnes CLI, or a local agnes MCP server signed in with a PAT) or the browser,
         the URL embeds a push credential valid for 24 hours, limited to this app's
         repository. A credential minted by a PAT is revoked with that PAT.
 
@@ -8514,7 +8514,7 @@ def register_foundation_tools(
         Mirrors ``POST /api/data-apps/{slug}/drafts`` and
         ``agnes app draft create``.
 
-        From a PAT client (agnes CLI or the local agnes MCP server) or the browser,
+        From a PAT client (agnes CLI, or a local agnes MCP server signed in with a PAT) or the browser,
         the URL embeds a push credential valid for 24 hours, limited to this app's
         repository. A credential minted by a PAT is revoked with that PAT.
 
@@ -8578,7 +8578,7 @@ def register_foundation_tools(
         ``POST /api/data-apps/{slug}/git-credential`` and
         ``agnes app git-credential``.
 
-        From a PAT client (agnes CLI or the local agnes MCP server) or the browser,
+        From a PAT client (agnes CLI, or a local agnes MCP server signed in with a PAT) or the browser,
         the URL embeds a push credential valid for 24 hours, limited to this app's
         repository. A credential minted by a PAT is revoked with that PAT.
 
