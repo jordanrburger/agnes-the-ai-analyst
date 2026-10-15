@@ -1146,6 +1146,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
                 <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cli-manual">{{ ico.icon('doc', 13) }} Copy</button></div>
                 <pre class="aic-term-body" id="cli-manual">curl -fsSL {{ server_url }}/cli/install.sh | bash</pre>
               </div>
+              <p class="aic-preview-sub" data-os-only="unix">Already use {{ instance_brand_short }} for another instance? Install into a separate CLI profile, so both keep working, and run its commands as <span class="aic-code">agnes --profile {{ cli_profile_name }} &lt;command&gt;</span>:</p>
+              <div class="aic-term" data-os-only="unix">
+                <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cli-profile-manual">{{ ico.icon('doc', 13) }} Copy</button></div>
+                <pre class="aic-term-body" id="cli-profile-manual">curl -fsSL {{ server_url }}/cli/install.sh | AGNES_PROFILE={{ cli_profile_name }} bash</pre>
+              </div>
               <p class="aic-preview-sub" data-os-only="windows">There is no one-line installer for Windows. Install <span class="aic-code">uv</span> first (<span class="aic-code">winget install --id=astral-sh.uv</span>), then use step&nbsp;2 &mdash; the script downloads and installs the tools for you.</p>
               <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>If <span class="aic-code">agnes</span> isn't found in a new shell, add <span class="aic-code">~/.local/bin</span> to your <span class="aic-code">PATH</span>.</span></div>
             </details>
