@@ -10,7 +10,7 @@ export interface LogoutPageProps {
 export function LogoutPage({ brand, email, csrfToken }: LogoutPageProps) {
   const formRef = useFormValues({ csrf_token: csrfToken })
   return (
-    <div className="container">
+    <main className="container">
       <h1>Log out?</h1>
       <p>
         Sign out of {brand || 'Agnes'} on this browser as <strong>{email}</strong>.
@@ -20,6 +20,6 @@ export function LogoutPage({ brand, email, csrfToken }: LogoutPageProps) {
           Log out
         </Button>
       </form>
-    </div>
+    </main>
   )
 }
