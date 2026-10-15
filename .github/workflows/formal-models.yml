@@ -38,6 +38,15 @@ on:
       - "src/repositories/source_*"
       - "app/api/sync.py"
       - "cli/lib/pull.py"
+      - "src/personal_agent/**"
+      - "src/artifacts/follows.py"
+      - "src/artifacts/events.py"
+      - "src/artifacts/feed.py"
+      - "src/repositories/personal_agent_*_pg.py"
+      - "src/repositories/personal_agents_pg.py"
+      - "src/repositories/artifact_events_pg.py"
+      - "app/api/artifact_follows.py"
+      - "app/worker/kinds_artifact_mentions.py"
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
