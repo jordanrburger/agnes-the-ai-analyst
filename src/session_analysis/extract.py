@@ -25,6 +25,7 @@ from src.session_analysis.prompt import build_prompt, facet_schema, system_promp
 from src.session_analysis.reconcile import LlmFacets, Reconciled, reconcile
 from src.session_analysis.record import (
     FAILURE_TYPES,
+    NO_REACTION,
     OUTCOME_TYPES,
     PROMPT_VERSION,
     SENTIMENTS,
@@ -32,10 +33,8 @@ from src.session_analysis.record import (
     ConversationRecord,
     facets_prompt_version,
 )
-from src.session_analysis.signals import KnowledgeSignalRef, parse_knowledge_signals
+from src.session_analysis.signals import PERSONAL_KIND, KnowledgeSignalRef, parse_knowledge_signals
 
-#: Response budget. The schema has 16 short fields; 800 is comfortable and
-#: caps the cost of a model that decides to be verbose.
 MAX_RESPONSE_TOKENS = 800
 SIGNALS_MAX_RESPONSE_TOKENS = 1200
 
@@ -65,13 +64,6 @@ def _enum(value: Any, allowed: tuple[str, ...], default: str) -> str:
     return value if isinstance(value, str) and value in allowed else default
 
 
-def _clamp_int(value: Any, lo: int, hi: int, default: int) -> int:
-    try:
-        return max(lo, min(hi, int(value)))
-    except (TypeError, ValueError):
-        return default
-
-
 def _clamp_float(value: Any, lo: float, hi: float, default: float) -> float:
     try:
         return max(lo, min(hi, float(value)))
@@ -95,8 +87,7 @@ def _parse_llm(payload: dict) -> LlmFacets:
         user_acknowledgment=_bool(payload.get("user_acknowledgment")),
         follow_up_question=_bool(payload.get("follow_up_question")),
         task_completed=_bool(payload.get("task_completed")),
-        estimated_satisfaction=_clamp_int(payload.get("estimated_satisfaction"), 1, 5, 3),
-        user_sentiment=_enum(payload.get("user_sentiment"), SENTIMENTS, "neutral"),
+        user_sentiment=_enum(payload.get("user_sentiment"), SENTIMENTS, NO_REACTION),
         task_success_confidence=_clamp_float(payload.get("task_success_confidence"), 0.0, 1.0, 0.0),
         explicit_feedback=_str(payload.get("explicit_feedback")),
     )
@@ -131,7 +122,9 @@ class Facets:
             "extracted_at": self.extracted_at,
             "model": self.model,
             "prompt_version": self.prompt_version,
-            "knowledge_signals": [signal.to_dict() for signal in self.knowledge_signals],
+            "knowledge_signals": [
+                signal.to_dict() for signal in self.knowledge_signals if signal.kind != PERSONAL_KIND
+            ],
             # deterministic
             "conversation_language": det.conversation_language,
             "contains_code": det.contains_code,
@@ -154,7 +147,7 @@ class Facets:
             "user_acknowledgment": llm.user_acknowledgment,
             "follow_up_question": llm.follow_up_question,
             "task_completed": llm.task_completed,
-            "estimated_satisfaction": llm.estimated_satisfaction,
+            "estimated_satisfaction": None,
             "user_sentiment": llm.user_sentiment,
             "task_success_confidence": llm.task_success_confidence,
             "explicit_feedback": llm.explicit_feedback,
