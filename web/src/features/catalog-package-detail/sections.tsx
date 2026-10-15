@@ -17,16 +17,13 @@ import {
   type PageHeaderStatus,
   type DetailSection,
   useNarrow,
+  Timestamp,
+  formatExact,
+  formatTimestamp,
 } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import { StateView } from '../../patterns/StateView'
-import {
-  exactDate,
-  formatBytes,
-  formatRows,
-  relativeDay,
-  updatedPhrase,
-} from '../catalog-common/format'
+import { formatBytes, formatRows } from '../catalog-common/format'
 import { TableDocs } from '../catalog-common/TableDocs'
 import { latestSync, queryModes } from './format'
 import type { DataPackageDetail, DataPackageDetailTable } from './types'
@@ -92,11 +89,9 @@ function Updated({ table }: { table: DataPackageDetailTable }) {
   if (!table.last_sync)
     return <span className="tw:whitespace-nowrap tw:text-muted-foreground">Not synced</span>
   return (
-    <Tooltip tooltip={exactDate(table.last_sync)} placement="top">
-      <span tabIndex={0} className="tw:whitespace-nowrap" data-row-activate-ignore>
-        {relativeDay(table.last_sync)}
-      </span>
-    </Tooltip>
+    <span className="tw:whitespace-nowrap" data-row-activate-ignore>
+      <Timestamp value={table.last_sync} />
+    </span>
   )
 }
 
@@ -106,7 +101,7 @@ function cardMeta(table: DataPackageDetailTable): string {
   const parts = [
     rows && `${rows} rows`,
     formatBytes(table.size_bytes),
-    `Updated ${updatedPhrase(table.last_sync)}`,
+    `Updated ${formatTimestamp(table.last_sync)}`,
   ]
   return parts.filter(Boolean).join(' · ')
 }
@@ -375,8 +370,8 @@ export function headerFacts(pkg: DataPackageDetail): PageHeaderFact[] {
       ? [
           {
             label: 'Updated',
-            value: relativeDay(lastUpdated) ?? '',
-            hint: exactDate(lastUpdated) ?? undefined,
+            value: formatTimestamp(lastUpdated),
+            hint: formatExact(lastUpdated),
           },
         ]
       : []),

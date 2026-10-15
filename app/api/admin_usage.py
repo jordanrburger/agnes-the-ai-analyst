@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from connectors.llm.anthropic_provider import AnthropicExtractor
@@ -716,7 +717,15 @@ def next_actions(
     )
 
 
-@router.get("/llm-cost")
+class LlmCostResponse(BaseModel):
+    window: str
+    by: str
+    groups: list[dict[str, Any]]
+    totals: dict[str, Any]
+    notes: list[str]
+
+
+@router.get("/llm-cost", response_model=LlmCostResponse)
 def llm_cost(
     window: str = Query("7d", description="1d|7d|30d|all"),
     by: str = Query("workload", description="workload|agent|user|model|purpose"),

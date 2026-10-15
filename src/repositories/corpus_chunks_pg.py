@@ -566,11 +566,11 @@ class CorpusChunksPgRepository:
                         "), ranked AS ("
                         f"  SELECT id, ts_rank_cd(COALESCE(tsv, to_tsvector('{_FTS_CONFIG}', text)), "
                         f"                        plainto_tsquery('{_FTS_CONFIG}', :query)) AS rank "
-                        "  FROM matched ORDER BY rank DESC LIMIT :limit"
+                        "  FROM matched ORDER BY rank DESC, id LIMIT :limit"
                         ") "
                         f"SELECT {_SELECT_CC_NO_EMBED} FROM ranked "
                         "JOIN corpus_chunks cc ON cc.id = ranked.id "
-                        "ORDER BY ranked.rank DESC"
+                        "ORDER BY ranked.rank DESC, ranked.id"
                     ),
                     params,
                 )
@@ -737,11 +737,11 @@ class CorpusChunksPgRepository:
                     f"                              ({or_query}))) AS rank "
                     "  FROM matched u "
                     f"  {exclude_sql}"
-                    "   GROUP BY u.id ORDER BY rank DESC LIMIT :limit"
+                    "   GROUP BY u.id ORDER BY rank DESC, u.id LIMIT :limit"
                     ") "
                     f"SELECT {_SELECT_CC_NO_EMBED} FROM ranked "
                     "JOIN corpus_chunks cc ON cc.id = ranked.id "
-                    "ORDER BY ranked.rank DESC"
+                    "ORDER BY ranked.rank DESC, ranked.id"
                 ),
                 params,
             )

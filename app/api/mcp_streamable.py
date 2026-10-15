@@ -725,6 +725,15 @@ def _make_streamable_app() -> ASGIApp:
     return patched
 
 
+def _caller_graph_disabled() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.auth.access import token_graph_disabled
+
+    return token_graph_disabled(access.token)
+
+
 def _register_dynamic_tools(mcp: MCPServer) -> None:
     try:
         from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
@@ -740,6 +749,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             caller_in_artifact_chat_fn=_caller_in_artifact_chat,
             admin_closed_fn=_admin_gate_closed,
             passthrough_caller_fn=_current_passthrough_caller,
+            caller_graph_disabled_fn=_caller_graph_disabled,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")

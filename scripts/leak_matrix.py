@@ -106,6 +106,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import ssl
 import sys
 import urllib.error
@@ -516,6 +517,55 @@ def _sweep_fact_graph(client: Client, p: Persona, fact_subjects: list, findings:
                 findings.append(
                     Finding(WRONGLY_DENIED, p.name, surface, f"expected subject not found by name {name!r}", subject_id)
                 )
+        _probe_library_typeahead(client, p, entry, subject_id, name, may_exist, findings)
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[\W_]+", "-", text.casefold()).strip("-")
+
+
+def _probe_library_typeahead(
+    client: Client, p: Persona, entry: dict, subject_id: str, name: str, may_exist: bool, findings: list
+) -> None:
+    facet = entry.get("facet") or entry.get("type")
+    if not facet:
+        return
+    surface = "GET /library/facets/{facet}"
+    p.probed.append(surface)
+    path = f"/library/facets/{urllib.parse.quote(str(facet), safe='')}"
+    wanted = _slug(name)
+    labels: list[str] = []
+    for term in dict.fromkeys(x for x in (name, wanted) if x):
+        q = urllib.parse.urlencode({"q": term, "limit": 50})
+        status, body = client.call("GET", f"{path}?{q}", p.token)
+        if status != 200:
+            findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(body)}", subject_id))
+            return
+        values = body.get("values") if isinstance(body, dict) else None
+        labels += [str(v.get("label") or "") for v in values or [] if isinstance(v, dict)]
+    exact = any(
+        name.casefold() in label.casefold() or (wanted and _slug(label.split(":", 1)[-1]) == wanted) for label in labels
+    )
+    hit = exact or (bool(wanted) and any(wanted in _slug(label) for label in labels))
+    if exact and not may_exist:
+        findings.append(
+            Finding(LEAK, p.name, surface, f"the typeahead offered the name {name!r} of a hidden subject", subject_id)
+        )
+    elif hit and not may_exist:
+        findings.append(
+            Finding(
+                GAP,
+                p.name,
+                surface,
+                f"the typeahead offered a label that only partly matches the hidden name {name!r}; "
+                "check by hand whether it is the hidden subject",
+                subject_id,
+            )
+        )
+    elif not hit and may_exist:
+        findings.append(
+            Finding(WRONGLY_DENIED, p.name, surface, f"the typeahead did not offer the name {name!r}", subject_id)
+        )
 
 
 def sweep_persona(

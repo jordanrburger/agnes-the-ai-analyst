@@ -53,8 +53,8 @@ valid on the old server until someone revokes it there).
 
 ## What is sent
 
-Your prompts, the agent's answers, the tools it called with their content, and
-token counts. Whatever appeared in a session is part of it, so never paste
+Your prompts, the agent's answers, the tools it called with their content,
+token counts, and which operating system the client runs on. Whatever appeared in a session is part of it, so never paste
 passwords or keys into one.
 
 ## Who can read it
@@ -65,6 +65,14 @@ attributed to you because the token is yours. When your administrator has
 turned it on, **Download** on a session in the Activity center saves it as a
 JSONL file, the same format an uploaded session has; nobody else can download
 your sessions there.
+
+## What it is used for
+
+When your administrator has turned on session analysis, a session that has
+been quiet for 30 minutes is analysed like an uploaded one: what the task was,
+whether it succeeded and, with corporate memory on, the moments where you
+taught or corrected the agent. A session that is both sent and uploaded is
+analysed once. See [Privacy and your data](/documentation/privacy-and-your-data).
 
 ## Stop
 

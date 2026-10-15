@@ -62,6 +62,68 @@ before anything else happens:
   `message_count` and `last_message_role` until the conversation is
   re-extracted.
 
+  The analyst corpus has a second producer: Claude Code and Codex sessions
+  received over OpenTelemetry and stored in `client_sessions` /
+  `client_session_events` (see
+  [the telemetry ingest spec](superpowers/specs/2026-10-03-session-telemetry-ingest-design.md)).
+  `services/session_processors/facets_store.py` reads them. It is a third thin
+  driver: it rebuilds the transcript lines with
+  `src/session_telemetry/legacy_turns.py` (main thread only; subagent rows are
+  left out, so the transcript matches what an uploaded file holds), maps them
+  with the same `record_from_turns`, and hands the record to
+  `FacetsProcessor.analyse`, the same cache check, extraction, upsert and
+  memory capture the file driver uses. The row is `source='analyst'`, keyed
+  by the Claude Code (or Codex) session id, the same key an uploaded file of
+  that session would get.
+
+  - **Candidates.** A store session with telemetry, a usage projection
+    (`legacy_key`) and an owner, quiet for 30 minutes (`last_received_at`),
+    so an active session is not billed every tick, whose current revision
+    the ledger has not recorded. The query returns only those, oldest
+    first, so a steady stream of new sessions cannot keep an older one
+    waiting forever. Unowned sessions wait until an admin assigns their
+    client identity.
+  - **Ledger.** `session_processor_state` under the processor name
+    `facets-store`, keyed by `legacy_key`, with the fingerprint
+    `r<revision>:<owner>` and the facets `version` inside it. Any write to
+    the session bumps `revision` and re-offers it, and a prompt-version bump
+    re-offers every store session once. A re-offered revision is always
+    extracted again, even when `conversation_end` did not move: a late
+    event or a merged file can add an earlier turn without changing the
+    end, and the conversation cache alone would keep the old facets. Purge, file retraction and key
+    adoption clear the row through the store's own `legacy_key` cleanup.
+  - **One source per conversation.** When the store holds a session, the
+    store wins: the file driver returns a free skip for an uploaded file
+    whose own session (`telemetry_merge.own_session`) is in the store with
+    telemetry and has that very file merged in (`has_file`, and the
+    session's `legacy_key` is the file's key). A file the merge refused, for
+    example because another person's verified telemetry holds the session
+    id, is analysed by the file driver as before. After a merge the store holds the union of both producers,
+    with the file's full text. A file that lands after telemetry replaces the
+    telemetry rows' timestamps, so `conversation_end` can move by a few
+    seconds and the conversation is re-extracted once, on the merged
+    transcript. A file analysed before its telemetry arrived is likewise
+    re-extracted once by the store pass. Either way there is one row.
+  - **Budget.** Both producers run in the same `facets` tick. The store pass
+    runs first with half the attempt cap (rounded up) and a deadline at half
+    the time budget, measured from the start of the tick so its candidate
+    query counts too; the file pass gets the rest of the cap and of the
+    time. A
+    backlog in either producer cannot take the other's share: with the
+    default cap of 50 and 150 s, files keep at least 25 attempts and 75 s,
+    and the store at most 25 and 75 s. Free returns (cache hits, empty
+    records, system owners) cost no attempt in either pass.
+  - **Postgres only.** The store does not exist on a DuckDB app-state
+    instance, so the store pass and the file skip are both off there.
+  - **Purge.** Purging or retracting an uploaded transcript deletes the
+    `('analyst', <session id>)` facets, memory signals and proposal evidence
+    for the session ids its content names. A session id another transcript
+    still claims is spared, and so is one the session store holds for
+    someone other than the transcript's owner (its directory and the account
+    that resolves to, the same owner set the memory-usage purge uses). A
+    forged upload cannot erase a telemetry session's analysis, even after
+    usage retention has dropped that session's summary row.
+
 Both are scheduled — see [Scheduling](#scheduling) below.
 
 Both corpora funnel through one shared core in `src/session_analysis/` —
@@ -161,6 +223,15 @@ Running out of budget is not a failure on either side: the chat driver leaves
 its watermark where it was and re-reads the same page next tick (the
 conversations it already finished are cache hits); the analyst runner leaves
 the unvisited sessions unmarked and picks them up next tick.
+
+A failure the provider would return for every conversation — the model is not
+served (`LLMModelNotFoundError`, e.g. a mistyped `session_analysis.model` or a
+model not enabled in Vertex Model Garden), the credentials are rejected
+(`LLMAuthError`) or the budget is spent (`LLMQuotaExhaustedError`) — is not a
+per-conversation failure. The chat driver starts no further calls once it sees
+one, holds its watermark, and re-raises it so the `session-facets` job is
+`failed` with the provider's error rather than `done`. A refusal or an
+unparseable answer for one conversation still advances past it.
 
 The chat driver resumes from a keyset watermark in `export_watermarks`
 (`(last_message_at, id)` of the last row on the page, straight from
@@ -351,7 +422,7 @@ is delivered.
 
 With `corporate_memory_v2.enabled` on (`instance.yaml`, off by default,
 Postgres-only), facet extraction runs the signals prompt version
-(`SIGNALS_PROMPT_VERSION`, currently 3), which also asks the model for
+(`SIGNALS_PROMPT_VERSION`, currently 4), which also asks the model for
 `knowledge_signals` of four kinds: `user_taught` and `user_corrected` (a person
 taught or corrected knowledge about the organization), `source_gap` (the
 assistant found that what is written down about the data, such as a semantic
@@ -372,7 +443,7 @@ so a signal can cite which turn it came from. With the switch off, extraction
 keeps prompt version 1, unchanged, with no `knowledge_signals` and no turn
 markers. The version is part of the facet cache key, so turning the switch on
 re-analyzes both corpora once (the chat walk restarts under its
-`session_facets:v3` watermark; the analyst processor's `version` moves to 3 and
+`session_facets:v4` watermark; the analyst processor's `version` moves to 4 and
 the runner re-offers every file), and turning it off re-analyzes nothing,
 because a signals-version row counts as current for version 1. The analyst
 processor declares `accepts_newer_versions`, so the runner's state check
@@ -419,6 +490,48 @@ Deleting a chat or an account, and transcript retention, delete a
 conversation's signals and capture state together with its facets. Nothing
 here is delivered to agents yet; this is the capture stage only.
 
+## Memory usage attribution
+
+`memory_item_usage` records which corporate-memory item revisions a
+conversation was given (`delivered`) or found in a knowledge search
+(`retrieved`), keyed `(source, thread_id)` exactly like `session_facets`, so
+`MemoryItemUsagePgRepository.usage_for_item` joins usage to the facet verdict.
+Writers go through `src/corporate_memory/usage.py`, which takes the source
+explicitly.
+
+- **`chat`**: delivery is recorded when the sandbox's `km_*.md` set is
+  rendered (`app/chat/memory_rules.py`); retrieval when a chat-bound session
+  calls `GET /api/knowledge/search`.
+- **`analyst`**: `agnes pull` keeps a bounded history of the bundles it wrote
+  in `<workspace>/.claude/agnes/memory-manifest.json`. `agnes push` sends,
+  with each Claude Code upload, the bundle in effect at the transcript's first
+  timestamp as the `memory_manifest` form field. The server derives the
+  `thread_id` from the stored transcript with
+  `services.session_pipeline.lib.thread_id_of`, the same helper the facets
+  processor uses, keeps only items the caller can still receive
+  (`select_items(audience_for(user))`), and records `delivered`. `agnes
+  search` and the laptop MCP `knowledge_search` send `CLAUDE_CODE_SESSION_ID`
+  as `client_session_id`, recorded as `retrieved` under that id; Claude Code
+  names the transcript after the same id and writes it as every turn's
+  `sessionId`. A session on the workspace's private list sends no id. The id
+  is honored only on bearer-token requests (never a cookie, so a cross-site
+  GET cannot write), and an analyst thread belongs to the first user who
+  wrote it: `record(..., bind_to_user=True)` refuses rows from anyone else.
+- Codex sessions record no analyst usage: Codex reads no `.claude/rules`, so
+  `agnes push` sends no manifest for them, and the CLI sends only the Claude
+  Code session id with a search.
+- **Telemetry-only sessions get no `delivered` rows.** A Claude Code session
+  ingested through live telemetry, with no `agnes push` upload, has facets
+  under `('analyst', <session id>)` and receives `retrieved` rows from CLI
+  searches (same id), but the manifest only travels with an upload, so its
+  delivery is not attributed and Impact undercounts delivery for those users.
+- Retracting a session or purging a chat deletes its usage rows with its
+  facets and signals (`src/session_purge.py`). `DELETE
+  /api/upload/sessions/{filename}` also deletes the caller's own analyst rows
+  for the session id the filename names, and `agnes mark-private` sends it
+  even for a session it never uploaded, so `/agnes-private` erases what
+  earlier searches recorded.
+
 ## Triggering a run manually
 
 Beyond the scheduled rows above, a run can be started by hand — useful for a
@@ -438,7 +551,10 @@ first experience.
   half was not applicable.
 - **Analyst corpus**:
   `POST /api/admin/run-session-processor?processor=facets` — the same
-  parametrized entry every session-pipeline processor uses. Returns `400`
+  parametrized entry every session-pipeline processor uses. For `facets` it
+  runs the session-store pass first, then the files (see
+  [The two corpora](#the-two-corpora)); the audit row's `store` field holds
+  the store pass's own counts. Returns `400`
   if the processor isn't registered (e.g. the feature is off, or no LLM
   extractor is configured) and `409` if it's already running.
 - **Chat corpus**: enqueue the worker job directly —

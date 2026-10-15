@@ -1,7 +1,7 @@
 import { Badge, Link } from '@keboola/design'
 import type { MouseEvent } from 'react'
-import type { Column } from '../../patterns'
-import { approverLabel, attentionLabel, fmtTime, stateBadge } from './state'
+import { Timestamp, type Column } from '../../patterns'
+import { approverLabel, attentionLabel, stateBadge } from './state'
 import type { MetricRow } from './types'
 import { metricPath } from './url'
 
@@ -95,9 +95,13 @@ export function metricColumns(
       id: 'approved',
       header: 'Approved by / at',
       cell: (row) =>
-        row.approval?.approved_at
-          ? `${approverLabel(row.approval)} · ${fmtTime(row.approval.approved_at)}`
-          : '',
+        row.approval?.approved_at ? (
+          <>
+            {approverLabel(row.approval)} · <Timestamp value={row.approval.approved_at} />
+          </>
+        ) : (
+          ''
+        ),
     },
   ]
 }

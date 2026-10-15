@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import re
 import time
 import uuid
@@ -75,13 +74,14 @@ def stub_env():
 
     import uvicorn
 
-    os.environ["KAI_HOST_JWT_SECRET"] = _SECRET
-    os.environ["KAI_HOST_JWT_ISSUER"] = "agnes"
-    os.environ["KAI_HOST_JWT_AUDIENCE"] = "kai-agent"
+    env = pytest.MonkeyPatch()
+    env.setenv("KAI_HOST_JWT_SECRET", _SECRET)
+    env.setenv("KAI_HOST_JWT_ISSUER", "agnes")
+    env.setenv("KAI_HOST_JWT_AUDIENCE", "kai-agent")
     # The stub's human-visible pacing would otherwise add seconds per turn.
-    os.environ["KAI_STUB_STEP_DELAY"] = "0"
+    env.setenv("KAI_STUB_STEP_DELAY", "0")
     # Keep a blocked approval from holding a failing test for five minutes.
-    os.environ["KAI_STUB_APPROVAL_TIMEOUT"] = "10"
+    env.setenv("KAI_STUB_APPROVAL_TIMEOUT", "10")
 
     import services.kai_engine_stub.api as stub_api
 
@@ -105,6 +105,7 @@ def stub_env():
     finally:
         server.should_exit = True
         thread.join(timeout=10)
+        env.undo()
 
 
 def _provider(stub_api) -> KaiEngineProvider:

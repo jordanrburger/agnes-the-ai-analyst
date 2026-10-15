@@ -11,9 +11,10 @@ share the audit-suppression cache and require_admin gate.
 from __future__ import annotations
 import logging
 from datetime import datetime, timezone, timedelta
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.api.activity import _should_audit
@@ -37,7 +38,51 @@ _GROUP_BY_COLUMNS = {
 }
 
 
-@router.get("/summary")
+class UsageSummaryResponse(BaseModel):
+    window: str
+    top_tools: list[dict[str, Any]]
+    top_users: list[dict[str, Any]]
+    error_rate: list[dict[str, Any]]
+    dau_series: list[dict[str, Any]]
+    dau_avg: float
+    slow_actions: list[dict[str, Any]]
+    query_telemetry: dict[str, Any]
+
+
+class UsageFacetCount(BaseModel):
+    value: Any = None
+    count: int
+
+
+class UsageFacetsResponse(BaseModel):
+    window_minutes: int
+    users: list[UsageFacetCount]
+    tools: list[UsageFacetCount]
+    sources: list[UsageFacetCount]
+    event_types: list[UsageFacetCount]
+
+
+class UsageKpisResponse(BaseModel):
+    window_minutes: int
+    events_total: int
+    distinct_users: int
+    distinct_tools: int
+    errors: int
+    error_rate: float
+    cost_usd: float | None = None
+
+
+class UsageQueryResponse(BaseModel):
+    group_by: str | None = None
+    group_alias: str | None = None
+    rows: list[dict[str, Any]]
+    total: int
+    limit: int
+    offset: int
+    next_offset: int | None = None
+
+
+@router.get("/summary", response_model=UsageSummaryResponse)
 def usage_summary(
     window: Literal["7d", "30d", "all"] = Query("7d"),
     user: dict = Depends(require_admin),
@@ -112,7 +157,7 @@ def _usage_window_cutoff(since_minutes: int) -> datetime:
     return datetime.now(timezone.utc) - timedelta(minutes=since_minutes)
 
 
-@router.get("/facets")
+@router.get("/facets", response_model=UsageFacetsResponse)
 def usage_facets(
     since_minutes: int = Query(default=10080, ge=1, le=525600),  # default 7d
     _user: dict = Depends(require_admin),
@@ -130,7 +175,7 @@ def usage_facets(
     }
 
 
-@router.get("/kpis")
+@router.get("/kpis", response_model=UsageKpisResponse)
 def usage_kpis(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
     username: Optional[str] = None,
@@ -209,7 +254,7 @@ def _window_cost(username: Optional[str], since_minutes: int) -> Optional[float]
     return usage_stats.cost_usd_for_user(target["id"], days)
 
 
-@router.get("/query")
+@router.get("/query", response_model=UsageQueryResponse)
 def usage_query(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
     username: Optional[str] = None,

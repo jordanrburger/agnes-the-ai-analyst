@@ -938,6 +938,20 @@ def _watch_remove(ctx: _Ctx) -> None:
         ctx.quoted(channel)
 
 
+def _follow_add(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("follow")
+    ctx.text(" ")
+    ctx.target()
+
+
+def _follow_remove(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("stop following")
+    ctx.text(" ")
+    ctx.target()
+
+
 def _channel_fields(ctx: _Ctx) -> None:
     kind = ctx.get("target_kind")
     url, agent = _str(ctx.get("url")), _str(ctx.get("agent"))
@@ -1306,6 +1320,8 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_decision_suggest": ("Draft decisions", _decision_suggest),
     "artifact_access_request_decide": ("Answer a request for access", _access_request_decide),
     "artifact_code_review": ("Check live-data code for risks", _code_review),
+    "artifact_follow_add": ("Follow an artifact", _follow_add),
+    "artifact_follow_remove": ("Stop following an artifact", _follow_remove),
     "artifact_watch_add": ("Watch an artifact", _watch_add),
     "artifact_watch_remove": ("Stop watching an artifact", _watch_remove),
     "artifact_watch_channel_add": ("Create a watch channel", _channel_add),

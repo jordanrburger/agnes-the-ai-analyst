@@ -91,7 +91,7 @@ def test_a_draft_stacked_on_another_pr_is_left_alone():
     "changes",
     [
         {"auto_merge_since": NOW - DAY, "queued_since": NOW - DAY},
-        {"checks": (Check("test", "IN_PROGRESS", PUSHED, None),)},
+        {"auto_merge_since": NOW - DAY, "checks": (Check("test", "IN_PROGRESS", PUSHED, None),)},
         {"devin_status": DevinStatus("ERROR", "failed", PUSHED + timedelta(minutes=3))},
     ],
 )
@@ -111,8 +111,14 @@ def test_the_stalled_bridge_header_comes_from_one_bridge_check():
 @pytest.mark.parametrize(
     ("changes", "state"),
     [
-        ({"review_decision": "REVIEW_REQUIRED", "author_association": "COLLABORATOR"}, State.APPROVAL_NEEDS_HUMAN),
-        ({"review_decision": "REVIEW_REQUIRED", "bridge_last_success_at": NOW - DAY}, State.BRIDGE_STALLED),
+        (
+            {"auto_merge_since": NOW - DAY, "review_decision": "REVIEW_REQUIRED", "author_association": "COLLABORATOR"},
+            State.APPROVAL_NEEDS_HUMAN,
+        ),
+        (
+            {"auto_merge_since": NOW - DAY, "review_decision": "REVIEW_REQUIRED", "bridge_last_success_at": NOW - DAY},
+            State.BRIDGE_STALLED,
+        ),
     ],
 )
 def test_what_the_author_cannot_clear_goes_to_a_person(changes, state):

@@ -272,18 +272,9 @@ docker builder prune -f --filter until=168h >/dev/null 2>&1 || true
 #
 # Hash the refreshed tree to detect content drift; treat it as "trigger
 # recreate" alongside an image digest change.
-CONFIG_FILES=(
-  docker-compose.yml docker-compose.prod.yml docker-compose.host-mount.yml
-  docker-compose.postgres.yml docker-compose.postgres-host-mount.yml
-  docker-compose.tls.yml Caddyfile static/maintenance.html
-  scripts/ops/agnes-compose-file.sh
-)
 hash_config_files() {
-  # Sort to keep hash stable across operator add/remove, missing files
-  # contribute the empty string (sha256 of "" is well-defined). Run
-  # from /opt/agnes to keep relative paths terse in the hash input.
   # docker-compose.gcp-logging.yml is hashed here too (even though it is NOT
-  # in CONFIG_FILES, which are fetched unconditionally) so an overlay-only
+  # in agnes_release_config_files, which are fetched unconditionally) so an overlay-only
   # refresh triggers a recreate and actually lands on running containers.
   # Absent on non-GCE hosts it contributes a stable "missing" line, so it
   # never causes spurious drift there. The .gcp-logging-ok probe marker is
@@ -292,9 +283,7 @@ hash_config_files() {
   # moves containers between log drivers would wait for some unrelated
   # change. The marker only transitions when a probe runs, and a probe only
   # runs when the marker is absent — so this cannot flap.
-  ( cd /opt/agnes && for f in "${CONFIG_FILES[@]}" docker-compose.gcp-logging.yml .gcp-logging-ok; do
-      sha256sum "$f" 2>/dev/null || printf 'missing %s\n' "$f"
-    done ) | sort | sha256sum | awk '{print $1}'
+  agnes_config_hash /opt/agnes docker-compose.gcp-logging.yml .gcp-logging-ok
 }
 
 # Pull the pinned tag BEFORE creating the extract container, so the
@@ -327,13 +316,37 @@ extract_host_artifact() {
   return 1
 }
 
+RESOLVER="/opt/agnes/scripts/ops/agnes-compose-file.sh"
 if [ -n "$EXTRACT_CID" ]; then
-  for f in "${CONFIG_FILES[@]}"; do
+    mkdir -p "$(dirname "$RESOLVER")"
+  extract_host_artifact scripts/ops/agnes-compose-file.sh "$RESOLVER" \
+    || logger -t agnes-auto-upgrade "WARN: failed to extract scripts/ops/agnes-compose-file.sh from $IMAGE — keeping existing $RESOLVER"
+fi
+if [ ! -f "$RESOLVER" ]; then
+  logger -t agnes-auto-upgrade "ERROR: $RESOLVER missing (fetch failed?) — skipping this tick; the stack is left exactly as it is"
+  exit 0
+fi
+# shellcheck source=./agnes-compose-file.sh
+. "$RESOLVER"
+if ! command -v agnes_release_config_files >/dev/null 2>&1; then
+  logger -t agnes-auto-upgrade "ERROR: $RESOLVER predates agnes_release_config_files and could not be refreshed from $IMAGE — skipping this tick; the stack is left exactly as it is"
+  exit 0
+fi
+if [ -n "$EXTRACT_CID" ]; then
+  for f in $(agnes_release_config_files); do
     mkdir -p "/opt/agnes/$(dirname "$f")"
     extract_host_artifact "$f" "/opt/agnes/$f" \
       || logger -t agnes-auto-upgrade "WARN: failed to extract $f from $IMAGE — keeping existing /opt/agnes/$f"
   done
 fi
+RELEASE_CONFIG_HASH=$(agnes_config_hash /opt/agnes)
+CONFIG_HASH_FILE="${STATE_DIR}/config-hash"
+publish_config_hash() {
+  { printf '%s\n' "$RELEASE_CONFIG_HASH" > "$CONFIG_HASH_FILE.new"; } 2>/dev/null \
+    && chmod 0644 "$CONFIG_HASH_FILE.new" \
+    && mv -f "$CONFIG_HASH_FILE.new" "$CONFIG_HASH_FILE" \
+    || logger -t agnes-auto-upgrade "WARN: could not write $CONFIG_HASH_FILE — /api/version keeps reporting the previous config_hash"
+}
 
 KAI_E2B_KEY_SYNC=/opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh
 if [ -n "$EXTRACT_CID" ]; then
@@ -952,6 +965,8 @@ CONFIG_APPLIED=$(cat "$CONFIG_MARKER" 2>/dev/null || true)
 CONFIG_DRIFT=0
 if [ "$CONFIG_AFTER" != "$CONFIG_APPLIED" ]; then
     CONFIG_DRIFT=1
+else
+    publish_config_hash
 fi
 
 if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
@@ -1090,6 +1105,7 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
     # Record the config hash that is now in effect — config drift is
     # declared against this marker on subsequent ticks.
     printf '%s\n' "$CONFIG_AFTER" > "$CONFIG_MARKER"
+    publish_config_hash
     # This drift is applied — the next deferral starts its own clock.
     rm -f "$DEFER_MARKER"
     # (The image this recreate just superseded is collected by the GC at the

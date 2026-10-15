@@ -559,6 +559,21 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="company_decisions",
+        config_keys=("company_decisions", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The company decision log: binding decisions recorded by people with decision rights on a "
+            "memory domain and delivered to agents as authority. Postgres-only. While off, the decision "
+            "API answers 404 and its MCP tools are hidden."
+        ),
+    ),
+    Switch(
         name="memory_trust_upstream_approval",
         config_keys=("corporate_memory_v2", "trust_upstream_approval"),
         env_var="",
@@ -1444,6 +1459,23 @@ SWITCHES: tuple[Switch, ...] = (
             "records what became of it. Off: declaring actions and every action route answer "
             "`409 feature_disabled`. Postgres only. Needs the restricted action mode for the pinned agent "
             "before it is useful; turn on only once every gateway, API process and worker runs this release."
+        ),
+    ),
+    Switch(
+        name="personal_artifact_agent",
+        config_keys=("features", "personal_artifact_agent_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Personal artifact agent: Agnes records artifact changes as events and keeps each person's "
+            "follow list, filled automatically from what they create, publish, comment on, are mentioned in "
+            "or are shared. Off: no events are recorded, no follows are created and the follow routes answer "
+            "`409 personal_artifact_agent_disabled`. Postgres only. Turn on only once every API process and "
+            "worker runs this release."
         ),
     ),
     Switch(

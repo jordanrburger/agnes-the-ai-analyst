@@ -259,6 +259,7 @@ def _print_agent(row: dict) -> None:
     typer.echo(f"tables_mode:       {row.get('tables_mode')}")
     typer.echo(f"memory_mode:       {row.get('memory_mode')}")
     typer.echo(f"memory_write_mode: {row.get('memory_write_mode')}")
+    typer.echo(f"graph_mode:        {row.get('graph_mode') or 'all'}")
     typer.echo(
         f"sign_in_modes:     {', '.join(f'{k}={v}' for k, v in sorted((row.get('sign_in_modes') or {}).items())) or '(each person)'}"
     )
@@ -281,33 +282,27 @@ def _print_toolset_warning(row: dict, *, err: bool = False) -> None:
 
 
 def _print_policy_disclosure(row: dict) -> None:
-    """Design doc §12 — the same shared-agent warning the `/agents` builder
-    page shows, computed server-side for the OWNER and carried on every
-    `/api/v1/agents` response (`policied_tables_in_scope` /
-    `policied_tables`). A Slack channel bound to this agent, or a scheduled
-    run, answers everyone with the OWNER's slice of a policied table —
-    never the person actually asking — so this prints whenever that list is
-    non-empty, regardless of which subcommand got here.
-    """
-    ids = row.get("policied_tables_in_scope") or []
-    if not ids:
+    tables = row.get("policied_tables") or []
+    collections = row.get("sharepoint_collections_in_scope") or []
+    if not tables and not row.get("policied_tables_in_scope") and not collections:
         return
     typer.echo("")
-    plural = "s" if len(ids) != 1 else ""
-    typer.echo(
-        f"Warning: {len(ids)} table{plural} in this agent's data {'are' if plural else 'is'} filtered by an access policy."
-    )
-    typer.echo("  A Slack channel bound to this agent, or a scheduled run, answers everyone with the")
-    typer.echo("  OWNER's slice of that data — never the person asking. A direct caller (agent-as-API,")
-    typer.echo("  chat, or a delegated turn) sees its own slice instead.")
-    for t in row.get("policied_tables") or []:
-        p = t.get("policy") or {}
-        rows_visible = p.get("rows_visible")
+    typer.echo('Warning: a schedule, "run now" or an inbound trigger runs this agent with your access.')
+    typer.echo("For this data that means:")
+    for t in tables:
+        rows_visible = (t.get("policy") or {}).get("rows_visible")
         if rows_visible is not None:
-            slice_desc = f"{rows_visible} row(s) visible to the owner"
+            slice_desc = f"only the {rows_visible} row{'' if rows_visible == 1 else 's'} you can see"
         else:
-            slice_desc = p.get("note") or f"reason: {p.get('reason', 'unknown')}"
-        typer.echo(f"    - {t.get('name') or t.get('table_id')}: {slice_desc}")
+            slice_desc = "filtered by an access policy"
+        typer.echo(f"  - {t.get('name') or t.get('table_id')} (table) — {slice_desc}")
+    for c in collections:
+        reach = (
+            "all documents in the collection"
+            if c.get("documents") == "all"
+            else "only the documents you can open in SharePoint"
+        )
+        typer.echo(f"  - {c.get('name') or c.get('id')} (SharePoint collection) — {reach}")
 
 
 @agent_app.command("list")
@@ -361,6 +356,12 @@ def create_agent(
     greeting: str | None = typer.Option(None, "--greeting", help="Agent greeting"),
     status: str | None = typer.Option(None, "--status", click_type=click.Choice(["draft", "ready"])),
     template: str | None = typer.Option(None, "--template", help="Library Agent Template entity id"),
+    graph_mode: str | None = typer.Option(
+        None,
+        "--graph-mode",
+        click_type=click.Choice(["all", "none"]),
+        help="Knowledge graph access: all (default) or none",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a new agent.
@@ -382,6 +383,7 @@ def create_agent(
         "greeting": greeting,
         "status": status,
         "template_entity_id": template,
+        "graph_mode": graph_mode,
     }
     payload.update({key: value for key, value in fields.items() if value is not None})
     if prompt_file is not None:
@@ -420,6 +422,12 @@ def update_agent(
     ),
     tables_mode: str | None = typer.Option(None, "--tables-mode", click_type=click.Choice(["all", "selected"])),
     memory_mode: str | None = typer.Option(None, "--memory-mode", click_type=click.Choice(["all", "selected"])),
+    graph_mode: str | None = typer.Option(
+        None,
+        "--graph-mode",
+        click_type=click.Choice(["all", "none"]),
+        help="Knowledge graph access: all (default) or none",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Update an agent's settings using an interactive session or your own full-surface personal token."""
@@ -441,6 +449,7 @@ def update_agent(
         "connections_mode": connections_mode,
         "tables_mode": tables_mode,
         "memory_mode": memory_mode,
+        "graph_mode": graph_mode,
     }
     payload = {key: value for key, value in fields.items() if value is not None}
     if description == "":
@@ -455,7 +464,7 @@ def update_agent(
         typer.echo(
             "Error: supply at least one change: --name, --description, --prompt-file, --model, --clear-model, "
             "--budget, --clear-budget, --role, --tone, --greeting, --status, --memory-write-mode, "
-            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode.",
+            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode.",
             err=True,
         )
         raise typer.Exit(2)

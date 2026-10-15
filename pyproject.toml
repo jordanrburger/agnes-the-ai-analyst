@@ -364,6 +364,7 @@ dev = [
     # --group K`); see the `test-shard` matrix in `.github/workflows/ci.yml`.
     # Balanced by the committed `.test_durations` file.
     "pytest-split>=0.9.0",
+    "pytest-rerunfailures>=16.0",
     "hypothesis>=6.100.0",
     "faker>=24.0.0",
     "beautifulsoup4>=4.12",
@@ -433,6 +434,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["app", "src", "connectors", "cli", "services", "config"]
+exclude = ["src/_builtin_marketplace"]
 
 # `agnes docs api` runs from the installed wheel, which carries no `docs/`
 # directory. Mapped under `cli/` rather than a top-level `docs/` so it cannot
@@ -498,6 +500,7 @@ dev-dependencies = [
     "pytest-timeout>=2.0.0",
     "pytest-xdist>=3.0.0",
     "pytest-split>=0.9.0",
+    "pytest-rerunfailures>=16.0",
     "faker>=24.0.0",
     "anthropic[vertex]>=0.30.0",
     "openai>=1.30.0",

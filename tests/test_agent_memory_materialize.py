@@ -75,7 +75,7 @@ def test_materialize_memories_writes_two_active_memories(tmp_path, monkeypatch):
     count = agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, tmp_path, ["u1"])
 
     assert count == 2
-    memory_file = tmp_path / ".claude" / "agent-memory.md"
+    memory_file = tmp_path / ".claude" / "rules" / "agent_memory.md"
     assert memory_file.exists()
     text = memory_file.read_text(encoding="utf-8")
     assert "Remember to always confirm budget." in text
@@ -95,7 +95,7 @@ def test_materialize_memories_respects_char_budget_only_newest_fit(tmp_path, mon
     count = agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, tmp_path, ["u1"])
 
     assert count == 1
-    text = (tmp_path / ".claude" / "agent-memory.md").read_text(encoding="utf-8")
+    text = (tmp_path / ".claude" / "rules" / "agent_memory.md").read_text(encoding="utf-8")
     assert big in text
     assert "this older memory should be shadowed" not in text
 
@@ -106,7 +106,7 @@ def test_materialize_memories_no_active_memories_writes_nothing(tmp_path, monkey
     count = agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, tmp_path, ["u1"])
 
     assert count == 0
-    assert not (tmp_path / ".claude" / "agent-memory.md").exists()
+    assert not (tmp_path / ".claude" / "rules" / "agent_memory.md").exists()
 
 
 def test_materialize_memories_no_agent_id_writes_nothing(tmp_path, monkeypatch):
@@ -126,7 +126,7 @@ def test_materialize_memories_repo_raising_returns_zero_no_exception(tmp_path, m
     count = agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, tmp_path, ["u1"])
 
     assert count == 0
-    assert not (tmp_path / ".claude" / "agent-memory.md").exists()
+    assert not (tmp_path / ".claude" / "rules" / "agent_memory.md").exists()
 
 
 def test_materialize_memories_disk_error_returns_zero_no_exception(tmp_path, monkeypatch):
@@ -157,9 +157,9 @@ def test_materialize_memories_never_writes_through_the_shared_claude_link(tmp_pa
 
     assert agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, sdir, ["u1"]) == 1
 
-    assert not (shared / "agent-memory.md").exists()
+    assert not (shared / "rules" / "agent_memory.md").exists()
     assert not (sdir / ".claude").is_symlink()
-    assert "private to this agent" in (sdir / ".claude" / "agent-memory.md").read_text(encoding="utf-8")
+    assert "private to this agent" in (sdir / ".claude" / "rules" / "agent_memory.md").read_text(encoding="utf-8")
     assert (sdir / ".claude" / "skills" / "s1" / "SKILL.md").read_text() == "skill"
 
 
@@ -186,7 +186,7 @@ def test_materialize_memories_drops_a_previous_spawns_file_when_none_remain(tmp_
     _patch_repo(monkeypatch, _FakeMemoriesRepo([]))
     assert agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, sdir, ["u1"]) == 0
 
-    assert not (sdir / ".claude" / "agent-memory.md").exists()
+    assert not (sdir / ".claude" / "rules" / "agent_memory.md").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -280,10 +280,14 @@ def test_spawn_live_materializes_memories_before_spawn_runner(spawn_env, monkeyp
     seen_at_spawn_runner = {}
     real_spawn_runner = mgr._spawn_runner
 
+    def _context_claude_code_loads(session_dir: Path) -> str:
+        loaded = [session_dir / "CLAUDE.md", *sorted((session_dir / ".claude" / "rules").glob("*.md"))]
+        return "".join(path.read_text(encoding="utf-8") for path in loaded if path.is_file())
+
     async def _spy_spawn_runner(session, session_dir):
-        memory_file = session_dir / ".claude" / "agent-memory.md"
+        memory_file = session_dir / ".claude" / "rules" / "agent_memory.md"
         seen_at_spawn_runner["exists"] = memory_file.exists()
-        seen_at_spawn_runner["text"] = memory_file.read_text(encoding="utf-8") if memory_file.exists() else None
+        seen_at_spawn_runner["text"] = _context_claude_code_loads(session_dir)
         return await real_spawn_runner(session, session_dir)
 
     mgr._spawn_runner = _spy_spawn_runner
@@ -296,7 +300,7 @@ def test_spawn_live_materializes_memories_before_spawn_runner(spawn_env, monkeyp
         try:
             assert seen_at_spawn_runner["exists"] is True
             assert "Analyst prefers charts over tables." in seen_at_spawn_runner["text"]
-            memory_file = live.session_dir / ".claude" / "agent-memory.md"
+            memory_file = live.session_dir / ".claude" / "rules" / "agent_memory.md"
             assert memory_file.exists()
         finally:
             await mgr.kill(s.id, reason="test_done")
@@ -329,7 +333,7 @@ def test_spawn_live_default_agent_no_memories_writes_nothing(spawn_env):
         s = repo.create_session(user_email="u2@x.com", surface=_surface_web(), agent_id=agent_id)
         live = await mgr._spawn_live(s)
         try:
-            assert not (live.session_dir / ".claude" / "agent-memory.md").exists()
+            assert not (live.session_dir / ".claude" / "rules" / "agent_memory.md").exists()
         finally:
             await mgr.kill(s.id, reason="test_done")
             handle.emit_eof()
@@ -350,7 +354,7 @@ def test_spawn_live_no_agent_id_writes_nothing(spawn_env):
         assert s.agent_id is None
         live = await mgr._spawn_live(s)
         try:
-            assert not (live.session_dir / ".claude" / "agent-memory.md").exists()
+            assert not (live.session_dir / ".claude" / "rules" / "agent_memory.md").exists()
         finally:
             await mgr.kill(s.id, reason="test_done")
             handle.emit_eof()

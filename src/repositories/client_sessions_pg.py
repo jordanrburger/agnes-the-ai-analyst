@@ -254,6 +254,7 @@ class ClientSessionsPgRepository:
         received_at: datetime | None = None,
         replace_source: str | None = None,
         drop_hashed_usage: bool = False,
+        os_type: str | None = None,
     ) -> list[AppendResult]:
         now = _utc(received_at)
         _validate(events, source, replace_source)
@@ -269,6 +270,7 @@ class ClientSessionsPgRepository:
                 received_at=now,
                 replace_source=replace_source,
                 drop_hashed_usage=drop_hashed_usage,
+                os_type=os_type,
             )
 
     def insert_batch_in(
@@ -312,6 +314,7 @@ class ClientSessionsPgRepository:
         received_at: datetime,
         replace_source: str | None = None,
         drop_hashed_usage: bool = False,
+        os_type: str | None = None,
     ) -> list[AppendResult]:
         _validate(events, source, replace_source)
         now = _utc(received_at)
@@ -320,7 +323,7 @@ class ClientSessionsPgRepository:
             groups.setdefault((event.client, event.client_session_id), []).append(event)
         return [
             self._append_session(
-                conn, client, client_session_id, group, source, owner, now, replace_source, drop_hashed_usage
+                conn, client, client_session_id, group, source, owner, now, replace_source, drop_hashed_usage, os_type
             )
             for (client, client_session_id), group in sorted(groups.items())
         ]
@@ -336,12 +339,14 @@ class ClientSessionsPgRepository:
         now: datetime,
         replace_source: str | None,
         drop_hashed_usage: bool = False,
+        os_type: str | None = None,
     ) -> AppendResult:
         lower, _ = _month(now.date())
         created_row = conn.execute(
             sa.text(
                 "insert into client_sessions (id, client, client_session_id, part, owner_user_id, owner_source, "
-                "identity_id, first_received_at, last_received_at) values (:id, :c, :s, :p, :u, :os, :i, :now, :now) "
+                "identity_id, os_type, first_received_at, last_received_at) "
+                "values (:id, :c, :s, :p, :u, :os, :i, :ot, :now, :now) "
                 "on conflict (client, client_session_id) do nothing returning id"
             ),
             {
@@ -353,6 +358,7 @@ class ClientSessionsPgRepository:
                 "u": owner.user_id if owner else None,
                 "os": owner.source if owner else None,
                 "i": owner.identity_id if owner else None,
+                "ot": os_type,
             },
         ).first()
         session = (
@@ -413,7 +419,9 @@ class ClientSessionsPgRepository:
                 "last_event_at = (select max(occurred_at) from client_session_events "
                 "where part = :p and session_id = :sid), "
                 "has_telemetry = has_telemetry or :tel, has_file = has_file or :file, "
-                "owner_user_id = :u, owner_source = :os, identity_id = :i where id = :sid returning revision"
+                "last_telemetry_at = greatest(last_telemetry_at, cast(:tel_now as timestamptz)), "
+                "owner_user_id = :u, owner_source = :os, identity_id = :i, os_type = coalesce(os_type, :ot) "
+                "where id = :sid returning revision"
             ),
             {
                 "now": now,
@@ -421,10 +429,12 @@ class ClientSessionsPgRepository:
                 "p": part,
                 "sid": sid,
                 "tel": source == "telemetry",
+                "tel_now": now if source == "telemetry" else None,
                 "file": source == "file",
                 "u": resolved.user_id,
                 "os": resolved.source,
                 "i": resolved.identity_id,
+                "ot": os_type,
             },
         ).scalar_one()
         return AppendResult(
@@ -493,6 +503,44 @@ class ClientSessionsPgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def analysis_candidates(self, settled_before: datetime, *, ledger: str, version: int) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "select s.id, s.client, s.client_session_id, s.legacy_key, s.owner_user_id, s.revision "
+                        "from client_sessions s left join session_processor_state p "
+                        "on p.processor_name = :ledger and p.session_file = s.legacy_key "
+                        "where s.has_telemetry and s.legacy_key is not null and s.owner_user_id is not null "
+                        "and s.last_received_at < :settled and not coalesce("
+                        "substring(p.file_hash from '^v[0-9]+:(.*)$') = ('r' || s.revision || ':' || s.owner_user_id) "
+                        "and cast(substring(p.file_hash from '^v([0-9]+):') as integer) >= :version, false) "
+                        "order by greatest(s.last_received_at, coalesce(p.processed_at, s.last_received_at)), s.id"
+                    ),
+                    {"settled": settled_before, "ledger": ledger, "version": version},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def owners_by_client_session_id(self, client_session_ids: Sequence[str]) -> dict[str, set[str | None]]:
+        ids = [i for i in dict.fromkeys(client_session_ids) if i]
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "select client_session_id, owner_user_id from client_sessions "
+                    "where client = any(:clients) and client_session_id = any(:ids)"
+                ),
+                {"clients": ["claude_code", "codex"], "ids": ids},
+            ).all()
+        owners: dict[str, set[str | None]] = {}
+        for client_session_id, owner in rows:
+            owners.setdefault(client_session_id, set()).add(owner)
+        return owners
 
     def find(self, client: str, client_session_id: str) -> dict | None:
         with self._engine.connect() as conn:
@@ -700,7 +748,7 @@ class ClientSessionsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "select legacy_key, client, owner_user_id, owner_source from client_sessions "
+                        "select legacy_key, client, owner_user_id, owner_source, os_type from client_sessions "
                         "where legacy_key = any(:keys)"
                     ),
                     {"keys": keys},
@@ -709,6 +757,20 @@ class ClientSessionsPgRepository:
                 .all()
             )
         return {row["legacy_key"]: dict(row) for row in rows}
+
+    def last_telemetry_by_owner(self, user_ids: Sequence[str]) -> dict[str, datetime]:
+        ids = [user_id for user_id in dict.fromkeys(user_ids) if user_id]
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "select owner_user_id, max(last_telemetry_at) from client_sessions "
+                    "where owner_user_id = any(:ids) and last_telemetry_at is not null group by owner_user_id"
+                ),
+                {"ids": ids},
+            ).all()
+        return {row[0]: row[1] for row in rows}
 
     def search_content(self, legacy_keys: Sequence[str], term: str) -> dict[str, tuple[str, str]]:
         keys = [key for key in dict.fromkeys(legacy_keys) if key]

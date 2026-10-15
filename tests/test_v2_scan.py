@@ -1,5 +1,4 @@
 # tests/test_v2_scan.py
-import importlib
 from unittest.mock import MagicMock, patch
 import pyarrow as pa
 import pytest
@@ -9,11 +8,10 @@ from app.api.v2_arrow import parse_ipc_bytes
 
 
 @pytest.fixture
-def reload_db(tmp_path, monkeypatch):
+def db_at_tmp(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.db as db_module
 
-    importlib.reload(db_module)
     yield db_module
 
 
@@ -58,7 +56,7 @@ def _bq(billing="billing-proj", data="data-proj"):
 
 
 class TestScan:
-    def test_returns_arrow_ipc_for_simple_request(self, reload_db, monkeypatch):
+    def test_returns_arrow_ipc_for_simple_request(self, db_at_tmp, monkeypatch):
         from app.api import v2_scan
 
         monkeypatch.setattr(
@@ -72,7 +70,7 @@ class TestScan:
             "_run_bq_scan",
             lambda bq, sql, **kw: (fake_table, {}),
         )
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -90,7 +88,7 @@ class TestScan:
         assert got.num_rows == 1
         assert got.column_names == ["event_date", "country_code"]
 
-    def test_quota_concurrent_exceeded_raises_429(self, reload_db, monkeypatch):
+    def test_quota_concurrent_exceeded_raises_429(self, db_at_tmp, monkeypatch):
         from app.api import v2_scan
         from app.api.v2_quota import QuotaTracker, QuotaExceededError, KIND_CONCURRENT
 
@@ -103,7 +101,7 @@ class TestScan:
         monkeypatch.setattr(v2_scan, "_run_bq_scan", lambda bq, sql, **kw: (fake_table, {}))
 
         tracker = QuotaTracker(max_concurrent_per_user=1, max_daily_bytes_per_user=10**12)
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -117,7 +115,7 @@ class TestScan:
         finally:
             conn.close()
 
-    def test_validator_rejection_propagates(self, reload_db, monkeypatch):
+    def test_validator_rejection_propagates(self, db_at_tmp, monkeypatch):
         from app.api import v2_scan
         from app.api.where_validator import WhereValidationError, REJECT_UNKNOWN_FUNCTION
 
@@ -128,7 +126,7 @@ class TestScan:
         )
 
         tracker = v2_scan._build_quota_tracker()
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -146,7 +144,7 @@ class TestScan:
 class TestOrderByValidation:
     """Regression: order_by was concatenated raw into FROM clause SQL — exploitable."""
 
-    def test_unknown_column_rejected(self, reload_db, monkeypatch):
+    def test_unknown_column_rejected(self, db_at_tmp, monkeypatch):
         from app.api import v2_scan
 
         monkeypatch.setattr(
@@ -155,7 +153,7 @@ class TestOrderByValidation:
             lambda *a, **kw: {"event_date": "DATE"},
         )
         tracker = v2_scan._build_quota_tracker()
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -165,7 +163,7 @@ class TestOrderByValidation:
         finally:
             conn.close()
 
-    def test_subquery_injection_rejected(self, reload_db, monkeypatch):
+    def test_subquery_injection_rejected(self, db_at_tmp, monkeypatch):
         from app.api import v2_scan
 
         monkeypatch.setattr(
@@ -174,7 +172,7 @@ class TestOrderByValidation:
             lambda *a, **kw: {"event_date": "DATE"},
         )
         tracker = v2_scan._build_quota_tracker()
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -189,7 +187,7 @@ class TestOrderByValidation:
         finally:
             conn.close()
 
-    def test_backtick_in_column_name_rejected(self, reload_db, monkeypatch):
+    def test_backtick_in_column_name_rejected(self, db_at_tmp, monkeypatch):
         """Defense in depth: even though BQ INFORMATION_SCHEMA never returns
         backticks in column names, an analyst-supplied select entry containing
         one must be rejected at the validator. Otherwise it would break out
@@ -202,7 +200,7 @@ class TestOrderByValidation:
             lambda *a, **kw: {"event_date": "DATE"},
         )
         tracker = v2_scan._build_quota_tracker()
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -216,7 +214,7 @@ class TestOrderByValidation:
         finally:
             conn.close()
 
-    def test_double_quote_in_column_name_rejected(self, reload_db, monkeypatch):
+    def test_double_quote_in_column_name_rejected(self, db_at_tmp, monkeypatch):
         """Same defense for the local DuckDB path which uses `\"…\"` quoting."""
         from app.api import v2_scan
 
@@ -226,7 +224,7 @@ class TestOrderByValidation:
             lambda *a, **kw: {"id": "INTEGER"},
         )
         tracker = v2_scan._build_quota_tracker()
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             from src.repositories.table_registry import TableRegistryRepository
@@ -265,7 +263,7 @@ class TestOrderByValidation:
         assert "`group`" in sql
         assert "SELECT order " not in sql.lower().replace("`", "")  # not unquoted
 
-    def test_known_column_with_direction_accepted(self, reload_db, monkeypatch):
+    def test_known_column_with_direction_accepted(self, db_at_tmp, monkeypatch):
         from app.api import v2_scan
 
         monkeypatch.setattr(
@@ -276,7 +274,7 @@ class TestOrderByValidation:
         fake_table = pa.table({"event_date": ["2026-04-27"]})
         monkeypatch.setattr(v2_scan, "_run_bq_scan", lambda bq, sql, **kw: (fake_table, {}))
         tracker = v2_scan._build_quota_tracker()
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -298,7 +296,7 @@ class TestBqAccessErrors:
     whole would skip the translation logic and only test the outer wrap
     (which has been removed in Phase 2)."""
 
-    def test_scan_returns_502_on_bq_forbidden_serviceusage(self, reload_db, bq_access):
+    def test_scan_returns_502_on_bq_forbidden_serviceusage(self, db_at_tmp, bq_access):
         """When _run_bq_scan raises Forbidden mentioning serviceusage, the
         endpoint must translate to HTTP 502 with `cross_project_forbidden`
         and a hint that mentions billing_project."""
@@ -311,7 +309,7 @@ class TestBqAccessErrors:
         mock_client.query.side_effect = Forbidden("Permission denied: serviceusage.services.use on project foo")
         bq = bq_access(client=mock_client, billing="billing-proj", data="data-proj")
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -338,7 +336,7 @@ class TestBqAccessErrors:
         assert "hint" in detail["details"]
         assert "billing_project" in detail["details"]["hint"].lower()
 
-    def test_scan_returns_502_on_bq_forbidden_non_serviceusage(self, reload_db, bq_access):
+    def test_scan_returns_502_on_bq_forbidden_non_serviceusage(self, db_at_tmp, bq_access):
         """A Forbidden that is NOT about serviceusage (e.g. dataset-level ACL)
         still becomes a 502, but with `bq_forbidden`."""
         from app.api import v2_scan
@@ -348,7 +346,7 @@ class TestBqAccessErrors:
         mock_client.query.side_effect = Forbidden("Access Denied: Table foo.bar.baz: User does not have permission")
         bq = bq_access(client=mock_client, billing="billing-proj", data="data-proj")
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -370,7 +368,7 @@ class TestBqAccessErrors:
         assert exc_info.value.status_code == 502
         assert exc_info.value.detail["error"] == "bq_forbidden"
 
-    def test_scan_returns_400_on_bq_bad_request(self, reload_db, bq_access):
+    def test_scan_returns_400_on_bq_bad_request(self, db_at_tmp, bq_access):
         """`/scan` SQL is user-derived (built from req.select/where/order_by),
         so a BQ BadRequest must surface as HTTP 400 with `bq_bad_request`."""
         from app.api import v2_scan
@@ -380,7 +378,7 @@ class TestBqAccessErrors:
         mock_client.query.side_effect = BadRequest("Syntax error: unexpected token at line 1, column 5")
         bq = bq_access(client=mock_client, billing="billing-proj", data="data-proj")
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -450,7 +448,7 @@ class TestMaxResultBytesTruncation:
     guard assumed a pyarrow.Table (`.num_rows`/`.slice`) — every over-cap
     scan result died with AttributeError instead of being truncated."""
 
-    def _run(self, reload_db, monkeypatch, result, raw_request, cap=4096):
+    def _run(self, db_at_tmp, monkeypatch, result, raw_request, cap=4096):
         from app.api import v2_scan
 
         monkeypatch.setattr(
@@ -467,7 +465,7 @@ class TestMaxResultBytesTruncation:
             lambda conn, user, sql, *, bq, quota, policy_info=None: result,
         )
         monkeypatch.setattr(v2_scan, "_max_result_bytes", lambda: cap)
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -484,11 +482,11 @@ class TestMaxResultBytesTruncation:
 
     def test_bq_reader_over_cap_truncates_instead_of_crashing(
         self,
-        reload_db,
+        db_at_tmp,
         monkeypatch,
     ):
         ipc = self._run(
-            reload_db,
+            db_at_tmp,
             monkeypatch,
             _reader_of(10_000),
             {"table_id": "bq_view", "select": ["v"]},
@@ -498,11 +496,11 @@ class TestMaxResultBytesTruncation:
 
     def test_from_query_reader_over_cap_truncates_instead_of_crashing(
         self,
-        reload_db,
+        db_at_tmp,
         monkeypatch,
     ):
         ipc = self._run(
-            reload_db,
+            db_at_tmp,
             monkeypatch,
             _reader_of(10_000),
             {"from_query": "SELECT v FROM t"},
@@ -510,11 +508,11 @@ class TestMaxResultBytesTruncation:
         got = parse_ipc_bytes(ipc)
         assert 0 < got.num_rows < 2_000
 
-    def test_table_over_cap_still_truncates(self, reload_db, monkeypatch):
+    def test_table_over_cap_still_truncates(self, db_at_tmp, monkeypatch):
         """Characterization: the pre-1.5 pyarrow.Table shape keeps truncating."""
         table = pa.table({"v": list(range(10_000))})
         ipc = self._run(
-            reload_db,
+            db_at_tmp,
             monkeypatch,
             table,
             {"table_id": "bq_view", "select": ["v"]},
@@ -522,9 +520,9 @@ class TestMaxResultBytesTruncation:
         got = parse_ipc_bytes(ipc)
         assert 0 < got.num_rows < 2_000
 
-    def test_reader_under_cap_returns_all_rows(self, reload_db, monkeypatch):
+    def test_reader_under_cap_returns_all_rows(self, db_at_tmp, monkeypatch):
         ipc = self._run(
-            reload_db,
+            db_at_tmp,
             monkeypatch,
             _reader_of(100),
             {"table_id": "bq_view", "select": ["v"]},
@@ -594,11 +592,11 @@ class TestMaterializedScanServedLocally:
         monkeypatch.setattr(v2_scan, "_bq_dry_run_bytes", _boom)
         monkeypatch.setattr(v2_scan, "_resolve_schema", lambda *a, **kw: dict(self.SCHEMA))
 
-    def _run(self, reload_db, monkeypatch, req, tracker=None):
+    def _run(self, db_at_tmp, monkeypatch, req, tracker=None):
         from app.api import v2_scan
 
         self._patch_no_bq(monkeypatch)
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             self._seed_materialized(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -607,14 +605,14 @@ class TestMaterializedScanServedLocally:
         finally:
             conn.close()
 
-    def test_served_from_parquet_without_bq(self, reload_db, tmp_path, monkeypatch):
+    def test_served_from_parquet_without_bq(self, db_at_tmp, tmp_path, monkeypatch):
         self._write_parquet(tmp_path)
-        ipc = self._run(reload_db, monkeypatch, {"table_id": "mat_t", "select": ["v"]})
+        ipc = self._run(db_at_tmp, monkeypatch, {"table_id": "mat_t", "select": ["v"]})
         got = parse_ipc_bytes(ipc)
         assert got.column_names == ["v"]
         assert sorted(got.column("v").to_pylist()) == [1, 2, 3, 4, 5]
 
-    def test_scan_resolves_parquet_keyed_by_registry_name(self, reload_db, tmp_path, monkeypatch):
+    def test_scan_resolves_parquet_keyed_by_registry_name(self, db_at_tmp, tmp_path, monkeypatch):
         """The materialized sync keys the parquet filename by registry `name`
         (`_run_materialized_pass` convention) while /scan receives the `id`;
         the register handler slugifies the id from the name (lower +
@@ -629,7 +627,7 @@ class TestMaterializedScanServedLocally:
         data_dir.mkdir(parents=True, exist_ok=True)
         pq.write_table(pa.table({"v": [1, 2, 3]}), data_dir / "Mat Orders 90d.parquet")
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             from src.repositories.table_registry import TableRegistryRepository
@@ -655,10 +653,10 @@ class TestMaterializedScanServedLocally:
         got = parse_ipc_bytes(ipc)
         assert sorted(got.column("v").to_pylist()) == [1, 2, 3]
 
-    def test_applies_select_where_limit_order(self, reload_db, tmp_path, monkeypatch):
+    def test_applies_select_where_limit_order(self, db_at_tmp, tmp_path, monkeypatch):
         self._write_parquet(tmp_path)
         ipc = self._run(
-            reload_db,
+            db_at_tmp,
             monkeypatch,
             {
                 "table_id": "mat_t",
@@ -685,17 +683,17 @@ class TestMaterializedScanServedLocally:
             ("DATE_TRUNC(d, MONTH) = DATE '2026-02-01'", [3, 4]),
         ],
     )
-    def test_transpiles_bq_where_flavor(self, reload_db, tmp_path, monkeypatch, where, expected_v):
+    def test_transpiles_bq_where_flavor(self, db_at_tmp, tmp_path, monkeypatch, where, expected_v):
         self._write_parquet(tmp_path)
         ipc = self._run(
-            reload_db,
+            db_at_tmp,
             monkeypatch,
             {"table_id": "mat_t", "select": ["v"], "where": where, "order_by": ["v"]},
         )
         got = parse_ipc_bytes(ipc)
         assert got.column("v").to_pylist() == expected_v
 
-    def test_accepts_duckdb_flavor_where(self, reload_db, tmp_path, monkeypatch):
+    def test_accepts_duckdb_flavor_where(self, db_at_tmp, tmp_path, monkeypatch):
         """The schema endpoint advertises sql_flavor='duckdb' for materialized
         rows (#261), so a client following that guidance writes DuckDB syntax
         (e.g. `::` casts). sqlglot's permissive BigQuery parse accepts it and
@@ -703,14 +701,14 @@ class TestMaterializedScanServedLocally:
         (PR #946 review, schema/scan dialect mismatch)."""
         self._write_parquet(tmp_path)
         ipc = self._run(
-            reload_db,
+            db_at_tmp,
             monkeypatch,
             {"table_id": "mat_t", "select": ["v"], "where": "x::BIGINT = 3"},
         )
         got = parse_ipc_bytes(ipc)
         assert got.column("v").to_pylist() == [3]
 
-    def test_runtime_conversion_error_in_data_raises_400_not_500(self, reload_db, tmp_path, monkeypatch):
+    def test_runtime_conversion_error_in_data_raises_400_not_500(self, db_at_tmp, tmp_path, monkeypatch):
         """Pin: DuckDB surfaces data-dependent conversion errors eagerly at
         execute().arrow() — inside the fail-loud guard. If a future duckdb
         moved evaluation into lazy batch streaming, the error would fire
@@ -724,12 +722,12 @@ class TestMaterializedScanServedLocally:
         pq.write_table(bad, data_dir / "mat_t.parquet")
         with pytest.raises(ValueError, match="local scan failed"):
             self._run(
-                reload_db,
+                db_at_tmp,
                 monkeypatch,
                 {"table_id": "mat_t", "select": ["v"], "where": "CAST(x AS INT64) = 3"},
             )
 
-    def test_corrupt_parquet_propagates_not_client_400(self, reload_db, tmp_path, monkeypatch):
+    def test_corrupt_parquet_propagates_not_client_400(self, db_at_tmp, tmp_path, monkeypatch):
         """The other side of the fail-loud boundary (PR #946 review round 3):
         a corrupt/unreadable parquet is an operational failure the caller
         cannot fix by editing the query, so it must NOT be converted to a
@@ -742,29 +740,29 @@ class TestMaterializedScanServedLocally:
         data_dir.mkdir(parents=True, exist_ok=True)
         (data_dir / "mat_t.parquet").write_bytes(b"not a parquet file")
         with pytest.raises(duckdb.InvalidInputException) as exc_info:
-            self._run(reload_db, monkeypatch, {"table_id": "mat_t", "select": ["v"]})
+            self._run(db_at_tmp, monkeypatch, {"table_id": "mat_t", "select": ["v"]})
         assert not isinstance(exc_info.value, ValueError)
 
-    def test_unexecutable_where_raises_valueerror_not_500(self, reload_db, tmp_path, monkeypatch):
+    def test_unexecutable_where_raises_valueerror_not_500(self, db_at_tmp, tmp_path, monkeypatch):
         """A predicate that validates but fails at DuckDB bind/execution time
         must surface as ValueError (→ 400), not an unhandled duckdb.Error."""
         self._write_parquet(tmp_path)
         with pytest.raises(ValueError, match="local scan failed"):
             self._run(
-                reload_db,
+                db_at_tmp,
                 monkeypatch,
                 # validates fine, but DuckDB can't convert 'abc' to INT64
                 {"table_id": "mat_t", "select": ["v"], "where": "v = 'abc'"},
             )
 
-    def test_missing_parquet_raises_404_no_bq_fallback(self, reload_db, monkeypatch):
+    def test_missing_parquet_raises_404_no_bq_fallback(self, db_at_tmp, monkeypatch):
         """Materialize hasn't run yet → 404. NEVER a fallback to a billable
         raw-table scan (the incident lesson) — the raising _run_bq_scan patch
         would fail this test if the fallback existed."""
         with pytest.raises(FileNotFoundError):
-            self._run(reload_db, monkeypatch, {"table_id": "mat_t", "select": ["v"]})
+            self._run(db_at_tmp, monkeypatch, {"table_id": "mat_t", "select": ["v"]})
 
-    def test_missing_parquet_real_schema_path_raises_404(self, reload_db, monkeypatch):
+    def test_missing_parquet_real_schema_path_raises_404(self, db_at_tmp, monkeypatch):
         """Regression (PR #946 review): with `_resolve_schema` NOT stubbed,
         the real build_schema raises v2_schema.NotFound for a materialized
         row whose parquet is absent. That must translate to FileNotFoundError
@@ -781,7 +779,7 @@ class TestMaterializedScanServedLocally:
         monkeypatch.setattr(v2_scan, "_bq_dry_run_bytes", _boom)
         # NOTE: _resolve_schema deliberately NOT patched — exercises the real
         # build_schema path (registry row exists, parquet does not).
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             self._seed_materialized(conn, table_id="mat_t_cold")
             user = {"id": "admin1", "email": "a@x.com"}
@@ -799,12 +797,12 @@ class TestMaterializedScanServedLocally:
         finally:
             conn.close()
 
-    def test_counts_result_bytes_toward_daily_quota(self, reload_db, tmp_path, monkeypatch):
+    def test_counts_result_bytes_toward_daily_quota(self, db_at_tmp, tmp_path, monkeypatch):
         from app.api.v2_quota import QuotaTracker
 
         self._write_parquet(tmp_path)
         tracker = QuotaTracker(max_concurrent_per_user=5, max_daily_bytes_per_user=10**9)
-        self._run(reload_db, monkeypatch, {"table_id": "mat_t", "select": ["v"]}, tracker=tracker)
+        self._run(db_at_tmp, monkeypatch, {"table_id": "mat_t", "select": ["v"]}, tracker=tracker)
         assert tracker.bytes_used_today("a@x.com") > 0
 
 
@@ -832,7 +830,7 @@ class TestScanAccessPolicyBqBranch:
         )
         repo.set_access_policy(table_id, sql=f"SELECT * FROM {table_id}", note="test", updated_by="admin")
 
-    def test_non_admin_fails_closed_instead_of_leaking_the_raw_bq_rows(self, reload_db, monkeypatch):
+    def test_non_admin_fails_closed_instead_of_leaking_the_raw_bq_rows(self, db_at_tmp, monkeypatch):
         monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
         from app.api import v2_scan
 
@@ -844,7 +842,7 @@ class TestScanAccessPolicyBqBranch:
         # test fires AFTER that check.
         monkeypatch.setattr(v2_scan, "can_access_table", lambda user, tid, conn: True)
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register_policied_bq_table(conn, "bq_scan_policied")
@@ -858,7 +856,7 @@ class TestScanAccessPolicyBqBranch:
         assert exc_info.value.status_code == 500
         assert exc_info.value.detail == {"reason": "policy_error", "table": "bq_scan_policied"}
 
-    def test_admin_bypass_is_unaffected(self, reload_db, monkeypatch):
+    def test_admin_bypass_is_unaffected(self, db_at_tmp, monkeypatch):
         """Admin/no-policy unchanged (§12)."""
         monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
         from app.api import v2_scan
@@ -867,7 +865,7 @@ class TestScanAccessPolicyBqBranch:
         monkeypatch.setattr(v2_scan, "_run_bq_scan", lambda bq, sql, **kw: (admin_table, {}))
         monkeypatch.setattr(v2_scan, "_resolve_schema", lambda *a, **kw: {"secret_col": "STRING"})
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register_policied_bq_table(conn, "bq_scan_policied_admin")
@@ -880,7 +878,7 @@ class TestScanAccessPolicyBqBranch:
         got = parse_ipc_bytes(ipc_bytes)
         assert got.column("secret_col").to_pylist() == ["admin-visible-row"]
 
-    def test_non_policied_bq_table_is_unaffected(self, reload_db, monkeypatch):
+    def test_non_policied_bq_table_is_unaffected(self, db_at_tmp, monkeypatch):
         """The inert case: a table with no access_policy_sql keeps the
         pre-existing (unfiltered) BQ-scan behavior exactly."""
         from app.api import v2_scan
@@ -893,7 +891,7 @@ class TestScanAccessPolicyBqBranch:
         fake_table = pa.table({"event_date": ["2026-04-27"], "country_code": ["CZ"]})
         monkeypatch.setattr(v2_scan, "_run_bq_scan", lambda bq, sql, **kw: (fake_table, {}))
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)  # registers "bq_view" with no access_policy_sql
             user = {"id": "admin1", "email": "a@x.com"}

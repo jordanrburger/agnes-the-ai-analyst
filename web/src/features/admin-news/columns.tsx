@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react'
 import { Badge } from '@keboola/design'
-import { RowActions, type Column, type RowAction } from '../../patterns'
+import { RowActions, Timestamp, type Column, type RowAction } from '../../patterns'
 import type { NewsVersionSummary } from './api'
-import { formatUtc } from './format'
 
 export function searchText(v: NewsVersionSummary): string[] {
   return [String(v.version), v.status, v.created_by ?? '', v.intro_preview]
@@ -19,9 +18,13 @@ export const VERSION_COLUMNS: Column<NewsVersionSummary>[] = [
       </Badge>
     ),
   },
-  { id: 'created', header: 'Created', cell: (v) => formatUtc(v.created_at) },
+  { id: 'created', header: 'Created', cell: (v) => <Timestamp value={v.created_at} /> },
   { id: 'by', header: 'By', cell: (v) => v.created_by ?? '' },
-  { id: 'published', header: 'Published', cell: (v) => formatUtc(v.published_at) },
+  {
+    id: 'published',
+    header: 'Published',
+    cell: (v) => <Timestamp value={v.published_at} empty="" />,
+  },
   { id: 'intro', header: 'Intro preview', cell: (v) => v.intro_preview },
 ]
 
