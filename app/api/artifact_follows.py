@@ -475,8 +475,8 @@ def set_rule(body: RuleCreate, request: Request, user: dict = Depends(_person)) 
     return _rule_out(row)
 
 
-@router.delete("/api/me/personal-agent/rules/{rule_id}", status_code=202, response_model=RuleItem)
-def remove_rule(rule_id: str, request: Request, user: dict = Depends(_person)) -> dict:
+@router.delete("/api/me/personal-agent/rules/{rule_id}", status_code=204)
+def remove_rule(rule_id: str, request: Request, user: dict = Depends(_person)) -> None:
     """Propose removing a standing rule. Only from your own turn in a chat with your personal agent. The rule stays in force until you confirm the removal outside the chat."""
     from src.personal_agent import rules
 
@@ -487,10 +487,9 @@ def remove_rule(rule_id: str, request: Request, user: dict = Depends(_person)) -
     log_safe(
         user_id=human_id(user), action="personal_agent.rule.remove", resource=row["id"], params={"target": rule_id}
     )
-    return _rule_out(row)
 
 
-@router.post("/api/me/personal-agent/rules/{rule_id}/confirm", response_model=RuleItem)
+@router.post("/api/me/personal-agent/rules/{rule_id}/confirmation", response_model=RuleItem)
 def confirm_rule(rule_id: str, user: dict = Depends(_confirming_person)) -> dict:
     """Confirm a proposed rule or removal so it takes effect. Refused to an agent session, an agent token and any credential that carries a chat session."""
     from src.personal_agent import rules
@@ -508,7 +507,7 @@ def confirm_rule(rule_id: str, user: dict = Depends(_confirming_person)) -> dict
     return _rule_out(row)
 
 
-@router.post("/api/me/personal-agent/rules/{rule_id}/reject", status_code=204)
+@router.post("/api/me/personal-agent/rules/{rule_id}/rejection", status_code=204)
 def reject_rule(rule_id: str, user: dict = Depends(_confirming_person)) -> None:
     """Reject a proposed rule or removal. Refused to an agent session, an agent token and any credential that carries a chat session."""
     from src.personal_agent import rules

@@ -740,6 +740,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "metric_get",
     "certified_queries_list",
     "certified_query_get",
+    "decisions_list",
+    "decision_get",
     "certification_request_suggest",
     "certification_request_file",
     "certification_request_list",
@@ -901,6 +903,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_semantic_coverage",
     "admin_telemetry_ingest_status",
     "admin_telemetry_identities",
+    "admin_telemetry_required",
     "admin_telemetry_identity_assign",
     "admin_telemetry_identity_unassign",
     # Cross-domain, cross-SOURCE completeness (F4.1) — what each connected
@@ -1359,6 +1362,16 @@ def _graph_scope(headers_fn: Callable[[], dict[str, str]]) -> Any:
     return read_scope_for_request(caller)
 
 
+async def _graph_marked(
+    headers_fn: Callable[[], dict[str, str]], scope: Any, call: Callable[..., Any], *args, **kwargs
+):
+    from src.sharepoint_access import turn_marks
+
+    auth_header = headers_fn().get("Authorization", "")
+    token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
+    return await turn_marks.run_graph_marked(turn_marks.session_for_token(token), scope, call, *args, **kwargs)
+
+
 #: The fact-graph query tools — every one of them 404s (``facts_disabled``)
 #: while the ``facts`` feature switch is off, so ``tools/list`` must not offer
 #: them then: each tool's own description tells the agent to reach for it
@@ -1462,6 +1475,8 @@ ADMIN_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 CHAT_SESSION_TOOL_NAMES: frozenset[str] = frozenset({"remember"})
+
+DECISION_TOOL_NAMES: frozenset[str] = frozenset({"decisions_list", "decision_get"})
 
 ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
     n for n in FOUNDATION_TOOL_NAMES if n.startswith(("artifact_", "design_system_", "admin_artifacts_"))
@@ -1620,6 +1635,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         run_cancel_on = False
     if not run_cancel_on:
         hidden.add("agent_run_cancel")
+    try:
+        from app.instance_config import get_company_decisions_enabled
+
+        decisions_on = get_company_decisions_enabled()
+    except Exception:  # noqa: BLE001
+        decisions_on = False
+    if not decisions_on:
+        hidden |= DECISION_TOOL_NAMES
     return frozenset(hidden)
 
 
@@ -2409,6 +2432,59 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             body = r.json()
             body.pop("reference", None)
+            return body
+
+    @tool(read_only=True)
+    async def decisions_list(query: str = "", domain_id: str = "", limit: int = 50) -> dict:
+        """List the company decisions you must follow: binding choices the organization has made, with who decided and when.
+
+        A company decision outranks memory notes and documents. Follow it, and
+        cite its `id` when you rely on one. Only active (binding) decisions are
+        returned. The reply is `{items, has_more}`; each item carries `title`,
+        `statement`, `decided_by_name`, `decided_at`, `domain_id` and
+        `review_overdue`.
+
+        Args:
+            query: Keep decisions whose title or statement contains this text.
+            domain_id: Keep only decisions governing this memory domain.
+            limit: Page size, 1-200 (default 50).
+
+        Mirrors ``GET /api/decisions`` and ``agnes decision list``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/decisions",
+                headers=headers_fn(),
+                params={
+                    "status": "active",
+                    "limit": limit,
+                    **({"q": query} if query else {}),
+                    **({"domain_id": domain_id} if domain_id else {}),
+                },
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def decision_get(decision_id: str) -> dict:
+        """Read one company decision: what was decided, why, who decided it and what it replaced.
+
+        Only a binding (active) decision is returned. A pending, rejected,
+        superseded or retired one is reported as not found, because none of
+        them binds anyone.
+
+        Args:
+            decision_id: The decision's `id` as `decisions_list` reports it.
+
+        Mirrors ``GET /api/decisions/{id}`` and ``agnes decision show``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/decisions/{_path_segment(decision_id)}", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            body = r.json()
+            if not body.get("binding"):
+                raise ValueError("decision_not_found: no binding decision with this id")
             return body
 
     @tool(read_only=True)
@@ -3911,9 +3987,10 @@ def register_foundation_tools(
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
         try:
-            return await asyncio.to_thread(
-                graph_repo().search,
+            return await _graph_marked(
+                headers_fn,
                 scope,
+                graph_repo().search,
                 type=type,
                 filters=filters or {},
                 q=q,
@@ -3993,8 +4070,8 @@ def register_foundation_tools(
         scope = _graph_scope(headers_fn)
         wanted = list(types) if types else list(DEFAULT_FACET_TYPES)
         return {
-            "facets": await asyncio.to_thread(
-                graph_repo().facet_values, scope, types=wanted, limit_per_type=limit_per_type
+            "facets": await _graph_marked(
+                headers_fn, scope, graph_repo().facet_values, types=wanted, limit_per_type=limit_per_type
             )
         }
 
@@ -4061,9 +4138,10 @@ def register_foundation_tools(
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
         try:
-            result = await asyncio.to_thread(
-                graph_repo().neighbors,
+            result = await _graph_marked(
+                headers_fn,
                 scope,
+                graph_repo().neighbors,
                 subject_id,
                 edge_types=edge_types,
                 depth=depth,
@@ -4158,9 +4236,10 @@ def register_foundation_tools(
 
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
-        result = await asyncio.to_thread(
-            graph_repo().edges,
+        result = await _graph_marked(
+            headers_fn,
             scope,
+            graph_repo().edges,
             edge_type=edge_type,
             src_type=src_type,
             dst_type=dst_type,
@@ -4219,7 +4298,7 @@ def register_foundation_tools(
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
         try:
-            result = await asyncio.to_thread(graph_repo().claims, scope, subject_id, limit=limit)
+            result = await _graph_marked(headers_fn, scope, graph_repo().claims, subject_id, limit=limit)
         except SubjectNotFound:
             raise ValueError(_GRAPH_NOT_FOUND_HINT.format(subject_id=subject_id)) from None
         return compact_listing(
@@ -5873,6 +5952,22 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/admin/telemetry/ingest", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="List Required Telemetry Members")
+    async def admin_telemetry_required(stale_after_days: int = 7) -> dict:
+        """Members of the groups that must send session telemetry and when each one's last session arrived (admin only); `stale` when none arrived within `stale_after_days`.
+
+        Mirrors ``GET /api/admin/telemetry/required`` and ``agnes admin telemetry required``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/telemetry/required",
+                headers=headers_fn(),
+                params={"stale_after_days": stale_after_days},
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -10820,7 +10915,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=True, title="Personal Agent Status")
+    @tool(read_only=True, title="Read Personal Agent Status")
     async def personal_agent_status() -> dict:
         """Read your personal artifact agent: whether it wakes, this month's spend, your standing rules and its latest wakes.
 
@@ -10836,7 +10931,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=True, title="Personal Agent Rules")
+    @tool(read_only=True, title="List Personal Agent Rules")
     async def personal_agent_rules() -> dict:
         """List your standing rules for what your personal artifact agent should tell you about, and the changes proposed to them.
 
@@ -10955,7 +11050,7 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            return {"proposed": "removal", "rule_id": rule_id}
 
     @tool(read_only=True)
     async def content_system_list(kind: str | None = None, limit: int = 50, offset: int = 0) -> dict:

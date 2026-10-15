@@ -73,6 +73,8 @@ MigrationTask = GenericCopyTask
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
     "admin_queue_notification_state": ["queue_key"],
+    "personal_agents": ["user_id"],
+    "personal_agent_spend": ["attempt_id"],
     "admin_queue_backlog": ["queue_key", "item_id"],
     "notification_inbox_seen": ["user_id"],
     "chat_broker_tickets": ["token"],
@@ -187,6 +189,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # per-type companion to graph_collection_stats (0110) — PG-only with no
     # DuckDB source; keyed by (collection, type), not "id".
     "node_collection_type_counts": ["corpus_id", "type"],
+    "node_collection_acl_membership": ["corpus_id", "acl_set_id", "fact_id"],
     # conversation-corpus push sink resume point (0118) — PG-only with no
     # DuckDB source; keyed by the sink's name, not "id".
     "export_watermarks": ["name"],

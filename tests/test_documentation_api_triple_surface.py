@@ -50,6 +50,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/certification-requests": ("certification-request list", "certification_request_list"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
+    "/api/decisions": ("decision list", "decisions_list"),
+    "/api/decisions/{decision_id}": ("decision show", "decision_get"),
     "/api/notifications": ("notifications list", "notifications_list"),
     "/api/notifications/unread-count": ("notifications list", "notifications_list"),
     "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
@@ -171,6 +173,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/semantic-coverage": ("admin semantic coverage tables", "admin_semantic_coverage"),
     "/api/admin/telemetry/ingest": ("admin telemetry ingest-status", "admin_telemetry_ingest_status"),
     "/api/admin/telemetry/identities": ("admin telemetry identities", "admin_telemetry_identities"),
+    "/api/admin/telemetry/required": ("admin telemetry required", "admin_telemetry_required"),
     "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
     # Cross-domain, cross-source completeness (F4.1) — deliberately a
     # DIFFERENT path from the Keboola-only report above, which it aggregates
@@ -1218,15 +1221,34 @@ _EXEMPT: dict[str, str] = {
         "is the only way in, behind interactive approval, and it only proposes - the person applies it with "
         "`agnes personal-agent rules confirm`"
     ),
-    "/api/me/personal-agent/rules/{rule_id}/confirm": (
+    "/api/me/personal-agent/rules/{rule_id}/confirmation": (
         "confirming a proposed standing rule or removal is the person's own decision and is refused to an agent "
         "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
         "confirm`) and never an MCP tool: a tool an agent can call would let it approve its own proposal"
     ),
-    "/api/me/personal-agent/rules/{rule_id}/reject": (
+    "/api/me/personal-agent/rules/{rule_id}/rejection": (
         "rejecting a proposed standing rule or removal is the person's own decision and is refused to an agent "
         "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
         "reject`) and never an MCP tool, on the same reasoning as confirm"
+    ),
+    "/api/decisions/{decision_id}/supersession": (
+        "person credential only: reached by `agnes decision supersede`; an agent never records or changes a "
+        "company decision (invariant 1), so there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/retirement": (
+        "person credential only: reached by `agnes decision retire`; an agent never ends a company decision, "
+        "so there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/reaffirmation": (
+        "person credential only: reached by `agnes decision reaffirm`; an agent never vouches for a company "
+        "decision, so there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/confirmation": (
+        "only the named decider confirms, with their own credential: reached by `agnes decision confirm`; "
+        "there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/rejection": (
+        "person credential only: reached by `agnes decision reject`; there is no MCP tool"
     ),
     "/api/admin/semantic-layer/page-context": (
         "the /admin/semantic-layer page's own form vocabulary and sync status strip; the data it labels is "

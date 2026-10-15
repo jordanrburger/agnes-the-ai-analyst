@@ -535,7 +535,10 @@ Response (`200`):
   "blocked_by": "people_outside_group",
   "people_outside_group": 3,
   "non_people_inside_group": 0,
-  "withheld_types": ["memory_domain", "memory_domain_curation", "memory_item", "slack_channel", "table"],
+  "withheld_types": [
+    "decision_domain", "memory_domain", "memory_domain_curation",
+    "memory_item", "slack_channel", "table"
+  ],
   "dry_run": false
 }
 ```
@@ -4969,10 +4972,10 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/me/personal-agent/digests — `GET ?limit=` (1-30, default 7): the caller's latest daily digests as `[{id, local_date, timezone, state (ready|delivered), created_at, delivered_at, items: [{id, event_id, summary, created_at, artifact_id, artifact_title, artifact_url}], skipped: [{event_id, kind, created_at, reported, artifact_id, artifact_title, artifact_url}], unavailable_count}]`. A digest is composed once per local date at `digest_local_time` in the caller's `timezone` (UTC until set) without a model call. Access is rechecked on every read: an item, skipped change or comment thread the caller can no longer see is only counted in `unavailable_count`. Same gates as the settings route. CLI `agnes personal-agent digests`, MCP `personal_agent_digests`.
 - /api/me/personal-agent/digests/{digest_id} — `GET` one digest (`404 digest_not_found` for another person's or an unknown id). CLI `agnes personal-agent digests ID`, MCP `personal_agent_digests`.
 - /api/me/personal-agent/missed — `POST {event_id}` (`201`) reports a change the agent judged unimportant as one the caller wanted to hear about: `{event_id, reported_at, already_reported}`. `404 event_not_found` unless the event is one of the caller's own recorded dispositions; one report per event. Counted in `GET /api/me/personal-agent` as `missed_reports`. Audited `personal_agent.missed.report`. CLI `agnes personal-agent missed EVENT_ID`, MCP `personal_agent_report_missed`.
-- /api/me/personal-agent/rules — `GET` the caller's active standing rules and the changes proposed to them `[{id, version, text, source_message_id, created_at, state: active|proposed, action: set|remove, replaces}]`; `POST {text, replaces?}` (`202`) proposes one or a replacement; it takes effect only after `POST /api/me/personal-agent/rules/{rule_id}/confirm`. The write is refused unless the request is made from the caller's own open human turn in a chat with their personal agent (`403 rules_need_a_chat_turn`, `403 not_your_personal_agent`, `403 human_turn_required`), `400 rules_too_long` past `personal_agent.rules_max_chars`, `400 too_many_pending_rules` at 20 waiting proposals, `404 rule_not_found`; the rule's `source_message_id` is the turn's human message, set by the server. Audited `personal_agent.rule.set` (the text is not recorded). CLI `agnes personal-agent rules` (read), MCP `personal_agent_rules` and `personal_agent_rule_set` (which only proposes).
-- /api/me/personal-agent/rules/{rule_id} — `DELETE` (`202`, the proposal as a rule item with `action: remove`) proposes removing a rule, with the same chat-turn gate; the rule stays in force until the removal is confirmed. Audited `personal_agent.rule.remove`. MCP `personal_agent_rule_remove` only: no CLI command can carry a chat turn.
-- /api/me/personal-agent/rules/{rule_id}/confirm — `POST` applies a proposed rule or removal and returns the rule item (`404 rule_not_found`, `400 rules_too_long`). Refused (`require_human_credential`) with `403 sandbox_credential_not_allowed` to a credential that carries a chat session and `403 agent_pat_not_allowed` / `restricted_principal_not_allowed` to an agent token or session principal. Audited `personal_agent.rule.confirm`. CLI `agnes personal-agent rules confirm ID`; deliberately no MCP tool.
-- /api/me/personal-agent/rules/{rule_id}/reject — `POST` (`204`) drops a proposed rule or removal, with the same credential gate. Audited `personal_agent.rule.reject`. CLI `agnes personal-agent rules reject ID`; deliberately no MCP tool.
+- /api/me/personal-agent/rules — `GET` the caller's active standing rules and the changes proposed to them `[{id, version, text, source_message_id, created_at, state: active|proposed, action: set|remove, replaces}]`; `POST {text, replaces?}` (`202`) proposes one or a replacement; it takes effect only after `POST /api/me/personal-agent/rules/{rule_id}/confirmation`. The write is refused unless the request is made from the caller's own open human turn in a chat with their personal agent (`403 rules_need_a_chat_turn`, `403 not_your_personal_agent`, `403 human_turn_required`), `400 rules_too_long` past `personal_agent.rules_max_chars`, `400 too_many_pending_rules` at 20 waiting proposals, `404 rule_not_found`; the rule's `source_message_id` is the turn's human message, set by the server. Audited `personal_agent.rule.set` (the text is not recorded). CLI `agnes personal-agent rules` (read), MCP `personal_agent_rules` and `personal_agent_rule_set` (which only proposes).
+- /api/me/personal-agent/rules/{rule_id} — `DELETE` (`204`) proposes removing a rule; the proposal appears in `GET` with `action: remove`, with the same chat-turn gate; the rule stays in force until the removal is confirmed. Audited `personal_agent.rule.remove`. MCP `personal_agent_rule_remove` only: no CLI command can carry a chat turn.
+- /api/me/personal-agent/rules/{rule_id}/confirmation — `POST` applies a proposed rule or removal and returns the rule item (`404 rule_not_found`, `400 rules_too_long`). Refused (`require_human_credential`) with `403 sandbox_credential_not_allowed` to a credential that carries a chat session and `403 agent_pat_not_allowed` / `restricted_principal_not_allowed` to an agent token or session principal. Audited `personal_agent.rule.confirm`. CLI `agnes personal-agent rules confirm ID`; deliberately no MCP tool.
+- /api/me/personal-agent/rules/{rule_id}/rejection — `POST` (`204`) drops a proposed rule or removal, with the same credential gate. Audited `personal_agent.rule.reject`. CLI `agnes personal-agent rules reject ID`; deliberately no MCP tool.
 - /api/artifacts/{artifact_id}/data-settings
 - /api/artifacts/{artifact_id}/data
 - /api/artifacts/{artifact_id}/data/refresh
@@ -5804,6 +5807,28 @@ Audited as `certified_query.create`, `.update`, `.delete`, `.certify`, `.revoke`
 `.owner_assign`, `.owner_remove` and `.check_request`; the audit rows hold ids and hashes, never SQL or
 results. The CLI is `agnes certified-query`; agents read through the MCP tools
 `certified_queries_list` and `certified_query_get` (the reference result is not returned).
+
+### `/api/decisions` — Company decisions
+
+- /api/decisions
+- /api/decisions/{decision_id}
+- /api/decisions/{decision_id}/supersession
+- /api/decisions/{decision_id}/retirement
+- /api/decisions/{decision_id}/reaffirmation
+- /api/decisions/{decision_id}/confirmation
+- /api/decisions/{decision_id}/rejection
+
+The company decision log: binding decisions recorded by people with decision rights (a `decision_domain` grant on a memory domain, or admin). Behind the `company_decisions` switch (404 `feature_disabled` while off). Postgres app-state only: on the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
+
+- `GET /api/decisions?status=&domain_id=&q=&limit=&offset=` returns `{items, has_more}`. Readers see active decisions in domains they receive; owners and admins see every status in their domains; the recorder and decider of a pending or rejected decision see it.
+- `GET /api/decisions/{decision_id}` returns one decision, or 404 when you cannot see it.
+- `POST /api/decisions` (person credential, decision rights) records a decision. With `decided_by_user_id` naming someone else it is `pending` and binds nothing until that person confirms it.
+- `PATCH /api/decisions/{decision_id}` edits `title`, `rationale` or `review_by` only.
+- `POST /api/decisions/{decision_id}/supersession` records a replacement. It is active at once when you decided it, or pending until the named decider confirms it. When the body omits `domain_id`, the replacement keeps the predecessor's domain; an explicit `null` makes it organization-wide (admins only).
+- `POST /api/decisions/{decision_id}/retirement` ends a decision with a `reason` and rejects any pending replacement of it.
+- `POST /api/decisions/{decision_id}/reaffirmation` confirms a decision still holds and sets `review_by`.
+- `POST /api/decisions/{decision_id}/confirmation` lets the named decider, and only them, confirm a pending decision. It answers `409 predecessor_not_active` when the decision it would replace has since been retired or superseded.
+- `POST /api/decisions/{decision_id}/rejection` lets the named decider reject, or the recorder withdraw, a pending decision, with a `note`.
 
 ### `/api/certification-requests` — Certification requests
 
@@ -6660,8 +6685,13 @@ caller's breakdown cannot be expressed by a per-collection total.
 `{"corpus_ids": [...]}` scopes the rebuild to those collections, an absent/
 `null` body rebuilds every collection that currently carries a claim (the
 one-time backfill an operator runs once after this feature's migration,
-which creates the tables but does not backfill them). Response:
-`{"collections_rebuilt": n}`. CLI: `agnes admin graph stats rebuild
+which creates the tables but does not backfill them). The same call also
+recomputes `node_collection_acl_membership`, the per-SharePoint-ACL-set
+fact counts that Library facets and the facet typeahead read in SharePoint
+`document` mode. Database triggers keep that table current in the same
+transaction as every claim, binding and file change, and its migration
+backfills it, so this recompute is only a repair. Response:
+`{"collections_rebuilt": n, "acl_membership_collections_rebuilt": m}`. CLI: `agnes admin graph stats rebuild
 [--corpus-id ...]`; deliberately not MCP-exposed — an unscoped call
 recomputes the whole graph, an operator decision no analyst query needs.
 
@@ -8655,6 +8685,7 @@ fanned out into group members' installs and cannot be uninstalled
 
 - /api/otlp/v1/{signal} — `POST`: OTLP/HTTP protobuf export from Claude Code and Codex (`logs`, `traces`; `metrics` accepted and discarded). A person's sign-in session token, a person's or a service account's personal access token, or a `telemetry`-scoped token (which works only here); a chat, MCP-OAuth, agent or data-app credential gets `401`. 8 MB after decompression, 8 concurrent requests per process, `503` + `Retry-After` when busy. Postgres only (`501` on DuckDB).
 - /api/admin/telemetry/ingest — `GET` (admin): `{last_received_at, sessions: {total, last_24h}, batches_last_24h, unassigned_sessions, claimed_sessions, identities: {total, unassigned}, duplicate_summaries}`. `duplicate_summaries` counts sessions that still have a second summary row, never a merged session. CLI `agnes admin telemetry ingest-status`; MCP `admin_telemetry_ingest_status`.
+- /api/admin/telemetry/required — `GET` (admin) `?stale_after_days=<1-365>` (default 7) → `{stale_after_days, groups: [{name, found, members}], members: [{user_id, email, name, groups, last_telemetry_at, telemetry_token, stale}], stale_members}`: the active human members of the groups named by `session_telemetry.required_for_groups`, with when telemetry for one of their sessions last arrived (`client_sessions.last_telemetry_at`, advanced by every telemetry batch for the session and never by an uploaded transcript or a merge) and whether they hold an active telemetry token; `stale` when no session arrived within the window, stale rows first. A group that does not exist on the instance is listed with `found: false`. Postgres-only (`501` on a DuckDB app-state backend). CLI `agnes admin telemetry required`; MCP `admin_telemetry_required`.
 - /api/admin/telemetry/identities — `GET` (admin) `?unassigned=<bool>&limit=<1-500>` → `{identities: [{id, kind, value, user_id, user_email, assigned_by, assigned_at, first_seen_at, last_seen_at, sessions}]}`: the client identities seen through shared tokens. CLI `agnes admin telemetry identities`; MCP `admin_telemetry_identities`.
 - /api/admin/telemetry/identities/{identity_id} — `PUT {user}` (an e-mail or user id; `404` for an unknown identity or user) assigns the identity to an account and moves its unassigned and admin-assigned sessions there (never token-, upload-, management- or client-owned ones) → the identity plus `reowned_sessions`; `DELETE` → `204` removes the assignment and returns its admin-assigned sessions to unassigned. CLI `agnes admin telemetry assign|unassign`; MCP `admin_telemetry_identity_assign`, `admin_telemetry_identity_unassign`. `422 user_not_assignable` for an inactive or non-human account. Postgres only (`501` on DuckDB).
 

@@ -2136,7 +2136,7 @@ chat session of the caller's own personal agent, on a web or chat surface, with
 an open turn of that person and no schedule, trigger, delegation or API run
 behind it. Even then they only create a pending change (`state: proposed`, at
 most 20 at a time); the rule or removal takes effect when the person confirms it
-with `POST /api/me/personal-agent/rules/{rule_id}/confirm` (`agnes personal-agent
+with `POST /api/me/personal-agent/rules/{rule_id}/confirmation` (`agnes personal-agent
 rules confirm ID`) or drops it with `.../reject`. Both are refused
 (`require_human_credential`: `403 sandbox_credential_not_allowed`) to an agent
 session and to any credential that carries one, are CLI and REST only, and are never MCP tools, so
@@ -2190,8 +2190,8 @@ interactive authorization and approval policy (ADR 0013 §8).
 Surfaces: `GET /api/me/personal-agent` (binding, month spend, rules, the latest
 wakes with their disposition counts, parked items waiting and missed reports),
 `GET|POST /api/me/personal-agent/rules`, `DELETE
-/api/me/personal-agent/rules/{rule_id}` (both answer `202` with the proposal),
-`POST /api/me/personal-agent/rules/{rule_id}/confirm|reject`, `GET
+/api/me/personal-agent/rules/{rule_id}` (`202` and `204`; the proposal appears in `GET`),
+`POST /api/me/personal-agent/rules/{rule_id}/confirmation|rejection`, `GET
 /api/me/personal-agent/digests` and `/digests/{digest_id}`, `POST
 /api/me/personal-agent/missed`; the page `/me/personal-agent`; CLI `agnes
 personal-agent runs|rules [confirm|reject ID]|digests|missed` and `agnes artifact

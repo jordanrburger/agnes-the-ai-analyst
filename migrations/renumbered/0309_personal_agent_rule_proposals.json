@@ -1,6 +1,10 @@
 {
   "apply": [
-    "0312_sharepoint_graph_aliases"
+    "0312_sharepoint_graph_aliases",
+    "0313_session_last_telemetry",
+    "0314_company_decisions",
+    "0311_sharepoint_chat_marks",
+    "0317_node_acl_membership"
   ],
-  "stamp": "0315_pa_rule_proposals"
+  "stamp": "0320_pa_rule_proposals"
 }

@@ -62,6 +62,9 @@ _REASONS: dict[str, str] = {
     "agent_share_changed": "You own this agent",
     "agent_shared_with_you": "You're in a group it was shared with",
     "folder_reindex": "You asked to reindex this folder",
+    "decision_confirmation_requested": "A decision was recorded in your name",
+    "decision_rejected": "You decided or recorded this decision",
+    "decision_retired": "You decided or recorded this decision",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -72,6 +75,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "artifact_expiry",
         "artifact_code_review",
         "sharepoint_crawl_overdue",
+        "decision_confirmation_requested",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

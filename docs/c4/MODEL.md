@@ -271,7 +271,7 @@ create_app() and the lifespan build the one FastAPI application every role runs.
   - → `wkOrchestrator` SyncOrchestrator — Rebuilds master views before serving when AGNES_REBUILD_ON_BOOT is set and the process holds the worker role [in-process]
   - → `apiAppStateSchema` App-state schema models — Upgrades the Postgres schema to head and takes the seed lease at boot [in-process]
   - → `apiTelemetry` Metrics, logging and debug panels — Sets up JSON logging, HTTP metrics, the /metrics route and dev debug panels [in-process]
-  - → `coordination` Coordination backend — slack-socket-mode leader lease [Redis]
+  - → `coordination` Coordination backend — slack-socket-mode leader lease; restarts Socket Mode on slack-secrets-changed [Redis]
 - Used by:
   - ← `apiBroker` Secret broker — Replays agnes API and MCP calls in-process under a minted session token [ASGI]
   - ← `apiMcp` MCP server — Foundation tools call the REST API over loopback with the caller's bearer [HTTP]
@@ -525,6 +525,7 @@ Every app-state repository, one module per table family: identity and grants, th
   - ← `apiAudit` Audit log — audit_log rows [in-process]
   - ← `apiGrants` Grant resolution — resource_grants, groups and memberships [in-process]
   - ← `apiRepoFactory` Repositories factory — Constructs the class registered for the active backend [in-process]
+  - ← `apiDecisions` Company decisions API — company_decisions, resource_grants, memory_domains, users [in-process]
   - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, memory items, metrics and glossary [in-process]
 
 ##### App-state schema models — `apiAppStateSchema`
@@ -824,6 +825,18 @@ Corporate memory: memory domains, memory signals, the proposal review queue and 
   - ← `cliAdminContent` Admin commands for content and observability — Memory, memory domains and digests [HTTPS]
   - ← `spaAdminStore` Admin pages for the store and marketplaces — Studio domains, authoring suggestions and digests [HTTPS]
   - ← `spaImprovement` Improvement page — Proposals, decisions, retargeting, checks, items, item usage, memory domains and open knowledge questions [HTTPS]
+
+##### Company decisions API — `apiDecisions`
+
+*Component · FastAPI*
+
+/api/decisions: the decision log of binding company decisions. Recording, confirming, superseding and retiring need a person credential and decision rights (a decision_domain grant); a decision recorded for someone else stays pending until they confirm it. Reads follow corporate memory's domain audience.
+
+- Uses:
+  - → `apiRepositories` App-state repositories — company_decisions, resource_grants, memory_domains, users [in-process]
+  - → `apiNotify` Notifications and operator mirrors — Confirmation requests, rejections and retirements [in-process]
+- Used by:
+  - ← `cliKnowledge` Knowledge, semantics and sources commands — /api/decisions [HTTPS]
 
 ##### Collections and fact graph API — `apiCollectionsApi`
 
@@ -1400,6 +1413,7 @@ Write-only PUT and DELETE plus presence-only GET for datasource credentials, the
 - Uses:
   - → `apiConfig` Runtime configuration, switches and secrets — Fernet-encrypted system_secrets [in-process]
   - → `appState` App state — Vault rows and audit [SQL]
+  - → `coordination` Coordination backend — Publishes slack-secrets-changed [Redis]
 - Used by:
   - ← `cliAdminData` Admin commands for data, access and the instance — Write-only secrets [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Datasource credentials [HTTPS]
@@ -1539,6 +1553,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - → `stateDisk` Instance data disk — Reads report files to send; stores attachments fetched from the tracker [File]
   - → `apiConfig` Runtime configuration, switches and secrets — Support intake URL, secret and cutover settings [in-process]
 - Used by:
+  - ← `apiDecisions` Company decisions API — Confirmation requests, rejections and retirements [in-process]
   - ← `apiArtifactsService` Artifacts service — Mention and decision notifications [in-process]
   - ← `apiArtifactsSharing` Artifacts sharing — Grantee, access-request and mention notifications [in-process]
   - ← `apiMarketplaceApi` Marketplace and Store API — Review verdict and verification notices to submitters and authors [in-process]
@@ -2710,7 +2725,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `gateway` role: gateway — Routing leases, replay streams, notification pub/sub [Redis]
   - ← `worker` role: worker — Singleton leases for some job kinds; publishes notify:{user} [Redis]
   - ← `telegramBot` Telegram bot — telegram-poll leader lease; publishes notify:{user} [Redis]
-  - ← `apiAppFactory` App factory and process roles — slack-socket-mode leader lease [Redis]
+  - ← `apiAppFactory` App factory and process roles — slack-socket-mode leader lease; restarts Socket Mode on slack-secrets-changed [Redis]
   - ← `apiConfig` Runtime configuration, switches and secrets — Announces a rotated secret so other replicas re-read it [Redis]
   - ← `apiTelemetry` Metrics, logging and debug panels — Coordination health collector [Redis]
   - ← `apiAuthProviders` Sign-in providers — Auth rate-limit buckets [Redis]
@@ -2723,6 +2738,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `apiArtifactsLiveData` Artifacts live data — Viewer-mode per-reader cache [Redis]
   - ← `apiStore` Store guardrails — Review-in-flight marker [Redis]
   - ← `apiDataApps` Hosted data apps — Wake lease and last-request touch [Redis]
+  - ← `apiVaultSecrets` Vault secret endpoints — Publishes slack-secrets-changed [Redis]
   - ← `apiOnboarding` Onboarding and self-service API — CLI login state [Redis]
   - ← `apiUsage` Usage and sessions admin API — One-shot chat tail tickets [Redis]
   - ← `apiNotify` Notifications and operator mirrors — Publishes notify:{user} [Redis]
@@ -3059,12 +3075,13 @@ agnes query, catalog, schema, describe, sample, explore, search and snapshot. sc
 
 *Component · Python*
 
-Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, the memory items the user receives (list, dismiss, restore, report), connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients; collection file and job paths and documentation slugs are percent-encoded, other ids are interpolated as typed.
+Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, the memory items the user receives (list, dismiss, restore, report), the company decision log (agnes decision), connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients; collection file and job paths and documentation slugs are percent-encoded, other ids are interpolated as typed.
 
 - Uses:
   - → `apiSemanticApi` Semantic layer API — Semantic models, their annotations and feedback [HTTPS]
   - → `apiCatalog` Catalog and table metadata API — Glossary [HTTPS]
   - → `apiCollectionsApi` Collections and fact graph API — Collections and the fact graph [HTTPS]
+  - → `apiDecisions` Company decisions API — /api/decisions [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Documentation and the connector manifest [HTTPS]
   - → `apiManifest` Distribution and sync API — Connector attachments [HTTPS]
   - → `apiSourceConnections` Source connections — Per-user data-source credentials [HTTPS]

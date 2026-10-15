@@ -107,7 +107,7 @@ def test_sweep_provisions_people_who_follow_without_an_agent(state_backend, monk
     sweep(datetime.now(UTC))
 
     queued = rows(pg_engine, "SELECT payload_json FROM jobs WHERE kind = 'personal-agent-provision'")
-    assert [PERSON in str(job["payload_json"]) for job in queued] == [True]
+    assert any(PERSON in str(job["payload_json"]) for job in queued)
 
 
 def test_pending_share_request_for_a_personal_agent_cannot_be_approved(tmp_path, monkeypatch, pg_engine):

@@ -938,6 +938,16 @@ def _watch_remove(ctx: _Ctx) -> None:
         ctx.quoted(channel)
 
 
+def _personal_agent_settings(ctx: _Ctx) -> None:
+    ctx.strong("change your personal agent settings")
+    for label, key in (("Follow automatically", "auto_follow"), ("Paused", "paused")):
+        value = ctx.get(key)
+        if isinstance(value, bool):
+            ctx.fact(label, "yes" if value else "no")
+    ctx.fact("Digest time", _str(ctx.get("digest_local_time")))
+    ctx.fact("Time zone", _str(ctx.get("timezone")))
+
+
 def _follow_add(ctx: _Ctx) -> None:
     _resolve(ctx)
     ctx.strong("follow")
@@ -1360,6 +1370,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_access_request_decide": ("Answer a request for access", _access_request_decide),
     "artifact_code_review": ("Check live-data code for risks", _code_review),
     "artifact_follow_add": ("Follow an artifact", _follow_add),
+    "personal_agent_settings": ("Change your personal agent settings", _personal_agent_settings),
     "artifact_follow_remove": ("Stop following an artifact", _follow_remove),
     "personal_agent_rule_set": ("Propose a rule for your personal agent", _rule_set),
     "personal_agent_rule_remove": ("Propose removing a rule from your personal agent", _rule_remove),

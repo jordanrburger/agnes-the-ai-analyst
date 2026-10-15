@@ -33,13 +33,13 @@ export function personalAgentApi(api: ApiClient) {
       unwrap(api.PATCH('/api/me/personal-agent/settings', { body })),
     confirmRule: (ruleId: string) =>
       unwrap(
-        api.POST('/api/me/personal-agent/rules/{rule_id}/confirm', {
+        api.POST('/api/me/personal-agent/rules/{rule_id}/confirmation', {
           params: { path: { rule_id: ruleId } },
         }),
       ),
     rejectRule: (ruleId: string) =>
       unwrap(
-        api.POST('/api/me/personal-agent/rules/{rule_id}/reject', {
+        api.POST('/api/me/personal-agent/rules/{rule_id}/rejection', {
           params: { path: { rule_id: ruleId } },
         }),
       ),

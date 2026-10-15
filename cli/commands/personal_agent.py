@@ -80,7 +80,7 @@ def rules(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")):
 @rules_app.command("confirm")
 def confirm(rule_id: str = typer.Argument(..., help="Id of the proposed rule or removal, from `rules`")):
     """Apply a rule or removal your agent proposed. Run it yourself in your own terminal: a credential that belongs to an agent session is refused."""
-    resp = api_post(f"/api/me/personal-agent/rules/{quote(rule_id, safe='')}/confirm")
+    resp = api_post(f"/api/me/personal-agent/rules/{quote(rule_id, safe='')}/confirmation")
     if resp.status_code != 200:
         _fail(resp)
     rule = resp.json()
@@ -90,7 +90,7 @@ def confirm(rule_id: str = typer.Argument(..., help="Id of the proposed rule or 
 @rules_app.command("reject")
 def reject(rule_id: str = typer.Argument(..., help="Id of the proposed rule or removal, from `rules`")):
     """Drop a rule or removal your agent proposed. Run it yourself in your own terminal: a credential that belongs to an agent session is refused."""
-    resp = api_post(f"/api/me/personal-agent/rules/{quote(rule_id, safe='')}/reject")
+    resp = api_post(f"/api/me/personal-agent/rules/{quote(rule_id, safe='')}/rejection")
     if resp.status_code != 204:
         _fail(resp)
     typer.echo("proposal rejected")
