@@ -5579,6 +5579,60 @@
         "title": "AiKeyStatus",
         "type": "object"
       },
+      "AliasProvenanceRebuildRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "corpus_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corpus Ids"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          }
+        },
+        "title": "AliasProvenanceRebuildRequest",
+        "type": "object"
+      },
+      "AliasProvenanceRebuildResult": {
+        "properties": {
+          "collections": {
+            "title": "Collections",
+            "type": "integer"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "rows_written": {
+            "title": "Rows Written",
+            "type": "integer"
+          },
+          "unresolved": {
+            "title": "Unresolved",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collections",
+          "rows_written",
+          "unresolved",
+          "dry_run"
+        ],
+        "title": "AliasProvenanceRebuildResult",
+        "type": "object"
+      },
       "AllowanceBody": {
         "properties": {
           "daily_usd": {
@@ -18569,6 +18623,238 @@
         "title": "CodeReviewRerun",
         "type": "object"
       },
+      "CollectionFileListOut": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionFileOut"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "files",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "CollectionFileListOut",
+        "type": "object"
+      },
+      "CollectionFileOut": {
+        "properties": {
+          "corpus_id": {
+            "title": "Corpus Id",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "string"
+          },
+          "file_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Type"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "parent_file_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent File Id"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "processing_detail": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Processing Detail"
+          },
+          "processing_status": {
+            "title": "Processing Status",
+            "type": "string"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "file_id",
+          "corpus_id",
+          "filename",
+          "processing_status"
+        ],
+        "title": "CollectionFileOut",
+        "type": "object"
+      },
+      "CollectionListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CollectionListOut",
+        "type": "object"
+      },
+      "CollectionOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name"
+        ],
+        "title": "CollectionOut",
+        "type": "object"
+      },
       "ColumnMetadataItem": {
         "properties": {
           "basetype": {
@@ -18688,6 +18974,521 @@
           "status"
         ],
         "title": "CommentStatusUpdate",
+        "type": "object"
+      },
+      "CompanyDecisionIn": {
+        "properties": {
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By User Id"
+          },
+          "domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Id"
+          },
+          "rationale": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rationale"
+          },
+          "review_by": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review By"
+          },
+          "source_refs": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyDecisionSourceRef"
+            },
+            "maxItems": 20,
+            "title": "Source Refs",
+            "type": "array"
+          },
+          "statement": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Statement",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "statement"
+        ],
+        "title": "CompanyDecisionIn",
+        "type": "object"
+      },
+      "CompanyDecisionListOut": {
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyDecisionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "title": "CompanyDecisionListOut",
+        "type": "object"
+      },
+      "CompanyDecisionOut": {
+        "properties": {
+          "binding": {
+            "title": "Binding",
+            "type": "boolean"
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decided_by_name": {
+            "title": "Decided By Name",
+            "type": "string"
+          },
+          "decided_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By User Id"
+          },
+          "domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "question_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Key"
+          },
+          "rationale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rationale"
+          },
+          "reaffirmed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reaffirmed At"
+          },
+          "reaffirmed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reaffirmed By"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded By"
+          },
+          "reject_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reject Note"
+          },
+          "rejected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejected At"
+          },
+          "rejected_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejected By"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "retire_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retire Reason"
+          },
+          "retired_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retired At"
+          },
+          "retired_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retired By"
+          },
+          "review_by": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review By"
+          },
+          "review_overdue": {
+            "title": "Review Overdue",
+            "type": "boolean"
+          },
+          "source_refs": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyDecisionSourceRef"
+            },
+            "title": "Source Refs",
+            "type": "array"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "superseded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded At"
+          },
+          "supersedes_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "statement",
+          "rationale",
+          "domain_id",
+          "status",
+          "binding",
+          "decided_by_user_id",
+          "decided_by_name",
+          "decided_at",
+          "recorded_by",
+          "recorded_at",
+          "confirmed_at",
+          "rejected_at",
+          "rejected_by",
+          "reject_note",
+          "supersedes_id",
+          "superseded_at",
+          "retired_at",
+          "retired_by",
+          "retire_reason",
+          "review_by",
+          "review_overdue",
+          "reaffirmed_at",
+          "reaffirmed_by",
+          "request_id",
+          "question_key",
+          "source_refs"
+        ],
+        "title": "CompanyDecisionOut",
+        "type": "object"
+      },
+      "CompanyDecisionPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "rationale": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rationale"
+          },
+          "review_by": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review By"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "CompanyDecisionPatch",
+        "type": "object"
+      },
+      "CompanyDecisionReaffirmIn": {
+        "properties": {
+          "review_by": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review By"
+          }
+        },
+        "title": "CompanyDecisionReaffirmIn",
+        "type": "object"
+      },
+      "CompanyDecisionRejectIn": {
+        "properties": {
+          "note": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "title": "CompanyDecisionRejectIn",
+        "type": "object"
+      },
+      "CompanyDecisionRetireIn": {
+        "properties": {
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "CompanyDecisionRetireIn",
+        "type": "object"
+      },
+      "CompanyDecisionSourceRef": {
+        "properties": {
+          "id": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "open_question",
+              "decision_request",
+              "memory_item",
+              "memory_proposal",
+              "artifact_decision",
+              "conversation",
+              "url"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "title": "CompanyDecisionSourceRef",
         "type": "object"
       },
       "ConfigSurfaceResponse": {
@@ -19943,19 +20744,35 @@
         "title": "CoverUpdate",
         "type": "object"
       },
+      "CoverageAction": {
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "href"
+        ],
+        "title": "CoverageAction",
+        "type": "object"
+      },
       "CoverageDomainCell": {
         "properties": {
           "action": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/CoverageAction"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Action"
+            ]
           },
           "detail": {
             "title": "Detail",
@@ -20007,6 +20824,58 @@
           "domains"
         ],
         "title": "CoverageSourceRow",
+        "type": "object"
+      },
+      "CoverageTag": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "resource_type": {
+            "title": "Resource Type",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "tagged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagged At"
+          },
+          "tagged_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagged By"
+          }
+        },
+        "required": [
+          "id",
+          "resource_type",
+          "resource_id",
+          "source_id"
+        ],
+        "title": "CoverageTag",
         "type": "object"
       },
       "CoverageTagCreate": {
@@ -31837,6 +32706,53 @@
           }
         },
         "title": "GraphSearchRequest",
+        "type": "object"
+      },
+      "GraphTypeCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "count"
+        ],
+        "title": "GraphTypeCount",
+        "type": "object"
+      },
+      "GraphTypeMapOut": {
+        "properties": {
+          "edge_types": {
+            "items": {
+              "$ref": "#/components/schemas/GraphTypeCount"
+            },
+            "title": "Edge Types",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/GraphTypeCount"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "types",
+          "total",
+          "edge_types"
+        ],
+        "title": "GraphTypeMapOut",
         "type": "object"
       },
       "GroupBrief": {
@@ -45135,6 +46051,105 @@
         "title": "OntologyDraftCreate",
         "type": "object"
       },
+      "OntologyDraftOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "document_sample": {
+            "items": {},
+            "title": "Document Sample",
+            "type": "array"
+          },
+          "dry_run_results": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dry Run Results"
+          },
+          "edge_types": {
+            "additionalProperties": true,
+            "title": "Edge Types",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "leftover_report": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leftover Report"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "node_types": {
+            "additionalProperties": true,
+            "title": "Node Types",
+            "type": "object"
+          },
+          "saved_model_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved Model Slug"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "OntologyDraftOut",
+        "type": "object"
+      },
       "OntologyDraftUpdate": {
         "properties": {
           "document_sample": {
@@ -45188,6 +46203,144 @@
         "title": "OntologyDraftUpdate",
         "type": "object"
       },
+      "OntologyDryRunEdge": {
+        "properties": {
+          "dst_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dst Type"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote"
+          },
+          "src_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Src Type"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "OntologyDryRunEdge",
+        "type": "object"
+      },
+      "OntologyDryRunFact": {
+        "properties": {
+          "attrs": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attrs"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "OntologyDryRunFact",
+        "type": "object"
+      },
+      "OntologyDryRunMiss": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sentence": {
+            "title": "Sentence",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sentence"
+        ],
+        "title": "OntologyDryRunMiss",
+        "type": "object"
+      },
+      "OntologyDryRunOut": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/OntologyDryRunEdge"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/OntologyDryRunFact"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "not_captured": {
+            "items": {
+              "$ref": "#/components/schemas/OntologyDryRunMiss"
+            },
+            "title": "Not Captured",
+            "type": "array"
+          }
+        },
+        "required": [
+          "facts",
+          "edges",
+          "not_captured"
+        ],
+        "title": "OntologyDryRunOut",
+        "type": "object"
+      },
       "OntologyDryRunRequest": {
         "properties": {
           "collection_id": {
@@ -45216,6 +46369,23 @@
         "title": "OntologyDryRunRequest",
         "type": "object"
       },
+      "OntologyImportOut": {
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/OntologyDraftOut"
+          },
+          "report": {
+            "title": "Report",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft",
+          "report"
+        ],
+        "title": "OntologyImportOut",
+        "type": "object"
+      },
       "OntologyImportRequest": {
         "properties": {
           "text": {
@@ -45227,6 +46397,25 @@
           "text"
         ],
         "title": "OntologyImportRequest",
+        "type": "object"
+      },
+      "OntologySaveOut": {
+        "properties": {
+          "model": {
+            "additionalProperties": true,
+            "title": "Model",
+            "type": "object"
+          },
+          "report": {
+            "title": "Report",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "report"
+        ],
+        "title": "OntologySaveOut",
         "type": "object"
       },
       "OpenInFullChatResponse": {
@@ -49484,8 +50673,127 @@
         "title": "PurchaseTechnicalView",
         "type": "object"
       },
+      "QueryDryRunResponse": {
+        "description": "What ``POST /api/query`` answers when ``dry_run`` is true.\n\nThe statement went through every check a real run applies and nothing was\nexecuted. ``engine`` is where a real run would execute it.\n``estimated_bytes`` is BigQuery's dry-run estimate and is ``null``\nelsewhere, with ``estimated_bytes_note`` saying why.\n``would_exceed_scan_cap`` is the verdict of the same scan cap a real run\nenforces, reported here instead of refused so the estimate stays readable.\n``rewritten_sql`` is the statement as it would be sent to the engine,\nwithout the row-limit wrapper; it is omitted, with\n``rewritten_sql_withheld`` naming the reason, whenever a table the\nstatement touches carries an access policy.",
+        "properties": {
+          "dry_run": {
+            "const": true,
+            "default": true,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "engine": {
+            "enum": [
+              "duckdb",
+              "bigquery",
+              "databricks"
+            ],
+            "title": "Engine",
+            "type": "string"
+          },
+          "estimated_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Bytes"
+          },
+          "estimated_bytes_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Bytes Note"
+          },
+          "rewritten_sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rewritten Sql"
+          },
+          "rewritten_sql_withheld": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rewritten Sql Withheld"
+          },
+          "row_scope": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Scope"
+          },
+          "scan_cap_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Cap Bytes"
+          },
+          "scan_cap_suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Cap Suggestion"
+          },
+          "would_exceed_scan_cap": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Would Exceed Scan Cap"
+          }
+        },
+        "required": [
+          "engine"
+        ],
+        "title": "QueryDryRunResponse",
+        "type": "object"
+      },
       "QueryRequest": {
         "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
           "limit": {
             "default": 1000,
             "title": "Limit",
@@ -51251,6 +52559,124 @@
           "body"
         ],
         "title": "ReplyCreate",
+        "type": "object"
+      },
+      "RequiredGroupRow": {
+        "properties": {
+          "found": {
+            "title": "Found",
+            "type": "boolean"
+          },
+          "members": {
+            "title": "Members",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "found",
+          "members"
+        ],
+        "title": "RequiredGroupRow",
+        "type": "object"
+      },
+      "RequiredMemberRow": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "last_telemetry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Telemetry At"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "telemetry_token": {
+            "title": "Telemetry Token",
+            "type": "boolean"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email",
+          "name",
+          "groups",
+          "last_telemetry_at",
+          "telemetry_token",
+          "stale"
+        ],
+        "title": "RequiredMemberRow",
+        "type": "object"
+      },
+      "RequiredTelemetryResponse": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredGroupRow"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredMemberRow"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "stale_after_days": {
+            "title": "Stale After Days",
+            "type": "integer"
+          },
+          "stale_members": {
+            "title": "Stale Members",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "stale_after_days",
+          "groups",
+          "members",
+          "stale_members"
+        ],
+        "title": "RequiredTelemetryResponse",
         "type": "object"
       },
       "RescopeSurfaceResponse": {
@@ -53748,6 +55174,137 @@
         "title": "SemanticEditOut",
         "type": "object"
       },
+      "SemanticFeedbackItem": {
+        "additionalProperties": true,
+        "properties": {
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sql"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "SemanticFeedbackItem",
+        "type": "object"
+      },
       "SemanticFeedbackListResponse": {
         "properties": {
           "count": {
@@ -53756,8 +55313,7 @@
           },
           "items": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticFeedbackItem"
             },
             "title": "Items",
             "type": "array"
@@ -53937,73 +55493,336 @@
         "title": "SemanticGlossaryDetail",
         "type": "object"
       },
+      "SemanticHealthCoverageSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "missing_count": {
+            "default": 0,
+            "title": "Missing Count",
+            "type": "integer"
+          },
+          "partial_count": {
+            "default": 0,
+            "title": "Partial Count",
+            "type": "integer"
+          }
+        },
+        "title": "SemanticHealthCoverageSummary",
+        "type": "object"
+      },
+      "SemanticHealthDuplicateMetric": {
+        "additionalProperties": true,
+        "properties": {
+          "expressions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Expressions",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SemanticHealthDuplicateMetric",
+        "type": "object"
+      },
+      "SemanticHealthFailingMetric": {
+        "additionalProperties": true,
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "metric_id": {
+            "title": "Metric Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "metric_id",
+          "error"
+        ],
+        "title": "SemanticHealthFailingMetric",
+        "type": "object"
+      },
+      "SemanticHealthInvalidModel": {
+        "additionalProperties": true,
+        "properties": {
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "validation_errors": {
+            "title": "Validation Errors"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "SemanticHealthInvalidModel",
+        "type": "object"
+      },
+      "SemanticHealthMetricRef": {
+        "additionalProperties": true,
+        "properties": {
+          "metric_id": {
+            "title": "Metric Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "metric_id"
+        ],
+        "title": "SemanticHealthMetricRef",
+        "type": "object"
+      },
+      "SemanticHealthMissingRelationship": {
+        "additionalProperties": true,
+        "properties": {
+          "datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "metric_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Name"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "SemanticHealthMissingRelationship",
+        "type": "object"
+      },
+      "SemanticHealthMute": {
+        "additionalProperties": true,
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "muted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Muted At"
+          },
+          "muted_by": {
+            "title": "Muted By",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "muted_by"
+        ],
+        "title": "SemanticHealthMute",
+        "type": "object"
+      },
+      "SemanticHealthOrphanedModel": {
+        "additionalProperties": true,
+        "properties": {
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "SemanticHealthOrphanedModel",
+        "type": "object"
+      },
       "SemanticHealthResponse": {
         "properties": {
           "coverage_summary": {
-            "additionalProperties": true,
-            "title": "Coverage Summary",
-            "type": "object"
+            "$ref": "#/components/schemas/SemanticHealthCoverageSummary"
           },
           "duplicate_metric_names": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthDuplicateMetric"
             },
             "title": "Duplicate Metric Names",
             "type": "array"
           },
           "invalid_models": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthInvalidModel"
             },
             "title": "Invalid Models",
             "type": "array"
           },
           "metrics_fail_to_execute": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthFailingMetric"
             },
             "title": "Metrics Fail To Execute",
             "type": "array"
           },
           "metrics_missing_description": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthMetricRef"
             },
             "title": "Metrics Missing Description",
             "type": "array"
           },
           "metrics_missing_relationships": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthMissingRelationship"
             },
             "title": "Metrics Missing Relationships",
             "type": "array"
           },
           "mutes": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthMute"
             },
             "title": "Mutes",
             "type": "array"
           },
           "orphaned_models": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthOrphanedModel"
             },
             "title": "Orphaned Models",
             "type": "array"
           },
           "orphaned_table_bindings": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthTableBinding"
             },
             "title": "Orphaned Table Bindings",
             "type": "array"
@@ -54086,6 +55905,71 @@
           "name"
         ],
         "title": "SemanticHealthSyncRow",
+        "type": "object"
+      },
+      "SemanticHealthTableBinding": {
+        "additionalProperties": true,
+        "properties": {
+          "binding": {
+            "title": "Binding",
+            "type": "string"
+          },
+          "column_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column Count"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "missing_tables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Tables",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "table_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Id"
+          }
+        },
+        "required": [
+          "binding"
+        ],
+        "title": "SemanticHealthTableBinding",
         "type": "object"
       },
       "SemanticLayerFacet": {
@@ -54633,6 +56517,94 @@
         "title": "SemanticLayerModelCounts",
         "type": "object"
       },
+      "SemanticLayerMuteSource": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "SemanticLayerMuteSource",
+        "type": "object"
+      },
+      "SemanticLayerOption": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "SemanticLayerOption",
+        "type": "object"
+      },
+      "SemanticLayerPageContext": {
+        "properties": {
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerOption"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "feedback_statuses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Feedback Statuses",
+            "type": "array"
+          },
+          "mute_sources": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerMuteSource"
+            },
+            "title": "Mute Sources",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "sync": {
+            "$ref": "#/components/schemas/SemanticLayerSyncSummary"
+          },
+          "tag_types": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerTagType"
+            },
+            "title": "Tag Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "domains",
+          "feedback_statuses",
+          "tag_types",
+          "sources",
+          "mute_sources",
+          "sync"
+        ],
+        "title": "SemanticLayerPageContext",
+        "type": "object"
+      },
       "SemanticLayerSeeAlso": {
         "properties": {
           "kind": {
@@ -54651,6 +56623,29 @@
         "title": "SemanticLayerSeeAlso",
         "type": "object"
       },
+      "SemanticLayerSource": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_type": {
+            "title": "Source Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "source_type"
+        ],
+        "title": "SemanticLayerSource",
+        "type": "object"
+      },
       "SemanticLayerSourceFilter": {
         "properties": {
           "name": {
@@ -54667,6 +56662,63 @@
           "name"
         ],
         "title": "SemanticLayerSourceFilter",
+        "type": "object"
+      },
+      "SemanticLayerSyncSummary": {
+        "properties": {
+          "fallback_last_sync_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Last Sync At"
+          },
+          "fallback_source_count": {
+            "default": 0,
+            "title": "Fallback Source Count",
+            "type": "integer"
+          },
+          "fallback_synced_count": {
+            "default": 0,
+            "title": "Fallback Synced Count",
+            "type": "integer"
+          },
+          "fallback_unavailable": {
+            "default": false,
+            "title": "Fallback Unavailable",
+            "type": "boolean"
+          },
+          "last_completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Completed At"
+          },
+          "last_result": {
+            "title": "Last Result"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          }
+        },
+        "title": "SemanticLayerSyncSummary",
         "type": "object"
       },
       "SemanticLayerTab": {
@@ -54690,6 +56742,55 @@
           "count"
         ],
         "title": "SemanticLayerTab",
+        "type": "object"
+      },
+      "SemanticLayerTagResource": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_id",
+          "label"
+        ],
+        "title": "SemanticLayerTagResource",
+        "type": "object"
+      },
+      "SemanticLayerTagType": {
+        "properties": {
+          "id_format": {
+            "title": "Id Format",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerTagResource"
+            },
+            "title": "Resources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "id_format",
+          "resources"
+        ],
+        "title": "SemanticLayerTagType",
         "type": "object"
       },
       "SemanticMetricDetail": {
@@ -55240,8 +57341,7 @@
           },
           "items": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthMute"
             },
             "title": "Items",
             "type": "array"
@@ -56051,6 +58151,65 @@
           }
         },
         "title": "SemanticSourceUpdate",
+        "type": "object"
+      },
+      "SemanticSourcesRefreshResult": {
+        "additionalProperties": true,
+        "properties": {
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "migrated": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Migrated",
+            "type": "array"
+          },
+          "skipped_disabled": {
+            "default": 0,
+            "title": "Skipped Disabled",
+            "type": "integer"
+          },
+          "skipped_duplicate_project": {
+            "default": 0,
+            "title": "Skipped Duplicate Project",
+            "type": "integer"
+          },
+          "skipped_not_configured": {
+            "default": 0,
+            "title": "Skipped Not Configured",
+            "type": "integer"
+          },
+          "skipped_running": {
+            "default": 0,
+            "title": "Skipped Running",
+            "type": "integer"
+          },
+          "sources": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "synced": {
+            "default": 0,
+            "title": "Synced",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "SemanticSourcesRefreshResult",
         "type": "object"
       },
       "SendSessionMessageBody": {
@@ -74445,17 +76604,17 @@
         ]
       }
     },
-    "/admin/data-packages/{pkg_id}/edit": {
+    "/admin/data-packages/{package_id}/edit": {
       "get": {
         "description": "The same builder page, opened on a package that already exists.\n\nAuthoring one was a workspace and revising it was an overlay on top of\nwhatever page you happened to be on \u2014 the same fields, the same component,\nat two sizes, so the edit read as a smaller and lesser thing than the\ncreate. The drawer keeps the case it was built for (mid-sentence on\n/admin/tables, assigning a table to a package that does not exist yet);\nediting on purpose gets the page.",
-        "operationId": "admin_package_builder_edit_admin_data_packages__pkg_id__edit_get",
+        "operationId": "admin_package_builder_edit_admin_data_packages__package_id__edit_get",
         "parameters": [
           {
             "in": "path",
-            "name": "pkg_id",
+            "name": "package_id",
             "required": true,
             "schema": {
-              "title": "Pkg Id",
+              "title": "Package Id",
               "type": "string"
             }
           },
@@ -82962,9 +85121,82 @@
         ]
       }
     },
+    "/api/admin/graph/alias-provenance/rebuild": {
+      "post": {
+        "description": "Record which document each fact-graph alias came from, for aliases written before\nalias provenance was kept per document. An alias is attributed to a document when it is\nthe only alias of the entity that the document's collection established and every alias\nof the entity has a recorded collection; the rest are counted as ``unresolved``. Writes only the per-document provenance table, so it changes\nnothing a reader sees under the Collection model. ``dry_run`` counts without writing.\nResponse: ``{\"collections\": n, \"rows_written\": n, \"unresolved\": n, \"dry_run\": bool}``.",
+        "operationId": "alias_provenance_rebuild_api_admin_graph_alias_provenance_rebuild_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AliasProvenanceRebuildRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliasProvenanceRebuildResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Alias Provenance Rebuild",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/graph/stats/rebuild": {
       "post": {
-        "description": "Recompute the collection-stats summary from `claims` \u2014 bounded PER\nCOLLECTION (see `GraphPgRepository.rebuild_collection_stats`'s\ndocstring), so this is safe to run on a live, multi-million-claim\ninstance. Response: ``{\"collections_rebuilt\": n}``.",
+        "description": "Recompute the collection-stats summary from `claims` \u2014 bounded PER\nCOLLECTION (see `GraphPgRepository.rebuild_collection_stats`'s\ndocstring), so this is safe to run on a live, multi-million-claim\ninstance. Also recomputes the per-ACL-set membership that SharePoint\ndocument mode reads for Library facets. Response:\n``{\"collections_rebuilt\": n, \"acl_membership_collections_rebuilt\": m}``.",
         "operationId": "facts_stats_rebuild_api_admin_graph_stats_rebuild_post",
         "parameters": [
           {
@@ -90644,7 +92876,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OntologyDraftOut"
+                  },
+                  "title": "Response List Drafts Api Admin Ontology Drafts Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -90705,7 +92943,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyDraftOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -90822,7 +93062,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyDraftOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -90893,7 +93135,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyDraftOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -90966,7 +93210,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyImportOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -91029,7 +93275,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OntologySaveOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -91093,7 +93341,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyDryRunOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -93840,7 +96090,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticSourcesRefreshResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -94383,7 +96635,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticFeedbackItem"
+                }
               }
             },
             "description": "Successful Response"
@@ -94688,7 +96942,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticHealthMute"
+                }
               }
             },
             "description": "Successful Response"
@@ -94766,6 +97022,59 @@
           }
         },
         "summary": "Delete Mute"
+      }
+    },
+    "/api/admin/semantic-layer/page-context": {
+      "get": {
+        "description": "The vocabulary /admin/semantic-layer renders around its four reports: the\ncoverage domains, the feedback statuses, what can be tagged to a source,\nthe sources a check can be muted for, and the semantic sync status.",
+        "operationId": "get_semantic_layer_page_context_api_admin_semantic_layer_page_context_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticLayerPageContext"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Semantic Layer Page Context"
       }
     },
     "/api/admin/semantic-model/coverage": {
@@ -94873,7 +97182,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CoverageTag"
+                }
               }
             },
             "description": "Successful Response"
@@ -103329,7 +105640,7 @@
     },
     "/api/admin/slack-secrets/{name}": {
       "delete": {
-        "description": "Drop the vault row for ``name``. Resolution falls back to env / disabled.",
+        "description": "Drop the vault row for ``name``.",
         "operationId": "delete_slack_secret_api_admin_slack_secrets__name__delete",
         "parameters": [
           {
@@ -107303,6 +109614,74 @@
         "summary": "Reprocess Usage",
         "tags": [
           "admin-telemetry"
+        ]
+      }
+    },
+    "/api/admin/telemetry/required": {
+      "get": {
+        "description": "Members of the groups that must send session telemetry, with when each one's last session arrived; `stale` when none arrived within `stale_after_days`.",
+        "operationId": "required_telemetry_api_admin_telemetry_required_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "stale_after_days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Stale After Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequiredTelemetryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Required Telemetry",
+        "tags": [
+          "admin-telemetry-ingest"
         ]
       }
     },
@@ -119783,7 +122162,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionListOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -120268,7 +122649,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionFileListOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -123283,6 +125666,703 @@
         ]
       }
     },
+    "/api/decisions": {
+      "get": {
+        "description": "List company decisions you can see: active ones in domains you receive, and every status in domains you own.\n\nAn agent or connector credential sees active decisions only, whatever its person could see.",
+        "operationId": "list_decisions_api_decisions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "active",
+              "enum": [
+                "active",
+                "pending",
+                "superseded",
+                "retired",
+                "rejected",
+                "all"
+              ],
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Domain Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyDecisionListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Decisions",
+        "tags": [
+          "decisions"
+        ]
+      },
+      "post": {
+        "description": "Record a company decision. Naming another decider makes it pending until that person confirms it.",
+        "operationId": "record_decision_api_decisions_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyDecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Decision",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decisions/{decision_id}": {
+      "get": {
+        "description": "Read one company decision. A decision you cannot see answers 404.\n\nAn agent or connector credential sees active decisions only, whatever its person could see.",
+        "operationId": "get_decision_api_decisions__decision_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "decision_id",
+            "required": true,
+            "schema": {
+              "title": "Decision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Decision",
+        "tags": [
+          "decisions"
+        ]
+      },
+      "patch": {
+        "description": "Edit an active decision's title, rationale or review date. What was decided changes only by superseding it.\n\nA pending decision cannot be edited: withdraw it and record it again.",
+        "operationId": "edit_decision_api_decisions__decision_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "decision_id",
+            "required": true,
+            "schema": {
+              "title": "Decision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyDecisionPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Decision",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decisions/{decision_id}/confirmation": {
+      "post": {
+        "description": "Confirm a decision recorded in your name. Only the named decider can confirm it.",
+        "operationId": "confirm_decision_api_decisions__decision_id__confirmation_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "decision_id",
+            "required": true,
+            "schema": {
+              "title": "Decision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Decision",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decisions/{decision_id}/reaffirmation": {
+      "post": {
+        "description": "Confirm a decision still holds and set its next review date.",
+        "operationId": "reaffirm_decision_api_decisions__decision_id__reaffirmation_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "decision_id",
+            "required": true,
+            "schema": {
+              "title": "Decision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyDecisionReaffirmIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reaffirm Decision",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decisions/{decision_id}/rejection": {
+      "post": {
+        "description": "Reject a pending decision recorded in your name, or withdraw one you recorded.",
+        "operationId": "reject_decision_api_decisions__decision_id__rejection_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "decision_id",
+            "required": true,
+            "schema": {
+              "title": "Decision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyDecisionRejectIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Decision",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decisions/{decision_id}/retirement": {
+      "post": {
+        "description": "End a decision without a replacement. Any pending replacement of it is rejected.",
+        "operationId": "retire_decision_api_decisions__decision_id__retirement_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "decision_id",
+            "required": true,
+            "schema": {
+              "title": "Decision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyDecisionRetireIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retire Decision",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decisions/{decision_id}/supersession": {
+      "post": {
+        "description": "Record a decision that replaces this one; it takes effect at once, or on confirmation when another person decided it.",
+        "operationId": "supersede_decision_api_decisions__decision_id__supersession_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "decision_id",
+            "required": true,
+            "schema": {
+              "title": "Decision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyDecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Supersede Decision",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
     "/api/design-systems": {
       "get": {
         "operationId": "list_design_systems_api_design_systems_get",
@@ -124901,9 +127981,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Facts Type Map Api Graph Type Map Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/GraphTypeMapOut"
                 }
               }
             },
@@ -136374,7 +139452,7 @@
     },
     "/api/query": {
       "post": {
-        "description": "Execute SQL against the server analytics DuckDB.\n\nPlain ``def`` (not ``async def``) so FastAPI auto-offloads the call\nto the anyio thread pool. The body invokes ``analytics.execute(sql)``\nsynchronously, which blocks for the full BQ jobs.query wait when a\nreferenced view resolves through the BQ extension. Under ``async def``\nthat block holds the single uvicorn event loop, freezing every other\nrequest (UI, /api/health, auth) until the query returns. Plain ``def``\nruns each invocation on its own thread, so heavy queries no longer\nstarve unrelated endpoints. See PR #188's CHANGELOG entry for the\nTier 1 event-loop unblocking rollout.\n\nThe body lives in :func:`run_catalog_query`, which the artifacts\nlive-data runner calls too.",
+        "description": "Execute SQL against the server analytics DuckDB.\n\nPlain ``def`` (not ``async def``) so FastAPI auto-offloads the call\nto the anyio thread pool. The body invokes ``analytics.execute(sql)``\nsynchronously, which blocks for the full BQ jobs.query wait when a\nreferenced view resolves through the BQ extension. Under ``async def``\nthat block holds the single uvicorn event loop, freezing every other\nrequest (UI, /api/health, auth) until the query returns. Plain ``def``\nruns each invocation on its own thread, so heavy queries no longer\nstarve unrelated endpoints. See PR #188's CHANGELOG entry for the\nTier 1 event-loop unblocking rollout.\n\nThe body lives in :func:`run_catalog_query`, which the artifacts\nlive-data runner calls too.\n\n``dry_run: true`` answers what a real run would do instead of doing it:\nthe same checks run, nothing executes, and the response\n(``QueryDryRunResponse``) names the engine, the BigQuery scan estimate,\nwhether the scan cap would refuse the statement, and the statement as it\nwould be sent. A statement a real run refuses is refused the same way.\n``rewritten_sql`` is withheld when a table the statement touches carries\nan access policy.",
         "operationId": "execute_query_api_query_post",
         "parameters": [
           {
@@ -136409,7 +139487,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QueryResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/QueryResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/QueryDryRunResponse"
+                    }
+                  ],
+                  "title": "Response Execute Query Api Query Post"
                 }
               }
             },

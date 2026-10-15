@@ -229,11 +229,13 @@ __all__ = [
     "memory_item_usage_repo",
     "memory_checks_repo",
     "memory_open_questions_repo",
+    "company_decisions_repo",
     "sp_content_dependencies_repo",
     "sp_origin_repo",
     "sharepoint_acl_repo",
     "sharepoint_drive_sync_repo",
     "sharepoint_memberships_repo",
+    "graph_alias_provenance_repo",
     "improvement_proposals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
@@ -910,6 +912,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_open_questions": {
         PG: ("src.repositories.memory_open_questions_pg", "MemoryOpenQuestionsPgRepository"),
     },
+    "company_decisions": {
+        PG: ("src.repositories.company_decisions_pg", "CompanyDecisionsPgRepository"),
+    },
     "sp_content_dependencies": {
         PG: ("src.repositories.sp_content_dependencies_pg", "SpContentDependenciesPgRepository"),
     },
@@ -921,6 +926,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "sharepoint_memberships": {
         PG: ("src.repositories.sharepoint_memberships_pg", "SharePointMembershipsPgRepository"),
+    },
+    "graph_alias_provenance": {
+        PG: ("src.repositories.graph_alias_provenance_pg", "GraphAliasProvenancePgRepository"),
     },
     "sp_origin": {
         PG: ("src.repositories.sp_origin_pg", "SpOriginPgRepository"),
@@ -1727,6 +1735,10 @@ def memory_open_questions_repo() -> Any:
     return _build("memory_open_questions")
 
 
+def company_decisions_repo() -> Any:
+    return _build("company_decisions")
+
+
 def sp_content_dependencies_repo() -> Any:
     return _build("sp_content_dependencies")
 
@@ -1745,6 +1757,10 @@ def sharepoint_drive_sync_repo() -> Any:
 
 def sharepoint_memberships_repo() -> Any:
     return _build("sharepoint_memberships")
+
+
+def graph_alias_provenance_repo() -> Any:
+    return _build("graph_alias_provenance")
 
 
 def improvement_proposals_repo() -> Any:

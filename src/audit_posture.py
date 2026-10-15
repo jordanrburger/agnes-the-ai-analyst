@@ -194,6 +194,7 @@ POSTURE: dict[str, str] = {
     # were rebuilt and whether the call was scoped — more than the fallback
     # middleware could say (it never sees the response body).
     "POST /api/admin/graph/stats/rebuild": "graph.stats.rebuild",
+    "POST /api/admin/graph/alias-provenance/rebuild": "graph.alias_provenance.rebuild",
     # -- app.api.admin_session_analysis --
     # A dry-run diagnostic: reports what a backfill would cost, spends and
     # writes nothing. POST only because it takes no cacheable identity.
@@ -703,6 +704,13 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/open-questions/{question_id}/answer": "memory.open_question_answered",
     "PUT /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_dismissed",
     "DELETE /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_reopened",
+    "POST /api/decisions": "decision.record",
+    "PATCH /api/decisions/{decision_id}": "decision.update",
+    "POST /api/decisions/{decision_id}/supersession": "decision.supersede",
+    "POST /api/decisions/{decision_id}/retirement": "decision.retire",
+    "POST /api/decisions/{decision_id}/reaffirmation": "decision.reaffirm",
+    "POST /api/decisions/{decision_id}/confirmation": "decision.confirm",
+    "POST /api/decisions/{decision_id}/rejection": "decision.reject",
     "PUT /api/memory/received/{item_id}/dismissal": "memory.item_dismissed",
     "DELETE /api/memory/received/{item_id}/dismissal": "memory.item_restored",
     "POST /api/memory/received/{item_id}/reports": "memory.item_reported",
@@ -1817,6 +1825,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/items/{item_id}": "memory.items_browse",
     "GET /api/memory/items/{item_id}/usage": "memory.items_browse",
     "GET /api/memory/open-questions": "memory.signals_browse",
+    "GET /api/decisions": "decision.browse",
+    "GET /api/decisions/{decision_id}": "decision.browse",
     "GET /api/memory/pipeline": "exempt:ui_support",
     "GET /api/memory/impact": "exempt:ui_support",
     "GET /api/memory/checks": "memory_check.browse",
@@ -1881,6 +1891,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/semantic-feedback": "exempt:ui_support",
     # -- app.api.semantic_layer_coverage --
     "GET /api/admin/semantic-layer/health": "exempt:ui_support",
+    "GET /api/admin/semantic-layer/page-context": "exempt:ui_support",
     "GET /api/admin/semantic-layer/mutes": "exempt:ui_support",
     "GET /api/admin/semantic-model/coverage": "exempt:ui_support",
     # -- app.api.semantic_models --
@@ -2019,6 +2030,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/adoption": "exempt:ui_support",
     "GET /_legacy/admin/adoption": "exempt:ui_support",
     "GET /_legacy/admin/telemetry": "exempt:ui_support",
+    "GET /_legacy/admin/ontology": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/sessions": "exempt:ui_support",
@@ -2051,6 +2063,7 @@ READ_POSTURE: dict[str, str] = {
     # `GET /api/admin/sharepoint/extraction/runs` above.
     "GET /admin/extraction": "exempt:ui_support",
     "GET /_legacy/admin/extraction": "exempt:ui_support",
+    "GET /_legacy/admin/semantic-layer": "exempt:ui_support",
     "GET /admin/grants": "exempt:ui_support",
     "GET /admin/groups": "exempt:ui_support",
     "GET /admin/groups/{group_id}": "exempt:ui_support",
@@ -2066,7 +2079,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/mcp-sources": "exempt:ui_support",
     "GET /admin/mcp-sources/new": "exempt:ui_support",
     "GET /admin/mcp-sources/{source_id}/edit": "exempt:ui_support",
-    "GET /admin/data-packages/{pkg_id}/edit": "exempt:ui_support",
+    "GET /admin/data-packages/{package_id}/edit": "exempt:ui_support",
     "GET /admin/mcp-sources/{source_id}": "exempt:ui_support",
     "GET /admin/mcp-tools/{tool_id}/grants": "exempt:ui_support",
     "GET /admin/news": "exempt:ui_support",
@@ -2090,6 +2103,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/store/lint": "exempt:ui_support",
     "GET /admin/store/submissions": "exempt:ui_support",
     "GET /_legacy/admin/store/submissions": "exempt:ui_support",
+    "GET /_legacy/admin/data-packages/new": "exempt:ui_support",
+    "GET /_legacy/admin/data-packages/{package_id}/edit": "exempt:ui_support",
     "GET /_legacy/admin/mcp-sources/{source_id}": "exempt:ui_support",
     "GET /_legacy/admin/users": "exempt:ui_support",
     "GET /_legacy/admin/users/{user_id}": "exempt:ui_support",
@@ -2132,6 +2147,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /data-packages": "exempt:ui_support",
     "GET /dashboard": "exempt:ui_support",
     "GET /documentation/api": "exempt:ui_support",
+    "GET /_legacy/documentation/api": "exempt:ui_support",
     "GET /documentation": "exempt:static",
     "GET /documentation/{slug}": "exempt:static",
     "GET /first-time-setup": "exempt:ui_support",
@@ -2412,6 +2428,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/kai/e2b-key": "kai.e2b_key.read",
     "GET /api/admin/telemetry/ingest": "telemetry.ingest_status.read",
     "GET /api/admin/telemetry/identities": "telemetry.identities.read",
+    "GET /api/admin/telemetry/required": "telemetry.required.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -2448,6 +2465,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/telemetry/export",
         "GET /api/admin/telemetry/identities",
         "GET /api/admin/telemetry/ingest",
+        "GET /api/admin/telemetry/required",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",
         "GET /api/admin/users/{user_id}/sessions/download-all",
@@ -2760,6 +2778,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "certification_request_list": "exempt:ui_support",
     "certified_queries_list": "exempt:ui_support",
     "certified_query_get": "exempt:ui_support",
+    "decisions_list": "decision.browse",
+    "decision_get": "decision.browse",
     "wallet_overview": "wallet.overview.read",
     "wallet_purchases": "wallet.purchases.read",
     "wallet_purchase": "wallet.purchase.read",
@@ -2871,6 +2891,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "store_delete": "store.entity.archive",
     "admin_telemetry_ingest_status": "telemetry.ingest_status.read",
     "admin_telemetry_identities": "telemetry.identities.read",
+    "admin_telemetry_required": "telemetry.required.read",
     "admin_telemetry_identity_assign": "telemetry.identity.assign",
     "admin_telemetry_identity_unassign": "telemetry.identity.unassign",
     "admin_store_lint_findings": "exempt:ui_support",

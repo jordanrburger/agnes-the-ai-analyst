@@ -322,7 +322,7 @@ export function TokensBody({
             message="No tokens yet — create one to use the API or the agnes CLI."
           />
         }
-        nothingFound={<StateView state="nothing_found" message="No tokens match these filters." />}
+        nothingFound="No tokens match these filters."
         body={{
           columns,
           rowKey: (t) => t.id,

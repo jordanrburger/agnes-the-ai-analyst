@@ -150,7 +150,7 @@ describe('IndexPage — search', () => {
     }
     render(<Harness />)
     expect(screen.getByText('No matches')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /clear/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
     expect(screen.getByText('alpha')).toBeInTheDocument()
     expect(screen.getByText('beta')).toBeInTheDocument()
   })
@@ -206,6 +206,48 @@ describe('IndexPage — primary action', () => {
     )
     const link = screen.getByRole('link', { name: 'New row' })
     expect(link).toHaveAttribute('href', '/admin/rows/new')
+  })
+
+  it('empty-state-next-step: an empty collection offers the primary action', () => {
+    const onClick = vi.fn()
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: [] })}
+        primaryAction={{ label: 'New row', onClick }}
+      />,
+    )
+    fireEvent.click(screen.getAllByRole('button', { name: 'New row' }).at(-1)!)
+    expect(onClick).toHaveBeenCalledOnce()
+  })
+
+  it('empty-state-next-step: nothing found offers clearing the search', () => {
+    function Harness() {
+      const [value, setValue] = useState('zzz')
+      return (
+        <IndexPage
+          {...baseProps({ isPending: false, isError: false, data: ROWS })}
+          search={{ label: 'Filter', value, onChange: setValue, searchText: (r: Row) => r.name }}
+        />
+      )
+    }
+    render(<Harness />)
+    fireEvent.click(screen.getAllByRole('button', { name: /clear/i }).at(-1)!)
+    expect(screen.getByText('alpha')).toBeInTheDocument()
+  })
+
+  it('empty-state-next-step: a server search with no results offers clearing it', () => {
+    function Harness() {
+      const [value, setValue] = useState('zzz')
+      return (
+        <IndexPage
+          {...baseProps({ isPending: false, isError: false, data: value ? [] : ROWS })}
+          search={{ label: 'Filter', value, onChange: setValue, server: true as const }}
+        />
+      )
+    }
+    render(<Harness />)
+    fireEvent.click(screen.getAllByRole('button', { name: /clear/i }).at(-1)!)
+    expect(screen.getByText('alpha')).toBeInTheDocument()
   })
 })
 

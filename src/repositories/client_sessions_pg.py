@@ -481,6 +481,7 @@ class ClientSessionsPgRepository:
                 "last_event_at = (select max(occurred_at) from client_session_events "
                 "where part = :p and session_id = :sid), "
                 "has_telemetry = has_telemetry or :tel, has_file = has_file or :file, "
+                "last_telemetry_at = greatest(last_telemetry_at, cast(:tel_now as timestamptz)), "
                 "owner_user_id = :u, owner_source = :os, identity_id = :i, os_type = coalesce(os_type, :ot) "
                 "where id = :sid returning revision"
             ),
@@ -490,6 +491,7 @@ class ClientSessionsPgRepository:
                 "p": part,
                 "sid": sid,
                 "tel": source == "telemetry",
+                "tel_now": now if source == "telemetry" else None,
                 "file": source == "file",
                 "u": resolved.user_id,
                 "os": resolved.source,
@@ -876,6 +878,20 @@ class ClientSessionsPgRepository:
                 .all()
             )
         return {row["legacy_key"]: dict(row) for row in rows}
+
+    def last_telemetry_by_owner(self, user_ids: Sequence[str]) -> dict[str, datetime]:
+        ids = [user_id for user_id in dict.fromkeys(user_ids) if user_id]
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "select owner_user_id, max(last_telemetry_at) from client_sessions "
+                    "where owner_user_id = any(:ids) and last_telemetry_at is not null group by owner_user_id"
+                ),
+                {"ids": ids},
+            ).all()
+        return {row[0]: row[1] for row in rows}
 
     def search_content(self, legacy_keys: Sequence[str], term: str) -> dict[str, tuple[str, str]]:
         keys = [key for key in dict.fromkeys(legacy_keys) if key]
