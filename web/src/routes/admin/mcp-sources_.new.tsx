@@ -6,6 +6,7 @@ import { connectionError, mcpSourceBuilderApi } from '../../features/mcp-source-
 import {
   EMPTY_DRAFT,
   applyPatch,
+  connectionKey,
   connectionPayload,
   hostIdentifier,
   isDirty,
@@ -22,12 +23,6 @@ import { SaveButton } from '../../features/semantic-model-builder/SaveButton'
 export const Route = createFileRoute('/admin/mcp-sources_/new')({
   component: McpSourceBuilderRoute,
 })
-
-const STARTERS = [
-  'A Jira server over HTTPS with a bearer token',
-  'Our internal docs server, read-only',
-  'A command-line server the data team runs locally',
-]
 
 const INTRO = `Hi! I will help you connect an MCP server. Tell me where it runs and how it signs in — for example, "a Jira server over HTTPS with a bearer token" — and I will fill in the connection on the right.
 
@@ -48,6 +43,8 @@ function McpSourceBuilderRoute() {
   const [savedId, setSavedId] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const sent = useRef<McpDraft>(EMPTY_DRAFT)
+  const latestCheck = useRef(0)
+  const lastCheckedKey = useRef<string | null>(null)
 
   const send = useCallback(
     (request: BuilderTurnRequest<McpDraft>, signal: AbortSignal) => {
@@ -64,11 +61,12 @@ function McpSourceBuilderRoute() {
     draft,
     send,
     onPatch,
-    suggestions: STARTERS,
   })
 
   const check = () => {
     const checked = draft
+    const key = connectionKey(checked)
+    const request = ++latestCheck.current
     setChecking(true)
     setCheckError(null)
     client
@@ -79,21 +77,33 @@ function McpSourceBuilderRoute() {
           : {}),
       })
       .then((found) => {
-        const previous = new Map(tools.map((tool) => [tool.name, tool.enabled]))
+        if (request !== latestCheck.current) return
+        const previous = new Map(
+          lastCheckedKey.current === key ? tools.map((tool) => [tool.name, tool.enabled]) : [],
+        )
+        lastCheckedKey.current = key
         setTools(
           found.map((tool) => ({ ...tool, enabled: previous.get(tool.name) ?? tool.enabled })),
         )
-        setDraft((current) => ({
-          ...current,
-          name: isValidName(current.name)
-            ? current.name
-            : hostIdentifier(current.url) || current.name,
-          introspected: true,
-          tool_names: found.map((tool) => tool.name),
-        }))
+        setDraft((current) =>
+          connectionKey(current) === key
+            ? {
+                ...current,
+                name: isValidName(current.name)
+                  ? current.name
+                  : hostIdentifier(current.url) || current.name,
+                introspected: true,
+                tool_names: found.map((tool) => tool.name),
+              }
+            : current,
+        )
       })
-      .catch((error: unknown) => setCheckError(connectionError(error)))
-      .finally(() => setChecking(false))
+      .catch((error: unknown) => {
+        if (request === latestCheck.current) setCheckError(connectionError(error))
+      })
+      .finally(() => {
+        if (request === latestCheck.current) setChecking(false)
+      })
   }
 
   const save = () => {
@@ -122,7 +132,7 @@ function McpSourceBuilderRoute() {
           <SaveButton
             verb={registerLabel(draft, tools, groupIds, groups.data ?? [])}
             saving={saving}
-            disabled={!!blocker}
+            disabled={!!blocker || checking}
             onSave={save}
           />
         ),

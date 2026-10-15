@@ -29,6 +29,12 @@ export function mcpSourceBuilderApi(api: ApiClient) {
           body: { group_ids, allow_writes: false },
         }),
       ),
+    clearMemberAccess: (source_id: string) =>
+      unwrap(
+        api.DELETE('/api/admin/mcp-sources/{source_id}/member-access', {
+          params: { path: { source_id } },
+        }),
+      ),
     registerTool: async (source_id: string, tool: BuilderTool): Promise<void> => {
       try {
         await sources.registerTool(source_id, {

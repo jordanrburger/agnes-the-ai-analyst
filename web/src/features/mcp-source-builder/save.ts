@@ -49,11 +49,12 @@ export function registerLabel(
       : `${groupIds.length} groups`
   const writes = enabled.filter((tool) => tool.readOnly === false).length
   const unmarked = enabled.filter((tool) => tool.readOnly == null).length
-  const parts = [writes && `${writes} can write`, unmarked && `${unmarked} unmarked`].filter(
+  const shared = enabled.length - writes - unmarked
+  const parts = [writes && `${writes} that write`, unmarked && `${unmarked} unmarked`].filter(
     Boolean,
   )
-  const detail = parts.length ? ` (${parts.join(', ')})` : ''
-  return `Register and give ${who} ${enabled.length} ${enabled.length === 1 ? 'tool' : 'tools'}${detail}`
+  const detail = parts.length ? `; ${parts.join(' and ')} stay admin-only` : ''
+  return `Register and give ${who} ${shared} read-only ${shared === 1 ? 'tool' : 'tools'}${detail}`
 }
 
 async function step(prefix: string, savedId: string, run: () => Promise<unknown>): Promise<void> {
@@ -82,6 +83,11 @@ export async function saveSource(client: McpSourceBuilderApi, input: SaveInput):
     }
   }
   const savedId = id
+  if (input.savedId) {
+    await step('Registered, but updating the connection failed: ', savedId, () =>
+      client.update(savedId, updatePayload(draft)),
+    )
+  }
   if (secret.trim() && draft.auth_method === 'bearer') {
     await step('Registered, but storing the secret failed: ', savedId, () =>
       client.setSecret(savedId, secret.trim()),
@@ -93,19 +99,36 @@ export async function saveSource(client: McpSourceBuilderApi, input: SaveInput):
   })
   await step('Registered, but granting access failed: ', savedId, async () => {
     if (oauth) {
-      if (input.savedId && groupIds.length) await client.setMemberAccess(savedId, groupIds)
+      if (!input.savedId) return
+      if (groupIds.length) await client.setMemberAccess(savedId, groupIds)
+      else await client.clearMemberAccess(savedId)
       return
     }
     if (enabled.length === 0) return
     for (const groupId of groupIds) await client.grantGroup(savedId, groupId)
   })
-  if (oauth && !draft.introspected) {
-    await step('Registered, but setting up the sign-in failed: ', savedId, () =>
-      client.registerOAuthClient(savedId),
-    )
-    return authorizePath(savedId)
+  if (!oauth) return sourcePath(savedId)
+  try {
+    await client.registerOAuthClient(savedId)
+  } catch {
+    return sourcePath(savedId)
   }
-  return sourcePath(savedId)
+  return authorizePath(savedId)
+}
+
+function updatePayload(draft: McpDraft) {
+  const stdio = draft.transport === 'stdio'
+  const connection = connectionPayload(draft)
+  return {
+    name: draft.name.trim(),
+    scope: sourceScope(draft),
+    transport: draft.transport,
+    url: stdio ? null : (connection.url ?? null),
+    command: stdio ? (connection.command ?? null) : null,
+    args: stdio ? (connection.args ?? []) : null,
+    auth_method: connection.auth_method ?? null,
+    auth_secret_env: connection.auth_secret_env ?? null,
+  }
 }
 
 export function saveFailure(error: unknown): { text: string; savedId: string | null } {

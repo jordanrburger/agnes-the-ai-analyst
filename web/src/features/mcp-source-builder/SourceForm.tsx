@@ -202,7 +202,9 @@ function AuthSection({
               value={draft.auth_secret_env}
               placeholder="ACME_MCP_TOKEN"
               disabled={disabled}
-              onValueChange={(auth_secret_env) => onChange({ ...draft, auth_secret_env })}
+              onValueChange={(auth_secret_env) =>
+                onChange({ ...draft, auth_secret_env, introspected: false })
+              }
             />
           </Field>
           <Field id="mcp-secret" label="Token" hint="stored in the vault, never shown again">
@@ -213,7 +215,10 @@ function AuthSection({
               value={secret}
               placeholder="paste the token"
               disabled={disabled}
-              onValueChange={onSecretChange}
+              onValueChange={(value) => {
+                onSecretChange(value)
+                onChange({ ...draft, introspected: false })
+              }}
             />
           </Field>
           <Note tone="neutral">
@@ -357,12 +362,14 @@ function AccessSection({
     )
   const summary = groupIds.length
     ? `${groupIds.length} ${groupIds.length === 1 ? 'group' : 'groups'}`
-    : 'admins only'
+    : signsInPerUser(draft)
+      ? 'everyone'
+      : 'admins only'
   return (
     <BuilderSection number={4} title="Access" summary={summary} defaultOpen>
       <Note tone="neutral">
         {signsInPerUser(draft)
-          ? 'Members of these groups can connect their own account.'
+          ? 'Members of these groups can connect their own account. With no group chosen, everyone can.'
           : 'These groups get the enabled tools once the source is registered.'}
       </Note>
       {groupsFailed ? (
