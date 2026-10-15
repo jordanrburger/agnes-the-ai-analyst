@@ -1,4 +1,4 @@
-import { Button, Checkbox, FormGroup, Label, Select } from '@keboola/design'
+import { Button, Checkbox, Combobox, FormGroup, Label, Select } from '@keboola/design'
 import { useState } from 'react'
 import { ListSearch, Note, StateView, matchesAllTerms } from '../../patterns'
 import { BuilderSection } from '../../patterns/BuilderShell'
@@ -14,6 +14,55 @@ import {
 
 const NOUN = { one: 'app', other: 'apps' }
 const AUTO = '__auto__'
+
+interface Option {
+  value: string
+  label: string
+}
+
+function Picker({
+  id,
+  label,
+  items,
+  value,
+  disabled,
+  onPick,
+}: {
+  id: string
+  label?: string
+  items: Option[]
+  value: string | undefined
+  disabled: boolean
+  onPick: (value: string) => void
+}) {
+  if (items.length <= 6)
+    return (
+      <Select
+        id={id}
+        aria-label={label}
+        sizing="medium"
+        items={items}
+        value={value}
+        disabled={disabled}
+        onValueChange={(next) => next && onPick(next)}
+      />
+    )
+  return (
+    <Combobox<Option>
+      id={id}
+      aria-label={label}
+      sizing="medium"
+      items={items}
+      value={items.find((item) => item.value === value) ?? null}
+      allowClear={false}
+      disabled={disabled}
+      filter={(item, query) => matchesAllTerms(item.label, query)}
+      itemToStringLabel={(item) => item.label}
+      isItemEqualToValue={(a, b) => a.value === b.value}
+      onValueChange={(next) => next && onPick(next.value)}
+    />
+  )
+}
 
 export interface AppsSectionProps {
   server: Server | undefined
@@ -68,14 +117,13 @@ function Lister({
         <Label htmlFor="linked-apps-lister">
           Tool that reads the list — Agnes picked the one most likely to list apps
         </Label>
-        <Select
+        <Picker
           id="linked-apps-lister"
-          aria-label="Tool that reads the app list"
-          sizing="medium"
+          label="Tool that reads the app list"
           items={candidates.map((tool) => ({ value: tool.id, label: tool.name }))}
           value={toolId ?? undefined}
           disabled={disabled}
-          onValueChange={(value) => value && onToolPick(value)}
+          onPick={onToolPick}
         />
       </FormGroup>
       {stalePick && (
@@ -160,13 +208,12 @@ function MappingPanel({
           return (
             <FormGroup key={field.key}>
               <Label htmlFor={`linked-apps-map-${field.key}`}>{field.label}</Label>
-              <Select
+              <Picker
                 id={`linked-apps-map-${field.key}`}
-                sizing="medium"
                 items={items}
                 value={current || AUTO}
                 disabled={disabled || mapSaving}
-                onValueChange={(value) => value && set(field.key, value)}
+                onPick={(value) => set(field.key, value)}
               />
             </FormGroup>
           )

@@ -46,6 +46,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
   const groups = useQuery({ queryKey: ['linked-apps', 'groups'], queryFn: () => client.groups() })
 
   const [serverId, setServerId] = useState<string | null>(initialSource ?? null)
+  const [seenSource, setSeenSource] = useState(initialSource)
   const [fetch, setFetch] = useState<FetchState>({ kind: 'idle' })
   const [draining, setDraining] = useState(false)
   const [chosenApps, setChosenApps] = useState<Set<string>>(new Set())
@@ -108,6 +109,11 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
     setMapDraft({})
     setMapError(null)
     setPublishError(null)
+  }
+
+  if (initialSource !== seenSource) {
+    setSeenSource(initialSource)
+    choose(initialSource ?? null)
   }
 
   function pickTool(id: string) {
