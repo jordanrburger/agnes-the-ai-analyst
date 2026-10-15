@@ -1218,12 +1218,12 @@ _EXEMPT: dict[str, str] = {
         "is the only way in, behind interactive approval, and it only proposes - the person applies it with "
         "`agnes personal-agent rules confirm`"
     ),
-    "/api/me/personal-agent/rules/{rule_id}/confirm": (
+    "/api/me/personal-agent/rules/{rule_id}/confirmation": (
         "confirming a proposed standing rule or removal is the person's own decision and is refused to an agent "
         "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
         "confirm`) and never an MCP tool: a tool an agent can call would let it approve its own proposal"
     ),
-    "/api/me/personal-agent/rules/{rule_id}/reject": (
+    "/api/me/personal-agent/rules/{rule_id}/rejection": (
         "rejecting a proposed standing rule or removal is the person's own decision and is refused to an agent "
         "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
         "reject`) and never an MCP tool, on the same reasoning as confirm"

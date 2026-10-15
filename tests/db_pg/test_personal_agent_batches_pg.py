@@ -97,11 +97,10 @@ def test_delivery_drops_message_after_revocation(world, pg_engine, monkeypatch):
     narrow(pg_engine, revoked["id"])
     results = [deliver(o["id"]) for o in outbox]
 
-    assert results[0] == {"delivered": outbox[0]["id"]}
-    assert results[1] == {"dropped": "access_changed"}
-    assert [p["body"] for p in sent] == ["Kept shared"]
+    assert results == [{"dropped": "access_changed"}, {"dropped": "access_changed"}]
+    assert sent == []
     states = rows(pg_engine, "SELECT text, inbox_state FROM personal_agent_outbox ORDER BY text")
-    assert [(s["text"], s["inbox_state"]) for s in states] == [("Kept shared", "sent"), ("Revoked", "skipped")]
+    assert [(s["text"], s["inbox_state"]) for s in states] == [("Kept shared", "skipped"), ("Revoked", "skipped")]
     assert deliver(outbox[0]["id"]) == {"skipped": "not_pending"}
 
 

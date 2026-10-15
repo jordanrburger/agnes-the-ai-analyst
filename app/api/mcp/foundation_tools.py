@@ -10900,7 +10900,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=True, title="Personal Agent Status")
+    @tool(read_only=True, title="Read Personal Agent Status")
     async def personal_agent_status() -> dict:
         """Read your personal artifact agent: whether it wakes, this month's spend, your standing rules and its latest wakes.
 
@@ -10916,7 +10916,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=True, title="Personal Agent Rules")
+    @tool(read_only=True, title="List Personal Agent Rules")
     async def personal_agent_rules() -> dict:
         """List your standing rules for what your personal artifact agent should tell you about, and the changes proposed to them.
 
@@ -10978,7 +10978,7 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            return {"proposed": "removal", "rule_id": rule_id}
 
     @tool(read_only=True)
     async def content_system_list(kind: str | None = None, limit: int = 50, offset: int = 0) -> dict:

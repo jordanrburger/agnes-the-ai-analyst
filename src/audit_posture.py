@@ -1030,8 +1030,8 @@ POSTURE: dict[str, str] = {
     "PATCH /api/me/personal-agent/settings": "personal_agent.settings.update",
     "POST /api/me/personal-agent/rules": "personal_agent.rule.set",
     "DELETE /api/me/personal-agent/rules/{rule_id}": "personal_agent.rule.remove",
-    "POST /api/me/personal-agent/rules/{rule_id}/confirm": "personal_agent.rule.confirm",
-    "POST /api/me/personal-agent/rules/{rule_id}/reject": "personal_agent.rule.reject",
+    "POST /api/me/personal-agent/rules/{rule_id}/confirmation": "personal_agent.rule.confirm",
+    "POST /api/me/personal-agent/rules/{rule_id}/rejection": "personal_agent.rule.reject",
     # Wave 3: a version's summary + keywords, edited after publishing. The
     # text is the author's content and never enters params.
     "PATCH /api/artifacts/{artifact_id}/versions/{number}/summary": "artifact.version.summary.update",
