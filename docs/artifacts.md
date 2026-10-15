@@ -2478,16 +2478,18 @@ whether the form can send.
 
 **The confirmation window.** The answer travels in the URL *fragment* of
 `GET /p/{share_id}/respond`, which a browser never sends to a server, and
-`respond.js` (a static file, not author code) renders it as plain text in a
-page the author does not control, showing the reader who they are signed in
-as and the exact text. Nothing is stored until the reader presses Save, which
-`POST`s to `/p/{share_id}/responses` from that same page with the reader's own
-session and CSRF token. An anonymous reader of an instance-shared artifact is
+`respond.js` (a static file, not author code) renders it, as Markdown through
+the shared sanitizer (`AgnesMarkdown.render`), in a page the author does not
+control, showing the reader who they are signed in as and the exact text.
+Nothing is stored until the reader presses Save, which `POST`s to
+`/p/{share_id}/responses` from that same page with the reader's own session;
+the write is accepted only from the reader host's own origin
+(`require_own_origin`). An anonymous reader of an instance-shared artifact is
 sent to sign in first; the fragment does not survive the redirect, so they press
 Save again from the document afterwards. Answers: `201` with the comment
-thread; `401 sign_in_required`; `403 view_as_read_only` (an Editor previewing
-as another reader); `403 form_responses_disabled`; `422 form_response_empty`;
-`413 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
+thread; `403 sign_in_required`; `403 view_as_read_only` (an Editor previewing
+as another reader); `409 form_responses_disabled`; `422 form_response_empty`;
+`422 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
 default 32768 bytes). The usual comment gates apply (commenting rights, the
 hourly comment counter, no writes on a trashed artifact; `final` still accepts them).
 
@@ -4609,8 +4611,9 @@ document no way to write: `connect-src 'none'`, `form-action 'none'` and no
 `allow-forms` stay as they are. `Agnes.respond` only opens a reader-host page
 and puts the proposed text in its URL fragment, which is never sent to a
 server, never logged and never in a `Referer`; the page is a static script
-that shows the text as plain text and writes only after the reader presses
-Save, with their own session and CSRF token. That page needs the opener
+that shows the text through the shared Markdown sanitizer and writes only
+after the reader presses Save, with their own session, from the reader host's
+own origin. That page needs the opener
 severed (`Cross-Origin-Opener-Policy` against a sandboxed opener, see the
 popup paragraph below), so the document cannot observe the outcome. A
 document can therefore make a reader's browser *offer* a comment, never post

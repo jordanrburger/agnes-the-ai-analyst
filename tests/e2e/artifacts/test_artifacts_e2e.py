@@ -641,7 +641,8 @@ def test_a_form_submit_button_opens_the_confirmation_window_and_enter_does_not(a
     with page.expect_popup(timeout=10_000) as popup_info:
         page.click("#send")
     popup = popup_info.value
-    assert "/respond#" in popup.url
+    popup.wait_for_function("() => document.body.innerText.includes('Ada')", timeout=30_000)
+    assert popup.url.split("#")[0].endswith(f"/p/{pub['share_id']}/respond")
     assert page.inner_text("#log") == "1:send"
 
 
