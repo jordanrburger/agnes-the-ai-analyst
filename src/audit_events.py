@@ -2370,6 +2370,16 @@ CATALOG: dict[str, AuditEvent] = {
         "A deploy applied an app's agnes-config/tables.json declarations "
         "(task F — src/data_apps/tables_service.py::apply_tables_file).",
     ),
+    "data_app.credentials_rotate": AuditEvent(
+        "data_app.credentials_rotate",
+        "mutation",
+        "An internal non-draft hosted app renewed its runtime and container git credentials by redeploy.",
+    ),
+    "data_app.credential_expiring": AuditEvent(
+        "data_app.credential_expiring",
+        "mutation",
+        "A hosted app credential is near expiry and was not renewed by the rotation sweep.",
+    ),
     "data_app.tables_compact": AuditEvent(
         "data_app.tables_compact",
         "mutation",

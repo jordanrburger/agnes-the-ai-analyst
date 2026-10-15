@@ -589,6 +589,7 @@ POSTURE: dict[str, str] = {
     # every app — `require_admin`-gated, called by the scheduler whose bearer
     # resolves to a synthetic Admin, same shape as `data_app.reap_idle` above.
     "POST /api/data-apps/compact-tables": "data_app.tables_compact",
+    "POST /api/data-apps/rotate-credentials": "data_app.credentials_rotate",
     "DELETE /api/data-apps/{slug}/tables/{table}": "data_app.table_delete",
     "POST /api/data-apps/{slug}/tables/{table}/rows": "data_app.table_rows_append",
     "PUT /api/data-apps/{slug}/tables/{table}": "data_app.table_declare",

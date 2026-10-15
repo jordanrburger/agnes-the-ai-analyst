@@ -6838,7 +6838,7 @@ wave 3B AI-authoring flow, matching the view-vs-mutate RBAC split above):
 `data_app_secrets_list`, `data_app_secret_unset`, `data_app_readiness`,
 `data_app_stop` and `data_app_delete` (which needs `confirm_slug` equal to the
 slug) — no MCP analogue for create (beyond `data_app_create`), setting a secret
-value, reap-idle/compact-tables, or for `tables show` (redundant with
+value, reap-idle/compact-tables/rotate-credentials, or for `tables show` (redundant with
 `data_app_tables_list`'s per-table stats).
 
 **Data identity (TCRD-291, Postgres-backed instances only).** `data_identity`
@@ -6926,6 +6926,7 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps
 - /api/data-apps/compact-tables
 - /api/data-apps/reap-idle
+- /api/data-apps/rotate-credentials
 - /api/data-apps/runner-events
 - /api/data-apps/{slug}
 - /api/data-apps/{slug}/deploy
@@ -7011,6 +7012,30 @@ second into the first blames a healthy, responding process; `GET /{slug}/logs`
 reports the same pair the same way. `POST /reap-idle` is `require_admin`-gated (the
 scheduler's shared-secret token resolves to a synthetic Admin user) and
 stops any `running` app idle longer than its own `idle_timeout_s`.
+
+`POST /rotate-credentials` is an admin/scheduler maintenance sweep, scheduled daily at 06:30
+in the scheduler's configured timezone. Runtime and container clone tokens expire after
+365 days. The sweep redeploys running internal non-draft apps whose credentials are due
+within `credential_refresh_days` (default 30), including legacy credentials older than
+365 days minus that window. Redeploy clones `agnes-live` and preserves `deployed_sha`;
+an app is rotated only while `agnes-live` points at its recorded `deployed_sha`, so a commit
+pushed there without a deploy is not shipped by rotation. The check runs just before the
+redeploy; a push landing in the seconds between the check and the container's clone is not
+prevented, because the runtime clones a branch, not a commit. Linked apps are excluded; drafts and external-repo apps are never
+automatically redeployed for rotation, including on a pause wake. A sleeping eligible
+pause-mode app renews on wake by redeploy instead of resume. This restarts the app and
+loses its in-memory state. Other sleeping apps keep the existing wake flow.
+Existing credentials without an expiry remain valid until replaced or revoked.
+
+The sweep takes each app's operation lease, skips busy apps and isolates failures.
+Readiness follows deploy: a ready container makes the app `running`, one still starting leaves it `deploying` for the readiness probe or reap-idle to settle, and an exited container records `error`. When a rotation fails, the app stays `running` unless the runner confirms its container is stopped or gone (then `error`), and the next sweep tries again. If the runner replaced the container but its answer was lost, the new credentials are rolled back while the replacement may already use them; the app then fails its Agnes calls until the next sweep redeploys it, or it is marked `error` if the container exits.
+The response contains integer counts `rotated`, `skipped_ineligible`, `skipped_busy`,
+`failed`, and `warned` (credentials, rather than apps). Each rotated app records
+`data_app.credentials_rotate`. Any non-linked app's unrevoked credential expiring within
+`credential_expiry_warning_days` (default 14) that was not rotated records
+`data_app.credential_expiring` with its slug, token kind, expiry and reason
+(`ineligible`, `busy`, `rotation_failed`, or `not_running` for an app that is not running). A running app that is eligible and not yet due is not audited. This sends no notification. Drafts and
+external-repo apps need a manual redeploy within the year to retain data access.
 
 `POST /compact-tables` is the same `require_admin`/scheduler shape as
 `/reap-idle`, over every declared app-owned table (`data_app_tables`,

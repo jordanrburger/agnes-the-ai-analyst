@@ -34,6 +34,7 @@ from app.api.server_config_overview import (
     ServerConfigOverviewResponse,
 )
 from app.api.server_config_settings import ServerConfigSettingsResponse, ServerConfigUpdateResponse
+from app.api.tokens import MAX_PAT_TTL_DAYS
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
@@ -1755,20 +1756,30 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         return
     if not isinstance(patch, dict):
         raise HTTPException(status_code=422, detail="data_apps must be an object")
-    allowed_top = {"object_store", "deploy_wait_seconds", *_DATA_APPS_FILE_LIMIT_KEYS}
+    bounds = {
+        "deploy_wait_seconds": (0, 120),
+        "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
+        "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
+    }
+    allowed_top = {"object_store", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
     unknown = sorted(k for k in patch if k not in allowed_top)
     if unknown:
         raise HTTPException(
             status_code=422,
             detail=(
                 f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
-                "data_apps.deploy_wait_seconds, data_apps.files_max_* and data_apps.deployments_keep are. "
+                "data_apps.deploy_wait_seconds, data_apps.credential_refresh_days, "
+                "data_apps.credential_expiry_warning_days, data_apps.files_max_* and data_apps.deployments_keep are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
         )
-    wait = patch.get("deploy_wait_seconds")
-    if wait is not None and (isinstance(wait, bool) or not isinstance(wait, (int, float)) or not 0 <= wait <= 120):
-        raise HTTPException(status_code=422, detail="data_apps.deploy_wait_seconds must be a number from 0 to 120")
+    for key, (lower, upper) in bounds.items():
+        value = patch.get(key)
+        if value is None:
+            continue
+        numeric = isinstance(value, (int, float)) if key == "deploy_wait_seconds" else isinstance(value, int)
+        if isinstance(value, bool) or not numeric or not lower <= value <= upper:
+            raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a number from {lower} to {upper}")
     for key in _DATA_APPS_FILE_LIMIT_KEYS:
         if key in patch:
             value = patch[key]
@@ -3918,6 +3929,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 1073741824,
             "hint": "Total bytes one app may hold across all its files.",
+        },
+        "credential_refresh_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Days before expiry to renew internal non-draft app credentials by redeploy (1-364). Read on every call.",
+        },
+        "credential_expiry_warning_days": {
+            "kind": "int",
+            "default": 14,
+            "hint": "Days before expiry to audit credentials that were not rotated (1-364). Read on every call.",
         },
         "deploy_wait_seconds": {
             "kind": "int",

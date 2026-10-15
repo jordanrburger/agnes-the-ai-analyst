@@ -62,11 +62,13 @@ from app.api.data_apps import (
     OwnerNotFoundError,
     _can_view,
     _feature_gate,
+    credential_due,
     get_data_app_readiness,
     preview_cookie_name,
     recorded_deployment,
     redeploy_current,
     release_op_lease,
+    rotation_eligible,
     same_origin_serving_allowed,
     try_acquire_op_lease,
 )
@@ -437,7 +439,14 @@ async def _trigger_wake(app_row: dict) -> None:
         return  # another request/replica already owns this app's wake, or a manual deploy/stop is in flight
 
     repo = data_apps_repo()
-    if app_row.get("sleep_mode") == "pause":
+    try:
+        renew_on_wake = app_row.get("sleep_mode") == "pause" and await run_in_threadpool(
+            lambda: rotation_eligible(app_row) and credential_due(app_row)
+        )
+    except Exception:
+        release_op_lease(slug, holder)
+        raise
+    if app_row.get("sleep_mode") == "pause" and not renew_on_wake:
 
         def _resume_and_release() -> None:
             try:
@@ -455,7 +464,31 @@ async def _trigger_wake(app_row: dict) -> None:
         return
 
     repo.set_state(app_row["id"], "deploying", "waking")
-    await _spawn_wake(redeploy_current, app_row, slug, holder)
+    await _spawn_wake(_renew_or_resume if renew_on_wake else redeploy_current, app_row, slug, holder)
+
+
+def _renew_or_resume(row: dict) -> None:
+    try:
+        redeploy_current(row)
+    except (RunnerUnavailable, RunnerError, ValueError, OwnerNotFoundError) as renewal_error:
+        logger.warning("credential renewal on wake failed for data app %s", row["slug"], exc_info=True)
+        try:
+            container = _runner().status(row["slug"]).get("container")
+        except (RunnerUnavailable, RunnerError):
+            container = None
+        repo = data_apps_repo()
+        if container == "paused":
+            try:
+                _runner().resume(row["slug"])
+            except (RunnerUnavailable, RunnerError):
+                raise renewal_error from None
+            repo.set_state(row["id"], "running", "credential renewal failed")
+        elif container == "running":
+            repo.set_state(row["id"], "running", "credential renewal failed")
+        elif container is None:
+            repo.set_state(row["id"], "sleeping", "credential renewal failed")
+        else:
+            raise renewal_error from None
 
 
 _STOPPED_HTML = """<!doctype html>

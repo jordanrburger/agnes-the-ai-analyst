@@ -125879,6 +125879,66 @@
         ]
       }
     },
+    "/api/data-apps/rotate-credentials": {
+      "post": {
+        "description": "Renew expiring credentials by redeploying internal apps whose live branch is the deployed commit; audit unrotated credentials near expiry.",
+        "operationId": "rotate_data_app_credentials_api_data_apps_rotate_credentials_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "title": "Response Rotate Data App Credentials Api Data Apps Rotate Credentials Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate Data App Credentials",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/runner-events": {
       "post": {
         "description": "Receive a best-effort container-lifecycle event report from\napps-runner (Wave 2 \u2014 audit-coverage plan, Task 3).\n\napps-runner holds the Docker socket but no database access \u2014 see\n``services/apps_runner/audit_report.py`` \u2014 so this is its ONLY path to\nan ``audit_log`` row. Authenticated with the SAME shared\n``X-Runner-Token`` the control plane already presents TO the runner\n(``APPS_RUNNER_TOKEN``), just in the reverse direction. Not gated by\n``_feature_gate()``/user auth \u2014 this is a system-to-system channel, not\na user-facing route, and a report about a container that could only\nexist if the feature were on is harmless to accept either way.",

@@ -631,9 +631,14 @@ artifact is a card that opens with a small preview of how it looks now, or
 in this browser. A preview loads once its card comes on screen and is let go
 when it scrolls away, so a long grid stays quick. It is read
 only: live data and the reader menu load only when you open the artifact
-itself. Select a card to see its details, as with a row. Each card has a checkbox
+itself. Select a card or a row, anywhere outside its checkbox and buttons,
+to open the artifact in a new tab; its **…** menu has **Show details** for
+the details beside the list. A trashed artifact cannot be opened, so its card
+or row shows the details instead. Each card has a checkbox
 in the corner of its preview, shown on hover and on every card once you have
-ticked one, for the same actions on several artifacts as in the list. When an artifact has an uploaded or extracted
+ticked one, for the same actions on several artifacts as in the list. Once
+you have ticked one, selecting another card or row ticks or unticks it
+instead of opening it. When an artifact has an uploaded or extracted
 [cover image](#cover-image-and-link-previews), the card shows it instead of the live preview. A card shows a plain
 placeholder when there is nothing to preview, for example in the trash.
 
@@ -685,7 +690,8 @@ watch the eye sits on a filled background; select it again to stop.
 
 ### Details beside the list
 
-Select a row to see its details beside the list without leaving it. At the
+Select **Show details** in a row's or card's **…** menu to see its details
+beside the list without leaving it. At the
 top sit **Share** (if you can share it), then icons that open the artifact in
 a new tab, watch it, and under **⋯** copy its link or move it to the trash.
 The expand icon opens its full details page, which is also where its settings
