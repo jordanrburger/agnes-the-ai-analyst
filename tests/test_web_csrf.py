@@ -10,9 +10,18 @@ coverage lives in tests/test_me_debug.py.
 
 from __future__ import annotations
 
+import json
+import re
+
 # Stateless double-submit: any matching cookie/field pair passes, so tests
 # supply the pair directly instead of scraping it from a prior GET.
 _CSRF = "test-csrf-token-0123456789abcdef"
+
+
+def _bootstrap(html: str) -> dict:
+    match = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', html, re.S)
+    assert match
+    return json.loads(match.group(1))
 
 
 def _admin_cookies(seeded_app, **extra: str) -> dict[str, str]:
@@ -30,14 +39,14 @@ def test_logout_page_issues_cookie_and_embeds_matching_token(seeded_app):
     assert r.status_code == 200
     token = r.cookies.get("web_csrf")
     assert token, "GET /auth/logout must set the web_csrf cookie"
-    assert f'"csrf_token":"{token}"' in r.text
+    assert _bootstrap(r.text)["csrf_token"] == token
 
 
 def test_logout_page_reuses_existing_cookie_token(seeded_app):
     c = seeded_app["client"]
     r = c.get("/auth/logout", cookies=_admin_cookies(seeded_app, web_csrf=_CSRF))
     assert r.status_code == 200
-    assert f'"csrf_token":"{_CSRF}"' in r.text
+    assert _bootstrap(r.text)["csrf_token"] == _CSRF
 
 
 def test_profile_page_issues_cookie(seeded_app):
