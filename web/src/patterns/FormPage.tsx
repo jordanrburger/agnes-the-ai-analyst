@@ -22,6 +22,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react'
+import { humanError } from '../api/errorMessages'
 import { ApiError } from '../api/errors'
 import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
@@ -185,7 +186,7 @@ export interface FormPageProps<T> {
 }
 
 function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return humanError(error)
 }
 
 function ReadonlyRow({

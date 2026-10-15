@@ -1,4 +1,5 @@
 import { Button, FormGroup, Label, Textarea } from '@keboola/design'
+import { humanError } from '../../api/errorMessages'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -38,8 +39,7 @@ export function DescriptionDialog({
       onClose()
       return queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
     },
-    onError: (e: unknown) =>
-      toast('Failed: ' + (e instanceof Error ? e.message : String(e)), 'error'),
+    meta: { errorShownInline: true },
   })
 
   return (
@@ -48,6 +48,7 @@ export function DescriptionDialog({
       title="Edit description"
       body="A short summary of what the app is for. People and agents search it to find the app."
       initialFocusId="app-description-text"
+      error={save.isError ? humanError(save.error) : undefined}
       onDismiss={onClose}
       actions={
         <>

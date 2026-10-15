@@ -1,12 +1,15 @@
 import { Button, FileUpload, FormGroup, Label } from '@keboola/design'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { humanError } from '../../api/errorMessages'
 import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import { AppThumb } from '../data-apps-index/appArt'
 import { CompactDropZone } from './CompactDropZone'
+import { FilesUnavailableNotice } from './FilesUnavailableNotice'
 import { dataAppDetailApi } from './api'
+import { useFilesQuery } from './useFilesQuery'
 import { DETAIL_QUERY_KEY, FILES_QUERY_KEY } from './keys'
 import type { DataAppDetail } from './types'
 
@@ -57,12 +60,8 @@ export function CoverDialog({
   const [problem, setProblem] = useState<string | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
 
-  const list = useQuery({
-    queryKey: FILES_QUERY_KEY(app.slug),
-    queryFn: () => client.files(app.slug),
-    enabled: open,
-    retry: false,
-  })
+  const { query: list, unavailableReason } = useFilesQuery(api, app.slug, open)
+  const unavailable = open && unavailableReason !== null
   const covers = (list.data?.files ?? []).filter((f) => COVER_PATH.test(f.path))
   const current = covers[0]
   const currentUrl = current
@@ -104,8 +103,7 @@ export function CoverDialog({
       onClose()
       return refresh()
     },
-    onError: (e: unknown) =>
-      toast('Failed: ' + (e instanceof Error ? e.message : String(e)), 'error'),
+    onError: (e: unknown) => toast.error(humanError(e)),
   })
   const remove = useMutation({
     mutationFn: async () => {
@@ -116,8 +114,7 @@ export function CoverDialog({
       onClose()
       return refresh()
     },
-    onError: (e: unknown) =>
-      toast('Failed: ' + (e instanceof Error ? e.message : String(e)), 'error'),
+    onError: (e: unknown) => toast.error(humanError(e)),
   })
 
   const choose = async (file: File | null) => {
@@ -145,7 +142,7 @@ export function CoverDialog({
           <Button
             type="button"
             variant={busy || !picked || problem !== null ? 'secondary' : 'primary'}
-            disabled={busy || !picked || problem !== null}
+            disabled={busy || unavailable || !picked || problem !== null}
             onClick={() => picked && save.mutate(picked)}
           >
             {save.isPending ? 'Saving…' : 'Save cover'}
@@ -178,22 +175,26 @@ export function CoverDialog({
           </div>
         )}
       </div>
-      <FormGroup>
-        <Label htmlFor="cover-picker">Choose an image</Label>
-        <FileUpload
-          maxFiles={1}
-          multiple={false}
-          onFilesChange={(files) => void choose(files[0] ?? null)}
-        >
-          <CompactDropZone inputId="cover-picker" hint="Drag an image here or click to browse" />
-          {picked && <FileUpload.FileList files={[picked]} onRemove={() => void choose(null)} />}
-        </FileUpload>
-        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          PNG, JPEG or WebP, up to 5 MB, at least {MIN_WIDTH}×{MIN_HEIGHT} px. A wide picture (16:9)
-          fits the card best.
-        </p>
-        {problem && <FormGroup.Error role="alert">{problem}</FormGroup.Error>}
-      </FormGroup>
+      {unavailable ? (
+        <FilesUnavailableNotice reason={unavailableReason ?? ''} />
+      ) : (
+        <FormGroup>
+          <Label htmlFor="cover-picker">Choose an image</Label>
+          <FileUpload
+            maxFiles={1}
+            multiple={false}
+            onFilesChange={(files) => void choose(files[0] ?? null)}
+          >
+            <CompactDropZone inputId="cover-picker" hint="Drag an image here or click to browse" />
+            {picked && <FileUpload.FileList files={[picked]} onRemove={() => void choose(null)} />}
+          </FileUpload>
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            PNG, JPEG or WebP, up to 5 MB, at least {MIN_WIDTH}×{MIN_HEIGHT} px. A wide picture
+            (16:9) fits the card best.
+          </p>
+          {problem && <FormGroup.Error role="alert">{problem}</FormGroup.Error>}
+        </FormGroup>
+      )}
     </DialogShell>
   )
 }

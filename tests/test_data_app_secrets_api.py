@@ -27,7 +27,9 @@ def _stored(slug):
     from src.repositories import data_apps_repo
 
     row = data_apps_repo().get_by_slug(slug)
-    return json.loads(decrypt_secret(row["secrets_enc"].encode("ascii")))
+    stored = json.loads(decrypt_secret(row["secrets_enc"].encode("ascii")))
+    stored.pop("@meta", None)
+    return stored
 
 
 class TestList:
@@ -45,10 +47,11 @@ class TestList:
         assert body["secrets"][0]["updated_at"]
         assert SECRET_VALUE not in r.text
 
-    def test_legacy_put_names_are_listed_with_null_updated_at(self, client_as_user, owned):
+    def test_whole_set_put_names_are_listed_with_updated_at(self, client_as_user, owned):
         client_as_user.put("/api/data-apps/sapp/secrets", json={"secrets": {"OLD": "v"}})
         body = client_as_user.get("/api/data-apps/sapp/secrets").json()
-        assert body["secrets"] == [{"name": "OLD", "updated_at": None}]
+        assert [s["name"] for s in body["secrets"]] == ["OLD"]
+        assert body["secrets"][0]["updated_at"]
 
     def test_stranger_forbidden(self, client_as_user, client_as_other_user, owned):
         assert client_as_other_user.get("/api/data-apps/sapp/secrets").status_code == 403

@@ -1684,7 +1684,7 @@ def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None
         )
 
 
-_DATA_APPS_OBJECT_STORE_KEYS: tuple[str, ...] = ("bucket", "prefix", "endpoint_url", "region")
+_DATA_APPS_OBJECT_STORE_KEYS: tuple[str, ...] = ("backend", "bucket", "prefix", "endpoint_url", "region", "root")
 _DATA_APPS_FILE_LIMIT_KEYS: tuple[str, ...] = (
     "files_max_file_bytes",
     "files_max_files_per_app",
@@ -1725,15 +1725,26 @@ def _static_mcp_redirect_allowlist_is_set() -> bool:
     return isinstance(static_mcp, dict) and static_mcp.get("oauth_redirect_uri_allowlist") is not None
 
 
+def _normalized_data_apps_store_value(key: str, value: Any, default_root: str) -> str:
+    text = value.strip() if isinstance(value, str) else ""
+    if key == "backend":
+        return text.lower() or "s3"
+    if key == "root":
+        return text or default_root
+    return text
+
+
 def _reject_data_apps_object_store_relocation(store: dict[str, Any]) -> None:
     relevant = [k for k in _DATA_APPS_OBJECT_STORE_KEYS if k in store]
     if not relevant:
         return
-    from app.instance_config import data_apps_files_object_store_config
+    from app.instance_config import data_apps_files_object_store_settings
     from src.repositories import RequiresPostgresBackend, data_app_files_repo, use_pg
 
-    current = data_apps_files_object_store_config() or {}
-    relocates = any((store.get(key) or "").strip() != (current.get(key) or "") for key in relevant)
+    current = data_apps_files_object_store_settings()
+    relocates = any(
+        _normalized_data_apps_store_value(key, store.get(key), current["root"]) != current[key] for key in relevant
+    )
     if not relocates or not use_pg():
         return
     try:
@@ -1745,9 +1756,67 @@ def _reject_data_apps_object_store_relocation(store: dict[str, Any]) -> None:
             status_code=409,
             detail=(
                 "data_apps.object_store.* cannot be changed while any data app has files stored: the files "
-                "would be stranded in the old bucket/prefix/endpoint. Delete or export those files first."
+                "would be stranded in the old backend, bucket, prefix, endpoint or folder. "
+                "Delete or export those files first."
             ),
         )
+
+
+def _validate_data_apps_object_store(store: dict[str, Any]) -> None:
+    from app.instance_config import DATA_APPS_FILES_BACKENDS, data_apps_files_object_store_settings
+    from src.data_apps.files_store import LocalRootInvalid, resolve_local_root
+
+    extra = sorted(k for k in store if k not in _DATA_APPS_OBJECT_STORE_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"data_apps.object_store.{extra[0]} cannot be changed here; only "
+                f"{', '.join(_DATA_APPS_OBJECT_STORE_KEYS)} are. The access and secret keys are a vault "
+                "secret: PUT /api/admin/data-app-files-secrets/{name} (`agnes admin data-app-files-secret set`)."
+            ),
+        )
+    for key in _DATA_APPS_OBJECT_STORE_KEYS:
+        if key in store and store[key] is not None and not isinstance(store[key], str):
+            raise HTTPException(status_code=422, detail=f"data_apps.object_store.{key} must be a string")
+    current = data_apps_files_object_store_settings()
+    effective = {
+        key: _normalized_data_apps_store_value(key, store[key], current["root"]) if key in store else current[key]
+        for key in _DATA_APPS_OBJECT_STORE_KEYS
+    }
+    backend = effective["backend"]
+    if backend not in DATA_APPS_FILES_BACKENDS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"data_apps.object_store.backend must be one of {', '.join(DATA_APPS_FILES_BACKENDS)}",
+        )
+    if backend != "s3":
+        supplied = [name for name in ("endpoint_url", "region") if (store.get(name) or "").strip()]
+        if supplied:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"data_apps.object_store.{supplied[0]} only applies to backend 's3'; "
+                    f"clear it for backend '{backend}'"
+                ),
+            )
+    if backend == "s3":
+        endpoint = effective["endpoint_url"]
+        if endpoint and not endpoint.lower().startswith(("http://", "https://")):
+            raise HTTPException(status_code=422, detail="data_apps.object_store.endpoint_url must be an http(s) URL")
+        if endpoint:
+            reason = _object_store_endpoint_refusal(endpoint)
+            if reason:
+                raise HTTPException(status_code=422, detail=f"data_apps.object_store.endpoint_url {reason}")
+    if backend in ("s3", "gcs") and not effective["bucket"] and backend != current["backend"]:
+        raise HTTPException(
+            status_code=422, detail=f"data_apps.object_store.bucket is required for backend '{backend}'"
+        )
+    if backend == "local" or (store.get("root") or "").strip():
+        try:
+            resolve_local_root(effective["root"])
+        except LocalRootInvalid as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -1790,26 +1859,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
     store = patch["object_store"]
     if not isinstance(store, dict):
         raise HTTPException(status_code=422, detail="data_apps.object_store must be an object")
-    extra = sorted(k for k in store if k not in _DATA_APPS_OBJECT_STORE_KEYS)
-    if extra:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"data_apps.object_store.{extra[0]} cannot be changed here; only "
-                f"{', '.join(_DATA_APPS_OBJECT_STORE_KEYS)} are. The access and secret keys are a vault "
-                "secret: PUT /api/admin/data-app-files-secrets/{name} (`agnes admin data-app-files-secret set`)."
-            ),
-        )
-    for key in _DATA_APPS_OBJECT_STORE_KEYS:
-        if key in store and store[key] is not None and not isinstance(store[key], str):
-            raise HTTPException(status_code=422, detail=f"data_apps.object_store.{key} must be a string")
-    endpoint = (store.get("endpoint_url") or "").strip()
-    if endpoint and not endpoint.lower().startswith(("http://", "https://")):
-        raise HTTPException(status_code=422, detail="data_apps.object_store.endpoint_url must be an http(s) URL")
-    if endpoint:
-        reason = _object_store_endpoint_refusal(endpoint)
-        if reason:
-            raise HTTPException(status_code=422, detail=f"data_apps.object_store.endpoint_url {reason}")
+    _validate_data_apps_object_store(store)
     _reject_data_apps_object_store_relocation(store)
 
 
@@ -2850,7 +2900,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
 #: every entry to both conditions.
 _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     "data_apps": (
-        "only data_apps.object_store.* (the bucket hosted apps store their files in), "
+        "only data_apps.object_store.* (where hosted apps store their files), "
         "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length) "
         "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
@@ -2886,10 +2936,12 @@ _SECTIONS_REFUSING_LOCKED_SWITCHES: tuple[str, ...] = ("agents",)
 #: otherwise carry a key the section's validator refuses.
 _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
     "data_apps": (
+        ("object_store", "backend"),
         ("object_store", "bucket"),
         ("object_store", "prefix"),
         ("object_store", "endpoint_url"),
         ("object_store", "region"),
+        ("object_store", "root"),
         ("files_max_file_bytes",),
         ("files_max_files_per_app",),
         ("files_max_total_bytes_per_app",),
@@ -3894,25 +3946,54 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "object_store": {
             "kind": "object",
             "hint": (
-                "The S3-compatible bucket hosted data apps store their uploaded files in (images, PDFs, "
-                "text). Separate from the artifacts and distribution buckets - nothing falls back to them. "
-                "The access and secret keys are a vault secret: PUT /api/admin/data-app-files-secrets/{name} "
-                "(`agnes admin data-app-files-secret set`), never a field here. Read on every request, so a "
-                "save applies without a restart; with no bucket, app files are off."
+                "Where hosted data apps store their uploaded files (images, PDFs, text). Separate from "
+                "the artifacts and distribution stores - nothing falls back to them. backend s3 is any "
+                "S3-compatible bucket whose access and secret keys are a vault secret "
+                "(PUT /api/admin/data-app-files-secrets/{name}, `agnes admin data-app-files-secret set`), "
+                "never a field here; gcs is a Google Cloud Storage bucket reached with the instance's "
+                "service account, no key; local keeps the files on the instance's data disk. Read on "
+                "every request, so a save applies without a restart; s3 or gcs with no bucket turns app "
+                "files off."
             ),
             "fields": {
-                "bucket": {"kind": "string", "default": "", "hint": "Bucket name. Empty turns app files off."},
+                "backend": {
+                    "kind": "select",
+                    "default": "s3",
+                    "options": ["s3", "gcs", "local"],
+                    "hint": (
+                        "s3 (default): any S3-compatible bucket, keys in the vault. gcs: a Google Cloud "
+                        "Storage bucket through the instance's service account, no key. local: a folder "
+                        "on the data disk."
+                    ),
+                },
+                "bucket": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Bucket name (s3 and gcs). Empty turns app files off.",
+                },
                 "prefix": {
                     "kind": "string",
                     "default": "",
-                    "hint": "Optional key prefix inside the bucket; objects land under <prefix>/data-apps/<app>/files/.",
+                    "hint": "Optional key prefix inside the bucket or folder; objects land under <prefix>/data-apps/<app id>/files/.",
                 },
                 "endpoint_url": {
                     "kind": "string",
                     "default": "",
-                    "hint": "S3-compatible endpoint (MinIO, SeaweedFS, GCS interoperability). Empty = AWS S3.",
+                    "hint": "s3 only: S3-compatible endpoint (MinIO, SeaweedFS). Empty = AWS S3.",
                 },
-                "region": {"kind": "string", "default": "", "hint": "Bucket region, if the endpoint needs one."},
+                "region": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "s3 only: bucket region, if the endpoint needs one.",
+                },
+                "root": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "local only: folder for the files, inside the instance's data directory. "
+                        "Empty = data-apps-files under it."
+                    ),
+                },
             },
         },
         "files_max_file_bytes": {
@@ -5562,6 +5643,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rest of the CLI loads, as it always does on macOS and Linux. OFF "
                 "by default until verified on Windows: the fast path skips the "
                 "console UTF-8 setup the full CLI performs."
+            ),
+        },
+        "data_app_files_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_files_enabled", False),
+            "hint": (
+                "App files: uploads, the Files section and the cover image of an app. OFF by default "
+                "until released; the pages then show Coming soon and every file route answers 503 "
+                "coming_soon. Turning it on also needs the file store under Data apps."
             ),
         },
         "issue_reports_enabled": {

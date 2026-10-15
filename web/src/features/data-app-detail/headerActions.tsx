@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
+import { humanError } from '../../api/errorMessages'
 import { toast } from '../../patterns/toast'
 import { ConfirmAction, type OverflowMenuItem } from '../../patterns'
 import { ShareDialog } from '../share-dialog/ShareDialog'
@@ -19,7 +20,7 @@ export interface DataAppHeaderActions {
 }
 
 function errMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return humanError(error)
 }
 
 export function useDataAppHeaderActions(
@@ -47,7 +48,7 @@ export function useDataAppHeaderActions(
       toast('Deployed', 'success')
       return invalidate()
     },
-    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
+    onError: (e: unknown) => toast.error(errMessage(e)),
   })
   const stop = useMutation({
     mutationFn: () => client.stop(slug),
@@ -58,7 +59,7 @@ export function useDataAppHeaderActions(
     },
     onError: (e: unknown) => {
       setConfirmingStop(false)
-      toast('Failed: ' + errMessage(e), 'error')
+      toast.error(errMessage(e))
     },
   })
 
@@ -73,7 +74,7 @@ export function useDataAppHeaderActions(
     },
     onError: (e: unknown) => {
       setConfirmingDelete(false)
-      toast('Failed: ' + errMessage(e), 'error')
+      toast.error(errMessage(e))
     },
   })
 

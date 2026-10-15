@@ -145,6 +145,7 @@ def put_file(
 
 def list_files(app_row: dict[str, Any], *, prefix: str | None, limit: int | None) -> dict[str, Any]:
     repo = data_app_files_repo()
+    files_store.files_object_store()
     normalized_prefix = files.normalize_prefix(prefix)
     effective_limit = min(max(limit or LIST_DEFAULT_LIMIT, 1), LIST_MAX_LIMIT)
     rows = repo.list_for_app(app_row["id"], prefix=normalized_prefix, limit=effective_limit)

@@ -83,6 +83,8 @@ from src.mcp_tooling import (
     ensure_query_output_size,
     progressive_tool,
     protect_knowledge_content,
+    require_path_segment,
+    resolve_share_group_ids,
     surface_tool_failure_reasons,
 )
 
@@ -1219,7 +1221,7 @@ def data_app_get(slug: str) -> dict:
     Mirrors ``GET /api/data-apps/{slug}`` and ``agnes app show``.
     """
     try:
-        return api_get_json(f"/api/data-apps/{slug}")
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_get({slug})", exc)) from exc
 
@@ -1255,7 +1257,7 @@ def data_app_deploy(slug: str, sha: str = "", mode: Literal["", "dev"] = "") -> 
     if mode:
         payload["mode"] = mode
     try:
-        return api_post_json(f"/api/data-apps/{slug}/deploy", payload)
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/deploy", payload)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_deploy({slug})", exc)) from exc
 
@@ -1338,7 +1340,7 @@ def data_app_create_draft(slug: str, branch: str = "init") -> dict:
     the token into chat.
     """
     try:
-        return api_post_json(f"/api/data-apps/{slug}/drafts", {"branch": branch})
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/drafts", {"branch": branch})
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_create_draft({slug})", exc)) from exc
 
@@ -1360,7 +1362,7 @@ def data_app_delete_draft(slug: str, draft_slug: str) -> dict:
     ``agnes app draft delete``.
     """
     try:
-        api_delete(f"/api/data-apps/{slug}/drafts/{draft_slug}")
+        api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}/drafts/{_app_segment(draft_slug, 'draft_slug')}")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_delete_draft({slug})", exc)) from exc
     return {"status": "deleted"}
@@ -1394,7 +1396,7 @@ def data_app_git_credential(slug: str) -> dict:
     the token into chat.
     """
     try:
-        return api_post_json(f"/api/data-apps/{slug}/git-credential", {})
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/git-credential", {})
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_git_credential({slug})", exc)) from exc
 
@@ -1411,7 +1413,7 @@ def data_app_logs(slug: str, tail: int = 200) -> dict:
     ``agnes app logs``.
     """
     try:
-        return api_get_json(f"/api/data-apps/{slug}/logs", tail=tail)
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/logs", tail=tail)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_logs({slug})", exc)) from exc
 
@@ -1426,15 +1428,19 @@ def data_app_set_description(slug: str, description: str) -> dict:
 
     Args:
         slug:        The app's slug.
-        description: The description to pin (empty string clears it).
+        description: The description to pin. An empty string pins an empty description, so the app shows none.
 
     Returns the updated app dict. Mirrors ``PATCH /api/data-apps/{slug}`` and
     ``agnes app set-description``.
     """
     try:
-        return api_patch_json(f"/api/data-apps/{slug}", {"description": description})
+        return api_patch_json(f"/api/data-apps/{_app_segment(slug, 'slug')}", {"description": description})
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_set_description({slug})", exc)) from exc
+
+
+def _app_segment(value: object, label: str) -> str:
+    return quote(require_path_segment(value, label), safe="")
 
 
 def _get_share_groups() -> list[dict]:
@@ -1446,25 +1452,7 @@ def _get_share_groups() -> list[dict]:
 
 
 def _resolve_share_group_ids(names: list[str], available: list[dict]) -> list[str]:
-    """Resolve each ``--group``-style value (raw id or case-insensitive name)
-    to a group id, mirroring ``cli/commands/data_apps.py::_resolve_group_ids``.
-    Raises ``ValueError`` (not a bare mismatch) so an unknown name surfaces as
-    a tool error the caller/model can act on."""
-    by_id = {g["id"] for g in available}
-    by_name = {g["name"].lower(): g["id"] for g in available}
-    resolved: list[str] = []
-    unknown: list[str] = []
-    for raw in names:
-        if raw in by_id:
-            resolved.append(raw)
-        elif raw.lower() in by_name:
-            resolved.append(by_name[raw.lower()])
-        else:
-            unknown.append(raw)
-    if unknown:
-        known = ", ".join(sorted(g["name"] for g in available))
-        raise ValueError(f"unknown group(s) {unknown}; available: {known}")
-    return resolved
+    return resolve_share_group_ids(names, available)
 
 
 def _share_state_dict(state: dict, available: list[dict]) -> dict:
@@ -1472,6 +1460,7 @@ def _share_state_dict(state: dict, available: list[dict]) -> dict:
     group_ids = state.get("group_ids") or []
     return {
         "visibility": state.get("visibility"),
+        "audience": state.get("audience"),
         "group_ids": group_ids,
         "groups": [{"id": gid, "name": names_by_id.get(gid, gid)} for gid in group_ids],
         "pending_group_ids": state.get("pending_group_ids") or [],
@@ -1486,15 +1475,16 @@ def data_app_share_get(slug: str) -> dict:
     Args:
         slug: The app's slug.
 
-    Returns ``{"visibility", "group_ids", "groups": [{"id", "name"}],
+    Returns ``{"visibility", "audience", "group_ids", "groups": [{"id", "name"}],
     "pending_group_ids", "available_groups": [{"id", "name", "is_everyone"}]}``
     — ``groups`` resolves ``group_ids`` to names via ``available_groups`` (a
     group id not found there is left as-is rather than guessed).
+    ``audience`` is null for a data app (it is set for artifacts only).
     Mirrors ``GET /api/sharing/data_app/{slug}`` + ``GET /api/sharing/groups``
     and ``agnes app share <slug>``.
     """
     try:
-        state = api_get_json(f"/api/sharing/data_app/{slug}")
+        state = api_get_json(f"/api/sharing/data_app/{_app_segment(slug, 'slug')}")
         available = _get_share_groups()
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_share_get({slug})", exc)) from exc
@@ -1542,7 +1532,7 @@ def data_app_share(
         if everyone and "everyone" not in group_ids:
             group_ids.append("everyone")
         state = api_put_json(
-            f"/api/sharing/data_app/{slug}",
+            f"/api/sharing/data_app/{_app_segment(slug, 'slug')}",
             {"group_ids": group_ids, "confirm_broad_share": confirm_broad_share},
         )
     except V2ClientError as exc:
@@ -1581,7 +1571,7 @@ def data_app_set_data_identity(
     """
     try:
         return api_patch_json(
-            f"/api/data-apps/{slug}",
+            f"/api/data-apps/{_app_segment(slug, 'slug')}",
             {"data_identity": data_identity, "confirm_broad_share": confirm_broad_share},
         )
     except V2ClientError as exc:
@@ -1620,7 +1610,7 @@ def data_app_set_data_package_ids(slug: str, package_ids: list[str], confirm_bro
     """
     try:
         return api_patch_json(
-            f"/api/data-apps/{slug}",
+            f"/api/data-apps/{_app_segment(slug, 'slug')}",
             {"data_package_ids": package_ids, "confirm_broad_share": confirm_broad_share},
         )
     except V2ClientError as exc:
@@ -1640,7 +1630,7 @@ def data_app_tables_list(slug: str) -> dict:
     and ``agnes app tables list``.
     """
     try:
-        return api_get_json(f"/api/data-apps/{slug}/tables")
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/tables")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_tables_list({slug})", exc)) from exc
 
@@ -1678,7 +1668,9 @@ def data_app_table_declare(
     if description is not None:
         payload["description"] = description
     try:
-        return api_put_json(f"/api/data-apps/{slug}/tables/{table}", payload)
+        return api_put_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}", payload
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_table_declare({slug}, {table})", exc)) from exc
 
@@ -1698,6 +1690,8 @@ def data_app_table_append(slug: str, table: str, rows: list[dict], idempotency_k
         idempotency_key: Optional client-chosen key (per table) that makes the
             call safe to retry — the same key replays the earlier write
             (``"replayed": true``) instead of appending again.
+        At most 1000 rows per call; split larger batches. A declared ``primary_key``
+        is metadata only: it is not enforced, so duplicate keys are accepted.
 
     Returns ``{"table", "rows_written", "part", "replayed"}``. Mirrors
     ``POST /api/data-apps/{slug}/tables/{table}/rows`` and
@@ -1707,7 +1701,9 @@ def data_app_table_append(slug: str, table: str, rows: list[dict], idempotency_k
     if idempotency_key is not None:
         body["idempotency_key"] = idempotency_key
     try:
-        return api_post_json(f"/api/data-apps/{slug}/tables/{table}/rows", body)
+        return api_post_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}/rows", body
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_table_append({slug}, {table})", exc)) from exc
 
@@ -1727,16 +1723,14 @@ def data_app_table_delete(slug: str, table: str) -> dict:
     ``DELETE /api/data-apps/{slug}/tables/{table}`` and ``agnes app tables delete``.
     """
     try:
-        api_delete(f"/api/data-apps/{slug}/tables/{table}")
+        api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_table_delete({slug}, {table})", exc)) from exc
     return {"status": "deleted"}
 
 
 def _file_path_url(path: str) -> str:
-    return "/".join(
-        quote(part, safe="") if part not in (".", "..") else part.replace(".", "%2E") for part in path.split("/")
-    )
+    return "/".join(_app_segment(part, "path segment") for part in path.split("/"))
 
 
 @tool(read_only=True)
@@ -1760,7 +1754,7 @@ def data_app_files_list(slug: str, prefix: str | None = None, limit: int | None 
     if limit is not None:
         params["limit"] = limit
     try:
-        return api_get_json(f"/api/data-apps/{quote(slug, safe='')}/files", **params)
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/files", **params)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_files_list({slug})", exc)) from exc
 
@@ -1796,7 +1790,7 @@ def data_app_file_put(slug: str, path: str, content_base64: str, content_type: s
         )
     try:
         return api_put_bytes(
-            f"/api/data-apps/{quote(slug, safe='')}/files/{_file_path_url(path)}",
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/files/{_file_path_url(path)}",
             data,
             content_type or "application/octet-stream",
         )
@@ -1819,7 +1813,7 @@ def data_app_file_delete(slug: str, path: str) -> dict:
     ``DELETE /api/data-apps/{slug}/files/{path}`` and ``agnes app files rm``.
     """
     try:
-        api_delete(f"/api/data-apps/{quote(slug, safe='')}/files/{_file_path_url(path)}")
+        api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}/files/{_file_path_url(path)}")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_file_delete({slug}, {path})", exc)) from exc
     return {"status": "deleted"}
@@ -1870,7 +1864,7 @@ def data_app_set_settings(
         if value is not None
     }
     try:
-        return api_patch_json(f"/api/data-apps/{quote(slug, safe='')}", payload)
+        return api_patch_json(f"/api/data-apps/{_app_segment(slug, 'slug')}", payload)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_set_settings({slug})", exc)) from exc
 
@@ -1888,7 +1882,7 @@ def data_app_secrets_list(slug: str) -> dict:
     sets them with ``agnes app secrets set`` (hidden prompt).
     """
     try:
-        return api_get_json(f"/api/data-apps/{quote(slug, safe='')}/secrets")
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/secrets")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_secrets_list({slug})", exc)) from exc
 
@@ -1908,7 +1902,7 @@ def data_app_secret_unset(slug: str, name: str) -> dict:
     ``DELETE /api/data-apps/{slug}/secrets/{name}`` and ``agnes app secrets unset``.
     """
     try:
-        return api_delete(f"/api/data-apps/{quote(slug, safe='')}/secrets/{quote(name, safe='')}")
+        return api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}/secrets/{_app_segment(name, 'name')}")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_secret_unset({slug}, {name})", exc)) from exc
 
@@ -1924,7 +1918,7 @@ def data_app_readiness(slug: str) -> dict:
     ``GET /api/data-apps/{slug}/readiness`` and ``agnes app readiness``.
     """
     try:
-        return api_get_json(f"/api/data-apps/{quote(slug, safe='')}/readiness")
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/readiness")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_readiness({slug})", exc)) from exc
 
@@ -1943,7 +1937,7 @@ def data_app_stop(slug: str) -> dict:
     and ``agnes app stop``.
     """
     try:
-        return api_post_json(f"/api/data-apps/{quote(slug, safe='')}/stop", {})
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/stop", {})
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_stop({slug})", exc)) from exc
 
@@ -1967,7 +1961,7 @@ def data_app_delete(slug: str, confirm_slug: str) -> dict:
     if confirm_slug != slug:
         raise ValueError("data_app_delete refused: confirm_slug must equal slug exactly")
     try:
-        api_delete(f"/api/data-apps/{quote(slug, safe='')}")
+        api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_delete({slug})", exc)) from exc
     return {"status": "deleted"}
@@ -1982,7 +1976,7 @@ def data_app_deployments_list(slug: str, limit: int | None = None) -> dict:
         limit: Max deployments returned (default 20, max 200).
 
     Returns ``{"deployments": [{"id", "sha", "mode", "ref", "trigger", "triggered_by",
-    "started_at", "finished_at", "state", "error", "rollback_of"}], "count"}``;
+    "started_at", "finished_at", "state", "approval_state", "error", "rollback_of"}], "count"}``;
     no logs - use ``data_app_deployment_get`` for one. Mirrors
     ``GET /api/data-apps/{slug}/deployments`` and ``agnes app deployments ls``.
     """
@@ -1990,7 +1984,7 @@ def data_app_deployments_list(slug: str, limit: int | None = None) -> dict:
     if limit is not None:
         params["limit"] = limit
     try:
-        return api_get_json(f"/api/data-apps/{quote(slug, safe='')}/deployments", **params)
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/deployments", **params)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_deployments_list({slug})", exc)) from exc
 
@@ -2009,7 +2003,9 @@ def data_app_deployment_get(slug: str, deployment_id: str) -> dict:
     ``GET /api/data-apps/{slug}/deployments/{id}`` and ``agnes app deployments show``.
     """
     try:
-        return api_get_json(f"/api/data-apps/{quote(slug, safe='')}/deployments/{quote(deployment_id, safe='')}")
+        return api_get_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}"
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_deployment_get({slug}, {deployment_id})", exc)) from exc
 
@@ -2032,7 +2028,7 @@ def data_app_deployment_rollback(slug: str, deployment_id: str, confirm_sha: str
     ``POST /api/data-apps/{slug}/deployments/{id}/rollback`` and
     ``agnes app deployments rollback``.
     """
-    base = f"/api/data-apps/{quote(slug, safe='')}/deployments/{quote(deployment_id, safe='')}"
+    base = f"/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}"
     try:
         target = api_get_json(base)
         require_matching_sha(target.get("sha", ""), confirm_sha)
@@ -2062,7 +2058,8 @@ def data_app_deployment_approve(slug: str, deployment_id: str) -> dict:
     """
     try:
         return api_post_json(
-            f"/api/data-apps/{quote(slug, safe='')}/deployments/{quote(deployment_id, safe='')}/approve", {}
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}/approve",
+            {},
         )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_deployment_approve({slug}, {deployment_id})", exc)) from exc
@@ -2101,7 +2098,7 @@ def _live_preview_url(slug: str) -> str | dict | None:
     can make the preview better, never worse.
     """
     try:
-        row = api_get_json(f"/api/data-apps/{slug}")
+        row = api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}")
     except V2ClientError as exc:
         return _data_apps_disabled_payload() if _is_data_apps_disabled(exc) else None
     except Exception:
@@ -2173,7 +2170,7 @@ def agnes_data_app_preview(slug: str, url: str = "") -> dict:
         # intentionally discarded, not surfaced: the render directive the web
         # chat needs carries only slug + url, and the frontend lands the
         # HttpOnly cookie itself via a same-origin re-fetch of the endpoint.
-        api_post_json(f"/api/data-apps/{slug}/preview-grant", {})
+        api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/preview-grant", {})
     except V2ClientError as exc:
         if _is_data_apps_disabled(exc):
             return _data_apps_disabled_payload()
@@ -2239,7 +2236,7 @@ def agnes_data_app_credentials(slug: str) -> dict:
     payload (not an error) if data apps are disabled on this instance.
     """
     try:
-        detail = api_get_json(f"/api/data-apps/{slug}")
+        detail = api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}")
     except V2ClientError as exc:
         if _is_data_apps_disabled(exc):
             return _data_apps_disabled_payload()

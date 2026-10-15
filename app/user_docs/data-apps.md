@@ -19,6 +19,8 @@ need to come back to something, click through it, filter it or enter data
 into it. For a document people read and comment on, an
 [artifact](/documentation/artifacts) is usually the simpler choice.
 
+An app's name can be up to 100 characters and cannot be empty; its description can be up to 500 characters. The slugs `detail` and `git` are reserved.
+
 A good description is how people and agents find an app: search on the Apps page, or
 ask your agent, which searches names and descriptions. An app's card shows a picture drawn from its name; its owner can replace it with a
 cover image under **Cover image** on the app's page. Click a card to see a summary
@@ -121,6 +123,7 @@ a set of tabs next to the app's state:
   rows stays with the app.
 - **Files** lists the files the app stores, previews images, lets you upload
   (choose a file or drop it on the page), copy a file's address and delete it.
+  It shows "Coming soon" until your admin turns app files on.
 - **Logs** shows the latest lines of the app's output.
 
 Next to the state, the page shows whether the app is ready and lets you refresh
@@ -143,6 +146,10 @@ A table cannot be deleted while it is a member of a data package: the delete
 is refused and names the packages you can see. Ask a package manager to remove
 the table from those packages first, then delete it.
 
+Deleting an app also deletes the tables it collected, so you can later create an app with the same
+name and start fresh. If a table cannot be removed because it is in a data package, it stays until
+you remove it from the package.
+
 ## Storing files: images and documents
 
 An app that lets people upload pictures or documents — a small content
@@ -159,9 +166,13 @@ display inline; the other kinds download rather than open, so an uploaded
 file can never run as a page. Ask {{ brand }} to set this up when you build
 the app ("let editors upload a cover image").
 
-Storing files needs a file store, which your admin sets up once
-(see the [admin guide](/documentation/admin-guide)). If the app reports that file storage is not available, ask
-your admin; nothing is lost.
+App files are coming soon and are switched off for now: the Files section and
+the cover image on an app's page show "Coming soon", and `agnes app files`
+answers "App files are not available yet." An admin turns them on in
+[Server configuration](/admin/server-config) (Data apps, app files switch).
+Storing files then also needs a file store, which your admin sets up once in
+the same place (see the [admin guide](/documentation/admin-guide)). If the page
+says file storage is not set up, ask your admin; nothing is lost.
 
 ## Deployment history and rolling back
 
@@ -199,7 +210,7 @@ an environment variable. A secret is stored encrypted, can be set or replaced
 but never read back, and reaches the app as an environment variable of the same
 name on its next deploy. Environment variables are not hidden: the owner and
 admins can read them, so never put a key in one. Names starting with `AGNES_`
-belong to the platform and are refused.
+belong to the platform and are refused, as are the proxy variables such as `HTTP_PROXY`. A name uses letters, digits and underscores, does not start with a digit and has at most 64 characters; the command checks it before it asks the server.
 
 ```bash
 agnes app set <slug> --idle-timeout 900 --sleep-mode pause

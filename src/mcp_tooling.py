@@ -1154,3 +1154,35 @@ def progressive_tool(
 def passthrough_tool_result(text: str, data: Any) -> CallToolResult:
     structured = data if isinstance(data, dict) or data is None else {"data": data}
     return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=structured)
+
+
+_EVERYONE_SENTINEL = "everyone"
+
+
+def require_path_segment(value: object, label: str = "value") -> str:
+    raw = "" if value is None else str(value)
+    if not raw.strip():
+        raise ValueError(f"{label} must not be empty")
+    if "/" in raw or "\\" in raw or ".." in raw or any(ch.isspace() or ord(ch) < 32 for ch in raw):
+        raise ValueError(f"{label} {raw!r} is not valid: no slashes, '..', spaces or control characters")
+    return raw
+
+
+def resolve_share_group_ids(names: list[str], available: list[dict]) -> list[str]:
+    by_id = {g["id"] for g in available}
+    by_name = {g["name"].lower(): g["id"] for g in available}
+    resolved: list[str] = []
+    unknown: list[str] = []
+    for raw in names:
+        if raw in by_id:
+            resolved.append(raw)
+        elif raw.strip().lower() == _EVERYONE_SENTINEL and _EVERYONE_SENTINEL in by_id:
+            resolved.append(_EVERYONE_SENTINEL)
+        elif raw.lower() in by_name:
+            resolved.append(by_name[raw.lower()])
+        else:
+            unknown.append(raw)
+    if unknown:
+        known = ", ".join(f"{g['name']} (id {g['id']})" for g in sorted(available, key=lambda g: g["name"]))
+        raise ValueError(f"unknown group(s) {unknown}; use one of these names or ids: {known}")
+    return resolved

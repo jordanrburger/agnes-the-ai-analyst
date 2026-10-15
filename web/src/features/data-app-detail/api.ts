@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { ApiError, errorDetail, unwrap } from '../../api/errors'
+import { ApiError, errorDetail, fieldErrors, rawDetail, unwrap } from '../../api/errors'
 import type {
   BroadShareConfirmation,
   DataAppDeployment,
@@ -37,8 +37,21 @@ async function putRawFile(slug: string, path: string, file: File): Promise<DataA
     body: file,
   })
   const body = await readBody(response)
-  if (!response.ok) throw new ApiError(errorDetail(body, response), response.status)
+  if (!response.ok)
+    throw new ApiError(
+      errorDetail(body, response),
+      response.status,
+      fieldErrors(body),
+      rawDetail(body),
+    )
   return body as DataAppFilePutResult
+}
+
+export function filesUnavailableReason(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.status !== 503) return null
+  const detail = error.detail as { error?: string; reason?: string } | undefined
+  if (detail?.error !== 'data_app_files_unavailable') return null
+  return detail.reason ?? 'unavailable'
 }
 
 export function asBroadShareConfirmation(error: unknown): BroadShareConfirmation | null {

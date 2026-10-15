@@ -113,11 +113,19 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
 from cli.config import get_token
+from cli.query_hints import data_app_error_hint, data_app_not_found_hint, data_app_parent_hint
 from src.data_apps import sizes
+from src.data_apps.runtime_settings import PLATFORM_PREFIX, VAR_NAME_RE
 
 SizeChoice = Enum("SizeChoice", {name: name for name in sizes.SIZES}, type=str)
+DeployModeChoice = Enum("DeployModeChoice", {"prod": "prod", "dev": "dev"}, type=str)
 
 data_apps_app = typer.Typer(help="Manage hosted data apps")
+
+_LINKED_NOT_HOSTED = "This app runs outside Agnes, so hosting actions do not apply to it."
+_RESERVED_NAME_CODES = ("reserved_env_name", "reserved_secret_name")
+_RESERVED_NAME = "This name is reserved by the platform."
+_AGNES_PREFIX_RESERVED = f"Names starting with {PLATFORM_PREFIX} are reserved for the platform."
 
 # Maps the REST `detail` error codes (see app/api/data_apps.py's HTTPException
 # call sites) to a human-actionable message. Unknown/unmapped details fall
@@ -239,8 +247,14 @@ _ERROR_MESSAGES = {
         " for linked apps only."
     ),
     "nothing_to_update": "Nothing to update — pass --description, an identity, a data package, or a setting.",
-    "reserved_secret_name": "Names starting with AGNES_ are reserved for the platform.",
-    "reserved_env_name": "Names starting with AGNES_ are reserved for the platform.",
+    "invalid_sleep_mode": "--sleep-mode must be recreate or pause.",
+    "invalid_deploy_mode": "--mode must be prod or dev.",
+    "invalid_sha": "--sha must be a commit id of 4 to 64 hexadecimal characters.",
+    "idempotency_key_conflict": "That idempotency key was already used with different rows. Use a new key.",
+    "invalid_name": "Use 1 to 100 characters for the name.",
+    "invalid_description": "Keep the description to 500 characters or fewer.",
+    "linked_app_not_hosted": _LINKED_NOT_HOSTED,
+    "linked_app_has_no_runtime": "This app runs outside Agnes, so hosting settings do not apply to it.",
     "invalid_secret_name": "Invalid secret name - letters, digits and underscores, not starting with a digit (max 64).",
     "invalid_env_name": "Invalid env name - letters, digits and underscores, not starting with a digit (max 64).",
     "secret_value_too_large": "That secret value is too large (max 8 KiB).",
@@ -266,6 +280,13 @@ _ERROR_MESSAGES = {
 # problem — so the code is the lead and must always survive into the output;
 # these only append the next step. Unmapped codes still print bare rather than
 # being swallowed.
+_PREFIXED_ERROR_MESSAGES = {
+    "linked_app_not_hosted": _LINKED_NOT_HOSTED,
+    "vault_key_not_configured": (
+        "Secrets cannot be stored because this instance has no encryption key set up. Ask an admin to configure it."
+    ),
+}
+
 _RUNNER_ERROR_PREFIX = "runner_error: "
 _RUNNER_HINTS = {
     "image_not_found": (
@@ -286,55 +307,108 @@ _RUNNER_HINTS = {
 }
 
 
-def _detail(resp) -> str:
+def _plain_sentence(text: str) -> str:
+    text = text.strip()
+    for prefix in ("Value error, ", "Assertion failed, "):
+        text = text.removeprefix(prefix)
+    if not text:
+        return text
+    text = text[0].upper() + text[1:]
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
+def _validation_message(items: list) -> str:
+    first = items[0] if items else None
+    if isinstance(first, dict) and isinstance(first.get("msg"), str):
+        return _plain_sentence(first["msg"])
+    if isinstance(first, str):
+        return _plain_sentence(first)
+    return "The server did not accept that request. Check the values you passed."
+
+
+def _reserved_name_message(detail: dict, names: tuple[str, ...]) -> str:
+    named = detail.get("name")
+    candidates = (named,) if isinstance(named, str) else names
+    if any(str(name).upper().startswith(PLATFORM_PREFIX) for name in candidates):
+        return _AGNES_PREFIX_RESERVED
+    return _RESERVED_NAME
+
+
+def _joined(values: object) -> str:
+    return ", ".join(str(value) for value in values) if isinstance(values, list) else ""
+
+
+def _code_message(code: str, detail: dict | None = None, names: tuple[str, ...] = ()) -> str:
+    info = detail or {}
+    if code in _RESERVED_NAME_CODES:
+        return _reserved_name_message(info, names)
+    if code == "invalid_sleep_mode" and info.get("valid"):
+        return f"--sleep-mode must be one of: {_joined(info['valid'])}."
+    if code == "invalid_deploy_mode" and info.get("valid"):
+        return f"--mode must be one of: {_joined(info['valid'])}."
+    if code == "invalid_name":
+        if isinstance(info.get("message"), str):
+            return _plain_sentence(info["message"])
+        return f"Use 1 to {info.get('max_length', 100)} characters for the name."
+    if code == "invalid_description":
+        return f"Keep the description to {info.get('max_length', 500)} characters or fewer."
+    if code == "env_unset_conflict" and info.get("names"):
+        return f"The same variable cannot be set and unset in one call: {_joined(info['names'])}."
+    if code == "invalid_data_package_ids":
+        parts = []
+        if info.get("unknown"):
+            parts.append(f"unknown data package id(s): {_joined(info['unknown'])}")
+        if info.get("duplicates"):
+            parts.append(f"listed twice: {_joined(info['duplicates'])}")
+        if parts:
+            return _plain_sentence("; ".join(parts))
+    return _ERROR_MESSAGES.get(code, code)
+
+
+def _hinted(message: str, code: str) -> str:
+    hint = data_app_error_hint(code)
+    return f"{message} {hint}" if hint else message
+
+
+def _detail(resp, names: tuple[str, ...] = ()) -> str:
     try:
         body = resp.json()
     except Exception:
         return resp.text
-    # A3 PG-first ratchet: a PG-only feature (e.g. `set-identity`) on a
-    # DuckDB-backed instance — the typed 501 body's `detail` is already a full
-    # sentence (see `RequiresPostgresBackend`), but this is a friendlier,
-    # consistent one-liner every PG-only CLI command uses.
     if isinstance(body, dict) and body.get("error") == "requires_postgres_backend":
         return (
             "Requires the Postgres app-state backend — this instance still runs the frozen"
             " DuckDB backend. Migrate it (see docs/migrations.md) to use this command."
         )
     detail = body.get("detail", "") if isinstance(body, dict) else str(body)
+    if isinstance(detail, list):
+        return _validation_message(detail)
     if isinstance(detail, dict):
-        code = detail.get("error", "")
-        # `recipient_missing_package_grant` (issue #2554 phase 4) has no
-        # static `_ERROR_MESSAGES` entry — unlike `broad_share_needs_
-        # confirmation` (which keeps its CLI-tailored static message below,
-        # naming the `--confirm-broad-share` flag by its CLI spelling), this
-        # one's value is naming WHICH package/group pair is missing a grant,
-        # which only the server's `missing_package_grants` dict knows. Fall
-        # back to the server's own `hint` sentence rather than printing the
-        # bare code (Devin Review on #2599). The hint is written for the API
-        # (`confirm_broad_share=true`, the JSON field) — swap in the CLI's
-        # own flag spelling so the printed retry instruction is one the user
-        # can actually paste (Devin Review, round 2).
+        code = str(detail.get("error", ""))
         if code == "recipient_missing_package_grant" and detail.get("hint"):
             return detail["hint"].replace("confirm_broad_share=true", "--confirm-broad-share")
         if code == "broad_share_needs_confirmation" and detail.get("rls_package_ids") and detail.get("hint"):
             return detail["hint"].replace("confirm_broad_share=true", "--confirm-broad-share")
-        # Deploy-time exposure scan (#1946): a structured `{"error": ...}`
-        # detail rather than a bare string — look up the code, findings (if
-        # any) are printed separately by the caller.
-        detail = code
+        return _hinted(_code_message(code, detail, names), code) if code else resp.text
     if isinstance(detail, str) and detail.startswith(_RUNNER_ERROR_PREFIX):
         code = detail[len(_RUNNER_ERROR_PREFIX) :]
         hint = _RUNNER_HINTS.get(code)
         return f"{code} — {hint}" if hint else detail
-    return _ERROR_MESSAGES.get(detail, detail or resp.text)
+    if isinstance(detail, str) and ":" in detail:
+        lead = detail.split(":", 1)[0].strip()
+        if lead in _PREFIXED_ERROR_MESSAGES:
+            return _PREFIXED_ERROR_MESSAGES[lead]
+    if isinstance(detail, str) and (detail in _ERROR_MESSAGES or detail in _RESERVED_NAME_CODES):
+        return _hinted(_code_message(detail, None, names), detail)
+    return detail or resp.text
 
 
 def _state_word(obj: dict) -> str:
     return obj.get("state_label") or obj.get("state", "")
 
 
-def _fail(resp) -> None:
-    typer.echo(f"Failed: {_detail(resp)}", err=True)
+def _fail(resp, names: tuple[str, ...] = ()) -> None:
+    typer.echo(f"Failed: {_detail(resp, names)}", err=True)
     raise typer.Exit(1)
 
 
@@ -386,7 +460,13 @@ def _print_tables_result(result: dict | None) -> None:
 
 def _not_found(slug: str) -> None:
     typer.echo(f"Data app not found: {slug}", err=True)
-    typer.echo("Try: agnes app list  — to see the apps you can access.", err=True)
+    typer.echo(f"Try: {data_app_not_found_hint()}", err=True)
+    raise typer.Exit(1)
+
+
+def _draft_not_found(parent: str, draft: str) -> None:
+    typer.echo(f"Draft not found: {draft} (parent app: {parent})", err=True)
+    typer.echo(f"Try: {data_app_parent_hint(parent)}", err=True)
     raise typer.Exit(1)
 
 
@@ -409,7 +489,7 @@ def _sharing_not_found(slug: str) -> None:
 @data_apps_app.command("list")
 def list_apps(
     search: str = typer.Argument("", help="Words to find in an app's name, slug, description or owner"),
-    limit: int = typer.Option(20, "--limit", help="Max results"),
+    limit: int = typer.Option(20, "--limit", min=1, help="Max results"),
     linked: bool = typer.Option(False, "--linked", help="Show only linked (externally-hosted) apps"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -456,6 +536,8 @@ def set_description(
     ``agnes app create`` seeded it. Owner/Admin only.
     """
     resp = api_patch(f"/api/data-apps/{slug}", json={"description": description})
+    if resp.status_code == 404:
+        _not_found(slug)
     if resp.status_code != 200:
         _fail(resp)
     app = resp.json()
@@ -618,8 +700,8 @@ def deploy_app(
     sha: str | None = typer.Option(
         None, "--sha", help="Deploy this commit sha (default: fast-forward to the tracked branch's latest)"
     ),
-    mode: str | None = typer.Option(
-        None, "--mode", help="'dev' deploys a draft's pinned branch (default: deploy prod)"
+    mode: DeployModeChoice | None = typer.Option(
+        None, "--mode", help="'dev' deploys a draft's pinned branch; 'prod' (default) deploys the app"
     ),
     wait: bool = typer.Option(
         False,
@@ -642,8 +724,8 @@ def deploy_app(
     payload: dict = {}
     if sha:
         payload["sha"] = sha
-    if mode:
-        payload["mode"] = mode
+    if mode is not None:
+        payload["mode"] = mode.value
 
     started = time.monotonic()
     resp = api_post(f"/api/data-apps/{slug}/deploy", json=payload, timeout=_DEPLOY_REQUEST_TIMEOUT_S)
@@ -778,7 +860,7 @@ def draft_delete(
     """Tear down a draft of a prod app (owner/Admin)."""
     resp = api_delete(f"/api/data-apps/{slug}/drafts/{draft_slug}")
     if resp.status_code == 404:
-        _not_found(draft_slug)
+        _draft_not_found(slug, draft_slug)
     if resp.status_code != 204:
         _fail(resp)
 
@@ -866,7 +948,7 @@ def fetch_app(
 @data_apps_app.command("logs")
 def logs_app(
     slug: str = typer.Argument(..., help="App slug"),
-    tail: int = typer.Option(200, "--tail", help="Number of trailing log lines"),
+    tail: int = typer.Option(200, "--tail", min=1, max=10000, help="Number of trailing log lines (1-10000)"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Show the last N lines of runner logs for an app (owner/Admin only)."""
@@ -951,6 +1033,16 @@ def delete_app(
     typer.echo(f"Deleted: {slug}")
 
 
+def _require_env_name(name: str, flag: str) -> None:
+    if not VAR_NAME_RE.match(name):
+        typer.echo(
+            f"{flag} {name!r} is not a valid variable name - use letters, digits and underscores,"
+            " not starting with a digit (max 64).",
+            err=True,
+        )
+        raise typer.Exit(1)
+
+
 def _parse_env_pairs(pairs: list[str]) -> dict[str, str]:
     env: dict[str, str] = {}
     for pair in pairs:
@@ -958,6 +1050,7 @@ def _parse_env_pairs(pairs: list[str]) -> dict[str, str]:
         if not sep or not name:
             typer.echo(f"--env expects NAME=VALUE, got: {pair}", err=True)
             raise typer.Exit(1)
+        _require_env_name(name, "--env")
         env[name] = value
     return env
 
@@ -973,6 +1066,9 @@ def _size_summary(body: dict) -> str:
 
 
 def _print_settings_result(body: dict) -> None:
+    if body.get("kind") == "linked":
+        typer.echo(f"Description: {body.get('effective_description') or body.get('description') or ''}")
+        return
     typer.echo(f"Idle timeout: {body.get('idle_timeout_s')}s")
     typer.echo(f"Sleep mode:   {body.get('sleep_mode')}")
     size_line = _size_summary(body)
@@ -1026,6 +1122,8 @@ def set_settings(
     if env:
         body["env"] = _parse_env_pairs(env)
     if unset_env:
+        for unset_name in unset_env:
+            _require_env_name(unset_name, "--unset-env")
         body["unset_env"] = unset_env
     if description is not None:
         body["description"] = description
@@ -1039,7 +1137,7 @@ def set_settings(
     if resp.status_code == 404:
         _not_found(slug)
     if resp.status_code != 200:
-        _fail(resp)
+        _fail(resp, names=tuple(body.get("env", {})))
     out = resp.json()
     if json:
         typer.echo(json_lib.dumps(out, indent=2, default=str))
@@ -1119,7 +1217,7 @@ def secrets_set(
     if resp.status_code == 404:
         _not_found(slug)
     if resp.status_code != 200:
-        _fail(resp)
+        _fail(resp, names=(name,))
     body = resp.json()
     if json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
@@ -1189,6 +1287,8 @@ def _resolve_group_ids(names: list[str], groups: list[dict]) -> list[str]:
     if unknown:
         available = ", ".join(sorted(g["name"] for g in groups))
         typer.echo(f"Unknown group(s): {', '.join(unknown)}. Available: {available}", err=True)
+        if any(name.strip().lower() == "everyone" for name in unknown):
+            typer.echo("Use --everyone to share with everyone.", err=True)
         raise typer.Exit(1)
     return resolved
 
@@ -1445,7 +1545,7 @@ def _table_fail(resp) -> None:
         return
 
     code = detail.get("error", "")
-    message = _ERROR_MESSAGES.get(code, code or resp.text)
+    message = _code_message(code, detail) if code else resp.text
     typer.echo(f"Failed: {message}", err=True)
     if code == "schema_incompatible":
         for c in detail.get("conflicts", []):
@@ -1694,6 +1794,9 @@ def tables_append(
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
 
+    if body.get("replayed"):
+        typer.echo(f"Replayed (nothing written): that idempotency key was already applied to {table}.")
+        return
     typer.echo(f"Appended {body.get('rows_written', 0)} row(s) to {table} (part={body.get('part', '')})")
 
 
@@ -1745,7 +1848,10 @@ def _file_fail(resp, slug: str) -> None:
         _fail(resp)
         return
     code = detail.get("error", "")
-    typer.echo(f"Failed: {_ERROR_MESSAGES.get(code, code or resp.text)}", err=True)
+    if code == "data_app_files_unavailable" and detail.get("reason") == "coming_soon":
+        typer.echo("App files are not available yet.", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"Failed: {_code_message(code, detail) if code else resp.text}", err=True)
     if code == "file_too_large":
         typer.echo(f"  max bytes: {detail.get('max_bytes')}", err=True)
     elif code == "files_quota_exceeded":
@@ -1761,7 +1867,7 @@ def _file_fail(resp, slug: str) -> None:
 def files_ls(
     slug: str = typer.Argument(..., help="App slug"),
     prefix: str = typer.Argument("", help="Only files under this folder"),
-    limit: int = typer.Option(200, "--limit", help="Max files to list"),
+    limit: int = typer.Option(200, "--limit", min=1, help="Max files to list"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """List the files an app has stored (owner/Admin, or the app's own service token)."""
@@ -1862,7 +1968,7 @@ def _short_sha(sha: str) -> str:
 @deployments_app.command("ls")
 def deployments_ls(
     slug: str = typer.Argument(..., help="App slug"),
-    limit: int = typer.Option(20, "--limit", help="Max deployments to list"),
+    limit: int = typer.Option(20, "--limit", min=1, help="Max deployments to list"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """List an app's deployments, newest first (owner/Admin only)."""

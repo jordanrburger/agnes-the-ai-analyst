@@ -38941,9 +38941,9 @@ export interface components {
         DataAppStopOut: {
             /**
              * State
-             * @constant
+             * @enum {string}
              */
-            state: "stopped";
+            state: "created" | "stopped";
         };
         /** DataPackageDetail */
         DataPackageDetail: {
@@ -47055,7 +47055,7 @@ export interface components {
             /** Size */
             size?: string | null;
             /** Sleep Mode */
-            sleep_mode?: ("recreate" | "pause") | null;
+            sleep_mode?: string | null;
             /** Unset Env */
             unset_env?: string[] | null;
         };

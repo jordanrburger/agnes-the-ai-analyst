@@ -2640,19 +2640,41 @@ def get_data_apps_config() -> dict:
     return cfg
 
 
-def data_apps_files_object_store_config() -> dict | None:
+DATA_APPS_FILES_BACKENDS: Final = ("s3", "gcs", "local")
+
+
+def data_apps_files_object_store_settings() -> dict[str, str]:
+    from app.utils import get_data_dir
+
     def _text(name: str) -> str:
         raw = get_value("data_apps", "object_store", name, default=None)
         return raw.strip() if isinstance(raw, str) else ""
 
-    bucket = _text("bucket")
-    if not bucket:
+    return {
+        "backend": _text("backend").lower() or "s3",
+        "bucket": _text("bucket"),
+        "prefix": _text("prefix"),
+        "endpoint_url": _text("endpoint_url"),
+        "region": _text("region"),
+        "root": _text("root") or str(get_data_dir() / "data-apps-files"),
+    }
+
+
+def data_apps_files_object_store_config() -> dict | None:
+    settings = data_apps_files_object_store_settings()
+    backend = settings["backend"]
+    if backend == "local":
+        return {"backend": backend, "root": settings["root"], "prefix": settings["prefix"]}
+    if backend not in DATA_APPS_FILES_BACKENDS:
+        return {"backend": backend, "prefix": settings["prefix"]}
+    if not settings["bucket"]:
         return None
     return {
-        "bucket": bucket,
-        "prefix": _text("prefix"),
-        "endpoint_url": _text("endpoint_url") or None,
-        "region": _text("region") or None,
+        "backend": backend,
+        "bucket": settings["bucket"],
+        "prefix": settings["prefix"],
+        "endpoint_url": settings["endpoint_url"] or None,
+        "region": settings["region"] or None,
     }
 
 

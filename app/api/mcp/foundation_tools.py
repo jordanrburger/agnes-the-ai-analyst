@@ -45,6 +45,8 @@ from src.mcp_tooling import (
     paginate_text_response,
     progressive_tool,
     protect_knowledge_content,
+    require_path_segment,
+    resolve_share_group_ids,
 )
 from src.models.issue_reports import ISSUE_STATUS_ACTIVE
 
@@ -90,6 +92,10 @@ def _path_segment(value: object) -> str:
     return quote(raw, safe="")
 
 
+def _app_segment(value: object, label: str) -> str:
+    return _path_segment(require_path_segment(value, label))
+
+
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
     """``raise_for_status()`` that keeps the response body in the message.
 
@@ -126,6 +132,17 @@ def _raise_for_status_with_detail(r: httpx.Response) -> None:
         request=r.request,
         response=r,
     )
+
+
+def _raise_for_files_status(r: httpx.Response) -> None:
+    if r.status_code == 503:
+        try:
+            detail = r.json().get("detail")
+        except (ValueError, AttributeError):
+            detail = None
+        if isinstance(detail, dict) and detail.get("reason") == "coming_soon":
+            raise ValueError("App files are not available yet.")
+    _raise_for_status_with_detail(r)
 
 
 #: Cap on a file `agent_job_file_download` inlines as base64 in its JSON
@@ -1676,26 +1693,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
 
 
 def _resolve_share_group_ids(names: list[str], available: list[dict]) -> list[str]:
-    """Resolve each ``groups``-style value (raw id or case-insensitive name)
-    to a group id — mirrors ``cli/commands/data_apps.py::_resolve_group_ids``
-    and ``cli/mcp/server.py``'s stdio twin. Raises ``ValueError`` (not a bare
-    mismatch) so an unknown name surfaces as a tool error the caller can act
-    on."""
-    by_id = {g["id"] for g in available}
-    by_name = {g["name"].lower(): g["id"] for g in available}
-    resolved: list[str] = []
-    unknown: list[str] = []
-    for raw in names:
-        if raw in by_id:
-            resolved.append(raw)
-        elif raw.lower() in by_name:
-            resolved.append(by_name[raw.lower()])
-        else:
-            unknown.append(raw)
-    if unknown:
-        known = ", ".join(sorted(g["name"] for g in available))
-        raise ValueError(f"unknown group(s) {unknown}; available: {known}")
-    return resolved
+    return resolve_share_group_ids(names, available)
 
 
 def _share_state_dict(state: dict, available: list[dict]) -> dict:
@@ -8438,7 +8436,7 @@ def register_foundation_tools(
         Mirrors ``GET /api/data-apps/{slug}`` and ``agnes app show``.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/data-apps/{_path_segment(slug)}", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -8471,7 +8469,7 @@ def register_foundation_tools(
             payload["mode"] = mode
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/deploy",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/deploy",
                 json=payload,
                 headers=headers_fn(),
                 timeout=180,
@@ -8564,7 +8562,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/drafts",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/drafts",
                 headers=headers_fn(),
                 json={"branch": branch},
                 timeout=60,
@@ -8592,7 +8590,7 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.request(
                 "DELETE",
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/drafts/{_path_segment(draft_slug)}",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/drafts/{_app_segment(draft_slug, 'draft_slug')}",
                 headers=headers_fn(),
                 timeout=60,
             )
@@ -8628,7 +8626,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/git-credential",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/git-credential",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -8648,7 +8646,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/logs",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/logs",
                 headers=headers_fn(),
                 params={"tail": tail},
                 timeout=30,
@@ -8669,14 +8667,14 @@ def register_foundation_tools(
 
         Args:
             slug:        The app's slug.
-            description: The description to pin (empty string clears it).
+            description: The description to pin. An empty string pins an empty description, so the app shows none.
 
         Returns the updated app dict. Mirrors ``PATCH /api/data-apps/{slug}`` and
         ``agnes app set-description``.
         """
         async with httpx.AsyncClient() as c:
             r = await c.patch(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}",
                 json={"description": description},
                 headers=headers_fn(),
                 timeout=30,
@@ -8734,15 +8732,18 @@ def register_foundation_tools(
         Args:
             slug: The app's slug.
 
-        Returns ``{"visibility", "group_ids", "groups": [{"id", "name"}],
+        Returns ``{"visibility", "audience", "group_ids", "groups": [{"id", "name"}],
         "pending_group_ids", "available_groups": [{"id", "name", "is_everyone"}]}``
         — ``groups`` resolves ``group_ids`` to names via ``available_groups``
         (a group id not found there is left as-is rather than guessed).
+        ``audience`` is null for a data app (it is set for artifacts only).
         Mirrors ``GET /api/sharing/data_app/{slug}`` + ``GET /api/sharing/groups``
         and ``agnes app share <slug>``.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/sharing/data_app/{_path_segment(slug)}", headers=headers_fn(), timeout=30)
+            r = await c.get(
+                f"{base_url}/api/sharing/data_app/{_app_segment(slug, 'slug')}", headers=headers_fn(), timeout=30
+            )
             _raise_for_status_with_detail(r)
             state = r.json()
         available = await _fetch_share_groups()
@@ -8792,7 +8793,7 @@ def register_foundation_tools(
             group_ids.append("everyone")
         async with httpx.AsyncClient() as c:
             r = await c.put(
-                f"{base_url}/api/sharing/data_app/{_path_segment(slug)}",
+                f"{base_url}/api/sharing/data_app/{_app_segment(slug, 'slug')}",
                 json={"group_ids": group_ids, "confirm_broad_share": confirm_broad_share},
                 headers=headers_fn(),
                 timeout=30,
@@ -8835,7 +8836,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.patch(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}",
                 json={"data_identity": data_identity, "confirm_broad_share": confirm_broad_share},
                 headers=headers_fn(),
                 timeout=30,
@@ -8884,7 +8885,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.patch(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}",
                 json={"data_package_ids": package_ids, "confirm_broad_share": confirm_broad_share},
                 headers=headers_fn(),
                 timeout=30,
@@ -8905,7 +8906,9 @@ def register_foundation_tools(
         and ``agnes app tables list``.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/data-apps/{_path_segment(slug)}/tables", headers=headers_fn(), timeout=30)
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/tables", headers=headers_fn(), timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -8941,7 +8944,7 @@ def register_foundation_tools(
             payload["description"] = description
         async with httpx.AsyncClient() as c:
             r = await c.put(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/tables/{_path_segment(table)}",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,
@@ -8966,6 +8969,8 @@ def register_foundation_tools(
             idempotency_key: Optional client-chosen key (per table) that makes
                 the call safe to retry — the same key replays the earlier
                 write (``"replayed": true``) instead of appending again.
+            At most 1000 rows per call; split larger batches. A declared ``primary_key``
+            is metadata only: it is not enforced, so duplicate keys are accepted.
 
         Returns ``{"table", "rows_written", "part", "replayed"}``. Mirrors
         ``POST /api/data-apps/{slug}/tables/{table}/rows`` and
@@ -8976,7 +8981,7 @@ def register_foundation_tools(
             body["idempotency_key"] = idempotency_key
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/tables/{_path_segment(table)}/rows",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}/rows",
                 json=body,
                 headers=headers_fn(),
                 timeout=60,
@@ -9002,7 +9007,7 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.request(
                 "DELETE",
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/tables/{_path_segment(table)}",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -9010,7 +9015,7 @@ def register_foundation_tools(
             return {"status": "deleted"}
 
     def _file_path_url(path: str) -> str:
-        return "/".join(_path_segment(part) for part in path.split("/"))
+        return "/".join(_app_segment(part, "path segment") for part in path.split("/"))
 
     @tool(read_only=True)
     async def data_app_files_list(slug: str, prefix: str | None = None, limit: int | None = None) -> dict:
@@ -9034,12 +9039,12 @@ def register_foundation_tools(
             params["limit"] = limit
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/files",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/files",
                 params=params,
                 headers=headers_fn(),
                 timeout=30,
             )
-            _raise_for_status_with_detail(r)
+            _raise_for_files_status(r)
             return r.json()
 
     @tool(read_only=False, idempotent=True)
@@ -9075,12 +9080,12 @@ def register_foundation_tools(
         request_headers["Content-Type"] = content_type or "application/octet-stream"
         async with httpx.AsyncClient() as c:
             r = await c.put(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/files/{_file_path_url(path)}",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/files/{_file_path_url(path)}",
                 content=data,
                 headers=request_headers,
                 timeout=120,
             )
-            _raise_for_status_with_detail(r)
+            _raise_for_files_status(r)
             return r.json()
 
     @tool(read_only=False, destructive=True)
@@ -9100,11 +9105,11 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.request(
                 "DELETE",
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/files/{_file_path_url(path)}",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/files/{_file_path_url(path)}",
                 headers=headers_fn(),
                 timeout=30,
             )
-            _raise_for_status_with_detail(r)
+            _raise_for_files_status(r)
             return {"status": "deleted"}
 
     @tool(read_only=True)
@@ -9116,7 +9121,7 @@ def register_foundation_tools(
             limit: Max deployments returned (default 20, max 200).
 
         Returns ``{"deployments": [{"id", "sha", "mode", "ref", "trigger", "triggered_by",
-        "started_at", "finished_at", "state", "error", "rollback_of"}], "count"}``;
+        "started_at", "finished_at", "state", "approval_state", "error", "rollback_of"}], "count"}``;
         no logs - use ``data_app_deployment_get`` for one. Mirrors
         ``GET /api/data-apps/{slug}/deployments`` and ``agnes app deployments ls``.
         """
@@ -9125,7 +9130,7 @@ def register_foundation_tools(
             params["limit"] = limit
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/deployments",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/deployments",
                 params=params,
                 headers=headers_fn(),
                 timeout=30,
@@ -9148,7 +9153,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/deployments/{_path_segment(deployment_id)}",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -9175,14 +9180,14 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             target = await c.get(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/deployments/{_path_segment(deployment_id)}",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}",
                 headers=headers_fn(),
                 timeout=30,
             )
             _raise_for_status_with_detail(target)
             require_matching_sha(target.json().get("sha", ""), confirm_sha)
             r = await c.post(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/deployments/{_path_segment(deployment_id)}/rollback",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}/rollback",
                 headers=headers_fn(),
                 timeout=660,
             )
@@ -9210,7 +9215,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/deployments/{_path_segment(deployment_id)}/approve",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}/approve",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -9264,7 +9269,7 @@ def register_foundation_tools(
         }
         async with httpx.AsyncClient() as c:
             r = await c.patch(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}",
                 json=payload,
                 headers=headers_fn(),
                 timeout=30,
@@ -9285,7 +9290,9 @@ def register_foundation_tools(
         a person sets them with ``agnes app secrets set`` (hidden prompt).
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/data-apps/{_path_segment(slug)}/secrets", headers=headers_fn(), timeout=30)
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/secrets", headers=headers_fn(), timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -9307,7 +9314,7 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.request(
                 "DELETE",
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/secrets/{_path_segment(name)}",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/secrets/{_app_segment(name, 'name')}",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -9326,7 +9333,7 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/readiness", headers=headers_fn(), timeout=30
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/readiness", headers=headers_fn(), timeout=30
             )
             _raise_for_status_with_detail(r)
             return r.json()
@@ -9345,7 +9352,9 @@ def register_foundation_tools(
         ``POST /api/data-apps/{slug}/stop`` and ``agnes app stop``.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.post(f"{base_url}/api/data-apps/{_path_segment(slug)}/stop", headers=headers_fn(), timeout=120)
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/stop", headers=headers_fn(), timeout=120
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -9370,7 +9379,7 @@ def register_foundation_tools(
             raise ValueError("data_app_delete refused: confirm_slug must equal slug exactly")
         async with httpx.AsyncClient() as c:
             r = await c.request(
-                "DELETE", f"{base_url}/api/data-apps/{_path_segment(slug)}", headers=headers_fn(), timeout=120
+                "DELETE", f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}", headers=headers_fn(), timeout=120
             )
             _raise_for_status_with_detail(r)
             return {"status": "deleted"}
@@ -9421,7 +9430,9 @@ def register_foundation_tools(
 
         try:
             async with httpx.AsyncClient() as c:
-                r = await c.get(f"{base_url}/api/data-apps/{_path_segment(slug)}", headers=headers_fn(), timeout=30)
+                r = await c.get(
+                    f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}", headers=headers_fn(), timeout=30
+                )
             if _is_data_apps_disabled_response(r):
                 return _data_apps_disabled_payload()
             if r.status_code != 200:
@@ -9490,7 +9501,7 @@ def register_foundation_tools(
             return {"render": "data_app_preview", "slug": slug, "url": None}
         async with httpx.AsyncClient() as c:
             r = await c.post(
-                f"{base_url}/api/data-apps/{_path_segment(slug)}/preview-grant",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/preview-grant",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -9562,7 +9573,7 @@ def register_foundation_tools(
         error) if data apps are disabled on this instance.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/data-apps/{_path_segment(slug)}", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}", headers=headers_fn(), timeout=30)
             if _is_data_apps_disabled_response(r):
                 return _data_apps_disabled_payload()
             _raise_for_status_with_detail(r)

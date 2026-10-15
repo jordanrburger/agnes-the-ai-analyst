@@ -7,6 +7,8 @@ from app.auth.jwt import create_access_token
 from src.data_apps import files_store
 from tests.data_app_files_fakes import InMemoryFilesStore
 
+_REAL_FILES_OBJECT_STORE = files_store.files_object_store
+
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x01" * 32
 JPEG = b"\xff\xd8\xff\xe0" + b"\x02" * 32
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
@@ -24,13 +26,15 @@ def _put(client, slug, path, data, token, content_type="image/png"):
     )
 
 
-def _write_data_apps_config(data_dir, **overrides) -> None:
+def _write_data_apps_config(data_dir, files_enabled=True, **overrides) -> None:
     from app import instance_config
 
     cfg = {"enabled": True, "allow_same_origin": True, **overrides}
     state_dir = data_dir / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
-    (state_dir / "instance.yaml").write_text(yaml.dump({"data_apps": cfg}))
+    (state_dir / "instance.yaml").write_text(
+        yaml.dump({"data_apps": cfg, "features": {"data_app_files_enabled": files_enabled}})
+    )
     instance_config._instance_config = None
 
 
@@ -271,6 +275,27 @@ class TestValidation:
 
 
 class TestStoreFailures:
+    def test_every_file_route_is_coming_soon_while_the_switch_is_off(self, env):
+        _write_data_apps_config(env["data_dir"], files_enabled=False)
+        client, slug, token = env["client"], env["slug"], env["owner_token"]
+        expected = {"error": "data_app_files_unavailable", "reason": "coming_soon"}
+        for resp in (
+            client.get(f"/api/data-apps/{slug}/files", headers=_auth(token)),
+            _put(client, slug, "a.png", PNG, token),
+            client.delete(f"/api/data-apps/{slug}/files/a.png", headers=_auth(token)),
+        ):
+            assert resp.status_code == 503
+            assert resp.json()["detail"] == expected
+
+    def test_listing_with_an_unconfigured_store_is_a_typed_503(self, env, monkeypatch):
+        def _unavailable():
+            raise files_store.FilesStoreUnavailable("object_store_not_configured")
+
+        monkeypatch.setattr(files_store, "files_object_store", _unavailable)
+        resp = env["client"].get(f"/api/data-apps/{env['slug']}/files", headers=_auth(env["owner_token"]))
+        assert resp.status_code == 503
+        assert resp.json()["detail"] == {"error": "data_app_files_unavailable", "reason": "object_store_not_configured"}
+
     def test_an_unconfigured_store_is_a_typed_503_and_writes_no_row(self, env, monkeypatch):
         def _unavailable():
             raise files_store.FilesStoreUnavailable("object_store_not_configured")
@@ -587,3 +612,40 @@ class TestObjectStoreRelocationGuard:
         assert deleted.status_code == 204, deleted.text
         resp = self._patch_bucket(env, "a-different-bucket")
         assert resp.status_code == 200, resp.text
+
+
+class TestLocalBackend:
+    def test_the_local_backend_serves_the_whole_file_lifecycle(self, env, monkeypatch):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(files_store, "files_object_store", _REAL_FILES_OBJECT_STORE)
+        files_store.reset_files_object_store_cache()
+        _write_data_apps_config(env["data_dir"], files_max_files_per_app=2, object_store={"backend": "local"})
+        client, slug, owner = env["client"], env["slug"], env["owner_token"]
+
+        assert _put(client, slug, "img/a.png", PNG, owner).status_code == 200
+        assert _put(client, slug, "b.png", PNG, _service_token(slug)).status_code == 200
+        on_disk = env["data_dir"] / "data-apps-files" / "data-apps" / env["app_id"] / "files" / "img" / "a.png"
+        assert on_disk.read_bytes() == PNG
+
+        listing = client.get(f"/api/data-apps/{slug}/files", headers=_auth(owner))
+        assert [f["path"] for f in listing.json()["files"]] == ["b.png", "img/a.png"]
+        served = client.get(f"/apps/{slug}/_files/img/a.png", headers=_auth(owner))
+        assert served.status_code == 200 and served.content == PNG
+
+        over = _put(client, slug, "c.png", PNG, owner)
+        assert over.status_code == 413 and over.json()["detail"]["error"] == "files_quota_exceeded"
+
+        refused = client.delete(f"/api/data-apps/{slug}/files/b.png", headers=_auth(_service_token(slug)))
+        assert refused.status_code == 403
+        assert on_disk.exists()
+        assert client.delete(f"/api/data-apps/{slug}/files/b.png", headers=_auth(owner)).status_code == 204
+
+        class _Runner:
+            def stop(self, slug, mode="recreate"):
+                return {"container": "stopped", "ready": False}
+
+        monkeypatch.setattr(data_apps_api, "_runner", lambda: _Runner())
+        assert client.delete(f"/api/data-apps/{slug}", headers=_auth(owner)).status_code == 204
+        assert not on_disk.exists()
+        files_store.reset_files_object_store_cache()

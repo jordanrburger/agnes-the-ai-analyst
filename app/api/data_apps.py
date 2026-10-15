@@ -93,8 +93,8 @@ from src.audit_helpers import log_safe
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.data_apps import files, runtime_settings, secret_blob, sizes
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
-from src.data_apps.description import effective_description
-from src.data_apps.external_url import is_safe_external_url
+from src.data_apps.description import MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, effective_description
+from src.data_apps.external_url import is_safe_operator_link_url
 from src.data_apps.git_repos import fast_forward_live, init_app_repo, resolve_ref
 from src.data_apps.identity import data_identity_of
 from src.data_apps.packages import (
@@ -102,7 +102,7 @@ from src.data_apps.packages import (
     broad_share_risk,
     declared_package_ids_of,
 )
-from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, up_timeout
+from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, plain_text_line, up_timeout
 from src.data_apps.spec import (
     AGNES_INTERNAL_URL,
     EGRESS_PROXY_URL,
@@ -580,7 +580,7 @@ def _begin_deployment(
     try:
         record = data_app_deployments_repo().begin(
             app_id=row["id"],
-            sha=sha,
+            sha=deployments.cap_sha(sha),
             mode=_deployment_mode(row),
             ref=_deployment_ref(row),
             trigger=trigger,
@@ -623,7 +623,7 @@ def _finish_deployment(
         data_app_deployments_repo().finish(
             deployment_id,
             state=state,
-            sha=sha,
+            sha=deployments.cap_sha(sha) if sha is not None else None,
             error=deployments.cap_error(error),
             deploy_check=deployments.summarize_deploy_check(deploy_check),
             log_tail=_capture_log_tail(row["slug"]),
@@ -702,11 +702,26 @@ def _last_deployment_summary(app_id: str, *, viewer: bool) -> dict | None:
     return summary
 
 
+def _purge_app_tables(row: dict, actor_id: str) -> list[str]:
+    from src.data_apps import tables_service
+
+    try:
+        return tables_service.purge_all_for_app(
+            row, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
+        )
+    except RequiresPostgresBackend:
+        return []
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("delete_data_app: table purge failed for %s (continuing): %s", row.get("slug"), exc)
+        return []
+
+
 def _tables_left_in_catalog(app_id: str) -> list[str]:
     """View names of any `data_app_tables` rows still declared for `app_id`
-    at delete time — informational only for the `data_app.delete` audit row
-    (`delete_data_app` never touches app-owned tables; they stay in the
-    catalog for an admin to purge later via `DELETE .../tables/{table}`).
+    after the delete's table purge — informational only for the
+    `data_app.delete` audit row (a table that could not be removed, e.g. one
+    that is a member of a data package, stays for an admin to purge via
+    `DELETE .../tables/{table}`).
 
     `[]` on a DuckDB app-state instance, where the PG-only `data_app_tables`
     repo raises `RequiresPostgresBackend` (A3 PG-first ratchet) — audit
@@ -904,6 +919,38 @@ _HOSTED_ONLY_CREATE_FIELDS: tuple[str, ...] = (
 )
 
 
+def _validated_name(raw: str) -> str:
+    name = (raw or "").strip()
+    if not name:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid_name", "message": "The app name cannot be empty.", "max_length": MAX_NAME_CHARS},
+        )
+    if len(name) > MAX_NAME_CHARS:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "invalid_name",
+                "message": f"The app name can be at most {MAX_NAME_CHARS} characters.",
+                "max_length": MAX_NAME_CHARS,
+            },
+        )
+    return name
+
+
+def _validated_description(raw: str) -> str:
+    if len(raw) > MAX_DESCRIPTION_CHARS:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "invalid_description",
+                "message": f"The description can be at most {MAX_DESCRIPTION_CHARS} characters.",
+                "max_length": MAX_DESCRIPTION_CHARS,
+            },
+        )
+    return raw
+
+
 def _validate_linked_create(payload: CreateDataAppRequest) -> str:
     """Check a ``repo_mode='linked'`` create body; return the URL to store.
 
@@ -935,9 +982,57 @@ def _validate_linked_create(payload: CreateDataAppRequest) -> str:
     url = (payload.external_url or "").strip()
     if not url:
         raise HTTPException(status_code=400, detail="external_url_required")
-    if not is_safe_external_url(url):
+    if not is_safe_operator_link_url(url):
         raise HTTPException(status_code=400, detail="invalid_external_url")
     return url
+
+
+def _validated_sleep_mode(value: str | None) -> str | None:
+    if value is not None and value not in runtime_settings.SLEEP_MODES:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid_sleep_mode", "valid": list(runtime_settings.SLEEP_MODES)},
+        )
+    return value
+
+
+_DEPLOY_MODES = ("prod", "dev")
+_SHA_RE = _re.compile(r"^[0-9a-fA-F]{4,64}$")
+
+
+def _validate_deploy_request(payload: DeployRequest) -> None:
+    if payload.mode is not None and payload.mode not in _DEPLOY_MODES:
+        raise HTTPException(status_code=422, detail={"error": "invalid_deploy_mode", "valid": list(_DEPLOY_MODES)})
+    if payload.sha is not None and not _SHA_RE.match(payload.sha):
+        raise HTTPException(status_code=400, detail={"error": "invalid_sha"})
+
+
+def _validated_data_package_ids(ids: list[str]) -> None:
+    from src.repositories import data_packages_repo
+
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    unknown: list[str] = []
+    packages = data_packages_repo()
+    for package_id in ids:
+        if package_id in seen:
+            if package_id not in duplicates:
+                duplicates.append(package_id)
+            continue
+        seen.add(package_id)
+        if not package_id.strip() or packages.get(package_id) is None:
+            unknown.append(package_id)
+    if unknown or duplicates:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid_data_package_ids", "unknown": unknown, "duplicates": duplicates},
+        )
+
+
+def _reject_env_unset_conflict(payload: PatchDataAppRequest) -> None:
+    conflict = sorted(set(payload.env or {}) & set(payload.unset_env or []))
+    if conflict:
+        raise HTTPException(status_code=422, detail={"error": "env_unset_conflict", "names": conflict})
 
 
 def _clamp_idle_timeout(value: int | None) -> int | None:
@@ -1620,7 +1715,7 @@ def revoke_preview_tokens_for_user(user_id: str) -> None:
 
 def _handle_runner_failure(repo, app_id: str, exc: Exception) -> None:
     detail = getattr(exc, "detail", None) or str(exc)
-    repo.set_state(app_id, "error", str(detail))
+    repo.set_state(app_id, "error", plain_text_line(detail))
 
 
 def _runner_http_error(exc: Exception) -> HTTPException:
@@ -1640,7 +1735,7 @@ def _runner_http_error(exc: Exception) -> HTTPException:
     """
     if isinstance(exc, RunnerError):
         detail = getattr(exc, "detail", None) or str(exc)
-        return HTTPException(status_code=502, detail=f"runner_error: {detail}")
+        return HTTPException(status_code=502, detail=f"runner_error: {plain_text_line(detail)}")
     return HTTPException(status_code=502, detail="runner_unavailable")
 
 
@@ -1877,7 +1972,7 @@ class PatchDataAppRequest(BaseModel):
     # already-shared app (issue #2554).
     confirm_broad_share: bool = False
     idle_timeout_s: int | None = None
-    sleep_mode: Literal["recreate", "pause"] | None = None
+    sleep_mode: str | None = None
     size: str | None = None
     env: dict[str, str] | None = None
     unset_env: list[str] | None = None
@@ -2016,7 +2111,7 @@ class DataAppDeployOut(BaseModel):
 class DataAppStopOut(BaseModel):
     """Body of `POST /api/data-apps/{slug}/stop`."""
 
-    state: Literal["stopped"]
+    state: Literal["created", "stopped"]
 
 
 class DataAppLogsOut(BaseModel):
@@ -2263,6 +2358,10 @@ async def patch_data_app(
         and not _runtime_settings_requested(payload)
     ):
         raise HTTPException(status_code=400, detail="nothing_to_update")
+    if payload.description is not None:
+        payload.description = _validated_description(payload.description)
+    _validated_sleep_mode(payload.sleep_mode)
+    _reject_env_unset_conflict(payload)
     runtime_updates: dict[str, Any] = {}
     runtime_changes: dict[str, Any] = {}
     redeploy_fields: list[str] = []
@@ -2334,6 +2433,7 @@ async def patch_data_app(
                 raise HTTPException(status_code=400, detail="hosted_app_data_package_ids_via_deploy")
             if not use_pg():
                 raise RequiresPostgresBackend("data_app.data_package_ids")
+            _validated_data_package_ids(payload.data_package_ids)
 
         confirmed_risks: dict[str, Any] = {}
         if payload.data_identity is not None or payload.data_package_ids is not None:
@@ -2535,6 +2635,8 @@ async def create_data_app(
         raise HTTPException(status_code=400, detail="invalid_slug")
     if payload.slug in RESERVED_SLUGS:
         raise HTTPException(status_code=400, detail="reserved_slug")
+    payload.name = _validated_name(payload.name)
+    payload.description = _validated_description(payload.description)
     if payload.repo_mode not in ("internal", "external", "linked"):
         raise HTTPException(status_code=400, detail="invalid_repo_mode")
     linked = payload.repo_mode == "linked"
@@ -2552,6 +2654,7 @@ async def create_data_app(
         # that posts a full body with empty strings states no intent to link —
         # whereas `repo_branch: "main"` on a linked create states a branch.
         raise HTTPException(status_code=400, detail="external_url_requires_linked")
+    _validated_sleep_mode(payload.sleep_mode)
     idle_timeout_s = _clamp_idle_timeout(payload.idle_timeout_s)
 
     is_admin = is_user_admin(user["id"])
@@ -2741,6 +2844,7 @@ async def deploy_data_app(
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
+    _validate_deploy_request(payload)
 
     return await run_recorded_deploy(slug, payload, user, conn, row, trigger="manual")
 
@@ -3227,9 +3331,6 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
     except ValueError:
         pass
 
-    # Best-effort: a draft's own app-owned tables (declared while iterating
-    # in dev mode) never outlive the draft — unlike a promoted prod app's
-    # tables, which `delete_data_app` deliberately leaves in the catalog.
     # Never blocks the teardown below (a DuckDB app-state instance raises
     # `RequiresPostgresBackend`; any other failure is logged and skipped).
     try:
@@ -3293,6 +3394,9 @@ async def stop_data_app(
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
+
+    if row.get("state") == "created" and not row.get("deployed_sha"):
+        return {"state": "created"}
 
     holder = require_op_lease(slug)
     try:
@@ -3394,6 +3498,7 @@ async def delete_data_app(
             logger.warning("delete_data_app: runner stop failed for %s (continuing)", slug)
 
         _revoke_service_token(row)
+        tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"])
         repo.delete(row["id"])
 
         _rmtree_config_dir(slug)
@@ -3410,10 +3515,7 @@ async def delete_data_app(
                 "files_deleted": files_outcome["deleted"],
                 "files_left_for_sweep": files_outcome["failed"],
                 "repo_dir_left_on_disk": True,
-                # Tables stay in the catalog on purpose (see the docstring
-                # above) — recorded here so it's visible who deleted the app
-                # without also purging its declared tables, in case an
-                # admin later needs to trace an orphan back to its owner.
+                "tables_deleted": tables_deleted,
                 "tables_left_in_catalog": _tables_left_in_catalog(row["id"]),
             },
         )
@@ -3436,7 +3538,19 @@ async def set_data_app_secrets(
     _reject_linked(row)
 
     try:
-        enc = encrypt_secret(json.dumps(payload.secrets))
+        previous_values: dict[str, Any] = {}
+        previous_stamps: dict[str, str] = {}
+        if row.get("secrets_enc"):
+            try:
+                previous_values, previous_stamps = secret_blob.load(decrypt_secret(row["secrets_enc"].encode("ascii")))
+            except Exception:  # noqa: BLE001
+                previous_values, previous_stamps = {}, {}
+        now = datetime.now(UTC).isoformat()
+        stamps = {
+            name: previous_stamps.get(name) if previous_values.get(name) == value and previous_stamps.get(name) else now
+            for name, value in payload.secrets.items()
+        }
+        enc = encrypt_secret(secret_blob.dump(payload.secrets, stamps))
     except VaultKeyNotConfiguredError as exc:
         raise HTTPException(
             status_code=409,

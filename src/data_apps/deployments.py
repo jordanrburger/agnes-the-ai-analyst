@@ -8,6 +8,7 @@ from app.instance_config import get_value
 LOG_TAIL_MAX_BYTES = 64 * 1024
 LOG_TAIL_LINES = 500
 ERROR_MAX_CHARS = 500
+SHA_MAX_CHARS = 64
 DEPLOY_CHECK_MAX_FINDINGS = 20
 DEPLOY_CHECK_MAX_BYTES = 16 * 1024
 DEFAULT_KEEP = 50
@@ -34,6 +35,10 @@ def cap_log_tail(text: str | None) -> str:
     if len(encoded) <= LOG_TAIL_MAX_BYTES:
         return text
     return encoded[-LOG_TAIL_MAX_BYTES:].decode("utf-8", errors="ignore")
+
+
+def cap_sha(text: str | None) -> str:
+    return (text or "")[:SHA_MAX_CHARS]
 
 
 def cap_error(text: str | None) -> str:

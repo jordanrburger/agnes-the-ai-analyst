@@ -281,6 +281,8 @@ async def append_data_app_table_rows(
         raise HTTPException(status_code=404, detail="table_not_declared") from exc
     except tables.SchemaError as exc:
         raise HTTPException(status_code=_rows_error_status(exc.code), detail={"error": exc.code, **exc.detail}) from exc
+    except tables_service.IdempotencyKeyConflict as exc:
+        raise HTTPException(status_code=409, detail={"error": "idempotency_key_conflict"}) from exc
     except tables_service.QuotaExceeded as exc:
         raise HTTPException(status_code=413, detail={"error": exc.code, **exc.detail}) from exc
     except tables_service.TooFragmented as exc:

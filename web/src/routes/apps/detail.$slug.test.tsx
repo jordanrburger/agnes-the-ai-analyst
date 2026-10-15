@@ -297,6 +297,25 @@ describe('DataAppDetailPage', () => {
     expect(screen.getByRole('button', { name: 'Upload' })).toBeInTheDocument()
   })
 
+  it.each([
+    ['coming_soon', /Coming soon/],
+    ['object_store_not_configured', /File storage is not set up on this instance/],
+  ])(
+    'replaces the upload form with a notice when files are unavailable (%s)',
+    async (reason, notice) => {
+      const user = userEvent.setup()
+      handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+      handlers.set(`GET /api/data-apps/${SLUG}/files`, () =>
+        json({ detail: { error: 'data_app_files_unavailable', reason } }, 503),
+      )
+      mount()
+      await screen.findByText('My App')
+      await openSection(user, 'Files')
+      expect(await screen.findByText(notice)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Upload' })).not.toBeInTheDocument()
+    },
+  )
+
   it('shows a failure toast when a file delete fails', async () => {
     const user = userEvent.setup()
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
@@ -311,7 +330,12 @@ describe('DataAppDetailPage', () => {
     await openSection(user, 'Files')
     await user.click(screen.getByRole('button', { name: 'Delete file notes.txt' }))
     await waitFor(() =>
-      expect(shownToasts()).toEqual([{ text: 'Failed: file_not_found', kind: 'error' }]),
+      expect(shownToasts()).toEqual([
+        {
+          text: 'That file no longer exists. Reload the page to see the current files.',
+          kind: 'error',
+        },
+      ]),
     )
   })
 
@@ -346,9 +370,14 @@ describe('DataAppDetailPage', () => {
     await screen.findByText('My App')
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
     await waitFor(() =>
-      expect(shownToasts()).toEqual([{ text: 'Failed: runner_unavailable', kind: 'error' }]),
+      expect(shownToasts()).toEqual([
+        {
+          text: 'The app runner is not reachable right now. Try again in a moment, or ask an admin.',
+          kind: 'error',
+        },
+      ]),
     )
-    expect(within(view.container).queryByText('Failed: runner_unavailable')).not.toBeInTheDocument()
+    expect(within(view.container).queryByText(/runner_unavailable/)).not.toBeInTheDocument()
   })
 
   it('resyncs the identity selector when the server value changes', async () => {

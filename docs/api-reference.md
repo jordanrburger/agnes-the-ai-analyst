@@ -4006,7 +4006,9 @@ prompt). Deliberately not MCP-exposed.
 
 Admin-only, write-only vault for the access key pair of the bucket hosted apps
 store their files in (`data_apps.object_store.*`, set in
-`/admin/server-config`). `{name}` is `access_key` or `secret_key`, stored as
+`/admin/server-config`). Only the `s3` backend reads these keys; `gcs` uses the
+instance's service account and `local` the data disk. `bucket_configured` is
+true whenever a store is configured, whichever backend. `{name}` is `access_key` or `secret_key`, stored as
 `system_secrets` rows `data_apps/object_store_access_key` and
 `data_apps/object_store_secret_key`. `GET` answers
 `{"secrets": [{name, has_value}], "bucket_configured": bool}` (never a value);
@@ -6870,6 +6872,7 @@ filters the list and `q=<words>` finds apps by name, slug, description or owner
 sets the description on a linked or a hosted app (owner/Admin only). Triple-
 surface: `agnes app list --linked` / `agnes app set-description` + MCP
 `data_app_set_description` and the `kind` arg on `data_apps_list`.
+A name is trimmed and must be 1 to 100 characters, a description at most 500 (on create, linked create and `PATCH`); a violation answers `422` with `detail.error` `invalid_name` or `invalid_description` plus a `message` and `max_length`. The slugs `detail` and `git` answer `400 reserved_slug`.
 Soft-deleted linked rows (upstream app gone) 404 on every by-slug surface but
 keep their grants for a lossless re-link.
 
@@ -6890,7 +6893,7 @@ Linked rows come from two places, and which one a row came from is the
    This is the path for anything that does not speak MCP — a static site, a
    dashboard, a BI report, a legacy internal tool. `external_url` is required
    (`400 external_url_required`) and must be an absolute `http(s)` URL with a
-   host (`400 invalid_external_url`) since it is rendered as a link; every
+   host, with no userinfo (`user:pw@`) and no whitespace (`400 invalid_external_url`), since it is rendered as a link; every
    hosted-runtime field is refused by name (`400 linked_app_has_no_runtime`
    for `repo_url`, `repo_branch`, `idle_timeout_s`, `sleep_mode`) — refused if
    *supplied at all*, its own default included, since stating `repo_branch`
@@ -7068,9 +7071,17 @@ bytes must match it (`422 content_type_mismatch`), a missing or
 body is `422 empty_file`. Caps come from `data_apps.files_max_file_bytes`
 (10 MiB, `413 file_too_large`), `files_max_files_per_app` (1000) and
 `files_max_total_bytes_per_app` (1 GiB), the last two answering `413
-files_quota_exceeded` with `quota: files|bytes`. Without
-`data_apps.object_store.bucket` every route answers `503
-data_app_files_unavailable` with a `reason`; a failed bucket write is `502
+files_quota_exceeded` with `quota: files|bytes`. While `features.data_app_files_enabled` is off (the default) every route answers `503
+data_app_files_unavailable` with `reason: coming_soon`. The store is
+`data_apps.object_store.backend`: `s3` (default; bucket, optional prefix,
+endpoint and region, keys in the vault), `gcs` (bucket and optional prefix, the
+instance's service account, no key) or `local` (a folder inside `DATA_DIR`,
+default `${DATA_DIR}/data-apps-files`); each app's objects are keyed
+`<prefix>/data-apps/<app id>/files/<path>`. Without a usable store every route,
+`GET` included, answers `503 data_app_files_unavailable` with a `reason`
+(`object_store_not_configured`, `object_store_invalid`, `credentials_*`,
+`boto3_not_installed`, `gcs_unavailable`, `local_root_invalid`); a failed
+store write is `502
 object_store_error` and leaves the previous file intact. RBAC is the
 app-owned-tables rule: the owner, an Admin, or the app's own `data-app:<slug>`
 service token; a viewer principal is refused, and a service token may not
@@ -7081,7 +7092,7 @@ container. Responses carry `ETag` (`304` on `If-None-Match`),
 `Cache-Control: private, no-cache`, `X-Content-Type-Options: nosniff` and
 `Content-Security-Policy: sandbox`; everything except raster images and icons
 is sent as `Content-Disposition: attachment`. Deleting an app deletes its
-files; a file the bucket would not release is swept by the next
+files; a file the store would not release is swept by the next
 `POST /compact-tables` run (`orphan_files` in its answer). Audit actions
 `data_app.file_put`, `data_app.file_delete`. CLI: `agnes app files
 ls|put|rm`. MCP: `data_app_files_list`, `data_app_file_put` (base64, 2 MiB
@@ -7110,7 +7121,7 @@ value from a hidden prompt or `--from-stdin`, never an argument. MCP:
 never MCP-exposed.
 
 **Settings after creation.** `PATCH /{slug}` also takes `idle_timeout_s`
-(60-172800) and `sleep_mode` (`recreate`|`pause`), which apply live, and `env`
+(60-172800) and `sleep_mode` (`recreate`|`pause`; anything else is `422 {"error": "invalid_sleep_mode", "valid": [...]}`, on create too), which apply live, and `env`
 (`{NAME: value}`, merged into the stored set), `unset_env` (`[NAME]`),
 `size` (`xsmall`, `small`, `medium` or `large`), which are baked into the
 container. `size` is Admin-only (`403 admin_required_for_app_size`; an unknown
@@ -7128,8 +7139,9 @@ adds `redeploy_required` (a baked field changed and the app is running) and
 `redeploy_required_fields`; the redeploy itself stays an explicit `POST
 /{slug}/deploy`. `env` is stored in clear: use it for non-secret configuration
 only. Env names follow the secret-name rules (`422 invalid_env_name`,
-`reserved_env_name`, `env_value_too_large` over 2 KiB, `too_many_env_vars` over
-64). `GET /{slug}` returns the stored env as a JSON-object string in `env` to
+`reserved_env_name` (which also covers the `HTTP_PROXY`-style names),
+`env_value_too_large` over 2 KiB, `too_many_env_vars` over 64); naming the same variable
+in `env` and `unset_env` is `422 {"error": "env_unset_conflict", "names": [...]}`. `GET /{slug}` returns the stored env as a JSON-object string in `env` to
 the owner and Admins only; every other reader, and the list, get `null`. Audit
 action `data_app.settings_update` records old and new values for the plain
 fields (a size change records the class it moved from and to) and, for env,
@@ -7175,7 +7187,22 @@ tears one down — owner/Admin of the *parent* — via the same teardown as
 deleting the draft branch on the parent's repo; 400 `not_a_draft` if
 `draft_slug` isn't a draft of `slug`. Deleting a prod app with `DELETE
 /{slug}` cascades: any live drafts are torn down first, so a parent delete
-never leaves orphaned draft rows/branches/containers behind.
+never leaves orphaned draft rows/branches/containers behind. `DELETE /{slug}`
+also removes the app's declared tables (registry rows, parquet, declarations) so the
+slug can be created again and declare the same table; a table that cannot be removed
+(for example one that is a data package member) stays and is listed in the audit
+row's `tables_left_in_catalog`, and a cleanup failure never fails the delete.
+`POST /{slug}/stop` on an app that was never deployed answers `200 {"state": "created"}`
+without calling the runner. A runner failure is reported as `502 runner_error: <one
+plain-text line, at most 300 characters, HTML stripped>` and the same line is stored as
+the app's `state_detail`. `POST /{slug}/deploy` answers `422 {"error":
+"invalid_deploy_mode", "valid": ["prod", "dev"]}` for another `mode` and `400 {"error":
+"invalid_sha"}` for a `sha` that is not 4 to 64 hex characters, both before any deployment
+is recorded. `PATCH /{slug}` with `data_package_ids` answers `422 {"error":
+"invalid_data_package_ids", "unknown": [...], "duplicates": [...]}` for empty, repeated or
+non-existent package ids. `GET /{slug}/secrets` lists a real `updated_at` for every
+secret, whether it was written through `PUT /{slug}/secrets/{name}` or the whole-set
+`PUT /{slug}/secrets` (an unchanged value keeps its earlier timestamp).
 
 `POST /{slug}/preview-grant` (wave 3C in-chat preview loop) mints a
 short-TTL (30 min) `data-app-preview:<slug>` scoped token in the same
@@ -7210,7 +7237,8 @@ or null); rows land as an immutable parquet part carrying
 `_submission_id`/`_submitted_at`/`_submitted_by` alongside the declared
 columns (response `{"table", "rows_written", "part", "replayed"}`; the same
 `idempotency_key` on a retry replays the earlier part, `replayed: true`,
-instead of appending again, and a failed counter update withdraws the part
+instead of appending again; the same key with a different payload is `409 {"error":
+"idempotency_key_conflict"}` and writes nothing; a failed counter update withdraws the part
 so a retry never duplicates), so the table is queryable
 through the normal catalog/`agnes query` path immediately (`query_mode:
 "local"`, `server_only: true` — synced server-side, never distributed to

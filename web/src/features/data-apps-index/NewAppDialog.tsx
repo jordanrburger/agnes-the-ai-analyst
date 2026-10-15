@@ -2,6 +2,7 @@ import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { apiErrorCode, humanError } from '../../api/errorMessages'
 import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { DialogShell } from '../../patterns/DialogShell'
@@ -70,6 +71,7 @@ export function NewAppDialog({
               }) as unknown as CreateAppBody,
         }),
       ),
+    meta: { errorShownInline: true },
     onSuccess: () => onCreated(slug),
   })
 
@@ -85,6 +87,9 @@ export function NewAppDialog({
     reset()
     onClose()
   }
+  const slugProblem =
+    create.isError &&
+    ['slug_exists', 'invalid_slug', 'reserved_slug'].includes(apiErrorCode(create.error) ?? '')
   const slugValid = SLUG_PATTERN.test(slug)
   const ready = name.trim() !== '' && slugValid && (!linked || isHttpUrl(url.trim()))
 
@@ -98,6 +103,7 @@ export function NewAppDialog({
           : 'Creates an empty app with its own git repository. Push your code to it, then deploy.'
       }
       initialFocusId="new-app-name"
+      error={create.isError && !slugProblem ? humanError(create.error) : undefined}
       onDismiss={dismiss}
       actions={
         <>
@@ -143,6 +149,7 @@ export function NewAppDialog({
             Use 2 to 40 lowercase letters, digits and hyphens, not starting or ending with a hyphen.
           </FormGroup.Error>
         )}
+        {slugProblem && <FormGroup.Error role="alert">{humanError(create.error)}</FormGroup.Error>}
       </FormGroup>
       {linked && (
         <FormGroup>
@@ -167,11 +174,6 @@ export function NewAppDialog({
           onValueChange={setDescription}
         />
       </FormGroup>
-      {create.isError && (
-        <FormGroup>
-          <FormGroup.Error role="alert">{create.error.message}</FormGroup.Error>
-        </FormGroup>
-      )}
     </DialogShell>
   )
 }

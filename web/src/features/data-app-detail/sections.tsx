@@ -26,7 +26,6 @@ import {
 import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
-import { ApiError } from '../../api/errors'
 import {
   CodeBlock,
   ConfirmAction,
@@ -42,8 +41,11 @@ import {
 import { chatHref } from '../../patterns/PromptList'
 import { toast } from '../../patterns/toast'
 import type { FormSections, SelectOption } from '../../patterns/FormPage'
+import { humanError } from '../../api/errorMessages'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { CompactDropZone } from './CompactDropZone'
+import { FilesUnavailableNotice } from './FilesUnavailableNotice'
+import { useFilesQuery } from './useFilesQuery'
 import { sharingReadout } from './present'
 import {
   DEPLOYMENT_DETAIL_QUERY_KEY,
@@ -147,7 +149,7 @@ function identityNoteOwner(ownerEmail: string): string {
 const IDENTITY_NOTE_VIEWER = 'Each viewer sees only what their own grants allow (admins included).'
 
 function errMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return humanError(error)
 }
 
 function isImageFile(name: string): boolean {
@@ -318,9 +320,6 @@ function IdentityForm({
     } catch (error) {
       const needed = asBroadShareConfirmation(error)
       if (!needed) {
-        if (error instanceof ApiError && error.status === 501) {
-          throw new Error('Requires the Postgres app-state backend.', { cause: error })
-        }
         throw error
       }
       const confirmed = await new Promise<boolean>((resolve) =>
@@ -591,6 +590,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
   const [name, setName] = useState('')
   const [value, setValue] = useState('')
   const [secret, setSecret] = useState(false)
+  const [removing, setRemoving] = useState<EnvironmentRow | null>(null)
 
   const secrets = useQuery({
     queryKey: SECRETS_QUERY_KEY(app.slug),
@@ -630,7 +630,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
       setValue('')
       return refresh()
     },
-    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
+    onError: (e: unknown) => toast.error(errMessage(e)),
   })
 
   const remove = useMutation({
@@ -642,7 +642,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
       toast(row.secret ? 'Secret removed' : 'Variable removed', 'success')
       return refresh()
     },
-    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
+    onError: (e: unknown) => toast.error(errMessage(e)),
   })
 
   const columns: Column<EnvironmentRow>[] = [
@@ -679,7 +679,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
           disabled={remove.isPending}
           aria-label={`Remove ${r.secret ? 'secret' : 'variable'} ${r.name}`}
           title="Remove"
-          onClick={() => remove.mutate(r)}
+          onClick={() => setRemoving(r)}
         >
           <Trash2 aria-hidden size={14} />
         </Button>
@@ -698,9 +698,9 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
         columns={columns}
         rows={rows}
         rowKey={(r) => `${r.secret ? 's' : 'v'}:${r.name}`}
-        state={secrets.isPending ? 'loading' : 'ready'}
+        state={secrets.isPending ? 'loading' : rows.length === 0 ? 'empty' : 'ready'}
         tableClassName="ds-table"
-        messages={{ loading: 'Loading…', empty: 'Nothing set yet.' }}
+        messages={{ loading: 'Loading…', empty: 'No variables or secrets yet. Add one below.' }}
         view="table"
       />
       <form
@@ -739,6 +739,20 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
           {secret ? 'Save secret' : 'Save variable'}
         </Button>
       </form>
+      <ConfirmAction
+        open={removing !== null}
+        title={`Remove ${removing?.secret ? 'secret' : 'variable'} ${removing?.name ?? ''}?`}
+        body="The app stops receiving it after its next deploy. This cannot be undone."
+        confirmLabel="Remove"
+        busyLabel="Removing…"
+        busy={remove.isPending}
+        tone="danger"
+        onCancel={() => setRemoving(null)}
+        onConfirm={() => {
+          if (removing) remove.mutate(removing)
+          setRemoving(null)
+        }}
+      />
     </div>
   )
 }
@@ -814,7 +828,7 @@ function DeploymentsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
         queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) }),
       ])
     },
-    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
+    onError: (e: unknown) => toast.error(errMessage(e)),
   })
 
   const approve = useMutation({
@@ -823,7 +837,7 @@ function DeploymentsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
       toast('Approved for production', 'success')
       return queryClient.invalidateQueries({ queryKey: DEPLOYMENTS_QUERY_KEY(app.slug) })
     },
-    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
+    onError: (e: unknown) => toast.error(errMessage(e)),
   })
 
   const columns: Column<DataAppDeployment>[] = [
@@ -972,10 +986,8 @@ export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail 
   const [picked, setPicked] = useState<File | null>(null)
   const [destPath, setDestPath] = useState('')
 
-  const list = useQuery({
-    queryKey: FILES_QUERY_KEY(app.slug),
-    queryFn: () => client.files(app.slug),
-  })
+  const { query: list, unavailableReason } = useFilesQuery(api, app.slug)
+  const unavailable = unavailableReason !== null
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: FILES_QUERY_KEY(app.slug) })
 
@@ -988,7 +1000,7 @@ export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail 
       toast('File uploaded', 'success')
       return invalidate()
     },
-    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
+    onError: (e: unknown) => toast.error(errMessage(e)),
   })
 
   const remove = useMutation({
@@ -997,7 +1009,7 @@ export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail 
       toast('File deleted', 'success')
       return invalidate()
     },
-    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
+    onError: (e: unknown) => toast.error(errMessage(e)),
   })
 
   const columns: Column<DataAppFile>[] = [
@@ -1030,65 +1042,71 @@ export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail 
         Files this app can read at runtime, served at{' '}
         <code>/apps/{app.slug}/_files/&lt;path&gt;</code>.
       </p>
-      <IndexBody
-        columns={columns}
-        rows={list.data?.files ?? []}
-        rowKey={(f) => f.path}
-        state={list.isPending ? 'loading' : 'ready'}
-        tableClassName="ds-table"
-        messages={{ loading: 'Loading…', empty: 'No files yet.' }}
-        view="table"
-      />
-      <form
-        className="tw:flex tw:flex-wrap tw:items-end tw:gap-3"
-        onSubmit={(e) => {
-          e.preventDefault()
-          const path = destPath.trim()
-          if (picked && path) upload.mutate({ path, file: picked })
-        }}
-      >
-        <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
-          <Label htmlFor="dda-file-picker">Upload a file</Label>
-          <FileUpload
-            maxFiles={1}
-            multiple={false}
-            onFilesChange={(files) => {
-              const file = files[0] ?? null
-              setPicked(file)
-              setDestPath(file?.name ?? '')
-            }}
-          >
-            <CompactDropZone inputId="dda-file-picker" />
-            {picked && (
-              <FileUpload.FileList
-                files={[picked]}
-                onRemove={() => {
-                  setPicked(null)
-                  setDestPath('')
-                }}
-              />
-            )}
-          </FileUpload>
-        </div>
-        {picked && (
-          <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
-            <Label htmlFor="dda-file-path">Path</Label>
-            <TextInput
-              id="dda-file-path"
-              value={destPath}
-              onValueChange={setDestPath}
-              placeholder="img/logo.png"
-            />
-          </div>
-        )}
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={upload.isPending || !picked || !destPath.trim()}
+      {unavailable ? (
+        <FilesUnavailableNotice reason={unavailableReason ?? ''} />
+      ) : (
+        <IndexBody
+          columns={columns}
+          rows={list.data?.files ?? []}
+          rowKey={(f) => f.path}
+          state={list.isPending ? 'loading' : 'ready'}
+          tableClassName="ds-table"
+          messages={{ loading: 'Loading…', empty: 'No files yet.' }}
+          view="table"
+        />
+      )}
+      {!unavailable && (
+        <form
+          className="tw:flex tw:flex-wrap tw:items-end tw:gap-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            const path = destPath.trim()
+            if (picked && path) upload.mutate({ path, file: picked })
+          }}
         >
-          {upload.isPending ? 'Uploading…' : 'Upload'}
-        </Button>
-      </form>
+          <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
+            <Label htmlFor="dda-file-picker">Upload a file</Label>
+            <FileUpload
+              maxFiles={1}
+              multiple={false}
+              onFilesChange={(files) => {
+                const file = files[0] ?? null
+                setPicked(file)
+                setDestPath(file?.name ?? '')
+              }}
+            >
+              <CompactDropZone inputId="dda-file-picker" />
+              {picked && (
+                <FileUpload.FileList
+                  files={[picked]}
+                  onRemove={() => {
+                    setPicked(null)
+                    setDestPath('')
+                  }}
+                />
+              )}
+            </FileUpload>
+          </div>
+          {picked && (
+            <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
+              <Label htmlFor="dda-file-path">Path</Label>
+              <TextInput
+                id="dda-file-path"
+                value={destPath}
+                onValueChange={setDestPath}
+                placeholder="img/logo.png"
+              />
+            </div>
+          )}
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={upload.isPending || !picked || !destPath.trim()}
+          >
+            {upload.isPending ? 'Uploading…' : 'Upload'}
+          </Button>
+        </form>
+      )}
     </div>
   )
 }

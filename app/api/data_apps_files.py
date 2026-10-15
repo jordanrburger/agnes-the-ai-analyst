@@ -10,6 +10,7 @@ from app.api.data_apps import _app_url, _effective_config, _feature_gate, _get_r
 from app.api.data_apps_tables import _authorize
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential
 from app.auth.rate_limit import limiter as _rate_limiter
+from app.switches import switch_value
 from src.data_apps import files, files_service, files_store
 from src.repositories import data_app_files_repo
 from src.repositories.data_app_files_pg import FilesQuotaExceeded
@@ -43,6 +44,11 @@ _FILE_ERROR_STATUS = {
     "file_too_large": 413,
     "content_type_not_allowed": 415,
 }
+
+
+def _files_gate() -> None:
+    if not switch_value("data_apps_files"):
+        raise HTTPException(status_code=503, detail={"error": "data_app_files_unavailable", "reason": "coming_soon"})
 
 
 def _with_url(slug: str, item: dict[str, Any]) -> dict[str, Any]:
@@ -103,6 +109,7 @@ def list_data_app_files(
     row = _get_row_or_404(slug)
     _authorize(request, user, row, slug, allow_viewer=False)
     data_app_files_repo()
+    _files_gate()
     try:
         result = files_service.list_files(row, prefix=prefix, limit=limit)
     except _HANDLED as exc:
@@ -126,6 +133,7 @@ async def put_data_app_file(
     row = _get_row_or_404(slug)
     via, _submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=False)
     await run_in_threadpool(data_app_files_repo)
+    _files_gate()
     limits = files.FileLimits.from_config(_effective_config())
     body = await _read_capped_body(request, limits.max_file_bytes)
     try:
@@ -156,6 +164,7 @@ def delete_data_app_file(slug: str, path: str, request: Request, user: Any = Dep
     if via == "service_token":
         raise HTTPException(status_code=403, detail="service_token_cannot_delete")
     data_app_files_repo()
+    _files_gate()
     try:
         files_service.delete_file(row, path, actor_id=actor_id)
     except _HANDLED as exc:

@@ -38,7 +38,7 @@ def test_the_section_is_editable_and_declares_the_object_store_and_limits(seeded
     body = r.json()
     assert "data_apps" in body["editable_sections"]
     fields = body["known_fields"]["data_apps"]
-    assert set(fields["object_store"]["fields"]) == {"bucket", "prefix", "endpoint_url", "region"}
+    assert set(fields["object_store"]["fields"]) == {"backend", "bucket", "prefix", "endpoint_url", "region", "root"}
     assert {"files_max_file_bytes", "files_max_files_per_app", "files_max_total_bytes_per_app"} <= set(fields)
 
 
@@ -57,6 +57,7 @@ def test_a_save_is_read_on_the_next_call_without_a_restart(seeded_app):
     )
     assert r.status_code == 200, r.text
     assert instance_config.data_apps_files_object_store_config() == {
+        "backend": "s3",
         "bucket": "apps-files",
         "prefix": "p",
         "endpoint_url": "http://minio:9000",

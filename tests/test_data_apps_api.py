@@ -129,6 +129,10 @@ def client_as_user(api_env):
             kw.setdefault("headers", headers)
             return c.put(url, **kw)
 
+        def patch(self, url, **kw):
+            kw.setdefault("headers", headers)
+            return c.patch(url, **kw)
+
         def delete(self, url, **kw):
             kw.setdefault("headers", headers)
             return c.delete(url, **kw)
@@ -527,6 +531,40 @@ class TestCrud:
         r = client_as_user.post("/api/data-apps", json={"slug": "Bad_Slug", "name": "x"})
         assert r.status_code == 400
 
+    @pytest.mark.parametrize(
+        ("payload", "error"),
+        [
+            ({"name": ""}, "invalid_name"),
+            ({"name": "   "}, "invalid_name"),
+            ({"name": "x" * 101}, "invalid_name"),
+            ({"name": "ok", "description": "d" * 501}, "invalid_description"),
+        ],
+    )
+    def test_create_refuses_bad_name_and_description(self, client_as_user, payload, error):
+        r = client_as_user.post("/api/data-apps", json={"slug": "valid1", **payload})
+        assert r.status_code == 422
+        assert r.json()["detail"]["error"] == error
+        r = client_as_user.post(
+            "/api/data-apps",
+            json={
+                "slug": "valid2",
+                "repo_mode": "linked",
+                "external_url": "https://example.com/",
+                **payload,
+            },
+        )
+        assert r.status_code == 422
+        assert r.json()["detail"]["error"] == error
+
+    def test_create_accepts_name_and_description_at_the_limit(self, client_as_user):
+        r = client_as_user.post(
+            "/api/data-apps", json={"slug": "edge1", "name": f"  {'n' * 100}  ", "description": "d" * 500}
+        )
+        assert r.status_code == 201, r.text
+        assert client_as_user.get("/api/data-apps/edge1").json()["name"] == "n" * 100
+        assert client_as_user.patch("/api/data-apps/edge1", json={"description": "e" * 501}).status_code == 422
+        assert client_as_user.patch("/api/data-apps/edge1", json={"description": "e" * 500}).status_code == 200
+
     def test_reserved_slug_rejected(self, client_as_user):
         """ "detail" is a literal path segment the web UI's
         `GET /apps/detail/{slug}` route owns (app/web/router.py's
@@ -878,7 +916,7 @@ class TestDeploy:
 
     def test_deploy_external_repo_with_sha_rejected(self, client_as_user, fake_runner, api_env):
         _seed_external_app(slug="eapp2", owner_id="owner1")
-        r = client_as_user.post("/api/data-apps/eapp2/deploy", json={"sha": "abc"})
+        r = client_as_user.post("/api/data-apps/eapp2/deploy", json={"sha": "abcdef0"})
         assert r.status_code == 400
         assert r.json()["detail"] == "external_repo_sha_unsupported"
         assert not fake_runner.up_calls
@@ -1367,6 +1405,7 @@ class TestSecrets:
             conn.close()
         assert row["secrets_enc"]
         decrypted = json.loads(decrypt_secret(row["secrets_enc"].encode("ascii")))
+        decrypted.pop("@meta", None)
         assert decrypted == {"API_KEY": "xyz"}
 
     def test_put_secrets_forbidden_for_stranger(self, client_as_user, client_as_other_user):
@@ -3127,3 +3166,90 @@ class TestIsMcpConnectorCredential:
         token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "mcp-oauth"})
         request = _request_with({"Authorization": "Bearer invalid"}, cookies={"access_token": token})
         assert is_mcp_connector_credential(request) is False
+
+
+class TestBlackBoxHardening:
+    """Replays of the failures found by black-box testing the data apps API (bug replays)."""
+
+    @pytest.mark.parametrize("method", ["create", "patch"])
+    def test_unknown_sleep_mode_is_a_typed_422(self, client_as_user, seeded_repo_with_commit, method):
+        if method == "create":
+            r = client_as_user.post("/api/data-apps", json={"slug": "sleepy", "name": "Sleepy", "sleep_mode": "nap"})
+        else:
+            r = client_as_user.patch("/api/data-apps/sapp", json={"sleep_mode": "nap"})
+        assert r.status_code == 422
+        assert r.json()["detail"] == {"error": "invalid_sleep_mode", "valid": ["recreate", "pause"]}
+
+    @pytest.mark.parametrize(
+        "body,status,error",
+        [
+            ({"mode": "staging"}, 422, "invalid_deploy_mode"),
+            ({"sha": "zzzz"}, 400, "invalid_sha"),
+            ({"sha": "ab"}, 400, "invalid_sha"),
+            ({"sha": "a" * 65}, 400, "invalid_sha"),
+            ({"sha": "<html>" + "x" * 5000}, 400, "invalid_sha"),
+        ],
+    )
+    def test_deploy_rejects_bad_mode_and_sha_before_doing_anything(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, body, status, error
+    ):
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json=body)
+        assert r.status_code == status
+        assert r.json()["detail"]["error"] == error
+        assert fake_runner.up_calls == []
+
+    def test_runner_html_error_is_one_short_plain_line(self, client_as_user, monkeypatch, seeded_repo_with_commit):
+        import app.api.data_apps as data_apps_api
+
+        page = "<html><head><style>p{color:red}</style></head><body><h1>502 Bad Gateway</h1>" + "<p>x</p>" * 500
+        page += "</body></html>"
+
+        class _HtmlRunner:
+            def up(self, slug, spec, config_json):
+                raise RunnerError(502, page)
+
+        monkeypatch.setattr(data_apps_api, "_runner", lambda: _HtmlRunner())
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 502
+        detail = r.json()["detail"]
+        assert detail.startswith("runner_error: 502 Bad Gateway")
+        assert "<" not in detail and "\n" not in detail
+        assert len(detail) <= len("runner_error: ") + 300
+        state_detail = client_as_user.get("/api/data-apps/sapp").json()["state_detail"]
+        assert "<" not in state_detail and len(state_detail) <= 300
+
+    def test_stop_of_a_never_deployed_app_does_not_touch_the_runner(self, client_as_user, fake_runner):
+        assert client_as_user.post("/api/data-apps", json={"slug": "fresh", "name": "Fresh"}).status_code == 201
+        r = client_as_user.post("/api/data-apps/fresh/stop")
+        assert r.status_code == 200 and r.json() == {"state": "created"}
+        assert fake_runner.stop_calls == []
+        assert client_as_user.get("/api/data-apps/fresh").json()["state"] == "created"
+
+    def test_env_set_and_unset_of_the_same_name_conflict(self, client_as_user, seeded_repo_with_commit):
+        r = client_as_user.patch("/api/data-apps/sapp", json={"env": {"A": "1", "B": "2"}, "unset_env": ["B", "A"]})
+        assert r.status_code == 422
+        assert r.json()["detail"] == {"error": "env_unset_conflict", "names": ["A", "B"]}
+
+    @pytest.mark.parametrize("name", ["HTTP_PROXY", "no_proxy"])
+    def test_proxy_env_names_are_reserved(self, client_as_user, seeded_repo_with_commit, name):
+        r = client_as_user.patch("/api/data-apps/sapp", json={"env": {name: "x"}})
+        assert r.status_code == 422 and r.json()["detail"] == "reserved_env_name"
+
+    @pytest.mark.parametrize(
+        "url", ["https://user:pw@bi.example.com/", "https://user@bi.example.com/", "https://bi.example.com/a b"]
+    )
+    def test_linked_url_with_credentials_or_whitespace_is_refused(self, client_as_user, url):
+        r = client_as_user.post(
+            "/api/data-apps", json={"slug": "lnk", "name": "Lnk", "repo_mode": "linked", "external_url": url}
+        )
+        assert r.status_code == 400 and r.json()["detail"] == "invalid_external_url"
+
+    def test_whole_set_secrets_put_stamps_updated_at(self, client_as_user, seeded_repo_with_commit):
+        assert client_as_user.put("/api/data-apps/sapp/secrets", json={"secrets": {"K1": "a"}}).status_code == 200
+        first = client_as_user.get("/api/data-apps/sapp/secrets").json()["secrets"]
+        assert first[0]["name"] == "K1" and first[0]["updated_at"]
+        client_as_user.put("/api/data-apps/sapp/secrets", json={"secrets": {"K1": "a", "K2": "b"}})
+        second = {
+            s["name"]: s["updated_at"] for s in client_as_user.get("/api/data-apps/sapp/secrets").json()["secrets"]
+        }
+        assert second["K1"] == first[0]["updated_at"] and second["K2"]
