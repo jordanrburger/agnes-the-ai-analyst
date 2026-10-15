@@ -2450,8 +2450,10 @@ own submission, which the sandbox refuses with the console message `Blocked
 form submission ... 'allow-forms' permission is not set` (expected, and
 harmless). Once every click handler has run, in a zero-delay timer, the
 helper reads the click's own cancellation state: a click the document
-cancelled (`preventDefault()`, `returnValue = false`, a handler returning
-`false`) sends nothing. Otherwise it checks the control again (still
+cancelled (`event.preventDefault()`, `event.returnValue = false`, or an
+inline or `onclick` handler returning `false`; a listener added with
+`addEventListener` must call `preventDefault()`, its return value is ignored)
+sends nothing. Otherwise it checks the control again (still
 connected, still an enabled submit control of a form), runs the form's
 constraint validation (unless `novalidate`/`formnovalidate`) and dispatches a
 synthetic, cancelable `SubmitEvent` with that `submitter` on the form. A
