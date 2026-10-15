@@ -139,3 +139,12 @@ def test_verify_during_the_run_tolerates_only_the_runs_local_admin():
         "admin member added: rcqa-run1-analyst_a@example.com",
     ]
     assert "admin member added: rcqa-run1-uiadmin@example.com" in guard.drift(BEFORE, after)
+
+
+def test_leakcheck_counts_a_token_split_across_scan_chunks_once(tmp_path, monkeypatch):
+    token = "agnes_pat_" + "q" * 32
+    monkeypatch.setattr(guard, "SCAN_CHUNK_BYTES", 16)
+    blob = tmp_path / "pulled.parquet"
+    blob.write_bytes(b"x" * 13 + token.encode() + b"y" * 40 + token.encode())
+
+    assert guard.leak_counts([blob], [token]) == {str(blob): 2}

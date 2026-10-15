@@ -36,6 +36,7 @@ Reads AGNES_RC_URL and AGNES_RC_TOKEN from the environment and never prints eith
 
 ADMIN_GROUP = "Admin"
 CREDENTIAL_STORE_SUFFIXES = (".auth",)
+SCAN_CHUNK_BYTES = 1 << 20
 CREDENTIAL_STORE_LINE = re.compile(r"^Authorization: Bearer \S+$")
 LIST_KEYS = ("items", "sessions", "groups", "members", "users")
 
@@ -172,12 +173,24 @@ def leak_counts(paths: list[Path], secrets: list[str], skipped: list[Path] | Non
     if not secrets or any(len(secret) < 16 for secret in secrets):
         raise ValueError("a token is missing or too short to search for safely")
     counts: dict[str, int] = {}
+    needles = [secret.encode() for secret in secrets]
     for path in scan_files(paths, skipped if skipped is not None else []):
-        data = path.read_bytes()
-        hits = sum(data.count(secret.encode()) for secret in secrets)
+        hits = count_in_file(path, needles)
         if hits:
             counts[str(path)] = hits
     return counts
+
+
+def count_in_file(path: Path, needles: list[bytes]) -> int:
+    overlap = max(len(n) for n in needles) - 1
+    hits, tail = 0, b""
+    with path.open("rb") as handle:
+        while chunk := handle.read(SCAN_CHUNK_BYTES):
+            window = tail + chunk
+            for needle in needles:
+                hits += window.count(needle) - tail.count(needle)
+            tail = window[-overlap:] if overlap else b""
+    return hits
 
 
 def tokens_from(env_files: list[Path]) -> list[str]:
