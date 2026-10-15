@@ -27,9 +27,9 @@ Reads AGNES_RC_URL and AGNES_RC_TOKEN from the environment and never prints eith
       never titles). With --delete, archive and permanently delete exactly the listed ids that
       are also in the window; an id outside it is refused. Agent-builder conversations are not
       listed by the chat API; the agent that opens one deletes it.
-  rc_guard.py leakcheck [--env-file <file>]... <file or directory>...
-      Count occurrences of the operator tokens (AGNES_RC_TOKEN from each --env-file, or from
-      the environment) in agent outputs and evidence, directories recursively. Only a persona header file
+  rc_guard.py leakcheck [--token-file <CLI profile token.json>]... <file or directory>...
+      Count occurrences of the operator tokens (access_token from each --token-file, or
+      AGNES_RC_TOKEN from the environment) in agent outputs and evidence, directories recursively. Only a persona header file
       (*.auth directly inside a scanned directory, mode 0600, every line a bearer header) is
       skipped and named; a store readable by others is an error. Prints counts only and exits
       1 on any hit, an unsafe store, a missing path or nothing to scan.
@@ -38,10 +38,6 @@ Reads AGNES_RC_URL and AGNES_RC_TOKEN from the environment and never prints eith
 ADMIN_GROUP = "Admin"
 CREDENTIAL_STORE_SUFFIXES = (".auth",)
 SCAN_CHUNK_BYTES = 1 << 20
-LITERAL_ASSIGNMENT = re.compile(
-    r"^(?:export\s+)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)="
-    r"(?:'(?P<single>[^']*)'|\"(?P<double>[^\"$`\\]*)\"|(?P<bare>[^\s'\"$`\\;&|<>(){}#]*))$"
-)
 CREDENTIAL_STORE_LINE = re.compile(r"^Authorization: Bearer \S+$")
 LIST_KEYS = ("items", "sessions", "groups", "members", "users")
 
@@ -208,28 +204,16 @@ def count_in_file(path: Path, needles: list[bytes]) -> int:
     return hits
 
 
-def tokens_from(env_files: list[Path]) -> list[str]:
-    if not env_files:
+def tokens_from(token_files: list[Path]) -> list[str]:
+    if not token_files:
         return [os.environ.get("AGNES_RC_TOKEN", "")]
     tokens = []
-    for env_file in env_files:
-        found = []
-        for line in env_file.read_text().splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            match = LITERAL_ASSIGNMENT.match(stripped)
-            if not match:
-                raise ValueError("an --env-file may hold only literal NAME=value assignments, one per line")
-            name = match.group("name")
-            value = next(
-                v for v in (match.group("single"), match.group("double"), match.group("bare")) if v is not None
-            )
-            if name == "AGNES_RC_TOKEN":
-                found.append(value)
-        if len(found) != 1:
-            raise ValueError("an --env-file must assign AGNES_RC_TOKEN exactly once")
-        tokens.append(found[0])
+    for token_file in token_files:
+        payload = json.loads(token_file.read_text())
+        token = payload.get("access_token") if isinstance(payload, dict) else None
+        if not isinstance(token, str) or not token:
+            raise ValueError("a --token-file has no access_token")
+        tokens.append(token)
     return tokens
 
 
@@ -320,15 +304,15 @@ def main(argv: list[str]) -> int:
         allowed.add(args[at + 1])
         args = args[:at] + args[at + 2 :]
     if cmd == "leakcheck":
-        env_files = []
-        while "--env-file" in args:
-            at = args.index("--env-file")
-            env_files.append(Path(args[at + 1]))
+        token_files = []
+        while "--token-file" in args:
+            at = args.index("--token-file")
+            token_files.append(Path(args[at + 1]))
             args = args[:at] + args[at + 2 :]
         try:
-            secrets = tokens_from(env_files)
+            secrets = tokens_from(token_files)
         except (OSError, ValueError):
-            print("leakcheck could not run: an --env-file could not be read")
+            print("leakcheck could not run: a --token-file could not be read")
             return 1
         skipped: list[Path] = []
         try:

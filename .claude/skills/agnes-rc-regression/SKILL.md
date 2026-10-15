@@ -332,7 +332,8 @@ When an agent finishes, before reading its report, the lead runs two guards:
 
 ```bash
 S=.claude/skills/agnes-rc-regression/scripts
-python -I $S/rc_guard.py leakcheck --env-file $RUN/rc.env --env-file $RUN/baseline.env <the agent's output file> $RUN/<id>
+P="${AGNES_CONFIG_DIR:-$HOME/.config/agnes}/profiles"
+python -I $S/rc_guard.py leakcheck --token-file "$P/<rc-profile>/token.json" --token-file "$P/<baseline-profile>/token.json" <the agent's output file> $RUN/<id>
 (set -a; . $RUN/rc.env; set +a; python -I $S/rc_guard.py verify $RUN/baseline/guard.rc.json --allow rcqa-<run_id>-uiadmin@example.com)
 ```
 
