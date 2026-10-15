@@ -1861,14 +1861,17 @@ def _record_personal_decline(agent_id: str, note: dict) -> None:
     from src.corporate_memory.personal_capture import content_hash
 
     agent = agents_repo().get_by_id(agent_id)
-    if not agent or not agent.get("is_default"):
+    if not agent:
         return
+    digest = content_hash(str(note.get("content") or ""))
     try:
         signals = memory_signals_repo()
-        signals.record_personal_decline(
-            owner_user_id=str(agent["owner_user_id"]), content_hash=content_hash(str(note.get("content") or ""))
-        )
-        signals.delete_personal_for_note(str(note.get("id") or ""))
+        if agent.get("is_default"):
+            signals.record_personal_decline(owner_user_id=str(agent["owner_user_id"]), content_hash=digest)
+            signals.delete_personal_for_note(str(note.get("id") or ""))
+        else:
+            signals.record_agent_decline(agent_id=agent_id, content_hash=digest)
+            signals.delete_agent_signal_for_note(str(note.get("id") or ""))
     except RequiresPostgresBackend:
         return
     except Exception:

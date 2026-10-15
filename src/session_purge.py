@@ -173,7 +173,14 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     report.memory_signals += _attempt(
         report, "memory_signals", lambda: memory_signals_repo().delete_personal_for_owner(user_id)
     )
+    report.memory_signals += _attempt(report, "memory_signals", lambda: _erase_agent_lessons_from(user_id))
     return report
+
+
+def _erase_agent_lessons_from(user_id: str) -> int:
+    from src.corporate_memory.agent_capture import erase_agent_lessons_from
+
+    return erase_agent_lessons_from(user_id)
 
 
 def purge_expired_transcripts(retention_days: int, *, now: datetime | None = None) -> PurgeReport:

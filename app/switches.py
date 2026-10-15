@@ -283,6 +283,23 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_memory_capture",
+        config_keys=("features", "agent_memory_capture"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Lessons session analysis finds in a named agent's conversations also wait in that agent's notes "
+            "for its owner to approve; a lesson meant for everyone still goes to the organisation's review, "
+            "marked with the agent it was learned in. Requires corporate memory and agent profiles, and a "
+            "Postgres-backed instance. Off: lessons from named agents go only to the organisation's review, "
+            "as before."
+        ),
+    ),
+    Switch(
         name="chat_durable_turns",
         config_keys=("features", "chat_durable_turns"),
         env_var="",
