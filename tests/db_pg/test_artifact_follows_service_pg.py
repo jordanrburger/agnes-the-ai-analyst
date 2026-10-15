@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 import sqlalchemy as sa
 
@@ -447,6 +449,17 @@ def test_manual_follow_of_expired_follow_respects_cap(env, pg_engine, monkeypatc
     with pytest.raises(ArtifactError) as raised:
         follow_manual(READER, first["id"])
     assert raised.value.code == "follow_limit_reached"
+
+
+def test_manual_follow_enqueues_provisioning(env, pg_engine):
+    from src.artifacts.follows import follow_manual
+
+    pub = _artifact(env)
+    follow_manual(READER, pub["id"])
+
+    with pg_engine.connect() as conn:
+        queued = conn.execute(sa.text("SELECT payload_json FROM jobs WHERE kind = 'personal-agent-provision'")).all()
+    assert READER in [json.loads(row[0])["user_id"] for row in queued]
 
 
 def test_unfollow_cancels_earlier_recipient_events_but_not_later_ones(env, pg_engine):

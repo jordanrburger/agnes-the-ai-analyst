@@ -72,6 +72,8 @@ class TestKeboolaExtractorFull:
 
         db_path = str(Path(output_dir) / "extract.duckdb")
         validate_extract_contract(db_path)
+        assert (Path(output_dir) / "data" / "orders.parquet").exists()
+        assert (Path(output_dir) / "data" / "customers.parquet").exists()
 
     def test_partial_failure_continues(self, output_dir, sample_local_configs, monkeypatch):
         """A single table failure should not abort remaining tables."""
@@ -109,19 +111,3 @@ class TestKeboolaExtractorFull:
         assert len(result["errors"]) == 1
         assert "Connection reset" in result["errors"][0]["error"]
 
-    def test_data_directory_created(self, output_dir, sample_local_configs):
-        """data/ subdirectory is created alongside extract.duckdb."""
-        from connectors.keboola.extractor import run
-
-        def write_pq(conn, tc, pq_path, *a, **kw):
-            _write_parquet(pq_path, "SELECT 1 AS id")
-
-        with (
-            patch("connectors.keboola.extractor._try_attach_extension", side_effect=_mock_attach),
-            patch("connectors.keboola.extractor._extract_via_extension", side_effect=write_pq),
-        ):
-            run(output_dir, sample_local_configs, "https://kbc.example.com", "token-abc")
-
-        assert (Path(output_dir) / "data").is_dir()
-        assert (Path(output_dir) / "data" / "orders.parquet").exists()
-        assert (Path(output_dir) / "data" / "customers.parquet").exists()

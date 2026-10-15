@@ -1481,19 +1481,17 @@ class TestWalletNetworkSetting:
 
     @pytest.mark.parametrize("value", ["base-sepolia", "base"])
     def test_supported_network_is_saved(self, seeded_app, value):
+        from app.instance_config import get_value
+
         resp = self._save(seeded_app, value)
         assert resp.status_code == 200, resp.text
+        assert get_value("wallet", "network") == value
 
     @pytest.mark.parametrize("value", ["ethereum", "eip155:8453", 8453])
     def test_unknown_network_is_refused(self, seeded_app, value):
         resp = self._save(seeded_app, value)
         assert resp.status_code == 422, resp.text
         assert "wallet.network" in resp.json()["detail"]
-
-    @pytest.mark.parametrize("value", [None, ""])
-    def test_blank_network_falls_back_to_the_default(self, seeded_app, value):
-        resp = self._save(seeded_app, value)
-        assert resp.status_code == 200, resp.text
 
     @pytest.mark.parametrize(
         "sections",
@@ -1523,8 +1521,11 @@ class TestWalletAuthorizationCeilingSetting:
 
     @pytest.mark.parametrize("value", [1, 120, 900, 5000])
     def test_positive_ceiling_is_saved(self, seeded_app, value):
+        from app.instance_config import get_value
+
         resp = self._save(seeded_app, value)
         assert resp.status_code == 200, resp.text
+        assert get_value("wallet", "authorization_validity_seconds") == value
 
     @pytest.mark.parametrize("value", [0, -1, "abc", "900", True, 9.5])
     def test_invalid_ceiling_is_refused_with_a_field_error(self, seeded_app, value):

@@ -158,7 +158,7 @@ rebuild's own labelled corpus and by the company-brain benchmark in §8.
 | **A1** full context | the whole history | none | every session, dated, in order |
 | **A2** raw-turn RAG | harness-side index over raw turns | embed each turn with its session date | top-k turns (k = 10; 5 and 20 as sensitivity), re-sorted by date |
 | **B1** Memory Notes (primary) | the user's default agent notebook | relayed replay through real one-shot agent turns, `memory_write_mode=auto` | the `agnes_memory.md` the question's session actually receives |
-| **B2** automatic capture (later) | the same notebook | sessions uploaded as analyst JSONL → facets → signals → personal routing → notes | the same as B1 |
+| **B2** automatic capture (later) | the same notebook | sessions relayed as B1 does, in web-chat sessions (origin `session`) → chat-corpus facets → signals → personal routing → notes (revised 2026-10-14, §4.1) | the same as B1 |
 
 What each arm is for:
 - **A0 is the floor.** It catches questions answerable without memory.
@@ -239,19 +239,50 @@ Different notebooks run concurrently.
   rate-limits a replay that compresses months into minutes. Raising it changes
   no behaviour except pacing.
 
-**Timestamps.** A note's `activated_at` is the time of ingest, not the session
-date. Chat messages are stamped by the server and cannot be backdated. A
-temporal question can therefore only be answered if the agent wrote the date
-into the note's text. That is a real property of Memory Notes and the
-benchmark reports it as one (§6.4). The harness does not backdate anything.
+**Timestamps.** Chat messages are stamped by the server and cannot be
+backdated, and a note's `activated_at` stays the time of ingest. A note's
+`created_at` is backdated to its source session's date (amended 2026-10-14,
+after review on #3840). M8 (#4247, still open on 2026-10-14) makes the
+notebook render each note's saved date from `created_at`, and the answerer is
+told "Today is" the dataset's date. Left at the ingest date, every note would
+read as saved years after the question's "today", and a relative date left in a
+note would be anchored to the wrong year. Until M8 lands, `agnes_memory.md`
+shows no dates, so backdating changes only the newest-first order; B1 reads the
+delivered file, so it picks the dates up as soon as the renderer does. After each relayed session the harness sets `created_at` on the
+notes that session created (every new note id, whatever its status) to the
+session's date, and records how many in `notes_backdated` on the ingest row.
+This makes a note look as it would to a person who had these conversations on
+those dates. Two side effects, both closer to real use: newest-first budget
+order follows the conversation dates, and the per-hour write limit, which
+counts by `created_at`, no longer sees months of conversations as one hour.
+Dates written into a note's text are still reported separately (§6.4).
 
-**B2 ingest.** It uses `POST /api/upload/sessions` with Claude Code-shaped
-JSONL whose per-event `timestamp` is the session date.
-`services/session_processors/facets.py` `record_from_turns` reads these
-timestamps, so this is the one ingest path that keeps them. Each benchmark
-session is uploaded as its own file, so the 6,000-character clip applies per
-session rather than per dialogue. The harness then triggers
-`POST /api/admin/session-analysis/run?corpus=analyst`.
+**B2 ingest.** Superseded on 2026-10-14 by the unified-memory spec (#4481,
+§12 there): personal capture reads only conversations a person typed, so B2
+relays through chat as B1 does, then drains chat-corpus session analysis. The
+original upload design (`POST /api/upload/sessions` with Claude Code-shaped
+JSONL) is not built.
+
+**Which LoCoMo speaker is the user (decided 2026-10-14, for B2; B2 is not
+built yet).** B2 uses B1's relay unchanged. `speaker_a` is the notebook owner
+and the whole relayed transcript is one user turn, the owner's: "This is my
+conversation with {speaker_b} from {date}. I am {speaker_a}." followed by every
+line of both speakers, each prefixed with the speaker's name. Neither speaker
+is mapped to the assistant role: neither API accepts pre-written assistant
+turns, and splitting the dialogue into owner turns and agent-written replies
+would replace half the conversation (the same reason B1 is relayed, not lived).
+Consequences, reported rather than worked around:
+- M9 reads only the owner's own typed turns, so it sees the whole transcript,
+  both speakers' lines included. Its gates decide what is about the owner: a
+  fact about `speaker_b` is expected to be refused (U5: first-person facts about
+  the person). LoCoMo's "about the conversation partner" split (§6.4) shows
+  that cost, as it does for B1.
+- The relay must run in a web-chat session (origin `session`), not through the
+  agent API with a personal access token. B1's relay uses a PAT, so its
+  sessions have origin `user_pat`, which M9's corpus rule (`session` or
+  `slack_dm` only) does not read. A B2 that copied B1's transport would capture
+  nothing. B2 therefore signs in as the bench user and drives a web chat
+  session for each relayed session.
 
 ### 4.2 Retrieve
 
@@ -259,9 +290,13 @@ session rather than per dialogue. The harness then triggers
 
 - **B1 and B2:** the harness renders the notebook a fresh session of that user
   would receive by calling, in-process against the instance's Postgres, the
-  same two functions that build that member of the engine's workspace archive:
-  `app/api/kai.py` `_active_notes_in_budget` and
-  `app/chat/user_memory_rules.py` `render_user_memory_rules`. It cannot fetch
+  functions that build that member of the engine's workspace archive:
+  `app/api/kai.py` `_user_memory_agent` and `_user_memory_members`, on a
+  `ChatSession` that stands for the user's next web conversation (amended
+  2026-10-14). That is the real delivery path of `agnes_memory.md` with its
+  gates (the `chat_user_memory` switch, the session's scope, "chat without
+  memory", the write mode) and its per-reader filter (`memory_visible_to`). A
+  gate that refuses stops the run instead of scoring an empty notebook. It cannot fetch
   the archive itself: `GET /api/kai/workspace` takes the engine's per-session
   credential, which the one-shot response API never hands out. What the
   harness gets is therefore the product's own selection (`select_in_budget`,
@@ -308,7 +343,7 @@ context.
 | Benchmark | Primary metric | Second metric | Sensitivity only |
 |---|---|---|---|
 | LongMemEval | Official `evaluate_qa.py` per-type prompts (`xiaowu0162/LongMemEval` @ `9e0b455f`, `src/evaluation/evaluate_qa.py:24-43`), verbatim | — | Mem0 harness unified judge |
-| LoCoMo cat. 1–4 | Official token F1 (`snap-research/locomo` @ `3eb6f2c5`, `task_eval/evaluation.py`; multi-hop uses partial F1 over sub-answers, open-domain answers are cut at `;`) | Mem0-paper J judge, verbatim as reproduced in `getzep/zep-papers` @ `4434662f` (`locomo_eval/zep_locomo_eval.py`) | Mem0 harness LoCoMo judge |
+| LoCoMo cat. 1–4 | Official token F1 (`snap-research/locomo` @ `3eb6f2c5`, `task_eval/evaluation.py`; multi-hop uses partial F1 over sub-answers, open-domain answers are cut at `;`) | Mem0-paper J judge, verbatim as reproduced in `getzep/zep-papers` @ `4434662f` (`locomo_eval/zep_locomo_eval.py`) | Strict: LongMemEval's base "contains the correct answer" prompt (built 2026-10-14, the Strict column); Mem0 harness LoCoMo judge |
 | LoCoMo cat. 5 | LongMemEval's official abstention template, scored separately | Official string rule ("not mentioned" / "no information available") | — |
 
 **Judge model.** Every LLM judge runs as `gpt-4o-2024-08-06` at temperature 0.
@@ -320,6 +355,18 @@ If that snapshot is no longer served, the run uses a pinned Claude judge
 instead. The report then states the substitution and the agreement between the
 two judges on the 152-question LoCoMo slice. The answerer is never also the
 judge.
+
+**Hand audit before a paid run.** A lenient judge pushes every arm towards
+the A1 ceiling and hides the differences between them. Before any paid
+`regression`, `prepublication` or `publication` run, the judges are audited on
+about 50 verdicts from an earlier run (the `dev` tier is enough):
+`python -m scripts.bench_memory.audit sample --run-dir <run>` writes a blind
+sheet of LoCoMo category 1–4 verdicts, half of them cases where J and Strict
+disagree, with the judges' labels kept in a separate key file. A person marks
+each answer correct or wrong against the gold answer, without the context, and
+`audit score` reports each judge's agreement and how many wrong answers it
+accepted. The audit result goes in the run's report and the PR or issue that
+asks for the paid run's budget.
 
 **On-prem and parity.** No new cloud dependency is involved: both providers
 are already in `connectors/llm`, and the harness runs anywhere Python and an
@@ -402,7 +449,10 @@ every arm in a run. The run manifest records:
 
 - Overall and per category (LoCoMo) or per question type (LongMemEval) for
   every arm, with A0 and A1 always in the table.
-- 95% bootstrap confidence intervals over questions.
+- 95% bootstrap confidence intervals that resample conversations (LoCoMo
+  conversations, LongMemEval items), because questions about one conversation
+  share its notebook and are not independent. A tier with a single
+  conversation falls back to resampling questions.
 - Context tokens per answer, and cost per correct answer.
 - Per-question outputs are kept: response, context diagnostics, judge
   reasoning, verdict.
@@ -415,7 +465,7 @@ every arm in a run. The run manifest records:
 | Dispute | Position |
 |---|---|
 | Category 5 excluded | The headline uses categories 1–4 (1,540 questions) for comparability. Category 5 (446 questions; their `answer` key is absent, `adversarial_answer` instead) is reported as its own abstention score and never folded into the headline. |
-| Judge leniency | The headline is the official token F1 plus the J judge. The Mem0-harness judge is reported only as a sensitivity row, beside the strict one, so the gap is visible. The locomo-audit found a gpt-4o-mini judge accepting 62.8% of deliberately wrong "vague but topical" answers. |
+| Judge leniency | The headline is the official token F1 plus the J judge. A strict column (LongMemEval's "contains the correct answer" prompt) is reported beside it, so the gap is visible, and both judges are hand-audited on about 50 verdicts before a paid run (§4.4). The Mem0-harness judge is reported only as a sensitivity row. The locomo-audit found a gpt-4o-mini judge accepting 62.8% of deliberately wrong "vague but topical" answers. |
 | Top-k inflation | No best-of-cutoffs. A2 is fixed at k = 10, with 5 and 20 shown as sensitivity. Context tokens appear in every row. |
 | Answer-key errors | locomo-audit counts 99 of 1,540 gold answers as wrong (a ceiling near 93.6%; one example verified while writing this). The headline uses the dataset as published. A sensitivity row excludes the audited items once that list is pinned by SHA. |
 | Speaker roles and timestamps (Zep's critique of Mem0's run) | Speaker names stay in the text. The session date is in the relay message. The harness never puts both speakers in one role without naming them. |

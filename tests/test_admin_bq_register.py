@@ -1131,14 +1131,6 @@ class TestBigQueryRegisterFreshConnection:
             return original_get()
 
         monkeypatch.setattr("src.db.get_system_db", counting_get_system_db)
-        # The admin module imports `get_system_db` via `from src.db import …`
-        # inside the worker function, so patching `src.db.get_system_db` is
-        # sufficient — but also patch any cached binding for safety.
-        import app.api.admin as admin_mod
-
-        if hasattr(admin_mod, "get_system_db"):
-            monkeypatch.setattr(admin_mod, "get_system_db", counting_get_system_db, raising=False)
-
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
         resp = c.post(

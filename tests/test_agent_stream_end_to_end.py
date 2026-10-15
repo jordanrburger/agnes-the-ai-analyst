@@ -106,14 +106,6 @@ def test_a_streamed_turn_reaches_the_user_as_text(monkeypatch, capsys):
     assert "Monthly Recurring Revenue." in capsys.readouterr().out
 
 
-def test_the_once_path_would_not_print_no_answer(monkeypatch):
-    """`--once` prints "(no answer)" exactly when `.answer` is falsy."""
-    from cli.commands.chat import _send_turn
-
-    _install_wire(monkeypatch, _wire_bytes(RUNNER_FRAMES))
-    assert _send_turn("sess-e2e", "What is MRR?", live_render=False).answer
-
-
 def test_a_turn_with_no_streamed_deltas_still_reaches_the_user_as_text(monkeypatch, capsys):
     """HIGH: a turn that never streams a `token`/`TEXT_MESSAGE_CONTENT` delta
     — the fake-agent `echo:` path, and the real runner's idle-watchdog

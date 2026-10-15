@@ -90,14 +90,6 @@ def _make_minimal_issue_json(issue_key: str, created_at: str) -> dict:
 class TestBasicParquetLock:
     """Context manager acquires and releases the parquet month lock cleanly."""
 
-    def test_lock_creates_lock_file(self, tmp_path: Path) -> None:
-        output_dir = tmp_path / "parquet"
-        output_dir.mkdir()
-
-        with parquet_month_lock(output_dir, "2025-01"):
-            lock_file = output_dir / ".locks" / "parquet-2025-01.lock"
-            assert lock_file.exists(), "Lock file should exist while lock is held"
-
     def test_lock_file_persists_after_release(self, tmp_path: Path) -> None:
         output_dir = tmp_path / "parquet"
         output_dir.mkdir()

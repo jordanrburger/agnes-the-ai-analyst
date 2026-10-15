@@ -354,26 +354,19 @@ def _generate_title_sync(
     ``src/observability/llm_context.py``.
     """
     try:
-        import anthropic  # local import keeps test envs without the SDK clean
+        import anthropic  # noqa: F401
     except ImportError:  # pragma: no cover - SDK is a hard dep for chat
         logger.debug("anthropic SDK missing; skipping auto-title")
         return None
     model = _TITLE_MODEL
     try:
-        if vertex is not None:
-            from connectors.llm.vertex_provider import to_vertex_model_id, vertex_region_for_model
+        from src.llm_client_select import LlmCredentials, build_messages_client
 
-            region = vertex_region_for_model(_TITLE_MODEL, vertex[1])
-            client = anthropic.AnthropicVertex(project_id=vertex[0], region=region, timeout=8.0)
-            model = to_vertex_model_id(_TITLE_MODEL)
-        elif auth_token:
-            client = anthropic.Anthropic(
-                auth_token=auth_token,
-                default_headers={"anthropic-beta": "oauth-2025-04-20"},
-                timeout=8.0,
-            )
-        else:
-            client = anthropic.Anthropic(api_key=api_key, timeout=8.0)
+        client, model = build_messages_client(
+            _TITLE_MODEL,
+            LlmCredentials(api_key=api_key, auth_token=auth_token, vertex=vertex),
+            timeout=8.0,
+        )
         from src.observability import llm_context, trace_generation
         from src.observability.llm_tracing import provider_label
 

@@ -412,6 +412,9 @@ CATALOG: dict[str, AuditEvent] = {
     "rebuild_registry": AuditEvent("rebuild_registry", "mutation", "The table registry was rebuilt."),
     "register_table": AuditEvent("register_table", "mutation", "A table was registered."),
     "session.upload": AuditEvent("session.upload", "mutation", "A session file was uploaded."),
+    "session.private": AuditEvent(
+        "session.private", "mutation", "An analyst marked one of their Claude Code or Codex sessions private, erasing its content."
+    ),
     "session.retract": AuditEvent(
         "session.retract", "mutation", "An analyst removed a session transcript they had uploaded."
     ),
@@ -2895,6 +2898,26 @@ CATALOG: dict[str, AuditEvent] = {
         "personal_agent.settings.update",
         "mutation",
         "A user changed their personal artifact agent settings (automatic following, digest time, time zone).",
+    ),
+    "personal_agent.rule.set": AuditEvent(
+        "personal_agent.rule.set",
+        "mutation",
+        "A user's chat turn proposed a standing rule for their personal artifact agent; it takes effect only when the user confirms it (the rule text is not recorded).",
+    ),
+    "personal_agent.rule.remove": AuditEvent(
+        "personal_agent.rule.remove",
+        "mutation",
+        "A user's chat turn proposed removing a standing rule of their personal artifact agent; it takes effect only when the user confirms it.",
+    ),
+    "personal_agent.rule.confirm": AuditEvent(
+        "personal_agent.rule.confirm",
+        "mutation",
+        "A user confirmed a proposed standing rule or removal for their personal artifact agent with their own credential.",
+    ),
+    "personal_agent.rule.reject": AuditEvent(
+        "personal_agent.rule.reject",
+        "mutation",
+        "A user rejected a proposed standing rule or removal for their personal artifact agent.",
     ),
     "artifact.watch.list_all": AuditEvent(
         "artifact.watch.list_all", "read", "An admin listed every user's watches on an artifact (support)."

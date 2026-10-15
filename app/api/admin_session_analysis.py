@@ -31,6 +31,7 @@ routes above.
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -59,6 +60,7 @@ from src.session_analysis.extract import (
     MAX_RESPONSE_TOKENS,
     SIGNALS_MAX_RESPONSE_TOKENS,
     extract_facets,
+    parse_provider_refusal,
 )
 from src.session_analysis.facet_text import EMBEDDING_VERSION
 from src.session_analysis.fit import clustering_available
@@ -118,6 +120,7 @@ class SessionAnalysisSummary(BaseModel):
     succeeded: int
     technical_failures: int
     behavioral_failures: int
+    probes: int
     by_category: list[CategoryRow]
     by_failure_type: list[FailureTypeRow]
     by_sentiment: list[SentimentRow]
@@ -130,6 +133,8 @@ FacetFlag = Literal["low_confidence", "contradiction", "uncategorised", "unlabel
 class FacetRow(BaseModel):
     source: str
     thread_id: str
+    user_id: str | None = None
+    agent_id: str | None = None
     conversation_start: datetime | None = None
     conversation_end: datetime | None = None
     extracted_at: datetime | None = None
@@ -147,6 +152,7 @@ class FacetRow(BaseModel):
     is_very_short_conversation: bool = False
     is_very_long_conversation: bool = False
     abandonment_risk_score: float = 0.0
+    is_probe: bool = False
     task_summary: str | None = None
     task_label: str | None = None
     task_category: str | None = None
@@ -211,6 +217,14 @@ class ClusteringAvailability(BaseModel):
     reason: str | None
 
 
+class FacetsFailure(BaseModel):
+    corpus: Literal["chat", "analyst"]
+    kind: Literal["model_not_found", "auth", "quota_exhausted"]
+    model: str
+    detail: str
+    at: str | None
+
+
 class SessionAnalysisStatus(BaseModel):
     enabled: bool
     clustering: ClusteringAvailability
@@ -222,6 +236,7 @@ class SessionAnalysisStatus(BaseModel):
     model: str
     analyzed_count: int
     last_analyst_run: str | None
+    last_failure: FacetsFailure | None
 
 
 class RunCorpusDetail(BaseModel):
@@ -291,6 +306,7 @@ class TopicRun(BaseModel):
     embedding_version: int | None = None
     mean_distance: float | None = None
     error: str | None = None
+    fit_mode: Literal["warm", "cold"] | None = None
 
 
 class Topic(BaseModel):
@@ -340,7 +356,7 @@ class TopicConversations(BaseModel):
 
 
 class RefitResult(BaseModel):
-    status: Literal["enqueued", "skipped"]
+    status: Literal["enqueued", "skipped", "busy"]
     reason: str | None
 
 #: Per-conversation token shape, used only for the backfill estimate: a
@@ -482,6 +498,65 @@ def _resolved_model(cfg: dict | None) -> str:
     return pinned or "unknown"
 
 
+_RECENT_FACETS_JOBS = 5
+
+
+def _iso(value: Any) -> str | None:
+    if isinstance(value, str) and value:
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return value
+    if not isinstance(value, datetime):
+        return None
+    return (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
+
+
+def _chat_failure() -> dict | None:
+    try:
+        recent = jobs_repo().list(kind="session-facets", limit=_RECENT_FACETS_JOBS)
+    except Exception:
+        logger.debug("session-analysis: could not read recent session-facets jobs", exc_info=True)
+        return None
+    for job in recent:
+        if job.get("status") == "done":
+            return None
+        if not job.get("error"):
+            continue
+        refusal = parse_provider_refusal(job["error"])
+        if refusal is None:
+            return None
+        return {**refusal, "corpus": "chat", "at": _iso(job.get("finished_at") or job.get("started_at"))}
+    return None
+
+
+def _analyst_failure() -> dict | None:
+    try:
+        from src.repositories import audit_repo
+
+        rows = audit_repo().query_actions(["run_session_processor:facets"], limit=1)
+    except Exception:
+        logger.debug("session-analysis: could not read the last analyst processor run", exc_info=True)
+        return None
+    if not rows:
+        return None
+    params = rows[0].get("params") or {}
+    if isinstance(params, str):
+        try:
+            params = json.loads(params)
+        except ValueError:
+            return None
+    refusal = parse_provider_refusal(params.get("provider_refused") if isinstance(params, dict) else None)
+    if refusal is None:
+        return None
+    return {**refusal, "corpus": "analyst", "at": _iso(rows[0].get("timestamp"))}
+
+
+def _last_failure() -> dict | None:
+    failures = [f for f in (_chat_failure(), _analyst_failure()) if f is not None]
+    return max(failures, key=lambda f: f["at"] or "") if failures else None
+
+
 def _repo() -> Any:
     """Indirection so tests can substitute a fake without a database."""
     return session_facets_repo()
@@ -534,6 +609,11 @@ def facets(
         description="One conversation by id — what the sessions browser deep-links to when an "
         "operator clicks a verdict there and wants the rest of the facets.",
     ),
+    agent_id: str | None = Query(
+        default=None,
+        max_length=512,
+        description="Only conversations driven by this agent profile (`agents.id`).",
+    ),
     flag: str | None = Query(
         default=None,
         pattern="^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
@@ -560,6 +640,7 @@ def facets(
         "since": since,
         "flag": flag,
         "thread_id": thread_id,
+        "agent_id": agent_id,
     }
     rows = repo.list_facets(limit=limit, offset=offset, **filters)
     return {
@@ -646,6 +727,7 @@ def status(_user: dict = Depends(require_admin)) -> dict:
         "model": _resolved_model(cfg),
         "analyzed_count": repo.count_rows(None),
         "last_analyst_run": last_run.isoformat() if last_run else None,
+        "last_failure": _last_failure(),
     }
 
 
@@ -681,7 +763,11 @@ def run_now(
         if "analyst" not in cfg["corpora"]:
             skipped.append({"corpus": "analyst", "reason": "not in session_analysis.corpora"})
         else:
-            from app.api.admin import _get_processor_run_lock, _session_processor_max_per_run
+            from app.api.admin import (
+                _get_processor_run_lock,
+                _session_processor_max_per_run,
+                record_session_processor_run,
+            )
             from services.session_processors.facets import build_facets_processor
             from services.session_processors.facets_store import run_facets_tick
 
@@ -713,6 +799,7 @@ def run_now(
                         if isinstance(c, int) and c > 0
                     ]
                     stats = run_facets_tick(None, proc, max_sessions_per_run=min(caps) if caps else None)
+                    record_session_processor_run(_user, "facets", stats)
                     started.append("analyst")
                     skipped.append(
                         {"corpus": "analyst", "stats": {k: v for k, v in stats.items() if k != "errors_detail"}}
@@ -874,6 +961,7 @@ def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
 
     from app.api.admin_sessions import _resolve_session_target
     from services.session_pipeline.lib import parse_jsonl
+    from services.session_pipeline.runner import resolve_user_id
     from services.session_processors.facets import record_from_turns
     from src.repositories import usage_repo
 
@@ -890,13 +978,13 @@ def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
         basename = session_file.rsplit("/", 1)[-1]
         username = row.get("username") or session_file.rsplit("/", 1)[0]
         try:
-            _dir, path = _resolve_session_target(username, basename)
+            dir_name, path = _resolve_session_target(username, basename)
         except HTTPException:
             continue
         turns = parse_jsonl(path)
         if not turns:
             continue
-        return record_from_turns(turns, thread_id=thread_id)
+        return record_from_turns(turns, thread_id=thread_id, user_id=resolve_user_id(dir_name))
     return None
 
 
@@ -1059,7 +1147,14 @@ def reextract(
         knowledge_signals=get_memory_config() is not None,
     )
     repo = _repo()
-    repo.upsert(facets.to_row())
+    if not repo.upsert(facets.to_row()):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "the stored facets for this conversation state come from a newer prompt version, "
+                "such as the corporate memory prompt before memory was turned off; nothing was rewritten"
+            ),
+        )
     return {"row": _facet_row(source, thread_id)}
 
 
@@ -1268,8 +1363,16 @@ def get_topic_conversations(
 
 
 @router.post("/topics/refit", response_model=RefitResult)
-def refit_topics(_user: dict = Depends(require_admin)) -> dict:
+def refit_topics(
+    cold: bool = Query(default=False),
+    _user: dict = Depends(require_admin),
+) -> dict:
     """Enqueue a fit under the SAME fixed key the assign job uses.
+
+    A fit normally starts from the active run's topics (a warm refit), so they
+    stay stable. ``cold=true`` asks for a cold refit instead, from scratch. A
+    cold request that lands while another fit is already queued or running
+    answers ``busy`` rather than joining it, since that fit may be warm.
 
     Sharing the key means clicking this during an automatic fit joins that
     run rather than racing a second KMeans over the same corpus — the jobs
@@ -1286,5 +1389,8 @@ def refit_topics(_user: dict = Depends(require_admin)) -> dict:
     if reason is not None:
         return {"status": "skipped", "reason": reason}
 
-    jobs_repo().enqueue("session-topics-fit", {"reason": "admin_requested"}, idempotency_key=FIT_IDEMPOTENCY_KEY)
+    payload = {"reason": "admin_requested", "mode": "cold"} if cold else {"reason": "admin_requested"}
+    job = jobs_repo().enqueue("session-topics-fit", payload, idempotency_key=FIT_IDEMPOTENCY_KEY)
+    if cold and job is not None and job.get("deduped") and (job.get("payload_json") or {}).get("mode") != "cold":
+        return {"status": "busy", "reason": "a fit is already queued or running; ask for a cold refit when it finishes"}
     return {"status": "enqueued", "reason": None}

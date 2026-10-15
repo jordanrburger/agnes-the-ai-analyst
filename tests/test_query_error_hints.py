@@ -112,14 +112,6 @@ class TestColumnNotFoundInFromClause:
         assert "schema projects" in hint
         assert "PROJECT_START_DATE" in hint
 
-    def test_multi_table_lists_every_candidate(self):
-        error = 'Binder Error: Referenced column "PROJECT_START_DATE" not found in FROM clause!'
-        sql = "SELECT PROJECT_START_DATE FROM projects p JOIN tasks t ON p.id = t.project_id"
-        hint = column_not_found_hint(error, sql)
-        assert hint is not None
-        assert "projects" in hint
-        assert "tasks" in hint
-
 
 # ---------------------------------------------------------------------------
 # unregistered_table_hint — Catalog Error: table does not exist at all

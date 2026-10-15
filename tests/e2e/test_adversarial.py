@@ -89,15 +89,6 @@ except ImportError:  # pragma: no cover
     _WS_AVAILABLE = False
 
 
-def _skip_unless_fake_agent() -> None:
-    """Reserved for future LLM-driven adversarial tests; currently
-    unused since section B's nsjail/iptables tests were removed."""
-    if not os.environ.get("AGNES_E2E_FAKE_AGENT"):
-        pytest.skip(
-            "AGNES_E2E_FAKE_AGENT=1 required for LLM-driven adversarial tests",
-        )
-
-
 # ---------------------------------------------------------------------------
 # B. (intentionally empty)
 # ---------------------------------------------------------------------------

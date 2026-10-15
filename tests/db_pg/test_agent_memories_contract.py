@@ -123,6 +123,16 @@ def test_revert_is_noop_if_not_active(repo):
     assert repo.get("m1")["status"] == "pending"
 
 
+def test_undo_archives_an_active_note_and_refuses_any_other(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c1", status="active")
+    repo.create(id="m2", agent_id="a1", owner_user_id="u1", content="y", source_session_id="c1")
+    assert repo.undo("m1") is True
+    assert repo.undo("m2") is False
+    assert repo.get("m1")["status"] == "archived"
+    assert repo.get("m2")["status"] == "pending"
+    assert repo.list_active("a1") == []
+
+
 def test_approve_is_noop_if_not_pending(repo):
     repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c1", status="active")
     row_before = repo.get("m1")

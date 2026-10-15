@@ -334,6 +334,30 @@ def test_reverting_a_note_created_active_with_a_replacement_restores_the_replace
     assert repo.get("old1")["status"] == "active"
 
 
+def test_undoing_an_auto_saved_replacement_removes_it_and_restores_the_replaced_note(migrated):
+    from src.repositories import agent_memories_repo
+
+    agent = _agent_and_note()
+    repo = agent_memories_repo()
+    repo.create(
+        id="new1",
+        agent_id=agent["id"],
+        owner_user_id="u9",
+        content="Report volumes in litres.",
+        source_session_id=None,
+        status="active",
+        replaces_id="old1",
+    )
+    assert repo.get("old1")["status"] == "archived"
+
+    assert repo.undo("new1") is True
+    assert repo.undo("new1") is False
+
+    assert repo.get("new1")["status"] == "archived"
+    assert repo.get("old1")["status"] == "active" and repo.get("old1")["archived_at"] is None
+    assert [row["id"] for row in repo.list_active(agent["id"])] == ["old1"]
+
+
 def test_restoring_a_note_a_later_note_replaced_is_refused_over_the_api(seeded_app_both):
     if seeded_app_both["backend"] != "pg":
         pytest.skip("PG side only")

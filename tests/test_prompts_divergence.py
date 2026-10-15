@@ -76,7 +76,6 @@ def _make_git_iwt(root: Path, *, install_body: str, claude_md: str = "# WS\n") -
 @pytest.fixture
 def admin_client(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DISABLE_GUARDRAILS", "1")
     from app.main import app
 
     client = TestClient(app)

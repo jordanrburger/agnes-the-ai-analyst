@@ -1751,7 +1751,7 @@ async def create_agent_token(
 # Memory management — inspect/approve/archive/delete (agent-api V1c Task 5)
 # ---------------------------------------------------------------------------
 
-_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "edit", "restore", "suggest", "share", "unshare"})
+_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "undo", "edit", "restore", "suggest", "share", "unshare"})
 
 _SUGGEST_REFUSALS = {
     "memory_not_pending": "Only a note waiting for your decision can be suggested for everyone",
@@ -1959,11 +1959,18 @@ async def update_agent_memory(
 
     if payload.action == "revert" and target["status"] != "active":
         raise _err(409, "memory_not_active", "Only an active note can be returned to a proposal")
+    if payload.action == "undo" and target["status"] != "active":
+        raise _err(409, "memory_not_active", "Only an active note can be undone")
 
     repo = agent_memories_repo()
     audit_params: dict[str, Any] = {"agent_id": agent_id}
     if payload.action == "revert":
         repo.revert(memory_id)
+        if target.get("replaces_id"):
+            audit_params["replaces_id"] = target["replaces_id"]
+    elif payload.action == "undo":
+        if not repo.undo(memory_id):
+            raise _err(409, "memory_not_active", "Only an active note can be undone")
         if target.get("replaces_id"):
             audit_params["replaces_id"] = target["replaces_id"]
     elif payload.action == "approve":
