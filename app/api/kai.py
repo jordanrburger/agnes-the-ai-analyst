@@ -1668,6 +1668,9 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
 
     if not memory_on_for(session, agent):
         return {}
+    from app.services.memory_auto_default_notify import notify_memory_auto_default
+
+    notify_memory_auto_default(agent)
     try:
         from app.chat.user_memory_rules import render_user_memory_rules
 

@@ -341,12 +341,17 @@ notebook. How it writes is set per agent:
 | Mode | What happens |
 |---|---|
 | `off` | The agent cannot write memories. |
-| `propose` (default) | New memories wait for your approval; only approved ones are used in future runs. |
+| `propose` (default for an agent you create) | New memories wait for your approval; only approved ones are used in future runs. |
 | `auto` | New memories take effect immediately. |
 
 Keep `propose` unless you have a good reason. An agent that reads untrusted
 content could otherwise be tricked into remembering something harmful and
 carrying it into every future run.
+
+Your default agent is the exception: its notebook holds what the chat
+remembers about you, and it saves automatically unless you choose otherwise
+on [What Agnes remembers about you](/me/memories). See
+[What the chat remembers about you](/documentation/chat-memory).
 
 **Who a note reaches.** Every note records whose run wrote it.
 

@@ -435,6 +435,7 @@ def _serialize(
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
     out["graph_mode"] = out.get("graph_mode") or "all"
+    out.pop("memory_auto_notice_at", None)
     if voice_enabled_ids is not None:
         out["voice_enabled"] = str(out.get("id") or "") in voice_enabled_ids
     else:

@@ -257,10 +257,11 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Web chat on the kai-agent provider remembers its user between conversations: "
-            "the agent can propose a note (a standing preference, what the person works on), "
-            "nothing is saved until the user approves it, and approved notes are loaded into "
-            "every later conversation. Each user can turn it off for themselves or start a "
-            "single conversation without it. Requires a Postgres-backed instance and agent "
+            "the agent saves a note (a standing preference, what the person works on) "
+            "automatically and the user can undo or edit it, and saved notes are loaded into "
+            "every later conversation. Each user can choose to be asked before a note is saved, "
+            "turn memory off for themselves or start a single conversation without it. "
+            "Requires a Postgres-backed instance and agent "
             "profiles; on DuckDB the switch does nothing. Off: saved notes are kept and unused."
         ),
     ),

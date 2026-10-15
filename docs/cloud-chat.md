@@ -605,6 +605,17 @@ person's own credential writes: a session or a personal PAT whose scope is
 one a person signs in with (`require_person_credential`), never a service
 account, a sandbox or a connector token.
 
+The default agent is seeded in `memory_write_mode: auto`, so personal notes
+save automatically unless the user picks **Ask before saving** (`propose`) or
+**Don't remember** (`off`) on `/me/memories`; an agent created any other way
+still starts in `propose`. Migration `0313` switched every default agent
+still in `propose` to `auto` and stamped `agents.memory_auto_notice_at`. The
+first time such a person's notes are delivered to a chat session
+(`app/api/kai.py::_user_memory_members`),
+`app/services/memory_auto_default_notify.py` posts one Inbox item (kind
+`memory_auto_default`, event key `memory_auto_default:<agent id>`) and clears
+the stamp; a failure there never stops the chat.
+
 Two ways to be without it: the user's default agent in
 `memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
 and a conversation created with `memory_off: true` (the same, for that
