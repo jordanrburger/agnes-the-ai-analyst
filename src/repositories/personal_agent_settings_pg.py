@@ -104,7 +104,8 @@ class PersonalAgentSettingsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT u.user_id FROM (SELECT DISTINCT user_id FROM artifact_follows) u "
+                    "SELECT u.user_id FROM (SELECT DISTINCT user_id FROM artifact_follows "
+                    "WHERE source <> 'manual' AND state <> 'suppressed') u "
                     "LEFT JOIN personal_agent_settings s ON s.user_id = u.user_id "
                     "WHERE COALESCE(s.backfill_state, 'pending') = 'pending' AND COALESCE(s.auto_follow, TRUE) "
                     "AND NOT EXISTS (SELECT 1 FROM jobs j "
