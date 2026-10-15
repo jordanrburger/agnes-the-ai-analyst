@@ -60,6 +60,29 @@ EXPECTED_SERVICE_ACCOUNTS = {
     }
 }
 EXPECTED_MODULE_CALLS = {}
+EXPECTED_RESOURCE_TYPES = frozenset(
+    {
+        "google_compute_address",
+        "google_compute_disk",
+        "google_compute_disk_resource_policy_attachment",
+        "google_compute_firewall",
+        "google_compute_instance",
+        "google_compute_resource_policy",
+        "google_monitoring_alert_policy",
+        "google_monitoring_uptime_check_config",
+        "google_project_iam_member",
+        "google_secret_manager_secret",
+        "google_secret_manager_secret_iam_member",
+        "google_secret_manager_secret_version",
+        "google_service_account",
+        "google_storage_bucket",
+        "google_storage_bucket_iam_member",
+        "google_storage_hmac_key",
+        "random_id",
+        "random_password",
+        "terraform_data",
+    }
+)
 EXPECTED_COMPUTE_INSTANCES = {
     ("main.tf", "resource", "google_compute_instance", "vm"): {
         "count": None,
@@ -537,6 +560,7 @@ def _check_module(
     expected_module_calls=EXPECTED_MODULE_CALLS,
     expected_service_accounts=EXPECTED_SERVICE_ACCOUNTS,
     expected_compute_instances=EXPECTED_COMPUTE_INSTANCES,
+    expected_resource_types=EXPECTED_RESOURCE_TYPES,
 ):
     errors = []
     inventory = {}
@@ -578,6 +602,12 @@ def _check_module(
     errors.extend(_inventory_errors("IAM", inventory, expected))
     errors.extend(_inventory_errors("service account", service_accounts, expected_service_accounts))
     errors.extend(_inventory_errors("compute instance", compute_instances, expected_compute_instances))
+    if expected_resource_types is not None:
+        resource_types = {key[2] for key, _ in _blocks(documents) if key[1] == "resource"}
+        errors.extend(
+            f"resource type {resource_type} is not in the reviewed set"
+            for resource_type in sorted(resource_types - expected_resource_types)
+        )
     errors.extend(_inventory_errors("module call", module_calls, expected_module_calls))
     definitions, definition_errors = _definitions(documents)
     errors.extend(definition_errors)
@@ -935,6 +965,16 @@ def test_vm_service_account_iam_is_explicitly_allowlisted():
             id="second-instance-with-vm-identity",
         ),
         pytest.param(
+            {
+                "main.tf": """resource "google_compute_machine_image" "copy" {
+                source_instance = google_compute_instance.vm["a"].self_link
+            }"""
+            },
+            "google_compute_machine_image",
+            "is not in the reviewed set",
+            id="identity-inheriting-resource-type",
+        ),
+        pytest.param(
             {"main.tf": 'resource "google_service_account" "other" { account_id = "other" }'},
             "other",
             "extra service account entry",
@@ -1107,6 +1147,7 @@ def test_checker_freezes_referenced_definitions_and_indirect_grants(overrides, d
             expected_definitions=expected_definitions,
             expected_service_accounts=expected_service_accounts,
             expected_compute_instances={},
+            expected_resource_types=None,
         )
         if accepted:
             assert errors == []
@@ -1252,6 +1293,7 @@ def test_checker_freezes_target_identities_and_object_type_defaults(source, befo
             expected_definitions=expected_definitions,
             expected_service_accounts={},
             expected_compute_instances={},
+            expected_resource_types=None,
         )
         if accepted:
             assert errors == []
