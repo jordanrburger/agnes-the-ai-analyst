@@ -1,7 +1,7 @@
 """personal agent binding, batches, intents, outbox, digest, notes, rules and spend ledger
 
 Revision ID: 0315_personal_agents
-Revises: 0314_company_decisions
+Revises: 0311_sharepoint_chat_marks
 Create Date: 2026-10-13
 """
 
@@ -14,7 +14,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision: str = "0315_personal_agents"
-down_revision: str | Sequence[str] | None = "0314_company_decisions"
+down_revision: str | Sequence[str] | None = "0311_sharepoint_chat_marks"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

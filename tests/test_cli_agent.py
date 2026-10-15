@@ -55,11 +55,6 @@ _AGENT_ROW = {
 
 class TestShow:
     def test_show_warns_about_a_policied_table_in_scope(self):
-        """Design doc §12 — a Slack channel bound to this agent, or a
-        scheduled run, answers everyone with the OWNER's slice of a policied
-        table, so `agnes agent show` surfaces the same warning the `/agents`
-        page renders, straight off the management API's
-        `policied_tables_in_scope` / `policied_tables` fields."""
         row = dict(
             _AGENT_ROW,
             policied_tables_in_scope=["tbl_orders"],
@@ -78,11 +73,8 @@ class TestShow:
         ):
             result = runner.invoke(app, ["agent", "show", "research"])
         assert result.exit_code == 0
-        assert "1 table" in result.output
-        assert "filtered by an access policy" in result.output
-        assert "owner" in result.output.lower()
-        assert "orders" in result.output
-        assert "2 row(s) visible to the owner" in result.output
+        assert "runs this agent with your access" in result.output
+        assert "orders (table) — only the 2 rows you can see" in result.output
 
 
 class TestToken:

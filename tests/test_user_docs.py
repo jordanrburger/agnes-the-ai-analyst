@@ -288,7 +288,7 @@ def test_documentation_api_stays_its_own_page(seeded_app, two_pages):
     """`/documentation/{slug}` is registered after `/documentation/api`."""
     resp = seeded_app["client"].get("/documentation/api", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
-    assert 'id="agnes-spa"' not in resp.text
+    assert '"route":"/documentation/api"' in resp.text
 
 
 @pytest.mark.parametrize("path", ["/documentation", "/documentation/getting-started"])

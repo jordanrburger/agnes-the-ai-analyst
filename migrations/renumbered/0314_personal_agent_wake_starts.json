@@ -1,7 +1,8 @@
 {
   "apply": [
     "0313_session_last_telemetry",
-    "0314_company_decisions"
+    "0314_company_decisions",
+    "0311_sharepoint_chat_marks"
   ],
   "stamp": "0316_personal_agent_wake_starts"
 }

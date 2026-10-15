@@ -3,7 +3,8 @@
     "0305_sp_binding_corpus_id",
     "0312_sharepoint_graph_aliases",
     "0313_session_last_telemetry",
-    "0314_company_decisions"
+    "0314_company_decisions",
+    "0311_sharepoint_chat_marks"
   ],
   "stamp": "0316_personal_agent_wake_starts"
 }
