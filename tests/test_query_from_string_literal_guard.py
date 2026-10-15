@@ -54,8 +54,6 @@ class TestFromStringLiteralFallbackIsLinear:
         assert _has_file_table_source(_UNPARSEABLE_PREFIX + keyword + " " * _HOSTILE_RUN) is False
 
     def test_many_from_occurrences_each_with_a_long_run_stay_linear(self):
-        """A per-occurrence scan that rescans to the end of the input looking for a quote is
-        quadratic in the number of occurrences, not in the length of one run."""
         evil = _UNPARSEABLE_PREFIX + ("from" + " " * 100) * (_HOSTILE_RUN // 100)
 
         assert _has_file_table_source(evil) is False
