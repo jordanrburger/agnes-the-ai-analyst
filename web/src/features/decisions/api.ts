@@ -4,6 +4,11 @@ import type { DecisionDomain } from './form'
 import type { Decision, DecisionInput, DecisionList, DecisionStatusFilter } from './types'
 
 export const DECISIONS_PAGE_SIZE = 50
+const FILTER_MAX_CHARS = 200
+
+function clampFilter(q: string | undefined): string | undefined {
+  return q ? Array.from(q).slice(0, FILTER_MAX_CHARS).join('') : undefined
+}
 
 export interface DecisionListParams {
   status: DecisionStatusFilter
@@ -20,7 +25,7 @@ export function decisionsApi(api: ApiClient) {
           params: {
             query: {
               status: params.status,
-              q: params.q || undefined,
+              q: clampFilter(params.q),
               domain_id: params.domainId || undefined,
               offset: params.offset ?? 0,
               limit: DECISIONS_PAGE_SIZE,
