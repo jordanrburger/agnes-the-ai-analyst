@@ -982,6 +982,27 @@ tr.is-expired,
   color: var(--ds-accent-warn-ink);
 }
 
+.pattern-facts__value[data-tone='danger'] {
+  color: var(--ds-accent-danger-ink);
+}
+
+.pattern-facts[data-layout='columns'] {
+  gap: 12px;
+  font-size: 14px;
+}
+
+.pattern-facts[data-layout='columns'] .pattern-facts__row {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 16px;
+}
+
+.pattern-facts[data-layout='columns'] .pattern-facts__value {
+  font-weight: 400;
+  text-align: left;
+  overflow-wrap: break-word;
+}
+
 .pattern-row-actions {
   display: flex;
   flex-wrap: nowrap;
@@ -5255,11 +5276,106 @@ button.resource-chip:active {
   margin-left: auto;
 }
 
+.actor-header {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 16px;
+}
+
+.actor-header__face {
+  display: flex;
+  width: 56px;
+  height: 56px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+}
+
+.actor-header__face[data-glow] {
+  width: 104px;
+  height: 104px;
+  margin: -24px;
+  mask-image: radial-gradient(closest-side, black 70%, transparent 100%);
+}
+
+.actor-header__text {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.actor-header__name {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--ds-text-primary);
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 28px;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.actor-header__name:focus {
+  outline: none;
+}
+
+.actor-header__meta {
+  margin: 0;
+  overflow-x: clip;
+  color: var(--ds-text-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.actor-header__parts {
+  display: flex;
+  flex-wrap: wrap;
+  margin-left: -16px;
+}
+
+.actor-header__part {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  padding-left: 16px;
+}
+
+.actor-header__dot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 16px;
+  color: var(--ds-text-muted);
+  text-align: center;
+}
+
 .actor-header__meta .status-mark {
   display: inline-flex;
   vertical-align: top;
   color: var(--ds-text-primary);
   font-weight: 500;
+}
+
+.actor-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@container (max-width: 560px) {
+  .actor-header {
+    grid-template-columns: 56px minmax(0, 1fr);
+    row-gap: 16px;
+  }
+
+  .actor-header__actions {
+    grid-column: 1 / -1;
+  }
 }
 
 .activity-list {
