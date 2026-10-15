@@ -11,6 +11,42 @@ of the added line. Each one blocks the merge. Section 6 is advice: post it as a
 suggestion, never as a bug. Judge only lines the pull request adds or
 changes — never flag code the diff does not touch.
 
+## How to run a review: everything in the first pass
+
+Every review run costs the author a push and a wait for the next run, so one
+run reports everything it can find. A pull request should need one run with
+findings and one clean confirming run, not a finding per run.
+
+- **Read the whole pull request on every run**, against its base branch, not
+  only the commits pushed since the previous run. A defect that was already
+  there in an earlier run is reported now, once.
+- **Report every finding in the run.** No cap on the count, no holding a
+  lower-severity finding back for a later run, no stopping after the first
+  serious one.
+- **One finding per root cause, listing every occurrence.** Before posting a
+  finding, sweep the whole diff for the same defect: the other branch of the
+  condition, the other call sites, the error and cancellation paths, the
+  DuckDB and Postgres sibling of a repository, the REST, CLI and MCP surfaces
+  of one feature, the Jinja and React heads of one page, the docs and config
+  that describe the behaviour. Name each occurrence with its `file:line` in
+  that one finding. Code the diff does not touch may be named as an occurrence
+  only when the change makes it inconsistent.
+- **On a run after fixes, check each fix as new code.** For every finding of
+  an earlier run that the author marked fixed, verify the fix covers every
+  occurrence and that the lines it changed bring no new defect: a new error
+  path, a race, a lost cancellation, a behaviour the other backend or surface
+  does not share. An incomplete fix is one finding naming the sites still
+  left.
+- **Before finishing, walk the classes that otherwise surface late:**
+  concurrency and interleaving (two writers, a lease lost mid-operation, a
+  crash or cancellation between two writes, retries running twice); failure
+  and refusal paths (what the caller sees, what is left half-written);
+  authorization on every new route and surface; both app-state backends;
+  every user-facing surface of the feature; docs, changelog and config that
+  claim something the code no longer does.
+- **Do not re-raise a finding the author answered with a reasoned verdict**
+  unless the code has changed since or you bring evidence the answer missed.
+
 ## 1. No comments in code
 
 **Rule.** Added or changed lines carry no comments. Code must explain itself

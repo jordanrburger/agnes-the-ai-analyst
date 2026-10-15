@@ -145,6 +145,24 @@ gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$
   -F o=keboola -F r=agnes-the-ai-analyst -F n=<N>
 ```
 
+**Fixing a finding.** Most findings after Devin's first run are not things
+it missed: they are defects in the code written to fix an earlier finding, or
+the rest of a root cause the fix covered at only one site. Each one costs a
+push and another run. Before you push a fix:
+
+- fix the class, not the line: find every other occurrence of the same
+  mistake in the diff (other call sites, the other branch, the error path, the
+  DuckDB/Postgres sibling, the REST/CLI/MCP surfaces, both page heads) and fix
+  them in the same push;
+- check what the replaced code guaranteed (a guard, a deadline, a cap, a
+  cancellation, an invariant) and that the fix keeps it;
+- bring the PR description, docs, changelog fragment and glossary in line
+  with what the fix changed;
+- a test you add for the fix follows the test policy, or Devin flags the test
+  next;
+- push all fixes of one run together, once, so Devin analyses them in one
+  run.
+
 **Devin's review and the approval bridge are two different things.** Devin
 (the app) analyses a push, posts findings and resolves its own threads. The
 bridge (`devin-clean-approves.yml`, a cron in this repo) only reads what Devin
