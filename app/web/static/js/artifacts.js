@@ -755,7 +755,7 @@
       tagsList.addEventListener("click", function (e) {
         const btn = e.target.closest("[data-pd-tag-remove]");
         if (!btn) return;
-        changeTags({ remove: [btn.closest("[data-tag]").dataset.tag] });
+        changeTags({ remove: [btn.closest("[data-tag]").dataset.tag] }).then(function () { tagsInput.focus(); });
       });
     }
 

@@ -116,9 +116,13 @@
   .pd-keywords { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
   .pd-tags { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
   .pd-tags:empty { display: none; }
-  .pd-tags__item { display: inline-flex; align-items: center; gap: 2px; }
-  .pd-tags__remove { border: 0; background: none; padding: 0 6px; font: inherit; line-height: 1; color: var(--ds-text-muted); cursor: pointer; border-radius: var(--ds-radius-btn); }
-  .pd-tags__remove:hover { color: var(--ds-text-primary); background: var(--ds-surface-sunken); }
+  .artifact-detail-page .detail-section { scroll-margin-top: 70px; }
+  .pd-keywords .pill, .pd-tags__item { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; font-size: 12px; font-weight: 500; line-height: 16px; color: var(--ds-text-secondary); background: var(--ds-surface-sunken); border-radius: var(--ds-radius-sm); text-decoration: none; }
+  .pd-keywords .pill:hover, .pd-tags__item .pill:hover { color: var(--ds-text-primary); }
+  .pd-tags__item { gap: 2px; padding-right: 2px; }
+  .pd-tags__item .pill { color: inherit; text-decoration: none; }
+  .pd-tags__remove { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border: 0; background: none; padding: 0; font: inherit; font-size: 14px; line-height: 1; color: var(--ds-text-muted); cursor: pointer; border-radius: var(--ds-radius-sm); }
+  .pd-tags__remove:hover { color: var(--ds-text-primary); background: var(--ds-surface-dim); }
   .pd-tags__remove:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
   .pd-summary__source { margin-top: -4px; }
   .pd-summary-form { margin-top: 12px; }
