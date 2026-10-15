@@ -1004,11 +1004,12 @@ def _live_branch_is_deployed(row: dict) -> bool:
         return False
 
 
-def _container_is_ready(slug: str) -> bool:
+def _container_confirmed_dead(slug: str) -> bool:
     try:
-        return bool(_runner().status(slug).get("ready"))
+        status = _runner().status(slug)
     except (RunnerUnavailable, RunnerError):
         return False
+    return not status.get("ready") and status.get("container") in ("stopped", "absent")
 
 
 def _app_credentials(row: dict) -> list[tuple[str, dict]]:
@@ -3242,55 +3243,52 @@ def rotate_data_app_credentials(user: dict = Depends(require_admin)) -> dict[str
         rotated = False
         reason = "not_running"
         try:
-            if row["state"] == "running" and not credential_due(row):
+            eligible = row["state"] == "running" and rotation_eligible(row)
+            due = row["state"] == "running" and credential_due(row)
+            if eligible and not due:
                 reason = "not_due"
-            elif row["state"] == "running":
+            elif row["state"] == "running" and not eligible:
                 reason = "ineligible"
-                if not rotation_eligible(row):
+                if due:
                     counts["skipped_ineligible"] += 1
+            elif row["state"] == "running":
+                acquired, holder = try_acquire_op_lease(row["slug"])
+                if not acquired:
+                    counts["skipped_busy"] += 1
+                    reason = "busy"
+                    logger.info("rotate-credentials: skipping %s; another operation is in flight", row["slug"])
                 else:
-                    acquired, holder = try_acquire_op_lease(row["slug"])
-                    if not acquired:
-                        counts["skipped_busy"] += 1
-                        reason = "busy"
-                        logger.info("rotate-credentials: skipping %s; another operation is in flight", row["slug"])
-                    else:
-                        try:
-                            fresh = repo.get(row["id"])
-                            if (
-                                fresh
-                                and fresh["state"] == "running"
-                                and rotation_eligible(fresh)
-                                and credential_due(fresh)
-                            ):
-                                reason = "rotation_failed"
-                                repo.set_state(row["id"], "deploying", "renewing credentials")
-                                try:
-                                    redeploy_current(fresh)
-                                    repo.set_state(row["id"], "deploying", "starting")
-                                    readiness = _await_container_ready(row["slug"], _deploy_wait_seconds())
-                                    if readiness == "failed":
-                                        raise RuntimeError("container exited after credential rotation")
-                                    if readiness == "ready":
-                                        repo.set_state(row["id"], "running")
-                                except Exception:
-                                    current = repo.get(row["id"])
-                                    if current and current["state"] in ("deploying", "error"):
-                                        if _container_is_ready(row["slug"]):
-                                            repo.set_state(row["id"], "running", "credential rotation failed")
-                                        else:
-                                            repo.set_state(row["id"], "error", "credential rotation failed")
-                                    raise
-                                rotated = True
-                                counts["rotated"] += 1
-                                log_safe(
-                                    user_id=user["id"],
-                                    action="data_app.credentials_rotate",
-                                    resource=f"data_app:{row['slug']}",
-                                    params={"slug": row["slug"]},
-                                )
-                        finally:
-                            release_op_lease(row["slug"], holder)
+                    try:
+                        fresh = repo.get(row["id"])
+                        if fresh and fresh["state"] == "running" and rotation_eligible(fresh) and credential_due(fresh):
+                            reason = "rotation_failed"
+                            repo.set_state(row["id"], "deploying", "renewing credentials")
+                            try:
+                                redeploy_current(fresh)
+                                repo.set_state(row["id"], "deploying", "starting")
+                                readiness = _await_container_ready(row["slug"], _deploy_wait_seconds())
+                                if readiness == "failed":
+                                    raise RuntimeError("container exited after credential rotation")
+                                if readiness == "ready":
+                                    repo.set_state(row["id"], "running")
+                            except Exception:
+                                current = repo.get(row["id"])
+                                if current and current["state"] in ("deploying", "error"):
+                                    if _container_confirmed_dead(row["slug"]):
+                                        repo.set_state(row["id"], "error", "credential rotation failed")
+                                    else:
+                                        repo.set_state(row["id"], "running", "credential rotation failed")
+                                raise
+                            rotated = True
+                            counts["rotated"] += 1
+                            log_safe(
+                                user_id=user["id"],
+                                action="data_app.credentials_rotate",
+                                resource=f"data_app:{row['slug']}",
+                                params={"slug": row["slug"]},
+                            )
+                    finally:
+                        release_op_lease(row["slug"], holder)
         except Exception:
             counts["failed"] += 1
             reason = "rotation_failed"

@@ -434,10 +434,8 @@ async def _trigger_wake(app_row: dict) -> None:
 
     repo = data_apps_repo()
     try:
-        renew_on_wake = (
-            app_row.get("sleep_mode") == "pause"
-            and rotation_eligible(app_row)
-            and await run_in_threadpool(credential_due, app_row)
+        renew_on_wake = app_row.get("sleep_mode") == "pause" and await run_in_threadpool(
+            lambda: rotation_eligible(app_row) and credential_due(app_row)
         )
     except Exception:
         release_op_lease(slug, holder)

@@ -2938,6 +2938,14 @@ def test_credential_rotation_isolates_failures_honors_leases_and_audits(
         return up(slug, spec, config_json)
 
     monkeypatch.setattr(fake_runner, "up", fail_one)
+    status = fake_runner.status
+
+    def status_unknown_for_bad(slug):
+        if slug == "bad":
+            raise RunnerUnavailable("unavailable")
+        return status(slug)
+
+    monkeypatch.setattr(fake_runner, "status", status_unknown_for_bad)
     acquired, holder = try_acquire_op_lease("busy")
     assert acquired
     try:

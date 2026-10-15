@@ -6951,13 +6951,13 @@ loses its in-memory state. Other sleeping apps keep the existing wake flow.
 Existing credentials without an expiry remain valid until replaced or revoked.
 
 The sweep takes each app's operation lease, skips busy apps and isolates failures.
-Readiness follows deploy: a ready container makes the app `running`, one still starting leaves it `deploying` for the readiness probe or reap-idle to settle, and an exited container records `error`. When a rotation fails while the previous container is still serving, the app stays `running` with its previous credentials and the next sweep tries again.
+Readiness follows deploy: a ready container makes the app `running`, one still starting leaves it `deploying` for the readiness probe or reap-idle to settle, and an exited container records `error`. When a rotation fails, the app stays `running` unless the runner confirms its container is stopped or gone (then `error`); its previous credentials stay valid and the next sweep tries again.
 The response contains integer counts `rotated`, `skipped_ineligible`, `skipped_busy`,
 `failed`, and `warned` (credentials, rather than apps). Each rotated app records
 `data_app.credentials_rotate`. Any non-linked app's unrevoked credential expiring within
 `credential_expiry_warning_days` (default 14) that was not rotated records
 `data_app.credential_expiring` with its slug, token kind, expiry and reason
-(`ineligible`, `busy`, or `rotation_failed`). This sends no notification. Drafts and
+(`ineligible`, `busy`, `rotation_failed`, or `not_running` for an app that is not running). A running app that is eligible and not yet due is not audited. This sends no notification. Drafts and
 external-repo apps need a manual redeploy within the year to retain data access.
 
 `POST /compact-tables` is the same `require_admin`/scheduler shape as
