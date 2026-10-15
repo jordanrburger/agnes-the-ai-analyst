@@ -143,12 +143,15 @@ class ArtifactEventsPgRepository:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    "DELETE FROM artifact_events WHERE created_at < :cutoff AND position IS NOT NULL "
-                    "AND (created_at < :ceiling OR position <= COALESCE(("
-                    "SELECT MIN(pa.checkpoint_position) FROM personal_agents pa JOIN users u ON u.id = pa.user_id "
-                    "WHERE u.active AND (EXISTS (SELECT 1 FROM personal_agent_batches b WHERE b.user_id = pa.user_id "
+                    "DELETE FROM artifact_events e WHERE e.created_at < :cutoff AND e.position IS NOT NULL "
+                    "AND (e.created_at < :ceiling OR NOT EXISTS ("
+                    "SELECT 1 FROM personal_agents pa JOIN users u ON u.id = pa.user_id "
+                    "WHERE u.active AND e.position > pa.checkpoint_position "
+                    "AND (e.target_user_id = pa.user_id OR EXISTS (SELECT 1 FROM artifact_follows f "
+                    "WHERE f.user_id = pa.user_id AND f.artifact_id = e.artifact_id AND f.state = 'active')) "
+                    "AND (EXISTS (SELECT 1 FROM personal_agent_batches b WHERE b.user_id = pa.user_id "
                     "AND b.state IN ('claimed', 'running', 'deferred')) "
-                    f"OR pa.state = 'paused' OR NOT ({clause}))), position))"
+                    f"OR pa.state = 'paused' OR NOT ({clause}))))"
                 ),
                 {"cutoff": cutoff, "ceiling": ceiling, **params},
             )
