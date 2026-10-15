@@ -100,7 +100,7 @@ _AUTO_RECIPE = (
 )
 
 
-def _one_line(text: str) -> str:
+def one_line(text: str) -> str:
     flat = " ".join((text or "").split())
     return flat.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -130,7 +130,7 @@ def _saved_on(note: dict) -> str | None:
 
 def _line(note: dict) -> str:
     note_id = _UNSAFE_ID.sub("", str(note.get("id") or ""))
-    text = _one_line(str(note.get("content") or ""))
+    text = one_line(str(note.get("content") or ""))
     saved = _saved_on(note)
     dated = f"({saved}) {text}" if saved else text
     return f"- [{note_id}] {dated}" if note_id else f"- {dated}"

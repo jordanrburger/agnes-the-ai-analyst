@@ -95,7 +95,24 @@ def _normalized(schema: dict) -> dict:
     """
     out = {k: v for k, v in schema.items() if k != "info"}
     out["info"] = {k: v for k, v in schema.get("info", {}).items() if k != "version"}
-    return out
+    return _with_sorted_unions(out)
+
+
+def _canonical(node) -> str:
+    return json.dumps(node, sort_keys=True)
+
+
+def _with_sorted_unions(node):
+    if isinstance(node, dict):
+        return {
+            key: sorted((_with_sorted_unions(v) for v in value), key=_canonical)
+            if key in ("anyOf", "oneOf") and isinstance(value, list)
+            else _with_sorted_unions(value)
+            for key, value in node.items()
+        }
+    if isinstance(node, list):
+        return [_with_sorted_unions(v) for v in node]
+    return node
 
 
 def _summarize_drift(current: dict, snapshot: dict, limit: int = 15) -> str:

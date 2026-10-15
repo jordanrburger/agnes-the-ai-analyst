@@ -11,11 +11,14 @@ a UI-rotated key is silently discarded — chat then breaks with a 401.
 
 from __future__ import annotations
 
+from tests.helpers.process_env import restore_env_after_test
+
 
 def test_env_overlay_overrides_baked_env_and_sets_absent_keys_on_boot(e2e_env, monkeypatch):
     from app.main import create_app
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-stale-baked-invalid")
+    restore_env_after_test(monkeypatch, "SENDGRID_API_KEY")
     monkeypatch.delenv("SENDGRID_API_KEY", raising=False)
 
     overlay = e2e_env["data_dir"] / "state" / ".env_overlay"

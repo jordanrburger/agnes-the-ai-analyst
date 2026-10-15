@@ -6,6 +6,7 @@ import logging
 
 import pytest
 
+from tests._slack_vault import slack_vault_fixture  # noqa: F401
 from tests._system_db import migrated_system_db
 from tests.chat_fakes import _wait_until
 
@@ -48,7 +49,7 @@ def test_send_ephemeral_posts_to_response_url(monkeypatch):
     assert "blocks" not in posted["json"]
 
 
-def test_open_im_returns_channel_id(monkeypatch):
+def test_open_im_returns_channel_id(monkeypatch, slack_vault):
     from services.slack_bot import sender as snd
 
     class _FakeResp:
@@ -65,24 +66,24 @@ def test_open_im_returns_channel_id(monkeypatch):
             assert json == {"users": "U123"}
             return _FakeResp()
 
-    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+    slack_vault(SLACK_BOT_TOKEN="xoxb-test")
     monkeypatch.setattr(snd.httpx, "AsyncClient", _FakeClient)
     got = asyncio.run(snd.open_im("U123"))
     assert got == "D777"
 
 
-def test_open_im_returns_none_without_token(monkeypatch):
+def test_open_im_returns_none_without_token(monkeypatch, slack_vault):
     from services.slack_bot import sender as snd
-    monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+    slack_vault()
     assert asyncio.run(snd.open_im("U123")) is None
 
 
-def _sign_ok(monkeypatch):
+def _sign_ok(monkeypatch, slack_vault):
     import services.slack_bot.sigverify as sv
     monkeypatch.setattr(sv, "verify_slack_signature", lambda *a, **k: True)
     import app.api.slack as slack_api
     monkeypatch.setattr(slack_api, "verify_slack_signature", lambda *a, **k: True)
-    monkeypatch.setenv("SLACK_SIGNING_SECRET", "shhh")
+    slack_vault(SLACK_SIGNING_SECRET="shhh")
 
 
 def _make_client(monkeypatch, scheduled):
@@ -102,10 +103,10 @@ def _make_client(monkeypatch, scheduled):
     return TestClient(app)
 
 
-def test_commands_bad_signature_401(monkeypatch):
+def test_commands_bad_signature_401(monkeypatch, slack_vault):
     import app.api.slack as slack_api
     monkeypatch.setattr(slack_api, "verify_slack_signature", lambda *a, **k: False)
-    monkeypatch.setenv("SLACK_SIGNING_SECRET", "shhh")
+    slack_vault(SLACK_SIGNING_SECRET="shhh")
     scheduled: list = []
     client = _make_client(monkeypatch, scheduled)
     r = client.post("/api/slack/commands", data={"command": "/agnes", "text": "hi"})
@@ -113,8 +114,8 @@ def test_commands_bad_signature_401(monkeypatch):
     assert scheduled == []  # forged command never dispatched
 
 
-def test_commands_help_is_synchronous(monkeypatch):
-    _sign_ok(monkeypatch)
+def test_commands_help_is_synchronous(monkeypatch, slack_vault):
+    _sign_ok(monkeypatch, slack_vault)
     scheduled: list = []
     client = _make_client(monkeypatch, scheduled)
     r = client.post(
@@ -127,8 +128,8 @@ def test_commands_help_is_synchronous(monkeypatch):
     assert scheduled == []  # help did no async work
 
 
-def test_commands_schedules_dispatch(monkeypatch):
-    _sign_ok(monkeypatch)
+def test_commands_schedules_dispatch(monkeypatch, slack_vault):
+    _sign_ok(monkeypatch, slack_vault)
     scheduled: list = []
     client = _make_client(monkeypatch, scheduled)
     r = client.post(

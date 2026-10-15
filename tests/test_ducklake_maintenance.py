@@ -116,88 +116,20 @@ class TestRegistration:
         assert JOB_KINDS["ducklake-maintenance"].lane == LIGHT_LANE
 
     def test_registered_alongside_the_other_kinds(self):
-        """Regression guard for the wave-2B `register_all_kinds` test
-        (`tests/test_worker_kinds.py`), which asserts the exact registered
-        set — this proves `ducklake-maintenance` (and wave-2G Task 6's
-        `analytics-migrate`, wave-2H Task WF-3's `distribution-mirror`, and
-        V1b Task 6's `webhook-deliver`) coexist without disturbing the
-        others.
-
-        `agent_response` is deliberately excluded from this set — this
-        fixture's `clean_job_kinds_registry` resets the chat-manager
-        singleton to `None`, so (role-split review carry-over, Task 9)
-        `register_all_kinds()` does not register it here; see
-        `tests/test_worker_kinds.py::TestAgentResponseRoleSplitRegistration`
-        for that behavior's dedicated coverage."""
         from app.worker.kinds import register_all_kinds
         from app.worker.registry import JOB_KINDS
 
         register_all_kinds()
 
-        assert set(JOB_KINDS) == {
+        assert {
             "data-refresh",
-            "artifact-mention-deliver",
             "marketplaces-sync",
             "session-collector",
-            "jira-refresh",
-            "jira-org-refresh",
             "ducklake-maintenance",
             "analytics-migrate",
             "distribution-mirror",
             "webhook-deliver",
-            "artifacts-blob-delete",
-            "artifacts-reserved-expire",
-            "artifacts-reconcile",
-            "artifacts-index",
-            "artifact-event-sequence",
-            "artifact-follow-backfill",
-            "artifact-follow-maintenance",
-            "artifacts-expiry-reminders",
-            "certified-queries-check",
-            "artifacts-usage-telemetry-flush",
-            "artifacts-usage-daily",
-            "wallet-reconcile",
-            "admin-queue-notifications",
-            "sharepoint-crawl-watch",
-            "sharepoint-origin-classify",
-            "sp-acl-walk",
-            "sp-membership-refresh",
-            "sp-delta",
-            "sp-content-delta",
-            "sp-acl-refresh",
-            "sp-reconcile",
-            "sp-freshness-dispatch",
-            "sp-membership-part",
-            "wallet-catalog-sync",
-            "agent-job-deliveries",
-            "agent-job-sweep",
-            "voice-call-post",
-            "voice-call-sweep",
-            "artifacts-refresh",
-            "artifacts-filtered-run",
-            "artifact-webhook-deliver",
-            "artifact-watch-deliver",
-            "artifact-watch-relay",
-            "artifacts-summarize",
-            "artifacts-code-review",
-            "knowledge-packaging",
-            "conversation-export",
-            "session-facets",
-            "client-session-projection",
-            "analytics-rebuild",
-            "collections-purge",
-            "corpus-extraction",
-            "corpus-extraction-shard",
-            "sharepoint-acl-sync",
-            "sharepoint-subtree-sweep",
-            "sharepoint-folder-reindex",
-            "sharepoint-facts-extraction",
-            "corporate-memory-improve",
-            "support-sync",
-            "session-topics-assign",
-            "session-topics-fit",
-            "chat-upload-pdf-convert",
-        }
+        } <= set(JOB_KINDS)
 
 
 class TestRealMaintenanceSequence:

@@ -24,7 +24,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import os
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1098,7 +1097,7 @@ def _files_app(
     owner_email: str = OWNER["email"],
     caller: dict | None = None,
 ) -> TestClient:
-    os.environ["DATA_DIR"] = str(data_dir)
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
 
     import app.api.chat_session_files as mod
     from app.api import kai
