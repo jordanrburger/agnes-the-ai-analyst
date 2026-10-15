@@ -435,7 +435,9 @@ tr.is-checked:hover,
   max-width: none;
 }
 
-:where(#agnes-spa) :is(.pattern-section, .detail-page__open, .data-table, .ds-table) .state-panel {
+:where(#agnes-spa)
+  :is(.pattern-section, .detail-page__open, .builder-section, .data-table, .ds-table)
+  .state-panel {
   margin: 0;
   padding: 4px 0;
   border: 0;

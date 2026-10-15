@@ -2109,6 +2109,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/store/lint": "exempt:ui_support",
     "GET /admin/store/submissions": "exempt:ui_support",
     "GET /_legacy/admin/store/submissions": "exempt:ui_support",
+    "GET /_legacy/admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /_legacy/admin/data-packages/new": "exempt:ui_support",
     "GET /_legacy/admin/data-packages/{package_id}/edit": "exempt:ui_support",
     "GET /_legacy/admin/mcp-sources/{source_id}": "exempt:ui_support",
