@@ -128,4 +128,5 @@ def test_every_label_family_the_rules_require_is_allowed() -> None:
 
 
 def test_listed_labels_pass_the_sync_validation() -> None:
-    load_label_specs(BACKLOG / "labels.yml")
+    specs = load_label_specs(BACKLOG / "labels.yml")
+    assert [spec.name for spec in specs] == [label["name"] for label in _load("labels.yml")["labels"]]
