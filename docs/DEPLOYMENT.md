@@ -333,7 +333,8 @@ if [[ -f plan.json ]]; then "$CAPACITY_GUARD" release plan.json; fi
   `agnes-capacity-guard-<plan id>-<n>` of the VM's shape, which the new VM
   consumes. It refuses a VM whose reservation affinity is unknown at plan
   time or is `NO_RESERVATION`. On any failure, and on SIGINT or SIGTERM, it
-  deletes what it created and exits non-zero: do not apply.
+  deletes what it created and exits non-zero: do not apply. A creation that
+  GCE accepted but never confirmed to the script is left for `release`.
 - `release` deletes the temporary reservations of this plan, which it finds
   by the plan id, a hash of `plan.json`. That way it never touches another
   run's reservations in the same project, and it also catches a reservation

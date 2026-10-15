@@ -17,8 +17,8 @@ Usage:
   capacity-guard.sh reserve <plan.json>
       For every VM the plan creates, replaces or resizes, confirm its specific
       reservation exists with the planned machine type, or hold capacity for
-      it in a temporary reservation. Exits non-zero, with nothing held, when
-      GCE refuses; do not apply then.
+      it in a temporary reservation. Exits non-zero when GCE refuses, after
+      deleting what it created; do not apply then, and still run `release`.
   capacity-guard.sh release <plan.json>
       Delete the temporary reservations `reserve` created for this plan. Run it
       after the apply, also when the apply failed.
