@@ -402,8 +402,8 @@ def test_install_keeps_a_config_pointing_at_another_server(tmp_path):
     assert result.returncode == 0, result.stderr
     assert cfg.read_text() == original
     assert "already points at https://other.example.org; left it unchanged." in result.stdout
-    assert "AGNES_PROFILE=<name> bash" in result.stdout
-    assert "agnes --profile <name> auth whoami" in result.stdout
+    assert "AGNES_PROFILE=agnes-example-com bash" in result.stdout
+    assert "agnes --profile agnes-example-com auth whoami" in result.stdout
     assert "Next steps" not in result.stdout
 
 
@@ -446,7 +446,7 @@ def test_install_leaves_a_duplicate_server_key_untouched(tmp_path):
     assert result.returncode == 1
     assert cfg.read_text() == original
     assert "left it untouched" in result.stderr
-    assert "AGNES_PROFILE=<name> bash" in result.stderr
+    assert "AGNES_PROFILE=agnes-example-com bash" in result.stderr
 
 
 def test_install_leaves_malformed_yaml_untouched(tmp_path):
@@ -500,7 +500,7 @@ def test_install_leaves_a_config_with_document_markers_untouched(tmp_path):
         assert result.returncode == 1, original
         assert cfg.read_text() == original
         assert "left it untouched" in result.stderr
-        assert "AGNES_PROFILE=<name> bash" in result.stderr
+        assert "AGNES_PROFILE=agnes-example-com bash" in result.stderr
 
 
 def test_install_keeps_the_original_when_the_merged_config_does_not_read_back(tmp_path):

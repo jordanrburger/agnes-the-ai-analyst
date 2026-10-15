@@ -105,6 +105,7 @@ class ServerConfigUpdateResponse(BaseModel):
     sections_updated: list[str]
     diff_count: int
     danger_fields: list[str]
+    warnings: list[str] = []
 
 
 def _dig(tree: Any, path: list[str]) -> Any:

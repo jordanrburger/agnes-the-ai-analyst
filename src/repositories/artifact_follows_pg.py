@@ -150,3 +150,18 @@ class ArtifactFollowsPgRepository:
                 {"uid": user_id, "states": list(states), "now": now},
             ).mappings()
             return [dict(r) for r in rows]
+
+    def users_missing_personal_agent(self, *, now: datetime, limit: int) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT f.user_id FROM artifact_follows f "
+                    "JOIN users u ON u.id = f.user_id AND u.active IS NOT FALSE "
+                    "LEFT JOIN personal_agents p ON p.user_id = f.user_id "
+                    "WHERE p.user_id IS NULL AND f.state = 'active' "
+                    "AND (f.expires_at IS NULL OR f.expires_at > :now) "
+                    "ORDER BY f.user_id LIMIT :limit"
+                ),
+                {"now": now, "limit": limit},
+            )
+            return [str(row[0]) for row in rows]

@@ -229,9 +229,33 @@ served (`LLMModelNotFoundError`, e.g. a mistyped `session_analysis.model` or a
 model not enabled in Vertex Model Garden), the credentials are rejected
 (`LLMAuthError`) or the budget is spent (`LLMQuotaExhaustedError`) — is not a
 per-conversation failure. The chat driver starts no further calls once it sees
-one, holds its watermark, and re-raises it so the `session-facets` job is
-`failed` with the provider's error rather than `done`. A refusal or an
+one, holds its watermark, and fails the `session-facets` job with
+`FacetsProviderRefused` (`src/session_analysis/extract.py`). A refusal or an
 unparseable answer for one conversation still advances past it.
+
+`FacetsProviderRefused` writes its message as
+`provider_refused:<kind>:<model>: <provider's words>`, where `<kind>` is
+`model_not_found`, `auth` or `quota_exhausted`, so the condition is readable
+from storage that already exists. On the chat side that is the failed job's
+`jobs.error`. On the analyst side the processor raises the same exception for
+the session, and both `POST /api/admin/run-session-processor` and the page's
+Run now copy the first such error into a `run_session_processor:facets` audit
+row as `provider_refused`.
+The analyst runner still attempts every session in the tick, so the tick stops
+early on the chat side only. `GET /api/admin/session-analysis/status` reads
+both as `last_failure` (`corpus`, `kind`, `model`, `detail`, `at`; `null` when
+healthy), and `/admin/session-analysis` shows it as an error banner naming the
+model that was requested. Chat clears on the next `session-facets` job that
+finishes `done`. Analyst clears on the next processor run that records no
+refusal.
+
+`/admin/server-config` also warns at save time when `ai.model`,
+`session_analysis.model` or `corporate_memory_v2.model` holds an id that looks
+like a Claude model (starts with `claude`, optionally after `anthropic.`) but
+matches no entry in the price table, and suggests the closest one
+(`claude-haiku-5.5` → `claude-haiku-5-5`). The save still goes through, so a
+model newer than the table is never blocked. Ids for OpenAI-compatible
+providers are not checked.
 
 The chat driver resumes from a keyset watermark in `export_watermarks`
 (`(last_message_at, id)` of the last row on the page, straight from
@@ -459,6 +483,27 @@ endpoint answers `enabled: false` with zeroed aggregates rather than an
 error whenever the feature (or backend) isn't available, so the page shows
 an explanatory empty state instead of a red box.
 
+### Who and which agent
+
+Each row records two identities (migration `0320`), both nullable and both
+outside the cache key:
+
+- `user_id` — the internal id of the person whose conversation it is: the
+  chat session's owner, or the analyst who uploaded the session. NULL when
+  the owner resolves to no user. Every driver fills it from
+  `ConversationRecord.user_id`, so a new corpus gets it by setting that field.
+- `agent_id` — the agent profile that drove the conversation
+  (`chat_sessions.agent_id`). A chat's agent is fixed when the session is
+  created and never changes, so the value is unambiguous. NULL for a plain
+  chat with no agent profile, and always NULL for analyst sessions.
+
+The same two values travel on `ConversationRecord`, which is where memory
+capture reads them to scope a lesson to its agent. Neither changes what the
+conversation is, so neither enters `(conversation_end, prompt_version)`.
+Rows extracted before `0320` carry NULL until the conversation is
+re-extracted. `GET /api/admin/session-analysis/facets?agent_id=<id>` narrows
+the list to one agent.
+
 ## Content policy: full transcripts reach the LLM
 
 Facet extraction sends each conversation's transcript to the LLM provider
@@ -474,7 +519,7 @@ attributable in the `llm_calls` ledger.
 
 Nothing else leaves the instance: the stored facets are structured and
 PII-free by construction (the prompt asks for categories and summaries, not
-quotes), and the aggregate is served from the local `session_facets` table.
+quotes; `user_id` is an internal id, not content), and the aggregate is served from the local `session_facets` table.
 The one exception is memory: with `corporate_memory_v2.enabled` on, a `knowledge_signals`
 lesson's evidence is a verbatim quote, stored in `memory_signals` rather than
 `session_facets` (see [Memory signals](#memory-signals) below) and surfaced
