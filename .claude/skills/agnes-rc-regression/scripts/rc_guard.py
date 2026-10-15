@@ -138,6 +138,8 @@ def walk_files(root: Path, seen: set[Path]) -> list[Path]:
         for name in filenames:
             entry = here / name
             target = entry.resolve() if entry.is_symlink() else entry
+            if entry.is_symlink() and not target.exists():
+                raise FileNotFoundError(f"dangling symbolic link in the scanned tree: {entry}")
             if target.is_file() and target not in seen:
                 seen.add(target)
                 files.append(entry)
@@ -181,14 +183,22 @@ def leak_counts(paths: list[Path], secrets: list[str], skipped: list[Path] | Non
     return counts
 
 
+def count_overlapping(window: bytes, needle: bytes, first_new_end: int) -> int:
+    hits, start = 0, window.find(needle)
+    while start != -1:
+        if start + len(needle) > first_new_end:
+            hits += 1
+        start = window.find(needle, start + 1)
+    return hits
+
+
 def count_in_file(path: Path, needles: list[bytes]) -> int:
     overlap = max(len(n) for n in needles) - 1
     hits, tail = 0, b""
     with path.open("rb") as handle:
         while chunk := handle.read(SCAN_CHUNK_BYTES):
             window = tail + chunk
-            for needle in needles:
-                hits += window.count(needle) - tail.count(needle)
+            hits += sum(count_overlapping(window, needle, len(tail)) for needle in needles)
             tail = window[-overlap:] if overlap else b""
     return hits
 
@@ -199,8 +209,16 @@ def tokens_from(env_files: list[Path]) -> list[str]:
     tokens = []
     for env_file in env_files:
         values = dict(line.split("=", 1) for line in env_file.read_text().splitlines() if "=" in line)
-        tokens.append(values.get("AGNES_RC_TOKEN", "").strip())
+        tokens.append(values.get("AGNES_RC_TOKEN", "").strip().strip("'"))
     return tokens
+
+
+class RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+NO_REDIRECTS = urllib.request.build_opener(RefuseRedirects)
 
 
 class Client:
@@ -214,7 +232,7 @@ class Client:
         req = urllib.request.Request(self.base + path, method=method)
         req.add_header("Authorization", f"Bearer {self._token}")
         try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with NO_REDIRECTS.open(req, timeout=60) as resp:
                 raw = resp.read()
                 return resp.status, json.loads(raw) if raw else None
         except urllib.error.HTTPError as err:
@@ -326,9 +344,13 @@ def main(argv: list[str]) -> int:
         if "--yes" in argv:
             for s in hits:
                 archived, _ = client.call("DELETE", f"/api/chat/sessions/{s['id']}")
-                deleted, _ = client.call("DELETE", f"/api/chat/sessions/{s['id']}/permanent")
+                if archived != 204:
+                    print(f"chat {s['id']}: archive {archived}, not deleted")
+                    failed += 1
+                    continue
+                deleted, _ = client.call("DELETE", f"/api/chat/sessions/{s['id']}/permanent?require_archived=true")
                 print(f"chat {s['id']}: archive {archived}, permanent delete {deleted}")
-                if archived not in (204, 404) or deleted not in (204, 404):
+                if deleted not in (204, 404):
                     failed += 1
         print(f"{len(hits)} chat(s) in the window" + (f", {failed} with cleanup errors (check them)" if failed else ""))
         return 1 if failed else 0

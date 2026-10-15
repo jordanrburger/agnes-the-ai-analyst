@@ -99,7 +99,9 @@ def main() -> None:
         ) as admin,
         httpx.Client(base_url=base_url, timeout=60) as anon,
     ):
-        listed = as_list(expect(admin.get("/api/users", params={"limit": 1000}), "list users").json(), "users")
+        listed = as_list(
+            expect(admin.get("/api/users", params={"search": prefix, "limit": 1000}), "list users").json(), "users"
+        )
         users = {u["email"]: u for u in listed if u["email"].startswith(prefix)}
         if not users:
             sys.exit(f"no users with prefix {prefix}: seed first")

@@ -331,7 +331,8 @@ def _users(admin: RemoteClient, prefix: str) -> list[Resource]:
     return [
         Resource(f"user {row['email']} ({row['id']})", f"{USERS_PATH}/{row['id']}?hard=true")
         for row in _capped(_rows(admin, USERS_PATH, {"search": prefix, "limit": USERS_LIMIT}), USERS_LIMIT, USERS_PATH)
-        if _starts(row.get("email"), prefix) or _starts(row.get("name"), prefix)
+        if _starts(row.get("email"), prefix)
+        or (_starts(row.get("name"), prefix) and str(row.get("email") or "").lower().endswith("@example.com"))
     ]
 
 

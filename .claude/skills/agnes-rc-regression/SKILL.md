@@ -57,7 +57,7 @@ agnes --profile <rc-profile> auth login --server <rc-instance> --no-browser
 agnes --profile <baseline-profile> auth login --server <baseline-instance> --no-browser
 umask 077
 for pair in rc:<rc-profile> baseline:<baseline-profile>; do
-  jq -er 'select(.access_token != null and .server != null) | "AGNES_RC_URL=\(.server)\nAGNES_RC_TOKEN=\(.access_token)"' \
+  jq -er 'select(.access_token != null and .server != null) | "AGNES_RC_URL=\(.server | @sh)\nAGNES_RC_TOKEN=\(.access_token | @sh)"' \
     "${AGNES_CONFIG_DIR:-$HOME/.config/agnes}/profiles/${pair#*:}/token.json" > "$RUN/${pair%%:*}.env" \
     || { echo "no token for ${pair#*:}" >&2; rm -f "$RUN/${pair%%:*}.env"; }
 done
@@ -87,8 +87,8 @@ copy the token anywhere.
    matches the cut PR's version and build.
 2. Credentials live in one env file per instance outside the repo, mode 0600
    (e.g. `~/.config/<rc-instance>-rc/env` and `~/.config/<baseline-instance>-rc/env`,
-   each with `AGNES_RC_URL`, `AGNES_RC_TOKEN` (an admin service-account PAT of
-   that instance, ≤ 365 days)). Load it with
+   each with `AGNES_RC_URL`, `AGNES_RC_TOKEN` (the operator's own admin PAT of
+   that instance from step 0, ≤ 365 days)). Load it with
    `set -a; . <file>; set +a` inside the command that needs it. **Never print,
    echo, cat, grep or log any value from it**, and never pass one to a subagent
    in a prompt. Check presence with `[ -n "$AGNES_RC_TOKEN" ] && echo set`.

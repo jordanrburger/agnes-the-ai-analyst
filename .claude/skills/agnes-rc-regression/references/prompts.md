@@ -19,7 +19,7 @@ Setup
 - Source (read-only): $RUN/src. Finding format: $RUN/src/.claude/skills/agnes-rc-regression/references/findings.md.
 
 Credentials and secrets
-- Admin: `curl -s -H @$RUN/rc.auth ...`, or `set -a; . $RUN/rc.env; set +a` inside the same command for Python reading AGNES_RC_TOKEN (gives AGNES_RC_URL, AGNES_RC_TOKEN). Never put a token on a command line, in a URL or in a script argument; no `set -x`, no helper that echoes its command. The admin PAT is a CLI-minted, stack-scoped credential: use it for API calls, never for UI login, and do not read "0 tables in /api/v2/catalog" through it as a product bug.
+- Admin: `curl -s -H @$RUN/rc.auth ...` only to URLs under $AGNES_RC_URL and never with -L (no redirect may carry the header elsewhere), or `set -a; . $RUN/rc.env; set +a` inside the same command for Python reading AGNES_RC_TOKEN (gives AGNES_RC_URL, AGNES_RC_TOKEN). Never put a token on a command line, in a URL or in a script argument; no `set -x`, no helper that echoes its command. The admin PAT is a CLI-minted, stack-scoped credential: use it for API calls, never for UI login, and do not read "0 tables in /api/v2/catalog" through it as a product bug.
 - Personas: read a field from $RUN/state.json with jq into a shell variable inside the same command (keys .personas.<key>.{email,user_id,password,session_token,pat,pat_id,is_admin}; uiadmin is a local password admin for browser work).
 - NEVER print, echo, log or save a token, password, cookie or Authorization header, except into the approved mode-0600 credential stores: $RUN/rc.env, $RUN/baseline.env, $RUN/rc.auth, $RUN/baseline.auth, $RUN/state.json, $RUN/state.baseline-instance.json, your own persona header files $RUN/<N>/*.auth, and the CLI's own token store inside $RUN/<N>/ (every CLI call runs with exactly HOME=$RUN/<N>/home AGNES_CONFIG_DIR=$RUN/<N>/home/.config/agnes, so it can never write to the operator's own profiles and cleanup finds it). Select response fields with jq. No curl -v / -i on auth endpoints.
 - If a secret reaches your output anyway, stop and say so on the first line of your final reply.
@@ -52,11 +52,11 @@ New or unknown sections
   Append to $RUN/discovered.csv: time,charter,surface,item,where_found,in_my_area(yes|no).
 - In your area: test it right away; record it in coverage_status.csv as NEW-<N>-<k>.
 - Outside your area: log only and continue; the lead assigns it.
-- Live but in neither the inventory nor the changelog: also a finding with "source": "undocumented-surface" (trivial, unless it exposes data or admin actions).
+- Live but in neither the inventory nor the changelog: also a finding with "source": "undocumented-surface" (minor, unless it exposes data or admin actions).
 
 Recording
 - $RUN/<N>/coverage_status.csv starts with the header line `id,status,note`; one row per inventory row of your slice and per NEW item, status pass | finding:<id> | blocked:<reason> | n/a:<reason>. A check that did not run is never pass.
-- Each finding: append immediately to $RUN/<N>/findings.jsonl in the findings.md format, plus release_blocking (yes|no + one-line reason), severity (blocker|major|minor|trivial), surface, route, persona, steps, expected, actual, evidence paths, source.
+- Each finding: append immediately to $RUN/<N>/findings.jsonl in the findings.md format, plus release_blocking (yes|no + one-line reason), severity (blocker|major|minor; a cosmetic one is minor), surface, route, persona, steps, expected, actual, evidence paths, source.
 - Confirm each finding with 2 independent reproductions (repro_count), then reproduce on the baseline and set baseline_result: reproduces | does-not-reproduce | cannot-run: <reason>.
 - CRITICAL (data loss, authz bypass, secret exposure, flag leak exposing data or actions, instance down or a 5xx storm, including one your own probe caused): write one line to $RUN/<N>/URGENT.md right away, then continue.
 
