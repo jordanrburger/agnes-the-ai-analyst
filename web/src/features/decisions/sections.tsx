@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { AppLink, FactList, Note, Timestamp, formatAbsolute, type Fact } from '../../patterns'
 import { decisionPath, type Decision } from './types'
 
@@ -26,6 +27,16 @@ export function StatementSection({ row }: { row: Decision }) {
     <>
       <p>{row.statement}</p>
       {row.rationale && <p>{row.rationale}</p>}
+    </>
+  )
+}
+
+function settled(at: string | null, text: string | null): ReactNode {
+  if (!at) return text
+  return (
+    <>
+      <Timestamp value={at} />
+      {text && ` — ${text}`}
     </>
   )
 }
@@ -66,11 +77,13 @@ function provenanceFacts(row: Decision): Fact[] {
   if (row.reaffirmed_at) {
     facts.push({ label: 'Reaffirmed', value: <Timestamp value={row.reaffirmed_at} /> })
   }
-  if (row.retire_reason) facts.push({ label: 'Retired', value: row.retire_reason })
-  if (row.reject_note) {
+  if (row.retired_at || row.retire_reason) {
+    facts.push({ label: 'Retired', value: settled(row.retired_at, row.retire_reason) })
+  }
+  if (row.rejected_at || row.reject_note) {
     facts.push({
       label: settledByRecorder(row) ? 'Withdrawn' : 'Rejected',
-      value: row.reject_note,
+      value: settled(row.rejected_at, row.reject_note),
     })
   }
   return facts

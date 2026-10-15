@@ -12,7 +12,7 @@ A company decision is authority, not knowledge. Notes in [corporate memory](/doc
 
 ## The Decisions page
 
-The [Decisions](/decisions) page lists the decisions you can see; switch between the active decisions, the ones waiting for confirmation and all of them, or filter the list by typing. Open a decision to read its statement and rationale, who decided it, what it replaced and when it was recorded, confirmed or reaffirmed. The actions you may take on it, such as confirm, reject, withdraw, reaffirm, retire and supersede, are on that page.
+The [Decisions](/decisions) page lists the decisions you can see; switch between the active decisions, the ones waiting for confirmation and all of them, or filter the list by typing. Open a decision to read its statement and rationale, who decided it, what it replaced and when it was recorded, confirmed, reaffirmed, rejected or retired. The actions you may take on it, such as confirm, reject, withdraw, reaffirm, retire and supersede, are on that page.
 
 Record a new decision on [Record a decision](/decisions/new). When you are not an admin, choose the memory domain you hold decision rights on; only those domains are offered.
 
