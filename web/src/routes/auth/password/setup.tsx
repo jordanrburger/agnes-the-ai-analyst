@@ -82,6 +82,7 @@ function PasswordSetupRoute() {
       }
       sections={(setup) => (done ? [] : [setupSection(setup)])}
       loading="Loading account setup"
+      width="narrow"
     />
   )
 }

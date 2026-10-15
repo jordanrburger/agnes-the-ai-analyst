@@ -110,6 +110,7 @@ function PasswordResetRoute() {
       }
       sections={(reset) => (done ? [] : [reset ? resetSection(reset) : requestSection()])}
       loading="Loading reset form"
+      width="narrow"
     />
   )
 }
