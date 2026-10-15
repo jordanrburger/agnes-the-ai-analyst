@@ -16629,11 +16629,17 @@ class StoreSubmissionAdminItem(BaseModel):
     version_no: int | None = None
 
 
+class StoreSubmitterItem(BaseModel):
+    submitter_id: str
+    submitter_email: str | None = None
+
+
 class StoreSubmissionsListResponse(BaseModel):
     items: list[StoreSubmissionAdminItem]
     total: int
     limit: int
     skip: int
+    submitters: list[StoreSubmitterItem] = []
 
 
 @router.get("/store/submissions", response_model=StoreSubmissionsListResponse)
@@ -16692,7 +16698,13 @@ async def admin_list_store_submissions(
         if msg.startswith("invalid_sort_key"):
             raise HTTPException(status_code=400, detail="invalid_sort_key")
         raise
-    return {"items": items, "total": total, "limit": limit, "skip": skip}
+    return {
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "skip": skip,
+        "submitters": store_submissions_repo().list_submitters(),
+    }
 
 
 class ModerationVerificationRequestItem(BaseModel):

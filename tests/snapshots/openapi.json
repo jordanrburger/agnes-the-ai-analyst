@@ -65221,6 +65221,14 @@
             "title": "Skip",
             "type": "integer"
           },
+          "submitters": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/StoreSubmitterItem"
+            },
+            "title": "Submitters",
+            "type": "array"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -65233,6 +65241,30 @@
           "skip"
         ],
         "title": "StoreSubmissionsListResponse",
+        "type": "object"
+      },
+      "StoreSubmitterItem": {
+        "properties": {
+          "submitter_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitter Email"
+          },
+          "submitter_id": {
+            "title": "Submitter Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submitter_id"
+        ],
+        "title": "StoreSubmitterItem",
         "type": "object"
       },
       "StoredExecutionProfile": {

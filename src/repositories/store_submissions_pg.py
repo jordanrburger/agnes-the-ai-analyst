@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.repositories.store_submissions import TERMINAL_STATUSES, VALID_STATUSES
+from src.repositories.store_submissions import TERMINAL_STATUSES, VALID_STATUSES, _escape_like
 
 
 class StoreSubmissionsPgRepository:
@@ -362,6 +362,17 @@ class StoreSubmissionsPgRepository:
             ).mappings().all()
         return [dict(r) for r in rows]
 
+    def list_submitters(self) -> List[Dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT submitter_id, MAX(submitter_email) AS submitter_email "
+                    "FROM store_submissions GROUP BY submitter_id "
+                    "ORDER BY LOWER(COALESCE(MAX(submitter_email), submitter_id))"
+                )
+            ).mappings().all()
+        return [dict(r) for r in rows]
+
     def list_for_admin(
         self,
         *,
@@ -421,12 +432,13 @@ class StoreSubmissionsPgRepository:
         if version_substr:
             clauses.append("LOWER(COALESCE(s.version, '')) LIKE :version_substr")
             params["version_substr"] = f"%{version_substr.lower()}%"
-        if query:
+        for n, term in enumerate((query or "").lower().split()):
+            key = f"query_{n}"
             clauses.append(
-                "(LOWER(s.name) LIKE :query OR LOWER(COALESCE(s.version, '')) LIKE :query "
-                "OR LOWER(COALESCE(s.submitter_email, '')) LIKE :query)"
+                f"(LOWER(s.name) LIKE :{key} ESCAPE '\\' OR LOWER(COALESCE(s.version, '')) LIKE :{key} ESCAPE '\\' "
+                f"OR LOWER(COALESCE(s.submitter_email, '')) LIKE :{key} ESCAPE '\\')"
             )
-            params["query"] = f"%{query.lower()}%"
+            params[key] = f"%{_escape_like(term)}%"
 
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
 

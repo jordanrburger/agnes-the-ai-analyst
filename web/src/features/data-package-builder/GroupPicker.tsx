@@ -69,7 +69,7 @@ export function GroupPicker({ groups, chosen, disabled, onChange }: GroupPickerP
                   size="small"
                   aria-label={`How ${group.name} gets this package`}
                   aria-hidden={!requirement}
-                  className={requirement ? undefined : 'tw:invisible'}
+                  style={requirement ? undefined : { visibility: 'hidden' }}
                   value={requirement ?? ''}
                   disabled={disabled || !requirement}
                   onValueChange={(value) => value && set(group.id, value as Requirement)}

@@ -1,5 +1,5 @@
 import type { Facet, FacetSelection } from '../../patterns'
-import type { StoreSubmissionAdminItem, SubmissionsFilters } from './types'
+import type { StoreSubmissionAdminItem, StoreSubmitterItem, SubmissionsFilters } from './types'
 
 const STATUS_TOKENS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['Pending', ['pending_llm', 'pending_inline']],
@@ -31,22 +31,24 @@ function statusLabels(item: StoreSubmissionAdminItem): string[] {
   return labels
 }
 
-function submitterLabel(item: StoreSubmissionAdminItem): string {
+function submitterLabel(item: StoreSubmitterItem): string {
   return item.submitter_email ?? item.submitter_id
 }
 
 export function submissionFacets(
-  items: StoreSubmissionAdminItem[],
+  submitters: StoreSubmitterItem[],
   filters: SubmissionsFilters,
 ): Facet<StoreSubmissionAdminItem>[] {
+  const options = submitters.map(submitterLabel)
+  if (filters.submitter && !submitters.some((s) => s.submitter_id === filters.submitter))
+    options.push(filters.submitter)
   const submitter: Facet<StoreSubmissionAdminItem> = {
     key: 'submitter',
     label: 'Submitter',
     values: (item) => [submitterLabel(item)],
+    options,
     single: true,
   }
-  if (filters.submitter && !items.some((i) => i.submitter_id === filters.submitter))
-    submitter.options = [filters.submitter]
   return [
     {
       key: 'status',
@@ -68,7 +70,7 @@ export function submissionFacets(
 
 export function selectionOf(
   filters: SubmissionsFilters,
-  items: StoreSubmissionAdminItem[],
+  submitters: StoreSubmitterItem[],
 ): FacetSelection {
   const statuses = split(filters.status)
   const types = split(filters.type)
@@ -80,7 +82,7 @@ export function selectionOf(
   if (status.length) selection.status = status
   if (type.length) selection.type = type
   if (filters.submitter) {
-    const match = items.find((i) => i.submitter_id === filters.submitter)
+    const match = submitters.find((s) => s.submitter_id === filters.submitter)
     selection.submitter = [match ? submitterLabel(match) : filters.submitter]
   }
   return selection
@@ -88,7 +90,7 @@ export function selectionOf(
 
 export function filtersFromSelection(
   selection: FacetSelection,
-  items: StoreSubmissionAdminItem[],
+  submitters: StoreSubmitterItem[],
   current: SubmissionsFilters,
 ): Partial<SubmissionsFilters> {
   const status = STATUS_TOKENS.filter(([label]) => selection.status?.includes(label)).flatMap(
@@ -98,7 +100,7 @@ export function filtersFromSelection(
   const picked = selection.submitter?.[0]
   const submitter = !picked
     ? ''
-    : (items.find((i) => submitterLabel(i) === picked)?.submitter_id ??
+    : (submitters.find((s) => submitterLabel(s) === picked)?.submitter_id ??
       (picked === current.submitter ? current.submitter : ''))
   return { status: status.join(','), type: type.join(','), submitter }
 }

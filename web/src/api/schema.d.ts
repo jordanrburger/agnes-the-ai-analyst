@@ -52504,8 +52504,20 @@ export interface components {
             limit: number;
             /** Skip */
             skip: number;
+            /**
+             * Submitters
+             * @default []
+             */
+            submitters: components["schemas"]["StoreSubmitterItem"][];
             /** Total */
             total: number;
+        };
+        /** StoreSubmitterItem */
+        StoreSubmitterItem: {
+            /** Submitter Email */
+            submitter_email?: string | null;
+            /** Submitter Id */
+            submitter_id: string;
         };
         /**
          * StoredExecutionProfile

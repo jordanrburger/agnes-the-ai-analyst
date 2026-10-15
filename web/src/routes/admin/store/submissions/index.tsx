@@ -36,7 +36,7 @@ function validateSearch(raw: Record<string, unknown>): SubmissionsSearch {
   const status = str(raw.status)
   const submitter = str(raw.submitter)
   const type = str(raw.type)
-  const q = str(raw.q) ?? str(raw.name)
+  const q = str(raw.q) ?? ([str(raw.name), str(raw.version)].filter(Boolean).join(' ') || undefined)
   const sort = str(raw.sort)
   const limit = int(raw.limit, 1, 500)
   const skip = int(raw.skip, 0)
@@ -92,6 +92,7 @@ function StoreSubmissionsRoute() {
 
   const items = submissions.data?.items ?? []
   const total = submissions.data?.total ?? 0
+  const submitters = submissions.data?.submitters ?? []
 
   return (
     <IndexPage
@@ -110,9 +111,9 @@ function StoreSubmissionsRoute() {
       }}
       facets={{
         label: 'Filter submissions',
-        list: submissionFacets(items, filters),
-        selection: selectionOf(filters, items),
-        onChange: (next) => setFilters(filtersFromSelection(next, items, filters)),
+        list: submissionFacets(submitters, filters),
+        selection: selectionOf(filters, submitters),
+        onChange: (next) => setFilters(filtersFromSelection(next, submitters, filters)),
         noun: 'submission',
       }}
       query={{

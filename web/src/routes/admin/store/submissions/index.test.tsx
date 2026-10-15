@@ -71,9 +71,14 @@ const ITEM_TWO = {
   entity_version_no: 3,
 }
 
+const SUBMITTERS = [
+  { submitter_id: 'u1', submitter_email: 'ada@example.com' },
+  { submitter_id: 'u2', submitter_email: 'bob@example.com' },
+]
+
 function mount(overrides: Record<string, Handler> = {}, entry: string = PILOT) {
   handlers.set('GET /api/admin/store/submissions', () =>
-    json({ items: [ITEM_ONE, ITEM_TWO], total: 2, limit: 100, skip: 0 }),
+    json({ items: [ITEM_ONE, ITEM_TWO], total: 2, limit: 100, skip: 0, submitters: SUBMITTERS }),
   )
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({

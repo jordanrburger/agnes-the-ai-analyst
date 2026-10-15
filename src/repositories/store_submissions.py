@@ -83,6 +83,10 @@ BLOCKING_SUBMISSION_STATUSES = ("blocked_inline", "blocked_llm")
 BLOCKING_SUBMISSION_STATUS_SQL = ", ".join(f"'{s}'" for s in BLOCKING_SUBMISSION_STATUSES)
 
 
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 class StoreSubmissionsRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
@@ -534,6 +538,16 @@ class StoreSubmissionsRepository:
         columns = [d[0] for d in self.conn.description]
         return [dict(zip(columns, row)) for row in rows]
 
+    def list_submitters(self) -> List[Dict[str, Any]]:
+        rows = self.conn.execute(
+            (
+                "SELECT submitter_id, MAX(submitter_email) AS submitter_email "
+                "FROM store_submissions GROUP BY submitter_id "
+                "ORDER BY LOWER(COALESCE(MAX(submitter_email), submitter_id))"
+            )
+        ).fetchall()
+        return [{"submitter_id": r[0], "submitter_email": r[1]} for r in rows]
+
     # Whitelisted column names for the click-to-sort UI. ``status`` and
     # ``name`` get NULL-safe wrapping so the sort is deterministic across
     # legacy rows; epoch() bypass on ``created_at`` mirrors the bug
@@ -628,12 +642,12 @@ class StoreSubmissionsRepository:
         if version_substr:
             clauses.append("LOWER(COALESCE(s.version, '')) LIKE ?")
             params.append(f"%{version_substr.lower()}%")
-        if query:
+        for term in (query or "").lower().split():
             clauses.append(
-                "(LOWER(s.name) LIKE ? OR LOWER(COALESCE(s.version, '')) LIKE ? "
-                "OR LOWER(COALESCE(s.submitter_email, '')) LIKE ?)"
+                "(LOWER(s.name) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(s.version, '')) LIKE ? ESCAPE '\\' "
+                "OR LOWER(COALESCE(s.submitter_email, '')) LIKE ? ESCAPE '\\')"
             )
-            params.extend([f"%{query.lower()}%"] * 3)
+            params.extend([f"%{_escape_like(term)}%"] * 3)
 
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
 

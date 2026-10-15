@@ -2,6 +2,7 @@ import type { components } from '../../api/schema'
 
 export type StoreSubmissionAdminItem = components['schemas']['StoreSubmissionAdminItem']
 export type StoreSubmissionsListResponse = components['schemas']['StoreSubmissionsListResponse']
+export type StoreSubmitterItem = components['schemas']['StoreSubmitterItem']
 
 export interface SubmissionsFilters {
   status: string
