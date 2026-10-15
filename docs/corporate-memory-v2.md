@@ -346,7 +346,8 @@ evidence from an earlier, shorter state of the conversation are left alone.
 For each older signal being replaced:
 
 - a new signal matches it by the rule above (kind and normalized subject), or
-  has the same normalized statement under any kind: the evidence row is
+  has the same normalized statement (a signal of the old kind first, then
+  one of any kind): the evidence row is
   **re-pointed** in place to the new signal's statement, quote, kind and
   attribution, so the proposal keeps its support and the agent's
   already-recorded check sees the new wording. If the proposal already holds

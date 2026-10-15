@@ -172,12 +172,21 @@ def _pair_superseded(
     superseded: Sequence[dict], current: Sequence[dict]
 ) -> tuple[dict[tuple[str, str], dict], set[tuple[str, str]]]:
     by_subject = {signal_key(row.get("signal_kind"), row.get("subject")): row for row in current}
-    by_statement = {normalise_statement(row.get("statement")): row for row in current}
+    by_kind_and_statement = {
+        (str(row.get("signal_kind") or ""), normalise_statement(row.get("statement"))): row for row in current
+    }
+    by_statement: dict[str, dict] = {}
+    for row in current:
+        by_statement.setdefault(normalise_statement(row.get("statement")), row)
     repoint: dict[tuple[str, str], dict] = {}
     unmatched: set[tuple[str, str]] = set()
     for old in superseded:
         key = (str(old.get("signal_kind") or ""), normalise_statement(old.get("statement")))
-        match = by_subject.get(signal_key(old.get("signal_kind"), old.get("subject"))) or by_statement.get(key[1])
+        match = (
+            by_subject.get(signal_key(old.get("signal_kind"), old.get("subject")))
+            or by_kind_and_statement.get(key)
+            or by_statement.get(key[1])
+        )
         if match is not None:
             repoint.setdefault(key, match)
         else:

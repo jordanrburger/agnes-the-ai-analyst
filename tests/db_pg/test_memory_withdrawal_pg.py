@@ -689,3 +689,22 @@ def test_a_re_read_carries_a_new_kind_or_teacher_onto_unchanged_wording(store):
 
     (evidence,) = proposals.get(proposal["id"])["evidence"]
     assert (evidence["signal_kind"], evidence["user_id"], evidence["withdrawn_at"]) == ("user_corrected", "u2", None)
+
+
+def test_a_re_read_keeps_a_lesson_on_its_own_kind_when_a_source_gap_shares_its_wording(store):
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    proposals, _ = store
+    _read([_signal_row(0, "definition of bench", BENCH)], version=SIGNALS_PROMPT_VERSION - 1)
+    proposal = proposals.create(
+        action="create", subject="bench", payload=_payload(BENCH), evidence=[_signal_evidence(BENCH)]
+    )
+
+    _read(
+        [_signal_row(0, "bench flag", BENCH), _signal_row(1, "bench source", BENCH, kind="source_gap")],
+        version=SIGNALS_PROMPT_VERSION,
+    )
+
+    after = proposals.get(proposal["id"])
+    assert [e["signal_kind"] for e in after["evidence"]] == ["user_taught"]
+    assert after["support_distinct_users"] == 1
