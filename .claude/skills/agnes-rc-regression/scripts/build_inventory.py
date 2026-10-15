@@ -5,6 +5,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+API_PREFIXES = ("/api", "/auth", "/cli", "/.well-known")
 FIELDS = ["id", "surface", "item", "owner", "source", "note"]
 
 API_OWNERS = [
@@ -57,9 +58,12 @@ def api_routes(live: Path):
         for method in sorted(operations):
             if method.upper() not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
                 continue
-            owner = owner_of(API_OWNERS, path, "C8")
-            if owner == "C8" and method == "post" and not path.rstrip("/").endswith("}"):
-                owner = "C5"
+            if not path.startswith(API_PREFIXES):
+                owner = "C1"
+            else:
+                owner = owner_of(API_OWNERS, path, "C8")
+                if owner == "C8" and method == "post" and not path.rstrip("/").endswith("}"):
+                    owner = "C5"
             yield {
                 "id": f"API-{method.upper()}-{path}",
                 "surface": "api",
@@ -80,7 +84,7 @@ def hidden_routes(live: Path, known_ids: set[str]):
         if (method, path) in seen or f"API-{method}-{path}" in known_ids:
             continue
         seen.add((method, path))
-        owner = owner_of(API_OWNERS, path, "C8") if path.startswith(("/api", "/auth", "/cli")) else "C1"
+        owner = owner_of(API_OWNERS, path, "C8") if path.startswith(API_PREFIXES) else "C1"
         yield {
             "id": f"API-{method}-{path}",
             "surface": "ws" if route["kind"] == "ws" else "api",
