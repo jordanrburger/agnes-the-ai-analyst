@@ -128,8 +128,11 @@ So an instance whose prod reader host is `artifacts.<domain>` needs only
 `artifacts_enabled = true` in Terraform; set a host explicitly when it is
 anything else. A dev VM stays opt-in: nothing is derived for it, so turning
 Artifacts on never replaces a dev VM that did not ask for it. Serving a host
-still needs a DNS record for it and Caddy on that VM (`tls_mode = "caddy"`;
-a dev VM defaults to `tls_mode = "none"`, which starts no Caddy).
+still needs a DNS record for it and TLS on that VM: `tls_mode = "caddy"`
+(Let's Encrypt), or corporate-PKI cert-file mode (`tls_mode = "none"` with
+certificate files that `agnes-tls-rotate.sh` keeps on disk and that cover the
+reader host). A dev VM defaults to `tls_mode = "none"` without certificates,
+which starts no Caddy.
 Plan fails when Artifacts is enabled with no host anywhere, when two VMs
 resolve the same host, or when a reader host equals any VM's `domain` /
 `domain_alias` (names compare case-insensitively, ignoring a trailing dot).

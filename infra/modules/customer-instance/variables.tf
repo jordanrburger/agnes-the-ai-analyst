@@ -1152,7 +1152,8 @@ variable "artifacts_host" {
     Artifacts only with its own `dev_instances[].artifacts_host`, so turning
     the feature on never replaces a dev VM that did not ask for it. At
     least one VM must resolve a host. Serving it needs DNS for the name and
-    TLS on that VM (`tls_mode = "caddy"`).
+    TLS on that VM: `tls_mode = "caddy"`, or corporate-PKI cert-file mode
+    (`tls_mode = "none"` with certificate files covering the reader host).
   EOT
   type        = string
   default     = ""
