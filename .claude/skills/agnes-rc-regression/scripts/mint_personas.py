@@ -92,7 +92,7 @@ def main() -> None:
     parser.add_argument("--pat-ttl-days", type=int, default=7)
     args = parser.parse_args()
     base_url = os.environ["AGNES_RC_URL"].rstrip("/")
-    prefix = f"rcqa-{args.run_id}-"
+    prefix = f"rcqa-{args.run_id}-".lower()
     with (
         httpx.Client(
             base_url=base_url, headers={"Authorization": f"Bearer {os.environ['AGNES_RC_TOKEN']}"}, timeout=60
