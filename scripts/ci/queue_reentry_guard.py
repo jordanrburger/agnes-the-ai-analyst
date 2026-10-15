@@ -21,13 +21,14 @@ MAX_FAILURES_LISTED = 5
 TEST_ID = re.compile(r"^(tests|connectors)/\S+\.py::\S")
 
 _TIMELINE = """
-query($owner: String!, $repo: String!, $number: Int!, $removals: Int!) {
+query($owner: String!, $repo: String!, $number: Int!, $removals: Int!, $before: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       id
       headRefOid
       mergeQueueEntry { state }
-      timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT], last: $removals) {
+      timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT], last: $removals, before: $before) {
+        pageInfo { hasPreviousPage startCursor }
         nodes { ... on RemovedFromMergeQueueEvent { createdAt reason beforeCommit { oid } } }
       }
     }
@@ -222,9 +223,18 @@ def _failures(repo: str, group_commit: str) -> tuple[list[str], str | None]:
 
 
 def _pull_request(owner: str, name: str, number: int) -> dict:
-    return _graphql(_TIMELINE, owner=owner, repo=name, number=number, removals=REMOVALS_READ)["data"]["repository"][
-        "pullRequest"
-    ]
+    def page(**before: str) -> dict:
+        return _graphql(_TIMELINE, owner=owner, repo=name, number=number, removals=REMOVALS_READ, **before)["data"][
+            "repository"
+        ]["pullRequest"]
+
+    pr = page()
+    timeline = pr["timelineItems"]
+    while latest_removal(timeline["nodes"]) is None and timeline["pageInfo"]["hasPreviousPage"]:
+        earlier = page(before=timeline["pageInfo"]["startCursor"])["timelineItems"]
+        timeline = {"nodes": [*earlier["nodes"], *timeline["nodes"]], "pageInfo": earlier["pageInfo"]}
+    pr["timelineItems"] = timeline
+    return pr
 
 
 def main() -> int:

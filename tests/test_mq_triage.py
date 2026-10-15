@@ -250,6 +250,10 @@ def test_a_manual_dequeue_does_not_hide_the_ejection_before_it():
     ]
     removal = mq.latest_ejection(events)
     assert removal is not None and removal.reason == "failed_checks"
+    guard = [*events[:2], {**events[2], "actor": {"login": mq.QUEUE_GUARD_ACTOR}}]
+    assert (mq.queue_state(guard).state, mq.queue_state(guard).removal.reason) == ("ejected", "failed_checks")
+    person = [*events[:2], {**events[2], "actor": {"login": "someone"}}]
+    assert mq.queue_state(person).state == "removed_manually"
 
 
 def test_the_timeline_is_read_back_to_its_first_page():

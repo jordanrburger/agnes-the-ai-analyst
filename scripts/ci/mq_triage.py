@@ -120,6 +120,7 @@ CI_REASONS = frozenset({"failed_checks", "checks_timed_out"})
 CONFLICT_REASONS = frozenset({"merge_conflict"})
 BUILD_REASONS = frozenset({"invalid_merge_commit"})
 MANUAL_REASONS = frozenset({"manual"})
+QUEUE_GUARD_ACTOR = "github-actions"
 
 TEST = "test"
 CRASH = "crash"
@@ -631,6 +632,9 @@ def queue_state(events: Sequence[dict]) -> QueueState:
     if removal.reason in LANDED_REASONS:
         return QueueState("landed", removal, disabled)
     if removal.reason in MANUAL_REASONS:
+        ejection = latest_ejection(events) if removal.actor == QUEUE_GUARD_ACTOR else None
+        if ejection is not None:
+            return QueueState("ejected", ejection, disabled)
         return QueueState("removed_manually", removal, disabled)
     return QueueState("ejected", removal, disabled)
 

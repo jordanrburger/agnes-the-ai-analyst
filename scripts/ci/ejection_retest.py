@@ -77,10 +77,11 @@ def universe(repo: Path) -> set[str]:
 
 
 _LATEST_REMOVAL = """
-query($owner: String!, $name: String!, $number: Int!, $removals: Int!) {
+query($owner: String!, $name: String!, $number: Int!, $removals: Int!, $before: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT], last: $removals) {
+      timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT], last: $removals, before: $before) {
+        pageInfo { hasPreviousPage startCursor }
         nodes { ... on RemovedFromMergeQueueEvent { reason } }
       }
     }
@@ -90,9 +91,17 @@ query($owner: String!, $name: String!, $number: Int!, $removals: Int!) {
 
 
 def latest_removal_reason(gh: mq_triage.GitHub, number: int) -> str | None:
-    data = gh.graphql(_LATEST_REMOVAL, owner=gh.owner, name=gh.name, number=number, removals=REMOVALS_READ)
-    reasons = [node["reason"].lower() for node in data["repository"]["pullRequest"]["timelineItems"]["nodes"]]
-    return next((reason for reason in reversed(reasons) if reason not in mq_triage.MANUAL_REASONS), None)
+    before: str | None = None
+    while True:
+        data = gh.graphql(
+            _LATEST_REMOVAL, owner=gh.owner, name=gh.name, number=number, removals=REMOVALS_READ, before=before
+        )
+        timeline = data["repository"]["pullRequest"]["timelineItems"]
+        reasons = [node["reason"].lower() for node in timeline["nodes"]]
+        reason = next((r for r in reversed(reasons) if r not in mq_triage.MANUAL_REASONS), None)
+        if reason is not None or not timeline["pageInfo"]["hasPreviousPage"]:
+            return reason
+        before = timeline["pageInfo"]["startCursor"]
 
 
 def plan(gh: mq_triage.GitHub, number: int, cfg: mq_triage.Config, repo: Path) -> tuple[bool, list[str] | None, str]:
