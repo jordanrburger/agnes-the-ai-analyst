@@ -171,4 +171,15 @@ the deploy, the command fails and the app shows the state **error**; read
 `agnes app share` sets the **complete** list of groups each time, so name
 every group that should keep access. A hosted app's code lives in a git
 repository {{ brand }} keeps for it; `agnes app git-credential <slug>` gives
-you a way to clone and push to it from your own machine. Inside the {{ brand }} chat sandbox git goes through a relay, so no credential is ever handed to the conversation.
+you a URL with an embedded push credential valid for 24 hours and limited
+to this app's repository. The local agnes MCP server and browser also return
+an embedded credential; when minted by a personal access token, it is revoked
+with that token.
+
+Inside the {{ brand }} chat sandbox git goes through a credential-free relay,
+so no push credential is handed to the conversation. A remote MCP connector
+(Claude Desktop, Claude Code, claude.ai) gets a repository URL without an
+embedded credential. Git asks for credentials: the username can be anything,
+and the password is your Agnes personal access token, optionally stored in
+your git credential helper. You can also run `agnes app git-credential <slug>`
+in a terminal. Never paste your token into chat.

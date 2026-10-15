@@ -566,6 +566,13 @@ def get_optional_user(
 _CHAT_SESSION_TOKEN_TYPES = frozenset({"co_session", "agent_session"})
 
 
+def _request_credential(request: Request) -> tuple[str | None, dict]:
+    token = bearer_token(request.headers.get("authorization", ""))
+    if not token:
+        token = request.cookies.get("access_token")
+    return token, (verify_token(token) or {}) if token else {}
+
+
 def non_interactive_credential_kind(request: Request) -> Optional[str]:
     """Name the non-interactive credential kind on ``request``, or None.
 
@@ -593,9 +600,7 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
     nothing about whether the token is valid, live, or authorized. Callers
     must still authenticate the request separately.
     """
-    token = bearer_token(request.headers.get("authorization", ""))
-    if not token and request:
-        token = request.cookies.get("access_token")
+    token, payload = _request_credential(request)
     if not token and request.headers.get("x-storageapi-token"):
         # A request authenticated by the X-StorageApi-Token header is a
         # non-interactive service credential (get_current_user resolved it) —
@@ -609,10 +614,8 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
 
         if is_scheduler_token(token):
             return "a service token"
-        from app.auth.jwt import verify_token
         from app.auth.pat_resolver import _PAT_LIKE_TYPES
 
-        payload = verify_token(token) or {}
         if payload.get("typ") in _PAT_LIKE_TYPES:
             return "a PAT"
         if payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") == "chat":
@@ -662,29 +665,24 @@ def revocable_credential_id(request: Request) -> Optional[str]:
     authenticate the request separately — in practice this runs behind
     ``get_current_user``, which has already done so.
     """
-    token = bearer_token(request.headers.get("authorization", ""))
-    if not token:
-        token = request.cookies.get("access_token")
-    if not token:
-        return None
+    _token, payload = _request_credential(request)
     from app.auth.pat_resolver import _PAT_LIKE_TYPES
 
-    payload = verify_token(token) or {}
     if payload.get("typ") not in _PAT_LIKE_TYPES:
         return None
     return payload.get("jti") or None
 
 
 def is_chat_session_credential(request: Request) -> bool:
-    token = bearer_token(request.headers.get("authorization", ""))
-    if not token:
-        token = request.cookies.get("access_token")
-    if not token:
-        return False
-    from app.auth.jwt import verify_token
-
-    payload = verify_token(token) or {}
+    _token, payload = _request_credential(request)
     return bool(payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") == "chat")
+
+
+def is_mcp_connector_credential(request: Request) -> bool:
+    _token, payload = _request_credential(request)
+    return bool(
+        payload.get("typ") == "session" and payload.get("scope") == "mcp-oauth" and "chat_session_id" not in payload
+    )
 
 
 def require_session_token(request: Request, user: dict = Depends(get_current_user)) -> dict:
