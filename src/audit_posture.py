@@ -882,6 +882,7 @@ POSTURE: dict[str, str] = {
     "POST /auth/tokens/telemetry": "token.create",
     # -- app.api.upload --------------------------------------------------------
     "DELETE /api/upload/sessions/{filename}": "session.retract",
+    "PUT /api/upload/private-sessions/{session_id}": "session.private",
     "POST /api/upload/artifacts": "artifact.upload",
     "POST /api/upload/audit-events": "audit_events.upload",
     "POST /api/upload/local-md": "local_md.upload",
@@ -2219,6 +2220,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /metric-catalog/{_splat:path}": "exempt:ui_support",
     "GET /certified-queries": "exempt:ui_support",
     "GET /certified-queries/{_splat:path}": "exempt:ui_support",
+    "GET /decisions": "exempt:ui_support",
+    "GET /decisions/new": "exempt:ui_support",
+    "GET /decisions/{_splat:path}": "exempt:ui_support",
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",

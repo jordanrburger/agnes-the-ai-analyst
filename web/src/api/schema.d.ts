@@ -8189,6 +8189,11 @@ export interface paths {
          * Refit Topics
          * @description Enqueue a fit under the SAME fixed key the assign job uses.
          *
+         *     A fit normally starts from the active run's topics (a warm refit), so they
+         *     stay stable. ``cold=true`` asks for a cold refit instead, from scratch. A
+         *     cold request that lands while another fit is already queued or running
+         *     answers ``busy`` rather than joining it, since that fit may be warm.
+         *
          *     Sharing the key means clicking this during an automatic fit joins that
          *     run rather than racing a second KMeans over the same corpus — the jobs
          *     table's partial unique index covers status IN ('queued', 'running'). No
@@ -24470,6 +24475,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/upload/private-sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark Session Private
+         * @description Mark one of the caller's own Claude Code or Codex sessions private.
+         *
+         *     The session stays listed with its token counts, models, timing and which
+         *     tools, skills and subagents it called; its content goes. The person's
+         *     messages, the agent's replies and the tool inputs and outputs already
+         *     received as live session telemetry are erased, the raw export batches that
+         *     carry them are deleted, the analysis derived from them (facets, memory
+         *     signals, improvement-proposal evidence) is deleted, and telemetry that
+         *     arrives later is stored the same way. Idempotent; a
+         *     session id the server has not seen yet is recorded too and applies only to
+         *     telemetry that arrives attributed to the caller. Answers 404 when a stored
+         *     copy of the session is not attributed to the caller.
+         */
+        put: operations["mark_session_private_api_upload_private_sessions__session_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/upload/sessions": {
         parameters: {
             query?: never;
@@ -36484,6 +36520,10 @@ export interface components {
         };
         /** CompanyDecisionListOut */
         CompanyDecisionListOut: {
+            /** Decision Domain Ids */
+            decision_domain_ids: string[] | null;
+            /** Decision Domains */
+            decision_domains: components["schemas"]["DecisionDomainOut"][] | null;
             /** Has More */
             has_more: boolean;
             /** Items */
@@ -36493,6 +36533,10 @@ export interface components {
         CompanyDecisionOut: {
             /** Binding */
             binding: boolean;
+            /** Can Confirm */
+            can_confirm: boolean;
+            /** Can Manage */
+            can_manage: boolean;
             /** Confirmed At */
             confirmed_at: string | null;
             /**
@@ -36549,6 +36593,7 @@ export interface components {
             status: string;
             /** Superseded At */
             superseded_at: string | null;
+            supersedes: components["schemas"]["CompanyDecisionRef"] | null;
             /** Supersedes Id */
             supersedes_id: string | null;
             /** Title */
@@ -36567,6 +36612,13 @@ export interface components {
         CompanyDecisionReaffirmIn: {
             /** Review By */
             review_by?: string | null;
+        };
+        /** CompanyDecisionRef */
+        CompanyDecisionRef: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
         };
         /** CompanyDecisionRejectIn */
         CompanyDecisionRejectIn: {
@@ -38613,6 +38665,13 @@ export interface components {
              */
             version_number?: number | null;
         };
+        /** DecisionDomainOut */
+        DecisionDomainOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** DecisionDraft */
         DecisionDraft: {
             /**
@@ -40154,6 +40213,11 @@ export interface components {
             follow_up_question: boolean;
             /** Improvement Suggestion */
             improvement_suggestion?: string | null;
+            /**
+             * Is Probe
+             * @default false
+             */
+            is_probe: boolean;
             /**
              * Is Technical Failure
              * @default false
@@ -47037,6 +47101,19 @@ export interface components {
             /** People */
             people?: number | null;
         };
+        /** PrivateSessionResponse */
+        PrivateSessionResponse: {
+            /** Failed */
+            failed: string[];
+            /** Removed */
+            removed: {
+                [key: string]: number;
+            };
+            /** Session Id */
+            session_id: string;
+            /** Status */
+            status: string;
+        };
         /** ProfileAccount */
         ProfileAccount: {
             /** Active */
@@ -47839,7 +47916,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "enqueued" | "skipped";
+            status: "enqueued" | "skipped" | "busy";
         };
         /**
          * RefreshGroupsResponse
@@ -50163,6 +50240,8 @@ export interface components {
             days: number;
             /** Enabled */
             enabled: boolean;
+            /** Probes */
+            probes: number;
             /** Succeeded */
             succeeded: number;
             /** Technical Failures */
@@ -53060,6 +53139,8 @@ export interface components {
             embedding_version?: number | null;
             /** Error */
             error?: string | null;
+            /** Fit Mode */
+            fit_mode?: ("warm" | "cold") | null;
             /** Id */
             id: string;
             /** K */
@@ -72439,7 +72520,9 @@ export interface operations {
     };
     refit_topics_api_admin_session_analysis_topics_refit_post: {
         parameters: {
-            query?: never;
+            query?: {
+                cold?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -103299,6 +103382,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_session_private_api_upload_private_sessions__session_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivateSessionResponse"];
                 };
             };
             /** @description Not authenticated */

@@ -552,8 +552,6 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             logger.warning("support change for %s lost a concurrent insert; will be re-pushed", change["issue_id"])
             conflicts += 1
             continue
-        # Counted whatever the snapshot's fate: a removal applies even to a
-        # stale one (see `apply_external_change`).
         attachments_removed += result["attachments_removed"]
         if result["applied"]:
             applied += 1

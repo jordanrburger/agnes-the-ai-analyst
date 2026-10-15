@@ -262,6 +262,7 @@ class _FakeRepo:
             "succeeded": 1,
             "technical_failures": 1,
             "behavioral_failures": 0,
+            "probes": 0,
             "by_category": [
                 {
                     "task_category": "data-analysis",
