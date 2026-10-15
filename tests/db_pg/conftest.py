@@ -631,11 +631,6 @@ def cli_client_both(seeded_app_both, monkeypatch):
     monkeypatch.setattr(_cli_client, "get_client", _patched_get_client)
     monkeypatch.setattr(_cli_client, "_get_shared_client", lambda: _make_client())
     _cli_client._SHARED_CLIENT = None
-    monkeypatch.setenv("AGNES_SERVER_URL", "http://testserver")
-    # `cli.config.get_server_url` reads AGNES_SERVER (no _URL suffix); set it
-    # too so any HTTP path this fixture fails to patch resolves to the
-    # unroutable in-process host instead of a developer's real `agnes` config
-    # or a stray localhost server.
     monkeypatch.setenv("AGNES_SERVER", "http://testserver")
 
     # v2_client uses httpx.get/post/etc. directly — patch each helper to

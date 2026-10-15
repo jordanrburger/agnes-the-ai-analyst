@@ -2479,14 +2479,16 @@ def test_any_facts_pass_running_sees_a_held_partition_lock(pg_env):
 
 
 def test_two_different_partition_indices_can_run_at_once(pg_env):
-    from connectors.sharepoint.state_store import facts_pass_lock
+    from connectors.sharepoint.state_store import any_facts_pass_running, facts_pass_lock
 
     _seed_collection()
     _seed_connection()
 
-    with facts_pass_lock(CONNECTION_ID, partition=(0, 4)):
-        with facts_pass_lock(CONNECTION_ID, partition=(1, 4)):
-            pass  # no FactsPassLocked — distinct partitions never contend
+    held: list[bool] = []
+    with facts_pass_lock(CONNECTION_ID, partition=(0, 4)), facts_pass_lock(CONNECTION_ID, partition=(1, 4)):
+        held.append(any_facts_pass_running(CONNECTION_ID))
+    assert held == [True]
+    assert any_facts_pass_running(CONNECTION_ID) is False
 
 
 def test_the_same_partition_index_cannot_run_twice_at_once(pg_env):

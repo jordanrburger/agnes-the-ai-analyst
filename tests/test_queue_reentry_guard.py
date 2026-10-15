@@ -7,6 +7,7 @@ from scripts.ci.queue_reentry_guard import (
     comment_body,
     decide,
     failing_tests,
+    latest_removal,
     rerun_plan,
     retest_status,
 )
@@ -112,3 +113,15 @@ def test_only_annotations_that_name_a_test_are_listed():
         "tests/test_agent_builder_scope_contract.py::test_listing_reads_scope_once: AssertionError: x",
         "connectors/jira/tests/test_x.py::TestY::test_z[a]: failed on setup",
     ]
+
+
+def test_the_guards_own_dequeue_does_not_hide_the_ejection_before_it():
+    nodes = [
+        {"createdAt": "2026-10-14T20:32:53Z", "reason": "failed_checks", "beforeCommit": {"oid": "8b8e9d2e1"}},
+        {"createdAt": "2026-10-15T08:06:43Z", "reason": "manual", "beforeCommit": None},
+    ]
+
+    removal = latest_removal(nodes)
+
+    assert removal == Removal("2026-10-14T20:32:53Z", "failed_checks", "8b8e9d2e1")
+    assert decide(removal, "absent", False).action == "dequeue"

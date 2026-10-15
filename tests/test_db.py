@@ -2021,8 +2021,13 @@ class TestCloseSingletonConnections:
 
         get_system_db().close()
         close_singleton_connections()
-        # Second call must not raise even though both globals are already None.
         close_singleton_connections()
+
+        import src.db as db_module
+
+        assert db_module._system_db_conn is None
+        assert db_module._analytics_db_conn is None
+        assert get_system_db().execute("SELECT 1").fetchone() == (1,)
 
     def test_also_closes_ducklake_sessions(self, tmp_path, monkeypatch):
         """A ducklake attach (file lock or PG catalog conn) must not survive

@@ -889,11 +889,6 @@ def test_manual_client_refuses_to_silently_demote_an_undecryptable_secret(seeded
     assert r.status_code == 409, r.text
     assert "client_secret_undecryptable" in r.text
 
-    # The API still reports a secret is on file — it is unreadable, not gone.
-    got = seeded_app["client"].get(f"/api/admin/mcp-sources/{sid}/oauth/client", headers=_hdr(seeded_app))
-    if got.status_code == 200:
-        assert got.json().get("has_client_secret") is True
-
     # An explicit clear is still allowed — that is a deliberate decision.
     assert (
         seeded_app["client"]

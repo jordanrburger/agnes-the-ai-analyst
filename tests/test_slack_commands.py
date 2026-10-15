@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import pytest
 
 from tests._slack_vault import slack_vault_fixture  # noqa: F401
 from tests._system_db import migrated_system_db
+from tests.chat_fakes import _wait_until
 
 
 @pytest.fixture(autouse=True)
@@ -217,7 +219,7 @@ def test_agnes_happy_path_keys_on_im_channel(monkeypatch):
 
     async def _run():
         await cmds.dispatch_command(app, cmd)
-        import asyncio as _a; await _a.sleep(0.1)
+        await _wait_until(lambda: eph == [("https://r/1", "the answer")])
     __import__("asyncio").run(_run())
 
     mgr = app.state.chat_manager
@@ -334,7 +336,8 @@ def test_agnes_new_no_existing_still_confirms(monkeypatch):
     cmd = {"command": "/agnes-new", "text": "", "user_id": "U1",
            "channel_id": "C1", "response_url": "https://r/6"}
     __import__("asyncio").run(cmds.dispatch_command(app, cmd))
-    assert eph  # always confirms
+    assert [url for url, _ in eph] == ["https://r/6"]
+    assert eph[0][1].startswith("No active Agnes session to archive")
 
 
 def test_agnes_status_reports_count_and_cap(monkeypatch):
@@ -456,15 +459,19 @@ def test_help_body_is_nonempty_and_lists_commands():
     assert "/agnes-status" in body
 
 
-def test_dispatch_command_routes_unknown_to_noop():
+def test_dispatch_command_routes_unknown_to_noop(caplog):
     """Unknown command must not raise — log + return."""
     from services.slack_bot import commands as cmds
 
     cmd = {"command": "/nope", "text": "", "user_id": "U1",
            "channel_id": "C1", "response_url": "https://r/x"}
 
-    # Should complete without raising.
-    asyncio.run(cmds.dispatch_command(app=object(), cmd=cmd))
+    with caplog.at_level(logging.INFO, logger=cmds.logger.name):
+        asyncio.run(cmds.dispatch_command(app=object(), cmd=cmd))
+
+    assert [r.getMessage() for r in caplog.records if r.name == cmds.logger.name] == [
+        "unknown slash command: /nope"
+    ]
 
 
 def test_run_logged_swallows_and_posts_ephemeral(monkeypatch):

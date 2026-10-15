@@ -387,17 +387,66 @@ class TestServerConfigRefusesOffAllowlistEnvNames:
         saved = yaml.safe_load(self._overlay_path(seeded_app).read_text())
         assert saved["data_source"]["keboola"]["token_env"] == "KEBOOLA_STORAGE_TOKEN"
 
-    def test_an_empty_name_is_accepted(self, seeded_app):
-        resp = self._post(seeded_app, {"data_source": {"keboola": {"token_env": ""}}})
+    @pytest.mark.parametrize(
+        ("sections", "override", "saved"),
+        [
+            pytest.param({"data_source": {"keboola": {"token_env": ""}}}, None, None, id="empty-name"),
+            pytest.param(
+                {"data_source": {"keboola": {"token_env": "MY_DEPLOYMENT_KBC_TOKEN"}}},
+                "MY_DEPLOYMENT_KBC_TOKEN",
+                None,
+                id="operator-override-makes-a-custom-name-savable",
+            ),
+            pytest.param(
+                {"extraction": {"anonymization": {"hmac_key_env": "AGNES_ANONYMIZATION_HMAC_KEY"}}},
+                None,
+                None,
+                id="anonymization-hmac-default-name",
+            ),
+            pytest.param(
+                {"extraction": {"anonymization": {"llm": {"api_key_env": "AGNES_ANONYMIZATION_LLM_HOUSE_KEY"}}}},
+                None,
+                None,
+                id="anonymization-llm-key-under-the-prefix",
+            ),
+            pytest.param(
+                {"connectors": {"globals": {"SOME_TOOL_env": SERVER_SECRET_ENV}}},
+                None,
+                None,
+                id="free-form-connectors-section-is-not-policed",
+            ),
+            pytest.param(
+                {"data_source": {"keboola": {"token_env": "   "}}}, None, None, id="whitespace-only-name-reads-as-unset"
+            ),
+            pytest.param(
+                {
+                    "extraction": {
+                        "anonymization": {
+                            "hmac_key_env": " AGNES_ANONYMIZATION_HMAC_KEY ",
+                            "llm": {"api_key_env": " AGNES_ANONYMIZATION_LLM_HOUSE_KEY "},
+                        }
+                    }
+                },
+                None,
+                None,
+                id="padded-anonymization-name-accepted-because-its-reader-trims",
+            ),
+            pytest.param(
+                {"data_source": {"keboola": {"token_env": None}}},
+                None,
+                {},
+                id="non-string-value-is-left-to-the-shape-validators",
+            ),
+        ],
+    )
+    def test_an_accepted_value_is_saved(self, seeded_app, monkeypatch, sections, override, saved):
+        if override:
+            monkeypatch.setenv("AGNES_CONFIG_SECRET_ENVS", override)
+
+        resp = self._post(seeded_app, sections)
 
         assert resp.status_code == 200, resp.text
-
-    def test_operator_override_makes_a_custom_name_savable(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_CONFIG_SECRET_ENVS", "MY_DEPLOYMENT_KBC_TOKEN")
-
-        resp = self._post(seeded_app, {"data_source": {"keboola": {"token_env": "MY_DEPLOYMENT_KBC_TOKEN"}}})
-
-        assert resp.status_code == 200, resp.text
+        assert yaml.safe_load(self._overlay_path(seeded_app).read_text()) == (sections if saved is None else saved)
 
     def test_snowflake_key_env_fields_are_gated_too(self, seeded_app):
         resp = self._post(
@@ -422,14 +471,6 @@ class TestServerConfigRefusesOffAllowlistEnvNames:
         assert "extraction.anonymization.hmac_key_env" in detail
         assert "AGNES_ANONYMIZATION_HMAC_KEY" in detail
 
-    def test_the_anonymization_hmac_default_name_is_accepted(self, seeded_app):
-        resp = self._post(
-            seeded_app,
-            {"extraction": {"anonymization": {"hmac_key_env": "AGNES_ANONYMIZATION_HMAC_KEY"}}},
-        )
-
-        assert resp.status_code == 200, resp.text
-
     def test_the_anonymization_llm_key_must_stay_under_its_prefix(self, seeded_app):
         resp = self._post(
             seeded_app,
@@ -438,25 +479,6 @@ class TestServerConfigRefusesOffAllowlistEnvNames:
 
         assert resp.status_code == 422, resp.text
         assert "AGNES_ANONYMIZATION_LLM_" in resp.json()["detail"]
-
-    def test_an_anonymization_llm_key_under_the_prefix_is_accepted(self, seeded_app):
-        resp = self._post(
-            seeded_app,
-            {"extraction": {"anonymization": {"llm": {"api_key_env": "AGNES_ANONYMIZATION_LLM_HOUSE_KEY"}}}},
-        )
-
-        assert resp.status_code == 200, resp.text
-
-    def test_the_free_form_connectors_section_is_not_policed(self, seeded_app):
-        """`connectors` is admin-typed and served verbatim to every principal;
-        Agnes never resolves a name from it, so a key that merely ends in
-        `_env` there is data, not a secret reference."""
-        resp = self._post(
-            seeded_app,
-            {"connectors": {"globals": {"SOME_TOOL_env": SERVER_SECRET_ENV}}},
-        )
-
-        assert resp.status_code == 200, resp.text
 
     def test_a_round_tripped_redaction_sentinel_is_not_mistaken_for_a_name(self, seeded_app):
         """`token_env` matches `_is_secret_key`, so GET masks it to `***`. A
@@ -490,32 +512,6 @@ class TestServerConfigRefusesOffAllowlistEnvNames:
         assert "data_source.keboola.token_env" in resp.json()["detail"]
         assert not self._overlay_path(seeded_app).exists()
 
-    def test_a_whitespace_only_name_reads_as_unset(self, seeded_app):
-        """Blank is "use the default" to every reader, so it is not a refusal."""
-        resp = self._post(seeded_app, {"data_source": {"keboola": {"token_env": "   "}}})
-
-        assert resp.status_code == 200, resp.text
-
-    def test_a_padded_anonymization_name_is_accepted_because_its_reader_trims(self, seeded_app):
-        """The mirror of the test above, and the reason normalization belongs to
-        the per-field rule rather than the walk: `_hmac_key_env_name` and
-        `self_hosted_endpoint`'s `_cfg` both `.strip()` before their allowlist
-        check, so a padded name there is a working config — refusing it would
-        reject something the runtime accepts."""
-        resp = self._post(
-            seeded_app,
-            {
-                "extraction": {
-                    "anonymization": {
-                        "hmac_key_env": " AGNES_ANONYMIZATION_HMAC_KEY ",
-                        "llm": {"api_key_env": " AGNES_ANONYMIZATION_LLM_HOUSE_KEY "},
-                    }
-                }
-            },
-        )
-
-        assert resp.status_code == 200, resp.text
-
     def test_a_padded_anonymization_name_is_still_held_to_its_own_allowlist(self, seeded_app):
         """Trimming is not a bypass — the name still has to clear the narrower
         producer-key allowlist after the strip."""
@@ -526,8 +522,3 @@ class TestServerConfigRefusesOffAllowlistEnvNames:
 
         assert resp.status_code == 422, resp.text
         assert "extraction.anonymization.hmac_key_env" in resp.json()["detail"]
-
-    def test_a_non_string_value_is_left_to_the_shape_validators(self, seeded_app):
-        resp = self._post(seeded_app, {"data_source": {"keboola": {"token_env": None}}})
-
-        assert resp.status_code == 200, resp.text

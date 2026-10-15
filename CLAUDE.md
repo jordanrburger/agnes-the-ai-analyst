@@ -715,8 +715,9 @@ an area's tests down, explicit invocation only); planning —
 `agnes-wayfinder` (the pre-plan map, for efforts too foggy to plan yet);
 triage — `agnes-feedback-triage` (turning a channel of user reports into
 tracked work; verify against `main` before filing anything),
-`agnes-backlog` (one sentence to a deduplicated, swept issue; files it only
-after the person approves the proposal) and
+`agnes-backlog` (one sentence to a deduplicated, swept issue; files it once
+the drafts pass the lint and a last duplicate check, without waiting for
+approval, or only prints the plan on a dry run) and
 `stale-pr-sweep` (why each idle PR is stuck, and who has to act) and
 `merge-queue-babysit` (why the merge queue ejected one of your PRs, and the
 one action that allows);

@@ -117,6 +117,12 @@ by itself once it is ready, running the version you last published. Keep
 anything that must last — such as submitted answers — in app-owned tables
 (above), not inside the app itself.
 
+An always-on internal app, or an internal app using pause mode, restarts briefly
+about once a year to renew its credentials. A pause-mode app loses its in-memory
+state during that restart. A draft, an external-repo app, or an app whose live branch has a commit
+that was never deployed must be redeployed within a year or its data access stops. Existing credentials keep working until
+they are replaced.
+
 ## Linking an app that runs elsewhere
 
 You can also list an app that is hosted somewhere else — a BI report, a
@@ -179,4 +185,16 @@ the deploy, the command fails and the app shows the state **error**; read
 `agnes app share` sets the **complete** list of groups each time, so name
 every group that should keep access. A hosted app's code lives in a git
 repository {{ brand }} keeps for it; `agnes app git-credential <slug>` gives
-you a way to clone and push to it from your own machine. Inside the {{ brand }} chat sandbox git goes through a relay, so no credential is ever handed to the conversation.
+you a URL with an embedded push credential valid for 24 hours and limited
+to this app's repository. A local agnes MCP server signed in with a personal
+access token, and the browser, also return an embedded credential; one minted
+by a personal access token is revoked with that token.
+
+Inside the {{ brand }} chat sandbox git goes through a credential-free relay,
+so no push credential is handed to the conversation. An MCP client connected
+through OAuth (a connector) gets a repository URL without an embedded
+credential; a client configured with a personal access token gets the 24-hour
+credential instead. Git asks for credentials: the username can be anything,
+and the password is your Agnes personal access token, optionally stored in
+your git credential helper. You can also run `agnes app git-credential <slug>`
+in a terminal. Never paste your token into chat.

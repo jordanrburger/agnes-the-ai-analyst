@@ -274,7 +274,9 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Allowed login email domains | — | `auth.allowed_domain` | `[]` | `get_allowed_domains()` |
 | Full auth block | — | `auth` | `{}` | `get_auth_config()` |
 | SSRF allowlist — hostnames exempt from the private/reserved-network guard on **all** admin URLs routed through the shared validator (marketplace + initial-workspace clone URLs, Keboola `stack_url`, server-config URL fields), not just clone URLs; use for an internal git host on a private network (e.g. on-prem GitHub Enterprise). List or comma-string. Empty = guard fail-closed. | `AGNES_SSRF_ALLOWED_HOSTS` | `security.ssrf_allowed_hosts` | `""` (fail-closed) | `get_ssrf_allowed_hosts()` |
-| Hosted data apps block (`enabled`, `runtime_image`, `subdomain_base`, `default_idle_timeout_s`, `default_sleep_mode`, `default_mem_limit`, `default_cpus`, `max_apps_per_user`, `container_pids_limit`, `container_read_only`) — see [`DEPLOYMENT.md`](DEPLOYMENT.md#data-apps) | — | `data_apps` | `{}` (feature off) | `get_data_apps_config()` |
+| Hosted data apps block (`enabled`, `runtime_image`, `subdomain_base`, `default_idle_timeout_s`, `default_sleep_mode`, `default_mem_limit`, `default_cpus`, `max_apps_per_user`, `container_pids_limit`, `container_read_only`, `credential_refresh_days`, `credential_expiry_warning_days`) — see [`DEPLOYMENT.md`](DEPLOYMENT.md#data-apps) | — | `data_apps` | `{}` (feature off) | `get_data_apps_config()` |
+
+Hosted-app credentials expire after 365 days. `data_apps.credential_refresh_days` (default 30) sets the renewal window; `data_apps.credential_expiry_warning_days` (default 14) sets the audit-only warning window for credentials that were not rotated. Both are integers clamped to 1–364 days, read on every call and editable in `/admin/server-config`. Automatic redeploy renews only internal non-draft apps whose `agnes-live` branch still points at the deployed commit; drafts, external-repo and linked apps are excluded.
 
 ### Connection ownership (`source_connections` vs `instance.yaml`)
 
@@ -481,12 +483,27 @@ into the reserved miscellaneous topic; `min_conversations` (default `100`,
 clamped `10`-`100000`) is the floor below which a fit refuses rather than
 emitting a degenerate result; `refit_interval_days` (default `7`, clamped
 `1`-`365`) and `refit_drift_threshold` (default `0.20`, clamped
-`0.01`-`1.0`) each independently trigger a refit; `random_seed` (default
+`0.01`-`1.0`) each independently trigger a refit, which starts from the
+current topics; `cold_refit_interval_days` (default `30`, clamped
+`1`-`3650`, editable in `/admin/server-config`) is how often a refit starts
+from scratch instead; `random_seed` (default
 `42`, clamped `0`-`2147483647`) is passed to `KMeans` for
 reproducibility; `max_embed_per_run` (default `2000`, clamped `1`-`50000`)
 bounds one assign tick's embedding work. See
 [`session-analysis.md`](session-analysis.md#clustering-leaf-topics) for the
 full reference.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Recurring-failure issue reports (`None` = off) | `session_analysis.failure_issues.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
+
+Also needs `session_analysis.enabled` and Postgres. `min_conversations`
+(default `3`, clamped `1`-`10000`) and `min_users` (default `2`, clamped
+`1`-`1000`) are the filing threshold within `window_days` (default `14`,
+clamped `1`-`365`); `max_sessions_per_update` (default `25`, clamped
+`1`-`200`) caps the conversation links one report or comment lists. Read on
+every run. See
+[`session-analysis.md`](session-analysis.md#recurring-failures-become-issues).
 
 ### Corporate memory
 

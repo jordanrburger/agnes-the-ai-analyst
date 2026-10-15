@@ -23,8 +23,6 @@ def client_with_admin(monkeypatch, tmp_path: Path):
     user, return (client, token).
     """
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    # Disable LLM guardrails so the test boot doesn't warn about API keys.
-    monkeypatch.setenv("AGNES_DISABLE_GUARDRAILS", "1")
 
     from app.main import app
 

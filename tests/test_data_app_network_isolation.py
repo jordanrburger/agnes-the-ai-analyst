@@ -346,7 +346,9 @@ class TestTheReadinessProbeIsBounded:
         import threading
         import time
 
+        import services.apps_runner.api as runner
         from services.apps_runner.api import _PROBE_POOL_WORKERS, _exec_with_deadline
+        from tests._wait import wait_until
 
         release = threading.Event()
 
@@ -362,7 +364,7 @@ class TestTheReadinessProbeIsBounded:
         try:
             for _ in range(_PROBE_POOL_WORKERS):
                 threading.Thread(target=_hold, daemon=True).start()
-            time.sleep(1.5)  # every caller has given up; every slot is still held
+            wait_until(lambda: runner._probe_slots._value == 0)
 
             started = time.monotonic()
             with pytest.raises(TimeoutError, match="slot free"):

@@ -18,6 +18,7 @@ from services.slack_bot.binding import (
 from src.db import _ensure_schema, get_system_db
 from tests._slack_vault import slack_vault_fixture  # noqa: F401
 from tests._system_db import migrated_system_db
+from tests.chat_fakes import _wait_until
 
 
 @pytest.fixture(autouse=True)
@@ -599,9 +600,7 @@ def test_slack_dm_assistant_message_reaches_thread(monkeypatch):
 
     async def _run():
         await ev.dispatch_event(app, event)
-        # The attach() task scheduled by _handle_dm runs in the same loop.
-        # Give it a beat to drain the simulated assistant_message frame.
-        await asyncio.sleep(0.2)
+        await _wait_until(lambda: any(text == "echo: hello agnes" and ch == "D1" for ch, _ts, text in sent))
 
     asyncio.run(_run())
 
@@ -1868,10 +1867,13 @@ def test_claim_busy_is_retried_until_the_first_producer_lets_go(monkeypatch):
     conn = _mention_env(monkeypatch, "dedup-busy")
 
     class _ClaimingMgr(_FakeMgr):
+        refusals = 0
+
         async def send_user_message(self, chat_id, text, **kw):
             from app.chat.manager import UserMessageClaimBusy
 
             if not await claim_user_message(chat_id, kw["client_msg_id"]):
+                self.refusals += 1
                 raise UserMessageClaimBusy(chat_id, kw["client_msg_id"])
             self.sent.append((chat_id, text))
 
@@ -1883,7 +1885,7 @@ def test_claim_busy_is_retried_until_the_first_producer_lets_go(monkeypatch):
         handler = asyncio.create_task(
             ev._handle_mention(app, {"channel": "C_OK", "ts": "9.32", "user": "U_OK", "text": "<@U07BOT> hi"})
         )
-        await asyncio.sleep(0.05)
+        await _wait_until(lambda: mgr.refusals == 1)
         assert mgr.sent == []
         await release_user_message_claim("sess_new", "slack:C_OK:9.32")
         await handler
@@ -1893,6 +1895,7 @@ def test_claim_busy_is_retried_until_the_first_producer_lets_go(monkeypatch):
     finally:
         reset_coordination_for_tests()
     assert len(mgr.sent) == 1
+    assert mgr.refusals == 1
     assert mgr.sent[0][1].endswith("\nhi")
 
 
@@ -1985,8 +1988,9 @@ def test_overlapping_redelivery_waits_for_the_first_handler(monkeypatch):
         first = asyncio.create_task(ev.dispatch_event(None, event))
         await asyncio.sleep(0)
         second = asyncio.create_task(ev.dispatch_event(None, dict(event)))
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
         assert peak == [1]
+        assert not second.done()
         gate.set()
         await asyncio.gather(first, second)
 
@@ -2018,8 +2022,9 @@ def test_overlapping_redelivery_is_handled_when_the_first_handler_fails(monkeypa
         first = asyncio.create_task(ev.dispatch_event(None, event))
         await asyncio.sleep(0)
         second = asyncio.create_task(ev.dispatch_event(None, dict(event)))
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
         assert calls == ["9.35"]
+        assert not second.done()
         gate.set()
         with pytest.raises(RuntimeError):
             await first

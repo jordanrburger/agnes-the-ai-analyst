@@ -94,9 +94,8 @@ def test_registered_and_in_usage_package_on_pg_only(seeded_app_both, state_backe
         assert not ({ISSUES_ID, COMMENTS_ID} & members)
 
 
+@pytest.mark.pg_only
 def test_reporter_sees_only_own_rows_and_admin_replies(seeded_app_both, state_backend):
-    if state_backend != "pg":
-        pytest.skip("PG-only table")
     _boot()
     _grant_usage_package(ANALYST_ID)
     repo = issue_reports_repo()
@@ -133,9 +132,8 @@ def test_reporter_sees_only_own_rows_and_admin_replies(seeded_app_both, state_ba
     assert [r[0] for r in comments.json()["rows"]] == ["on it"]
 
 
+@pytest.mark.pg_only
 def test_admin_sees_every_row(seeded_app_both, state_backend):
-    if state_backend != "pg":
-        pytest.skip("PG-only table")
     _boot()
     repo = issue_reports_repo()
     repo.create(

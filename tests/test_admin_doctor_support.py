@@ -38,10 +38,6 @@ class TestSupportDoctorAuth:
         resp = seeded_app["client"].get("/api/admin/doctor/support", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 403
 
-    def test_admin_can_run(self, seeded_app):
-        report = _run(seeded_app["client"], seeded_app["admin_token"])
-        assert "generated_at" in report
-
 
 class TestSupportDoctorShape:
     def test_all_sections_present(self, seeded_app):

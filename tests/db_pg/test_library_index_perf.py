@@ -51,6 +51,7 @@ under 1 MB; see that test's own comment for the honest accounting.
 
 from __future__ import annotations
 
+import json
 import secrets
 import time
 from pathlib import Path
@@ -582,9 +583,11 @@ def _seed_facet_graph(pg_engine) -> None:
         conn.execute(
             sa.text(
                 "INSERT INTO claims (id, fact_id, corpus_file_id, corpus_id, file_sha256, quote, quote_hash) "
-                "VALUES (:id, :fact_id, :corpus_file_id, :corpus_id, :file_sha256, :quote, :quote_hash)"
+                "SELECT id, fact_id, corpus_file_id, corpus_id, file_sha256, quote, quote_hash "
+                "FROM jsonb_to_recordset(CAST(:rows AS jsonb)) AS r(id text, fact_id text, corpus_file_id text, "
+                "corpus_id text, file_sha256 text, quote text, quote_hash text)"
             ),
-            claims,
+            {"rows": json.dumps(claims)},
         )
 
 

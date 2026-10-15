@@ -252,7 +252,7 @@ def test_resolve_send_target_none_when_endpoint_blank(monkeypatch):
 
 
 def test_validate_headers_accepts_normal_headers():
-    ut.validate_headers({"Authorization": "Bearer tok", "X-Team": "data-eng"})  # no raise
+    assert ut.validate_headers({"Authorization": "Bearer tok", "X-Team": "data-eng"}) is None
 
 
 @pytest.mark.parametrize("value", [" Bearer tok", "Bearer tok ", "Bearer\u00a0tok", "Bearer\ttok"])

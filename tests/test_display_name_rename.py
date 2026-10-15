@@ -82,6 +82,7 @@ class TestAdminEndpoint:
     def test_name_at_the_limit_is_accepted(self, seeded_app):
         r = _patch_user(seeded_app, "analyst1", "x" * 120)
         assert r.status_code == 200, r.text
+        assert users_repo().get_by_id("analyst1")["name"] == "x" * 120
 
     def test_omitting_the_name_leaves_it_alone(self, seeded_app):
         r = seeded_app["client"].patch(

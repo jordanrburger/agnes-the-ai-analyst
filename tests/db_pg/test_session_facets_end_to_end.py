@@ -42,7 +42,6 @@ _LLM_REPLY = {
     "user_acknowledgment": True,
     "follow_up_question": False,
     "task_completed": True,
-    "estimated_satisfaction": 5,
     "user_sentiment": "positive",
     "task_success_confidence": 0.9,
     "explicit_feedback": "",
@@ -105,11 +104,15 @@ def test_the_analyst_driver_produces_rows_through_the_real_runner(
     db_pg.dispose()
 
     sessions = tmp_path / "user_sessions"
+    monkeypatch.setenv("SESSION_DATA_DIR", str(sessions))
     _write_analyst_session(sessions, "alice", "real-work.jsonl", "sess-analyst-1")
 
     from services.session_pipeline.runner import run_processor
     from services.session_processors.facets import FacetsProcessor
-    from src.repositories import session_facets_repo
+    from services.session_processors.usage import UsageProcessor
+    from src.repositories import session_facets_repo, users_repo
+
+    users_repo().create(id="alice", email="alice@test.com", name="Alice")
 
     extractor = ScriptedExtractor()
     proc = FacetsProcessor(
@@ -132,6 +135,14 @@ def test_the_analyst_driver_produces_rows_through_the_real_runner(
     # Provenance names the model that actually ran.
     assert row["model"] == "scripted-test-model"
     assert extractor.calls, "the LLM was never reached"
+    assert row["user_id"] == "alice"
+
+    from app.api.admin_session_analysis import _locate_analyst_record
+
+    run_processor(None, UsageProcessor(), session_data_dir=sessions)
+    relocated = _locate_analyst_record("sess-analyst-1")
+    assert relocated is not None
+    assert relocated.user_id == "alice"
 
 
 def test_an_exported_chat_session_is_not_also_analysed_as_analyst(
@@ -245,51 +256,30 @@ def test_the_admin_api_reports_the_aggregate_over_real_rows(
     assert by_source == {"analyst": 2}
 
 
-def test_the_chat_driver_never_sees_a_system_identity_session(pg_engine_with_schema, tmp_path, monkeypatch):
-    """The chat corpus, end to end against real Postgres. The semantic
-    drafter's headless auto-draft turn sits in ``chat_sessions`` like
-    anyone's conversation; the driver must extract the person's and never
-    even fetch the drafter's -- no row, no paid LLM call. The exclusion is
-    ``list_completed_between``'s, so the page the driver advances its
-    watermark from is formed without the plumbing in the first place.
-    """
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    from src import db_pg
-
-    db_pg.dispose()
-
+def _seed_settled_chat(engine, email: str, surface, agent_id: str | None = None) -> str:
     import sqlalchemy as sa
 
-    from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
-    from app.chat.types import Surface
-    from src.repositories import chat_message_repo, chat_session_repo, users_repo
+    from src.repositories import chat_message_repo, chat_session_repo
 
-    ensure_semantic_drafter_user()
-    users_repo().create(id="alice-1", email="alice@test.com", name="Alice")
-    # Older than the settle window, so both sessions are eligible this tick.
     an_hour_ago = datetime.now(UTC) - timedelta(hours=1)
-
-    def _seed_chat(email: str, surface: Surface) -> str:
-        s = chat_session_repo().create_session(user_email=email, surface=surface)
-        chat_message_repo().append_message(session_id=s.id, role="user", content="break down revenue by region")
-        chat_message_repo().append_message(
-            session_id=s.id, role="assistant", content="Here it is, by region.", model="scripted-test-model"
+    s = chat_session_repo().create_session(user_email=email, surface=surface, agent_id=agent_id)
+    chat_message_repo().append_message(session_id=s.id, role="user", content="break down revenue by region")
+    chat_message_repo().append_message(
+        session_id=s.id, role="assistant", content="Here it is, by region.", model="scripted-test-model"
+    )
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_messages SET created_at = :ts WHERE session_id = :id"),
+            {"ts": an_hour_ago, "id": s.id},
         )
-        with pg_engine_with_schema.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE chat_messages SET created_at = :ts WHERE session_id = :id"),
-                {"ts": an_hour_ago, "id": s.id},
-            )
-            conn.execute(
-                sa.text("UPDATE chat_sessions SET last_message_at = :ts WHERE id = :id"),
-                {"ts": an_hour_ago, "id": s.id},
-            )
-        return s.id
+        conn.execute(
+            sa.text("UPDATE chat_sessions SET last_message_at = :ts WHERE id = :id"),
+            {"ts": an_hour_ago, "id": s.id},
+        )
+    return s.id
 
-    drafter_id = _seed_chat(SEMANTIC_DRAFTER_USER_EMAIL, Surface.API)
-    person_id = _seed_chat("alice@test.com", Surface.WEB)
 
+def _run_chat_driver(monkeypatch):
     import app.worker.kinds_session_facets as mod
     import connectors.llm as llm_mod
 
@@ -305,8 +295,34 @@ def test_the_chat_driver_never_sees_a_system_identity_session(pg_engine_with_sch
     )
     extractor = ScriptedExtractor()
     monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: extractor)
+    return mod.run_session_facets({}), extractor
 
-    result = mod.run_session_facets({})
+
+def test_the_chat_driver_never_sees_a_system_identity_session(pg_engine_with_schema, tmp_path, monkeypatch):
+    """The chat corpus, end to end against real Postgres. The semantic
+    drafter's headless auto-draft turn sits in ``chat_sessions`` like
+    anyone's conversation; the driver must extract the person's and never
+    even fetch the drafter's -- no row, no paid LLM call. The exclusion is
+    ``list_completed_between``'s, so the page the driver advances its
+    watermark from is formed without the plumbing in the first place.
+    """
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src import db_pg
+
+    db_pg.dispose()
+
+    from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
+    from app.chat.types import Surface
+    from src.repositories import users_repo
+
+    ensure_semantic_drafter_user()
+    users_repo().create(id="alice-1", email="alice@test.com", name="Alice")
+
+    drafter_id = _seed_settled_chat(pg_engine_with_schema, SEMANTIC_DRAFTER_USER_EMAIL, Surface.API)
+    person_id = _seed_settled_chat(pg_engine_with_schema, "alice@test.com", Surface.WEB)
+
+    result, extractor = _run_chat_driver(monkeypatch)
 
     assert result["processed"] == 1, result
     from src.repositories import session_facets_repo
@@ -318,3 +334,34 @@ def test_the_chat_driver_never_sees_a_system_identity_session(pg_engine_with_sch
     assert ids == {person_id}, ids
     assert drafter_id not in ids
     assert len(extractor.calls) == 1, f"expected one LLM call, got {len(extractor.calls)}"
+
+
+def test_a_chat_stores_its_owner_and_the_agent_profile_that_drove_it(pg_engine_with_schema, tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src import db_pg
+
+    db_pg.dispose()
+
+    from app.chat.types import Surface
+    from src.repositories import session_facets_repo, users_repo
+
+    users_repo().create(id="alice-1", email="alice@test.com", name="Alice")
+    agent_chat = _seed_settled_chat(pg_engine_with_schema, "alice@test.com", Surface.API, agent_id="agent-sales")
+    plain_chat = _seed_settled_chat(pg_engine_with_schema, "alice@test.com", Surface.WEB)
+
+    result, _extractor = _run_chat_driver(monkeypatch)
+    assert result["processed"] == 2, result
+
+    repo = session_facets_repo()
+    stored = {
+        r["thread_id"]: (r["user_id"], r["agent_id"])
+        for r in repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
+    }
+    assert stored == {agent_chat: ("alice-1", "agent-sales"), plain_chat: ("alice-1", None)}
+
+    filtered = repo.list_facets(
+        source="chat", category=None, succeeded=None, limit=10, offset=0, agent_id="agent-sales"
+    )
+    assert [r["thread_id"] for r in filtered] == [agent_chat]
+    assert repo.count_facets(source="chat", category=None, succeeded=None, agent_id="agent-unknown") == 0

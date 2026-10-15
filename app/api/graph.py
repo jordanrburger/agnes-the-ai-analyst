@@ -86,6 +86,17 @@ router = APIRouter(
 )
 
 
+class GraphTypeCount(BaseModel):
+    type: str
+    count: int
+
+
+class GraphTypeMapOut(BaseModel):
+    types: List[GraphTypeCount]
+    total: int
+    edge_types: List[GraphTypeCount]
+
+
 class GraphSearchRequest(BaseModel):
     # extra='forbid' (TCRD follow-up from a live finding): this endpoint had
     # no free-text parameter at all, so an unknown field like the `q` a
@@ -172,7 +183,7 @@ def facts_facets(
     return {"facets": facets}
 
 
-@router.get("/type-map")
+@router.get("/type-map", response_model=GraphTypeMapOut)
 def facts_type_map(scope: ReadScope = Depends(get_read_scope)) -> Dict[str, Any]:
     """Live counts per node type AND per edge (relationship) type over
     everything the caller can see — the head of the Library's Knowledge

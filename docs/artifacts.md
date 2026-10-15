@@ -113,22 +113,46 @@ and backups, is in the on-prem runbook:
   **per-VM prefix** `agnes/artifacts/<vm name>`, so instances sharing the
   one bucket never share object keys).
 
-Which VM gets a reader host: the module-wide `artifacts_host` applies to
-the **prod VM only** (a module call's variables reach every VM, and two VMs
-cannot both answer one hostname). A dev VM opts in with its own
-`artifacts_host`; `prod_instance.artifacts_host` overrides the module-wide
-value. Plan fails when Artifacts is enabled with no host anywhere, when two
-VMs resolve the same host, or when a VM's host equals its `domain` /
-`domain_alias`.
+Which VM gets a reader host, first match wins:
+
+1. the VM's own `artifacts_host` (`prod_instance.artifacts_host`,
+   `dev_instances[].artifacts_host`);
+2. on the **prod VM only**, the module-wide `artifacts_host` (a module
+   call's variables reach every VM, and two VMs cannot both answer one
+   hostname);
+3. on the **prod VM only**, `artifacts.<prod_instance.domain>`;
+4. nothing: a dev VM without its own `artifacts_host`, or a prod VM with an
+   empty `domain` and no explicit host, serves no Artifacts.
+
+So an instance whose prod reader host is `artifacts.<domain>` needs only
+`artifacts_enabled = true` in Terraform; set a host explicitly when it is
+anything else. A dev VM stays opt-in: nothing is derived for it, so turning
+Artifacts on never replaces a dev VM that did not ask for it. Serving a host
+still needs a DNS record for it and TLS on that VM: `tls_mode = "caddy"`
+with a non-empty VM `domain` (the reader-host site block has no `tls`
+directive, so Caddy's automatic HTTPS gets it a public ACME certificate
+whatever the primary site's issuer is; an explicit reader host does not stand
+in for the domain), or corporate-PKI cert-file mode (`tls_mode = "none"` with
+certificate files that `agnes-tls-rotate.sh` keeps on disk and that cover the
+reader host). A dev VM defaults to `tls_mode = "none"` without certificates,
+which starts no Caddy.
+Plan fails when Artifacts is enabled with no host anywhere, when two VMs
+resolve the same host, or when a reader host equals any VM's `domain` /
+`domain_alias` (names compare case-insensitively, ignoring a trailing dot).
 
 ```hcl
 module "customer" {
   # ...
-  artifacts_enabled = true
-  artifacts_host    = "hub.agnes.example.com"      # prod
+  artifacts_enabled = true                         # prod: artifacts.agnes.example.com
+  prod_instance = {
+    name   = "agnes-prod"
+    domain = "agnes.example.com"
+  }
   dev_instances = [{
     name           = "agnes-dev"
-    artifacts_host = "hub.dev.agnes.example.com"   # optional, dev opt-in
+    tls_mode       = "caddy"
+    domain         = "dev.agnes.example.com"
+    artifacts_host = "hub.dev.agnes.example.com"   # dev opt-in; nothing is derived for a dev VM
   }]
 }
 ```
@@ -146,7 +170,8 @@ serves Artifacts, and the same apply deletes the HMAC key and both secrets;
 the bucket and its objects are untouched, so rolling back is setting `s3`
 again.
 
-The `artifacts_hosts` output lists the resolved host per VM (`""` = off).
+The `artifacts_hosts` output lists the resolved host per VM, derived ones
+included (`""` = off); each needs a DNS record pointing at its VM.
 The module does **not** manage DNS for any hostname (not even the primary
 `domain`); DNS is operator-managed the same way the main domain already is.
 
@@ -2062,6 +2087,148 @@ list|add|remove|settings` and `agnes artifact events`; MCP `artifact_follow_list
 `personal_agent_settings`. Audit: `artifact.follow.add`,
 `artifact.follow.remove`, `personal_agent.settings.update`.
 
+## Personal artifact agent
+
+Each person who follows an artifact gets a **personal agent**, an ordinary agent
+profile they own (`My artifact agent`, memory writes off, never shareable:
+`409 personal_agent_not_shareable`), provisioned by the `personal-agent-provision`
+job the first time a follow is made. It watches the person's event feed and tells
+them in Agnes when something matters. Same switch as follows
+(`personal_artifact_agent`); decision record
+[ADR 0013](adr/0013-personal-agent-autonomous-wakes.md).
+
+**A wake is a worker job, not a chat.** The `personal-agent-sweep` job (every
+minute) claims, for each person whose agent is active, one durable batch of the
+feed events past their checkpoint: ten minutes after the oldest (`batch_window_minutes`),
+at once for a mention or a share. At most one batch is open per person, at most
+`max_wakes_per_day` start per UTC day and `instance_concurrency` run at once.
+The batch records its exact event positions; a filtered position is covered too,
+so the checkpoint never stalls on an event the person cannot see. The
+`personal-agent-wake` job then runs a bounded Messages loop with the agent's
+pinned model (default `claude-haiku-5-5`, SDK retries off): no session, no
+workspace, no sandbox. At most `max_model_calls` model calls, `max_tool_calls`
+tool calls and `wake_deadline_seconds` seconds; what is left over is
+`unfinished` and the batch is deferred with a `retry_at`.
+
+**What the agent can do.** Its tools are server functions, all evaluated as the
+owner with the admin flag removed and re-checked on every call: `artifact_get`,
+`artifact_read`, `artifact_diff`, `artifact_comments`, `artifact_versions`
+(`src/personal_agent/owner_reads.py`, the same `effective_level` and
+`user_can_read_thread` rules as the reader host) and three that only stage
+intents, `note`, `digest_add` and `message_owner`. An unknown tool name is
+refused. An event wake has no path to write an artifact, a rule or a setting, so
+text in a comment cannot make it change anything; the only effect outward is a
+message to the owner. Titles, comments, notes and content are fenced as
+untrusted. The final model text is never relayed: silence is a recorded
+disposition, not an inference.
+
+**Atomic finish.** `finalize` is one transaction: dispositions for every member
+event (`messaged`, `digest`, `unimportant`, `inaccessible`, `unfinished`), staged
+intents to `final` or `dropped` (a dependency on an artifact or thread the owner
+can no longer read drops it), the outbox, digest and note rows, the agent run
+(`trigger_kind` `event`, shown with cost under the agent's runs) and the
+checkpoint, which advances only when no member is `unfinished`. A retry of a
+crashed wake takes over with its new lease and reuses semantic keys (message: the
+artifact and sorted event ids; note: the artifact; digest: the event), so it never
+duplicates a message. Notes whose artifact is no longer readable leave later
+prompts.
+
+**Delivery.** `personal-agent-deliver` rechecks switch, pause, account and every
+dependency, then publishes to the Agnes inbox. Slack and Telegram are used only
+for `importance: high` and only when linked; the gate runs again immediately
+before each of those sends, each destination is tracked on its own and an
+unconfirmed send is `uncertain`, never resent. A link in the message that does
+not point at this instance's own hosts is replaced by `[link removed]` before a
+Slack or Telegram send. At most `max_messages_per_day` per UTC day, counted and
+claimed under a per-person lock so concurrent deliveries cannot exceed it. Existing mention and share notifications stay
+active and are not replaced.
+
+**Money.** `personal_agent_spend` reserves the upper bound of every model call
+(settled this month + outstanding reservations + the call's cap in tokens at model
+price, cache writes included) under a per-person lock before the call and
+settles it with the real usage. A call whose outcome is unknown keeps its
+reservation; a reservation unsettled for five wake deadlines becomes `unknown`.
+At `autonomous_budget_usd` (2) per calendar month wakes are deferred to the first
+of the next month and the settings show `pause_reason: budget`.
+
+**Pause and rules.** A person pauses with `PATCH /api/me/personal-agent/settings
+{"paused": true}`: no further model calls, staged messages are dropped, the batch
+is deferred without a `retry_at` and resumes when they resume. Standing rules are
+proposed by chatting with the personal agent and applied only by the person: the
+MCP tools `personal_agent_rule_set` and `personal_agent_rule_remove` need
+interactive approval, show the rule text, and the server accepts them only for a
+chat session of the caller's own personal agent, on a web or chat surface, with
+an open turn of that person and no schedule, trigger, delegation or API run
+behind it. Even then they only create a pending change (`state: proposed`, at
+most 20 at a time); the rule or removal takes effect when the person confirms it
+with `POST /api/me/personal-agent/rules/{rule_id}/confirmation` (`agnes personal-agent
+rules confirm ID`) or drops it with `.../reject`. Both are refused
+(`require_human_credential`: `403 sandbox_credential_not_allowed`) to an agent
+session and to any credential that carries one, are CLI and REST only, and are never MCP tools, so
+an agent cannot approve its own proposal. A confirm re-checks the target rule and
+the length limit. The rule's `source_message_id` is the executing turn's human
+message, taken from the turn record, never from the arguments. Rules are
+versioned (a replacement supersedes the old one) and limited to
+`personal_agent.rules_max_chars` (4000) in total. Only active rules reach a wake's
+prompt.
+
+Settings (`/admin/server-config`, section `personal_agent`): `model`,
+`autonomous_budget_usd`, `max_wakes_per_day`, `batch_window_minutes`,
+`max_model_calls`, `max_tool_calls`, `max_input_tokens`, `max_output_tokens`,
+`wake_deadline_seconds`, `instance_concurrency`, `max_messages_per_day`,
+`rules_max_chars`.
+
+**Daily digest.** Once per local date (`personal_agent_settings.digest_local_time`
+in `timezone`, `08:00` UTC until set) the sweep enqueues a `personal-agent-digest`
+job per person whose agent is active and not paused. The job claims, in one
+transaction under a per-person lock, the digest items in state `pending` and the
+rows of the append-only `personal_agent_dispositions` log not yet claimed, writes
+the `personal_agent_digests` row (unique `(user_id, local_date)`, with its
+`timezone` and `cutoff_at`) and stages one outbox row. Nothing to report writes a
+row in state `empty` and sends nothing. A nonexistent local time (spring forward)
+is due at the first valid time after it, the repeated hour (fall back) produces
+no second digest, and after downtime only today's digest is made. Pausing stops
+digests; a digest staged before the pause is released back to `pending` and the
+next one covers it. The digest takes no model call and no budget, ignores
+`max_messages_per_day`, and is turned off with the `personal_agent_digest`
+switch. Items become `delivered` only after the inbox insert, which is idempotent
+on the outbox event key, so a retry after a crash reuses the row and sends one
+notification. An inbox destination left `uncertain` by a crash is reconciled by
+that key on the next delivery and each destination resumes on its own.
+
+**Reading a digest.** The page `/me/personal-agent` and `GET
+/api/me/personal-agent/digests[/{digest_id}]` recheck every item's dependencies
+(artifact and comment threads) as the person, admin flag removed, on every read;
+an item that fails is shown only as "N items no longer available". Changes the
+agent judged unimportant are listed with a "Report a missed change" action: `POST
+/api/me/personal-agent/missed {event_id}` accepts only an event in the caller's
+own dispositions (`404 event_not_found` otherwise), one report per event, counted
+as `missed_reports` in `GET /api/me/personal-agent`.
+
+**Suggested chat.** `message_owner` may carry `suggest_chat` (plain text, clipped
+to 500 characters). Delivery builds the link `/chat?agent=<slug>&q=<text>` from the
+agent binding, labels the draft "Suggested by your artifact agent" and sets it as
+the inbox item's link. It carries no artifact or session parameter; opening it
+prefills the composer and runs nothing until the person sends it, under the usual
+interactive authorization and approval policy (ADR 0013 §8).
+
+Surfaces: `GET /api/me/personal-agent` (binding, month spend, rules, the latest
+wakes with their disposition counts, parked items waiting and missed reports),
+`GET|POST /api/me/personal-agent/rules`, `DELETE
+/api/me/personal-agent/rules/{rule_id}` (`202` and `204`; the proposal appears in `GET`),
+`POST /api/me/personal-agent/rules/{rule_id}/confirmation|rejection`, `GET
+/api/me/personal-agent/digests` and `/digests/{digest_id}`, `POST
+/api/me/personal-agent/missed`; the page `/me/personal-agent`; CLI `agnes
+personal-agent runs|rules [confirm|reject ID]|digests|missed` and `agnes artifact
+follow settings --pause|--resume`; MCP `personal_agent_status`,
+`personal_agent_rules`, `personal_agent_digests`, `personal_agent_report_missed`,
+`personal_agent_rule_set`, `personal_agent_rule_remove`. Audit:
+`personal_agent.rule.set`, `personal_agent.rule.remove`,
+`personal_agent.rule.confirm`, `personal_agent.rule.reject`,
+`personal_agent.missed.report`, `personal_agent.settings.update`; the four
+`personal-agent-*` job kinds that run unattended (`provision`, `wake`, `sweep`,
+`deliver`) and `personal-agent-digest` write `job.run`.
+
 ## Comments
 
 Comments are the **one way someone who is not an Editor contributes** —
@@ -2304,12 +2471,48 @@ so each person sees only their own and Editors see all.
 **The helper.** When the switch is on, the document's script gets two calls on
 `window.Agnes`: `Agnes.formResponses()` (true when it is on) and
 `Agnes.respond({title, body})`. `respond` must be called from a click
-handler after `DOMContentLoaded`: it opens the confirmation window with
+handler or a form's bridged `submit` handler (below) after
+`DOMContentLoaded`: it opens the confirmation window with
 `window.open`, which a browser allows only for a user gesture. It resolves
 `{opened: true}` and rejects with `error.code` `popup_blocked`, `too_large`
 (the encoded answer would not fit in a URL), `not_enabled` or `invalid_body`
 (missing or blank `body`). The document learns nothing else: it never
 sees whether the reader pressed Save.
+
+**A `<form>` with a submit button works too.** The sandbox has no
+`allow-forms`, and a browser refuses a sandboxed form submission *before* it
+fires the `submit` event, so on its own a `submit` listener would never run.
+With the switch on, the helper bridges it. It notes every click on an
+enabled submit control inside a form in the capture phase (found along
+`composedPath()`, so a form inside an open shadow root, or an icon component
+inside the button, counts too; a closed shadow root hides its form from the
+helper, so a form there sends with a `type="button"` click handler instead),
+so a handler that
+stops propagation does not hide the click, and leaves the click itself alone:
+the document's click handlers run as usual, and the browser still tries its
+own submission, which the sandbox refuses with the console message `Blocked
+form submission ... 'allow-forms' permission is not set` (expected, and
+harmless). Once every click handler has run, in a zero-delay timer, the
+helper reads the click's own cancellation state: a click the document
+cancelled (`event.preventDefault()`, `event.returnValue = false`, or an
+inline or `onclick` handler returning `false`; a listener added with
+`addEventListener` must call `preventDefault()`, its return value is ignored)
+sends nothing. Otherwise it checks the control again (still
+connected, still an enabled submit control of a form), runs the form's
+constraint validation (unless `novalidate`/`formnovalidate`) and dispatches a
+synthetic, cancelable `SubmitEvent` with that `submitter` on the form. A
+submit control clicked from inside that form's own `submit` listener sends
+nothing, as in a normal form. `respond` called directly from the `submit`
+listener opens its window only while the click's transient user activation
+still holds: browsers keep it for timers this short (Chromium and Firefox for
+a few seconds, Safari for timers up to one second), but `respond` after an
+`await` or a slow request may be blocked as a pop-up.
+Only the button sends: Enter in a form field submits nothing (the helper
+cancels it), because a questionnaire with several fields must not be sent
+half filled by a reader pressing Enter in the first one. A synthetic event
+has no default action, so the bridge never makes a real submission,
+navigation or POST possible. A `type="button"` with a `click` listener needs
+no bridge and behaves the same.
 
 With the switch on, `window.Agnes` exists even in a document without live
 data, so a document must never test `window.Agnes` to detect live data: it
@@ -2319,16 +2522,19 @@ whether the form can send.
 
 **The confirmation window.** The answer travels in the URL *fragment* of
 `GET /p/{share_id}/respond`, which a browser never sends to a server, and
-`respond.js` (a static file, not author code) renders it as plain text in a
-page the author does not control, showing the reader who they are signed in
-as and the exact text. Nothing is stored until the reader presses Save, which
-`POST`s to `/p/{share_id}/responses` from that same page with the reader's own
-session and CSRF token. An anonymous reader of an instance-shared artifact is
+`respond.js` (a static file, not author code) renders it, as Markdown through
+the shared sanitizer (`AgnesMarkdown.render`), in a page the author does not
+control, showing the reader who they are signed in as and the exact text.
+Nothing is stored until the reader presses Save, which `POST`s to
+`/p/{share_id}/responses` from that same page with the reader's own session.
+A cookie-authenticated write must carry the reader host's own `Origin`
+(`require_own_origin`); a PAT caller without a reader cookie may omit
+`Origin`, but one it sends must still be the reader host's. An anonymous reader of an instance-shared artifact is
 sent to sign in first; the fragment does not survive the redirect, so they press
 Save again from the document afterwards. Answers: `201` with the comment
-thread; `401 sign_in_required`; `403 view_as_read_only` (an Editor previewing
-as another reader); `403 form_responses_disabled`; `422 form_response_empty`;
-`413 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
+thread; `403 sign_in_required`; `403 view_as_read_only` (an Editor previewing
+as another reader); `409 form_responses_disabled`; `422 form_response_empty`;
+`422 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
 default 32768 bytes). The usual comment gates apply (commenting rights, the
 hourly comment counter, no writes on a trashed artifact; `final` still accepts them).
 
@@ -4431,7 +4637,9 @@ main session cookie is scoped to the parent domain, so a request the
 document causes towards the main origin does carry an Admin reader's
 `access_token` (`SameSite=Lax` treats a sibling sub-domain as same-site).
 It still cannot change anything: the document cannot submit a form
-(`sandbox` without `allow-forms`, `form-action 'none'`) or `fetch` the main
+(`sandbox` without `allow-forms`, `form-action 'none'`; the form-responses
+helper's submit bridge only dispatches a synthetic `submit` event, which
+submits nothing) or `fetch` the main
 origin (`connect-src`), so the only request it can cause there is a GET
 navigation, and main-origin GETs do not
 mutate (logout is GET-confirm / POST-act; the MCP OAuth callback checks a
@@ -4448,8 +4656,9 @@ document no way to write: `connect-src 'none'`, `form-action 'none'` and no
 `allow-forms` stay as they are. `Agnes.respond` only opens a reader-host page
 and puts the proposed text in its URL fragment, which is never sent to a
 server, never logged and never in a `Referer`; the page is a static script
-that shows the text as plain text and writes only after the reader presses
-Save, with their own session and CSRF token. That page needs the opener
+that shows the text through the shared Markdown sanitizer and writes only
+after the reader presses Save, with their own session, from the reader host's
+own origin. That page needs the opener
 severed (`Cross-Origin-Opener-Policy` against a sandboxed opener, see the
 popup paragraph below), so the document cannot observe the outcome. A
 document can therefore make a reader's browser *offer* a comment, never post

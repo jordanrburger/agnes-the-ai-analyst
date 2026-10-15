@@ -67,9 +67,8 @@ def _notebook(session) -> str:
     return _agent_workspace_members(session).get(".claude/rules/agent_memory.md", b"").decode("utf-8")
 
 
+@pytest.mark.pg_only
 def test_a_shared_caller_gets_only_their_own_notes_until_the_owner_shares(shared_agent):
-    if shared_agent["backend"] != "pg":
-        pytest.skip("memory provenance is Postgres-only")
     env, agent_id, sessions = shared_agent["env"], shared_agent["agent_id"], shared_agent["sessions"]
     analyst_session = sessions["analyst@test.com"]
 
@@ -123,9 +122,8 @@ def test_a_shared_caller_gets_only_their_own_notes_until_the_owner_shares(shared
     assert OWNER_NOTE not in _notebook(analyst_session)
 
 
+@pytest.mark.pg_only
 def test_a_shared_callers_run_cannot_replace_a_note_it_did_not_write(shared_agent):
-    if shared_agent["backend"] != "pg":
-        pytest.skip("memory replacement is Postgres-only")
     from app.api.agent_memory import MemoryWriteRefused, current_memory_config, write_memory
     from src.repositories import agent_memories_repo, agents_repo
 
@@ -180,7 +178,9 @@ def test_the_backfill_attributes_a_note_only_to_an_unambiguous_writer(pg_engine)
     notes = {"m-exact": "s-exact", "m-folded": "s-folded", "m-twin": "s-twin", "m-none": None}
     with pg_engine.begin() as conn:
         for user_id, email in users.items():
-            conn.execute(sa.text("INSERT INTO users (id, email, name) VALUES (:id, :e, :e)"), {"id": user_id, "e": email})
+            conn.execute(
+                sa.text("INSERT INTO users (id, email, name) VALUES (:id, :e, :e)"), {"id": user_id, "e": email}
+            )
         for session_id, email in sessions.items():
             conn.execute(
                 sa.text("INSERT INTO chat_sessions (id, user_email, surface) VALUES (:id, :e, 'web')"),
