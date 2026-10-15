@@ -183,3 +183,30 @@ def test_feed_does_not_show_hidden_thread_to_admin_follower(env, pg_engine):
     service().create_comment(actor={"id": OWNER_ID, "level": "owner"}, artifact_id=pub["id"], body="Private note")
 
     assert [e for e in _feed(env, who="admin")["events"] if e["kind"] == "comment"] == []
+
+
+def test_missed_report_only_for_own_events(env, pg_engine):
+    pub = _create(env)
+    with pg_engine.connect() as conn:
+        mine = conn.execute(
+            sa.text("SELECT event_id FROM artifact_events WHERE artifact_id = :a ORDER BY id LIMIT 1"), {"a": pub["id"]}
+        ).scalar_one()
+    _sql(
+        pg_engine,
+        "INSERT INTO personal_agent_dispositions (id, user_id, batch_id, event_id, disposition) "
+        "VALUES ('pds_1', :uid, 'pab_1', :eid, 'unimportant')",
+        uid=READER_ID,
+        eid=mine,
+    )
+    c = env["c"]
+
+    stranger = c.post("/api/me/personal-agent/missed", json={"event_id": mine}, headers=env["owner"])
+    unknown = c.post("/api/me/personal-agent/missed", json={"event_id": "evt_nope"}, headers=env["reader"])
+    assert (stranger.status_code, unknown.status_code) == (404, 404)
+    assert c.get("/api/me/personal-agent", headers=env["reader"]).json()["missed_reports"] == 0
+
+    first = c.post("/api/me/personal-agent/missed", json={"event_id": mine}, headers=env["reader"])
+    again = c.post("/api/me/personal-agent/missed", json={"event_id": mine}, headers=env["reader"])
+    assert (first.status_code, first.json()["already_reported"]) == (201, False)
+    assert again.json()["already_reported"] is True
+    assert c.get("/api/me/personal-agent", headers=env["reader"]).json()["missed_reports"] == 1

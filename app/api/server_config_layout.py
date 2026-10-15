@@ -3000,6 +3000,13 @@ FIELDS: dict[str, _Field] = {
         "unit": "characters",
         "help": "Most characters of standing rules one person's personal agent keeps.",
     },
+    "features.personal_agent_digest_enabled": {
+        "label": "Send the daily personal agent digest",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Once a day, at each person's digest time, their personal agent sends one summary of what it parked and what it judged unimportant. Applies only while the personal artifact agent is on.",
+    },
     "features.report_actions_enabled": {
         "label": "Let reports start an agent action",
         "area": "server",

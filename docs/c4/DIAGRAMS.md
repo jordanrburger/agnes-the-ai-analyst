@@ -665,6 +665,7 @@ flowchart LR
   e_spaArtifacts -->|"Sharing [HTTPS]"| e_apiStackApi
   e_spaPersonal -->|"Agent memories and schedules [HTTPS]"| e_apiAgentsApi
   e_spaPersonal -->|"Issue reports [HTTPS]"| e_apiIssues
+  e_spaPersonal -->|"Personal artifact agent status, settings, digests and missed-change reports…"| e_apiArtifacts
   e_spaPersonal -->|"Notification inbox [HTTPS]"| e_apiOnboarding
   e_spaPersonal -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaPersonal -->|"Schedule overview, agent runs and run attention [HTTPS]"| e_gwAgentSessions
@@ -1504,6 +1505,7 @@ flowchart LR
   e_webhookReceivers["Webhook receivers<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
   e_spaArtifacts["Artifacts pages<br/>[Component in Web SPA: React]"]
+  e_spaPersonal["Personal pages<br/>[Component in Web SPA: React]"]
   e_apiConfig["Runtime configuration, switches and secrets<br/>[Component in role: api: Python]"]
   e_apiPatResolver["Caller resolution<br/>[Component in role: api: Python]"]
   e_apiAccess["Access gates<br/>[Component in role: api: Python]"]
@@ -1614,11 +1616,12 @@ flowchart LR
   e_cliPublish -->|"Artifacts, design systems and content systems [HTTPS]"| e_apiArtifacts
   e_cliAdminContent -->|"Artifacts administration [HTTPS]"| e_apiArtifacts
   e_spaArtifacts -->|"Artifacts, design systems and content systems [HTTPS]"| e_apiArtifacts
+  e_spaPersonal -->|"Personal artifact agent status, settings, digests and missed-change reports…"| e_apiArtifacts
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaArtifacts,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiArtifacts,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
+  class e_spaArtifacts,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiArtifacts,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
   class e_appState,e_stateDisk datastore
   class e_gcp,e_objectStore,e_googleFonts,e_smtpRelay,e_webhookReceivers,e_otlpCollector external
   class e_coordination infra
@@ -2550,7 +2553,7 @@ flowchart LR
   e_wkRuntime -->|"Per-job leases such as artifacts-refresh [Redis]"| e_coordination
   e_wkRuntime -->|"agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]"| e_wkProductJobs
   e_wkRuntime -->|"Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs…"| e_wkDeliveries
-  e_wkRuntime -->|"personal-agent-provision, -sweep, -wake and -deliver jobs [in-process]"| e_wkPersonalAgent
+  e_wkRuntime -->|"personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]"| e_wkPersonalAgent
   e_wkRuntime -->|"session-facets, session-topics, conversation-export and client-session…"| e_wkSessionAnalysis
   e_wkRuntime -->|"analytics-rebuild materializes the BigQuery extract [in-process]"| e_apiInstanceAdmin
   e_wkRuntime -->|"collections-purge runs the derived-table purge [in-process]"| e_apiCollectionsApi
@@ -2574,7 +2577,7 @@ flowchart LR
   e_wkPersonalAgent -->|"In-app notification of a message the agent decided to send [in-process]"| e_apiNotify
   e_wkPersonalAgent -->|"Slack and Telegram sends of high-importance messages [in-process]"| e_wkDeliveries
   e_wkPersonalAgent -->|"Opens and closes the agent run of a wake [in-process]"| e_gwAgentRuns
-  e_wkPersonalAgent -->|"personal_agents, batches, intents, outbox, digest items, notes, rules and the…"| e_appState
+  e_wkPersonalAgent -->|"personal_agents, batches, intents, outbox, digest items, digests, the…"| e_appState
   e_wkDeliveries -->|"HMAC-signed POST to an owner-registered URL, IP pinned after a public-address…"| e_webhookReceivers
   e_wkDeliveries -->|"Artifact watch digests [HTTPS]"| e_slack
   e_wkDeliveries -->|"Artifact watch digests [HTTPS]"| e_telegram

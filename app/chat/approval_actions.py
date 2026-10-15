@@ -973,6 +973,12 @@ def _rule_set(ctx: _Ctx) -> None:
     ctx.note("The rule takes effect only after you confirm it yourself with `agnes personal-agent rules confirm`.")
 
 
+def _missed_report(ctx: _Ctx) -> None:
+    ctx.strong("tell your personal agent it should have told you about a change")
+    ctx.fact("Change", _str(ctx.get("event_id")))
+    ctx.note("Your agent keeps a count of the changes you reported as missed.")
+
+
 def _rule_remove(ctx: _Ctx) -> None:
     rule_id = ctx.get("rule_id")
     ctx.strong("propose removing a standing rule from your personal agent")
@@ -1368,6 +1374,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_follow_remove": ("Stop following an artifact", _follow_remove),
     "personal_agent_rule_set": ("Propose a rule for your personal agent", _rule_set),
     "personal_agent_rule_remove": ("Propose removing a rule from your personal agent", _rule_remove),
+    "personal_agent_report_missed": ("Report a missed change to your personal agent", _missed_report),
     "artifact_watch_add": ("Watch an artifact", _watch_add),
     "artifact_watch_remove": ("Stop watching an artifact", _watch_remove),
     "artifact_watch_channel_add": ("Create a watch channel", _channel_add),

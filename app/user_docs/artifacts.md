@@ -819,6 +819,9 @@ copies any of the four. In the command line the Knowledge map is
   `agnes artifact follow settings --pause` and resume with `--resume`; its
   settings also show when it paused itself because this month's allowance for
   it was used up. See what it did with `agnes personal-agent runs`.
+  Once a day it also sends a digest of what it parked and how many changes it
+  left alone; read it, and report a change it should have told you about, at
+  [Your artifact agent](/me/personal-agent).
 - **Watch** an artifact someone shared with you — the *Watch* toggle on its
   row at [Artifacts](/artifacts) — to be told about new versions and
   comments. Manage what you watch and where the updates go at

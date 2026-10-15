@@ -1227,6 +1227,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "personal_agent_settings",
     "personal_agent_status",
     "personal_agent_rules",
+    "personal_agent_digests",
+    "personal_agent_report_missed",
     "personal_agent_rule_set",
     "personal_agent_rule_remove",
     "remember",
@@ -10971,6 +10973,63 @@ def register_foundation_tools(
             r = await c.get(f"{base_url}/api/me/personal-agent/rules", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return {"rules": r.json()}
+
+    @tool(read_only=True, title="List Personal Agent Digests")
+    async def personal_agent_digests(digest_id: str | None = None, limit: int = 7) -> dict:
+        """Read your personal artifact agent's daily digests: what it parked for you and the changes it judged unimportant.
+
+        Args:
+            digest_id: One digest's id; omit for the latest ones.
+            limit:     How many of the latest digests, 1 to 30 (default 7).
+
+        Returns ``{"digests": [{"id", "local_date", "timezone", "state", "items":
+        [{"summary", "artifact_title", "artifact_url", "event_id"}], "skipped":
+        [{"event_id", "kind", "artifact_title", "reported"}], "unavailable_count"}]}``.
+        Access is rechecked on every read; an entry you can no longer see is
+        only counted. Pass a ``skipped`` entry's ``event_id`` to
+        ``personal_agent_report_missed`` when the person says it mattered.
+        Mirrors ``GET /api/me/personal-agent/digests[/{id}]`` and
+        ``agnes personal-agent digests``.
+        """
+        async with httpx.AsyncClient() as c:
+            if digest_id:
+                r = await c.get(
+                    f"{base_url}/api/me/personal-agent/digests/{_path_segment(digest_id)}",
+                    headers=headers_fn(),
+                    timeout=30,
+                )
+                _raise_for_status_with_detail(r)
+                return {"digests": [r.json()]}
+            r = await c.get(
+                f"{base_url}/api/me/personal-agent/digests",
+                params={"limit": limit},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"digests": r.json()}
+
+    @tool(read_only=False, title="Report A Missed Change")
+    async def personal_agent_report_missed(event_id: str) -> dict:
+        """Tell your personal artifact agent that a change it judged unimportant was one the person wanted to hear about.
+
+        Use only when the person says so, naming a change from a digest.
+        Only an ``event_id`` from the person's own digest is accepted.
+
+        Args:
+            event_id: The ``event_id`` of a ``skipped`` entry from ``personal_agent_digests``.
+
+        Mirrors ``POST /api/me/personal-agent/missed`` and ``agnes personal-agent missed``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/me/personal-agent/missed",
+                json={"event_id": event_id},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=False, title="Set Personal Agent Rule")
     async def personal_agent_rule_set(text: str, replaces: str | None = None) -> dict:
