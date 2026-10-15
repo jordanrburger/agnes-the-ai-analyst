@@ -61,6 +61,17 @@ class PersonalAgentsPgRepository:
             )
             return self.get_in(conn, user_id)
 
+    def claim_budget_notice(self, user_id: str, period: str) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE personal_agents SET budget_notice_period = :period "
+                    "WHERE user_id = :uid AND budget_notice_period IS DISTINCT FROM :period RETURNING user_id"
+                ),
+                {"uid": user_id, "period": period},
+            ).first()
+        return row is not None
+
     def list_active_user_ids(self) -> list[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("SELECT user_id FROM personal_agents WHERE state = 'active' ORDER BY user_id"))
