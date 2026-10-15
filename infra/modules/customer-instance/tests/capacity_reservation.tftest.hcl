@@ -39,6 +39,23 @@ run "an_opted_in_vm_consumes_its_own_reservation" {
   }
 }
 
+run "a_machine_type_path_reserves_its_last_segment" {
+  command = plan
+
+  variables {
+    prod_instance = {
+      name                 = "agnes-prod"
+      machine_type         = "zones/europe-west1-b/machineTypes/n2d-standard-32"
+      capacity_reservation = true
+    }
+  }
+
+  assert {
+    condition     = google_compute_reservation.vm["agnes-prod-n2d-standard-32"].specific_reservation[0].instance_properties[0].machine_type == "n2d-standard-32"
+    error_message = "a machine type given as a path must reserve its last segment"
+  }
+}
+
 run "a_reservation_name_longer_than_gce_allows_is_refused" {
   command = plan
 

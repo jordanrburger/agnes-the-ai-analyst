@@ -899,7 +899,9 @@ resource "google_compute_address" "ip" {
 
 locals {
   capacity_reservations = {
-    for inst in local.all_instances : "${inst.name}-${inst.machine_type}" => inst
+    for inst in local.all_instances : "${inst.name}-${reverse(split("/", inst.machine_type))[0]}" => merge(inst, {
+      reserved_machine_type = reverse(split("/", inst.machine_type))[0]
+    })
     if inst.capacity_reservation
   }
   capacity_reservation_name_by_vm = { for name, inst in local.capacity_reservations : inst.name => name }
@@ -917,7 +919,7 @@ resource "google_compute_reservation" "vm" {
   specific_reservation {
     count = 1
     instance_properties {
-      machine_type = each.value.machine_type
+      machine_type = each.value.reserved_machine_type
     }
   }
 
