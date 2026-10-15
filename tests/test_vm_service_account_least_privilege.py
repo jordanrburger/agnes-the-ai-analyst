@@ -346,13 +346,39 @@ EXPECTED_DEFINITIONS = {
 }
 
 
+def _collapse_whitespace_outside_literals(expression):
+    output = []
+    in_literal = False
+    escaped = False
+    pending_space = False
+    for character in expression:
+        if in_literal:
+            output.append(character)
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                in_literal = False
+        elif character.isspace():
+            pending_space = True
+        else:
+            if pending_space and output:
+                output.append(" ")
+            pending_space = False
+            output.append(character)
+            if character == '"':
+                in_literal = True
+    return "".join(output)
+
+
 def _normalize(value):
     if isinstance(value, dict):
         return {key: _normalize(item) for key, item in sorted(value.items())}
     if isinstance(value, list):
         return [_normalize(item) for item in value]
     if isinstance(value, str) and value.startswith("${") and value.endswith("}"):
-        return "${" + " ".join(value[2:-1].split()) + "}"
+        return "${" + _collapse_whitespace_outside_literals(value[2:-1]).strip() + "}"
     return value
 
 
@@ -478,7 +504,8 @@ def _inventory_errors(label, actual, expected):
 
 def _strings(value, definitions, seen=frozenset()):
     if isinstance(value, dict):
-        for item in value.values():
+        for key, item in value.items():
+            yield from _strings(key, definitions, seen)
             yield from _strings(item, definitions, seen)
     elif isinstance(value, list):
         for item in value:
@@ -872,6 +899,21 @@ def test_vm_service_account_iam_is_explicitly_allowlisted():
             id="other-workload-uses-vm-identity",
         ),
         pytest.param(
+            {
+                "main.tf": """locals {
+                identities = { (google_service_account.vm.email) = true }
+            }
+            resource "google_cloud_run_v2_service" "keyed" {
+                template {
+                    service_account = keys(local.identities)[0]
+                }
+            }"""
+            },
+            "keyed",
+            "outside the reviewed IAM inventory",
+            id="vm-identity-in-local-map-key",
+        ),
+        pytest.param(
             {"main.tf": 'resource "google_service_account" "other" { account_id = "other" }'},
             "other",
             "extra service account entry",
@@ -1192,3 +1234,8 @@ def test_checker_freezes_target_identities_and_object_type_defaults(source, befo
             assert errors == []
         else:
             assert any(detail in error and REVIEW_MESSAGE in error for error in errors), errors
+
+
+def test_normalization_ignores_formatting_but_keeps_literal_contents():
+    assert _normalize('${format("a",\n        b)}') == _normalize('${format("a", b)}')
+    assert _normalize('${startswith(x, "private  ")}') != _normalize('${startswith(x, "private ")}')
