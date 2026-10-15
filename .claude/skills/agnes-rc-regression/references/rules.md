@@ -35,7 +35,7 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
   your persona header files `$RUN/<charter>/*.auth`, and the CLI's own token
   store inside `$RUN/<charter>/`: every CLI call runs from its workspace in a
   clean environment, `mkdir -p $RUN/<charter>/workspace && cd
-  $RUN/<charter>/workspace && env -i PATH="$PATH" LANG="${LANG:-C.UTF-8}" HOME=$RUN/<charter>/home
+  $RUN/<charter>/workspace && env -i PATH="$RUN/venvs/cli/bin:$PATH" LANG="${LANG:-C.UTF-8}" HOME=$RUN/<charter>/home
   AGNES_CONFIG_DIR=$RUN/<charter>/home/.config/agnes
   AGNES_LOCAL_DIR=$RUN/<charter>/workspace AGNES_SERVER=$AGNES_RC_URL
   $RUN/venvs/cli/bin/agnes ...` (the RC's own CLI, installed by the lead),

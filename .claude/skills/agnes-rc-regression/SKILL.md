@@ -83,8 +83,9 @@ check its version; every agent runs this executable, never the operator's
   set -euo pipefail
   set -a; . "$RUN/rc.env"; set +a
   python3 -m venv "$RUN/venvs/cli"
-  wheel=$(curl -sf -m 30 "$AGNES_RC_URL/cli/latest" | jq -er .download_url_path)
-  "$RUN/venvs/cli/bin/pip" install -q "$AGNES_RC_URL$wheel"
+  wheel=$(curl -sf --max-redirs 0 -m 30 "$AGNES_RC_URL/cli/latest" | jq -er '.download_url_path | select(test("^/cli/wheel/[A-Za-z0-9._+-]+\\.whl$"))')
+  curl -sf --max-redirs 0 -m 120 -o "$RUN/venvs/${wheel##*/}" "$AGNES_RC_URL$wheel"
+  "$RUN/venvs/cli/bin/pip" install -q "$RUN/venvs/${wheel##*/}"
   "$RUN/venvs/cli/bin/agnes" --version
 )
 ```
