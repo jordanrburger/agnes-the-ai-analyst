@@ -3141,7 +3141,7 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
         # view-as session on a shared snapshot (read-only by design), nor a
         # page whose viewer data is held.
         manifest["can_refresh"] = False
-        manifest["next_allowed_at"] = None if hold else manifest.get("next_allowed_at")
+        manifest["next_allowed_at"] = None
         for entry in manifest["queries"]:
             entry["auto_refresh_due"] = False
     manifest["held"] = hold

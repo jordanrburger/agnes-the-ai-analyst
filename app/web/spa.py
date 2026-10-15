@@ -68,6 +68,7 @@ from app.web.router import (
     _artifacts_enabled,
     _build_context,
     _company_decisions_available,
+    _data_apps_nav_enabled,
     _detail_back,
     _get_or_mint_web_csrf,
     _issue_reporting_available,
@@ -159,11 +160,14 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "corporate_memory_v2": _corporate_memory_available,
     "password_login": lambda: provider_allowed("password"),
     "email_login": lambda: provider_allowed("email"),
+    "data_apps": _data_apps_nav_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
 }
-NOT_FOUND_GUARDS: Final = frozenset({"metric_governance", "company_decisions", "password_login", "email_login"})
+NOT_FOUND_GUARDS: Final = frozenset(
+    {"metric_governance", "company_decisions", "password_login", "email_login", "data_apps"}
+)
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
     "wallet_settings": wallet_settings_visible,
