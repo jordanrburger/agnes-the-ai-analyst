@@ -231,7 +231,7 @@ def extract_facets(
         reconciled=reconcile(record, deterministic, llm),
         model=model,
         extracted_at=datetime.now(UTC),
-        prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals),
+        prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
         knowledge_signals=(
             parse_knowledge_signals(payload.get("knowledge_signals"), message_count=len(record.messages))
             if knowledge_signals
