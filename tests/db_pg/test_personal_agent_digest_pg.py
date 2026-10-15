@@ -384,14 +384,15 @@ def test_skipped_event_with_a_deleted_reply_is_no_longer_available(world, pg_eng
     _, digest_id = _claimed_digest(world, pg_engine, monkeypatch)
     _, _, reply_row, event_id = _comment_event(world, pg_engine)
     _dispose(pg_engine, event_id, digest_id)
-    assert [s["event_id"] for s in digest.render(digest_id, _person())["skipped"]] == [event_id]
+    before = digest.render(digest_id, _person())
+    assert event_id in [s["event_id"] for s in before["skipped"]]
 
     with pg_engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM artifact_comment_replies WHERE id = :id"), {"id": reply_row["id"]})
     after = digest.render(digest_id, _person())
 
-    assert after["skipped"] == []
-    assert after["unavailable_count"] >= 1
+    assert event_id not in [s["event_id"] for s in after["skipped"]]
+    assert after["unavailable_count"] == before["unavailable_count"] + 1
 
 
 def test_report_missed_is_refused_when_the_event_is_no_longer_readable(world, pg_engine, monkeypatch):

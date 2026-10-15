@@ -10947,7 +10947,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return {"rules": r.json()}
 
-    @tool(read_only=True, title="Personal Agent Digests")
+    @tool(read_only=True, title="List Personal Agent Digests")
     async def personal_agent_digests(digest_id: str | None = None, limit: int = 7) -> dict:
         """Read your personal artifact agent's daily digests: what it parked for you and the changes it judged unimportant.
 
