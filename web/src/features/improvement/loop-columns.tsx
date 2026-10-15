@@ -71,8 +71,8 @@ export const COST_COLUMNS: Column<CostRow>[] = [
 
 export function captureCounts(captures: CaptureHealth): Count[] {
   return [
-    { name: 'references found', count: captures.refs },
-    { name: 'signals stored', count: captures.stored },
+    { name: 'lessons found in conversations', count: captures.refs },
+    { name: 'memory signals stored', count: captures.stored },
     { name: 'waiting for a retry', count: captures.pending },
     { name: 'abandoned after failures', count: captures.abandoned },
     ...counts(captures.dropped).map((row) => ({ name: `dropped: ${row.name}`, count: row.count })),

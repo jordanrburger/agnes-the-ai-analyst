@@ -11,7 +11,7 @@
   See `docs/session-analysis.md`.
 
 ### Added
-- **Loop health shows signal capture.** `/admin/improvement/health`,
+- **Loop health shows how many lessons became memory signals.** `/admin/improvement/health`,
   `GET /api/memory/pipeline` (`captures`) and `agnes admin memory pipeline`
   report the knowledge-signal references found against the signals stored in
   the window, drops by reason, and pending and abandoned captures.

@@ -1065,7 +1065,7 @@ never applies `retire`, so a person decides each one.
 - **Cost** of the `corporate_memory` LLM workload per purpose, and today's
   check spend against the budget;
 - **Signals** by kind and origin;
-- **Signal capture**: the knowledge-signal references session analysis found
+- **Lessons from conversations**: the knowledge-signal references session analysis found
   in conversations captured in the window against the signals stored from them,
   the references dropped by reason, and the captures still waiting for a retry
   (`pending`) or given up after three failures (`abandoned`). A gap between

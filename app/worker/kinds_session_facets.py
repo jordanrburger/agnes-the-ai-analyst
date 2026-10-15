@@ -70,6 +70,7 @@ from src.corporate_memory.capture import (
     capture_memory_signals,
     defer_capture,
     due_captures,
+    mark_capture_pending,
     retry_capture,
     unreadable_capture,
 )
@@ -688,6 +689,11 @@ def run_session_facets(payload: dict) -> dict:
         # channel, and the shared `Facets` dataclass should not grow a
         # chat-only field.
         row["feedback_seen_at"] = feedback_seen.get(record.thread_id)
+        try:
+            mark_capture_pending(result)
+        except Exception:
+            logger.exception("memory-signals: could not record the capture for chat/%s", record.thread_id)
+            return None
         stored = facets_repo.upsert(row)
         if not stored:
             # A concurrent job already stored a NEWER extraction of this same
@@ -703,8 +709,7 @@ def run_session_facets(payload: dict) -> dict:
                     result, memory_extractor, model=extractor_model(memory_extractor) or model, deadline=deadline
                 )
             except Exception:
-                logger.exception("memory-signals: could not record the capture for chat/%s", record.thread_id)
-                return None
+                logger.exception("memory-signals: capture failed for chat/%s; the sweep retries it", record.thread_id)
         return True
 
     # Carry the worker's LLM-call labels into the pool threads. The runtime
@@ -836,7 +841,7 @@ def _sweep_pending_captures(extractor, *, model: str, deadline: float, max_concu
             except Exception:
                 logger.exception("memory-signals: capture retry failed for chat/%s", thread_id)
                 return False
-        return status is not CaptureStatus.PENDING
+        return status is CaptureStatus.STORED
 
     with ThreadPoolExecutor(max_workers=max_concurrent) as pool:
         return sum(pool.map(_retry, due))

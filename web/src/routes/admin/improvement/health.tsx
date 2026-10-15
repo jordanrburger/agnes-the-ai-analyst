@@ -19,7 +19,7 @@ import { HEALTH_PATH, improvementTabs } from '../../../features/improvement/path
 
 const DEFAULT_DAYS = 7
 const SUBTITLE =
-  'Whether the improvement loop is running: each job’s last run, what memory costs, the signals arriving, how many signal references were stored or dropped, and how reviewers judged each kind of signal.'
+  'Whether the improvement loop is running: each job’s last run, what memory costs, the signals arriving, how many lessons found in conversations were stored as memory signals or dropped, and how reviewers judged each kind of signal.'
 
 export const Route = createFileRoute('/admin/improvement/health')({
   validateSearch: (raw: Record<string, unknown>) => windowSearch(raw),
@@ -65,7 +65,7 @@ function HealthRoute() {
             facts={[
               { label: `Signals, last ${days} days`, value: signalsTotal ?? 0 },
               {
-                label: 'Signal references stored',
+                label: 'Lessons stored as memory signals',
                 value: `${data.captures.stored} of ${data.captures.refs}`,
               },
               { label: 'Proposals opened and still open', value: openTotal ?? 0 },
@@ -111,13 +111,13 @@ function HealthRoute() {
             }}
           />
           <IndexSection
-            title="Signal capture"
+            title="Lessons from conversations"
             query={slice(pipeline, (d) => captureCounts(d.captures))}
             body={{
               columns: COUNT_COLUMNS,
               rowKey: (row) => row.name,
               messages: {
-                loading: 'Loading signal capture',
+                loading: 'Loading lessons from conversations',
                 empty: 'No conversation was captured in this window.',
                 failed,
               },

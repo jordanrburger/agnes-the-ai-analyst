@@ -202,6 +202,24 @@ def capture_memory_signals(
     )
 
 
+def mark_capture_pending(facets: Facets, *, repo_factory: Callable[[], Any] | None = None) -> CaptureStatus:
+    if facets.prompt_version != SIGNALS_PROMPT_VERSION:
+        return CaptureStatus.OFF
+    repo = _repo(repo_factory)
+    if repo is None:
+        return CaptureStatus.OFF
+    status = repo.record_incomplete(
+        source=facets.record.source,
+        thread_id=facets.record.thread_id,
+        conversation_end=facets.record.conversation_end,
+        prompt_version=facets.prompt_version,
+        knowledge_signals=[ref.to_dict() for ref in facets.knowledge_signals if ref.kind != PERSONAL_KIND],
+        max_attempts=MAX_CAPTURE_ATTEMPTS,
+        count_attempt=False,
+    )
+    return CaptureStatus.STALE if status is None else CaptureStatus(status)
+
+
 def pending_captures(
     source: str,
     thread_ids: Sequence[str],

@@ -231,7 +231,7 @@ def test_memory_capture_is_skipped_when_upsert_keeps_the_newer_row(monkeypatch):
     assert calls == []
 
 
-def test_a_capture_that_cannot_be_recorded_holds_the_page(monkeypatch):
+def test_a_capture_that_cannot_be_recorded_holds_the_page_before_storing_facets(monkeypatch):
     import app.worker.kinds_session_facets as mod
 
     facets, marks = _enable(monkeypatch, mod)
@@ -240,11 +240,30 @@ def test_a_capture_that_cannot_be_recorded_holds_the_page(monkeypatch):
     def _boom(*a, **kw):
         raise RuntimeError("capture ledger unreachable")
 
-    monkeypatch.setattr(mod, "capture_memory_signals", _boom)
+    monkeypatch.setattr(mod, "mark_capture_pending", _boom)
     out = run_session_facets({})
-    assert "c0" in facets.rows
+    assert "c0" not in facets.rows
     assert out["budget_exhausted"] is True
     assert marks.value is None
+
+
+def test_a_capture_failure_after_the_pending_mark_is_left_to_the_sweep(monkeypatch):
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
+    marked = []
+    monkeypatch.setattr(mod, "mark_capture_pending", lambda result: marked.append(result.record.thread_id))
+
+    def _boom(*a, **kw):
+        raise RuntimeError("signal pass blew up")
+
+    monkeypatch.setattr(mod, "capture_memory_signals", _boom)
+    out = run_session_facets({})
+    assert marked == ["c0"]
+    assert "c0" in facets.rows
+    assert out["processed"] == 1
+    assert marks.value == (datetime.fromisoformat("2026-09-01T11:00:00+00:00"), "c0")
 
 
 def test_an_incomplete_capture_leaves_the_retry_to_the_sweep_and_advances(monkeypatch):

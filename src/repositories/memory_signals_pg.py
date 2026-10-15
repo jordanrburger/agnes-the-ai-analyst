@@ -663,33 +663,39 @@ class MemorySignalsPgRepository:
             ]
 
     def capture_health(self, *, since: datetime) -> dict[str, Any]:
-        captures = self._captures
-        stmt = sa.select(captures.c.status, captures.c.knowledge_signals).where(
-            captures.c.prompt_version > DIRECT_PROMPT_VERSION,
-            captures.c.updated_at >= since,
-        )
-        refs = stored = 0
-        by_status: dict[str, int] = {}
-        dropped: dict[str, int] = {}
+        params = {"since": since, "direct": DIRECT_PROMPT_VERSION}
+        in_window = "prompt_version > :direct AND updated_at >= :since"
         with self._engine.connect() as conn:
-            for row in conn.execute(stmt):
-                by_status[row.status] = by_status.get(row.status, 0) + 1
-                for ref in _json_list(row.knowledge_signals):
-                    if not isinstance(ref, dict):
-                        continue
-                    refs += 1
-                    outcome = str(ref.get("outcome") or "")
-                    if outcome == "stored":
-                        stored += 1
-                    elif outcome.startswith("dropped:"):
-                        reason = outcome.removeprefix("dropped:")
-                        dropped[reason] = dropped.get(reason, 0) + 1
+            by_status = dict(
+                conn.execute(
+                    sa.text(f"SELECT status, count(*) FROM memory_signal_captures WHERE {in_window} GROUP BY status"),
+                    params,
+                ).all()
+            )
+            outcomes = conn.execute(
+                sa.text(
+                    "SELECT ref ->> 'outcome', count(*) FROM memory_signal_captures, "
+                    "json_array_elements(CASE WHEN json_typeof(knowledge_signals) = 'array' "
+                    "THEN knowledge_signals ELSE '[]'::json END) AS ref "
+                    f"WHERE {in_window} GROUP BY 1"
+                ),
+                params,
+            ).all()
+        refs = stored = 0
+        dropped: dict[str, int] = {}
+        for outcome, count in outcomes:
+            refs += count
+            outcome = str(outcome or "")
+            if outcome == "stored":
+                stored += count
+            elif outcome.startswith("dropped:"):
+                dropped[outcome.removeprefix("dropped:")] = count
         return {
             "refs": refs,
             "stored": stored,
             "dropped": dropped,
-            "pending": by_status.get(CAPTURE_PENDING, 0),
-            "abandoned": by_status.get(CAPTURE_ABANDONED, 0),
+            "pending": int(by_status.get(CAPTURE_PENDING, 0)),
+            "abandoned": int(by_status.get(CAPTURE_ABANDONED, 0)),
         }
 
     def unconsumed_conversations(self, *, prompt_version: int, limit: int) -> list[dict[str, Any]]:
