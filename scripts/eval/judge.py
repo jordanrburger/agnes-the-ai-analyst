@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -50,6 +50,7 @@ class Judge:
     budget: SpendGuard
     client: Any
     effective_model: str | None = None
+    on_spend: Callable[[float], None] | None = None
 
     def _call(self, text: str) -> dict[str, Any] | None:
         estimate = self.budget.reserve("judge")
@@ -74,6 +75,8 @@ class Judge:
             return None
         finally:
             self.budget.settle("judge", estimate, spent)
+            if spent and self.on_spend is not None:
+                self.on_spend(spent)
         return data if isinstance(data, dict) else None
 
     def answer_dimensions(self) -> list[Dimension]:

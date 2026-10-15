@@ -85,7 +85,16 @@ from scripts.eval.prompts import (
     load_prompts,
 )
 from scripts.eval.records import RunRecord, TokenCounts, Turn, read_record, record_path, write_record  # noqa: E402
-from scripts.eval.spend import AGNES_ARMS, SPEND_KIND, AgnesLedger, anthropic_cost_usd
+from scripts.eval.spend import (
+    AGNES_ARMS,
+    JUDGE_KINDS,
+    RUN_KINDS,
+    SPEND_KIND,
+    AgnesLedger,
+    SpendLog,
+    anthropic_cost_usd,
+    spend_log,
+)
 from scripts.eval.tool_chain import FACT_CHAIN, ChainSpec, chain_completion_rate, grade_chain  # noqa: E402
 
 _SURFACES: dict[str, type[AgentSurface]] = {"chat": ChatSurface, "slack": SlackSurface}
@@ -235,6 +244,10 @@ def arm_settings(config: RunConfig, arm: str, lock: Lock | None) -> dict:
     )
 
 
+def _slot(record: RunRecord) -> dict[str, object]:
+    return {"arm": record.arm, "prompt_id": record.prompt_id, "persona": record.persona, "run_index": record.run_index}
+
+
 def _finished(path: Path) -> bool:
     return path.exists() and not read_record(path).errors
 
@@ -252,6 +265,7 @@ def run_round(
     budget: Budget | Unlimited | None = None,
     ledger: AgnesLedger | None = None,
     resume: bool = False,
+    spend: SpendLog | None = None,
 ) -> list[Path]:
     prompts = load_heldout_prompts(lock.file("questions")) if lock else load_prompts()
     if config.prompt_ids:
@@ -295,7 +309,10 @@ def run_round(
                             held.hold(record, estimate)
                         else:
                             model = _model_of(executor)
-                            guard.settle(kind, estimate, anthropic_cost_usd(record, model) if model else None)
+                            cost = anthropic_cost_usd(record, model) if model else None
+                            guard.settle(kind, estimate, cost)
+                            if spend is not None and cost:
+                                spend.append(kind, cost, **_slot(record))
                         written.append(write_record(config.output_dir, record))
                         records.append(record)
                         if record.errors:
@@ -304,6 +321,8 @@ def run_round(
             if held is not None:
                 for checked in held.settle():
                     write_record(config.output_dir, checked)
+                    if spend is not None:
+                        spend.append(kind, float((checked.raw or {}).get("cost_usd") or 0), **_slot(checked))
                     if checked.errors:
                         print(
                             f"[run_eval]   {checked.prompt_id} run#{checked.run_index}: {checked.errors}",
@@ -366,7 +385,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
         lock = load_lock(Path(args.lock))
         check_lock(lock)
         config = apply_lock(load_run_config(Path(args.config)), lock)
-        budget = Budget(max_usd=args.max_usd, ledger=GenerationLedger())
+        spend = spend_log(config.output_dir, config.round)
+        budget = Budget(max_usd=args.max_usd, ledger=GenerationLedger(), already_spent_usd=spend.total(RUN_KINDS))
         providers = _claude_arm_providers(config, lock, args.arm)
         ledger = _agnes_guards(config, lock, args.arm)
     except (LockMismatch, PreflightError, CredentialMissing, OSError, KeyError, TypeError, ValueError) as exc:
@@ -376,7 +396,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(line)
     if ledger is not None:
         ledger.budget = budget
-    print(f"[run_eval] protocol lock {lock.path.name} sha256={lock.sha256}, spend cap ${args.max_usd:.2f}")
+    print(
+        f"[run_eval] protocol lock {lock.path.name} sha256={lock.sha256}, spend cap ${args.max_usd:.2f} "
+        f"for the round, ${budget.already_spent_usd:.2f} already spent ({spend.path})"
+    )
     try:
         written = run_round(
             config,
@@ -386,6 +409,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             budget=budget,
             ledger=ledger,
             resume=args.resume,
+            spend=spend,
         )
     except BudgetExceeded as exc:
         return _budget_stop(exc, args)
@@ -412,11 +436,22 @@ def _cmd_judge(args: argparse.Namespace) -> int:
     except (LockMismatch, CredentialMissing, OSError, KeyError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    print(f"[run_eval] judge: {provider.describe(model)}, spend cap ${args.max_usd:.2f}")
+    spend = spend_log(args.runs, str(lock.raw["round"]))
+    budget = Budget(max_usd=args.max_usd, ledger=GenerationLedger(), already_spent_usd=spend.total(JUDGE_KINDS))
+    print(
+        f"[run_eval] judge: {provider.describe(model)}, spend cap ${args.max_usd:.2f} for the round, "
+        f"${budget.already_spent_usd:.2f} already spent ({spend.path})"
+    )
     try:
         client, effective_model = provider.client(model)
-        budget = Budget(max_usd=args.max_usd, ledger=GenerationLedger())
-        summary = rounds.judge_round(lock, args.runs, budget, client=client, effective_model=effective_model)
+        summary = rounds.judge_round(
+            lock,
+            args.runs,
+            budget,
+            client=client,
+            effective_model=effective_model,
+            on_spend=lambda usd: spend.append("judge", usd),
+        )
     except BudgetExceeded as exc:
         return _budget_stop(exc, args)
     except (LockMismatch, OSError, KeyError, ValueError) as exc:
@@ -432,11 +467,21 @@ def _cmd_judge(args: argparse.Namespace) -> int:
 def _cmd_audit_sheet(args: argparse.Namespace) -> int:
     try:
         lock = _verified_lock(args.lock)
-        nonces, count = rounds.write_audit_sheet(lock, args.runs, args.out)
+        sheet = rounds.write_audit_sheet(lock, args.runs, args.out)
     except (LockMismatch, OSError, KeyError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    print(f"[run_eval] wrote {count} answer(s) to {args.out}; keep {nonces} beside it and away from the grader")
+    print(
+        f"[run_eval] wrote {sheet.answers} answer(s) to {args.out}; "
+        f"keep {sheet.nonces} beside it and away from the grader"
+    )
+    if sheet.uncovered:
+        print(
+            f"warning: the sample has no answer for {', '.join(sheet.uncovered)}: those arms have no usable "
+            "record in that stratum, so the round is not ready to audit",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 

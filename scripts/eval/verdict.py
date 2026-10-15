@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Iterable
 from dataclasses import dataclass
 from statistics import mean
 from typing import Literal
@@ -20,9 +21,11 @@ class Comparison:
     next_test: str | None
 
 
-def paired_diffs(rows: list[ScoredRow], a: str, b: str) -> tuple[list[float], int]:
+def paired_diffs(
+    rows: list[ScoredRow], a: str, b: str, *, questions: Iterable[str] | None = None
+) -> tuple[list[float], int]:
     means = mean_composite_by_prompt(rows)
-    prompts = {pid for (arm, pid) in means if arm in (a, b)}
+    prompts = set(questions) if questions is not None else {pid for (arm, pid) in means if arm in (a, b)}
     diffs: list[float] = []
     dropped = 0
     for pid in sorted(prompts):

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 import httpx
 
@@ -13,6 +15,30 @@ from src.llm_pricing import cost_usd
 
 AGNES_ARMS = frozenset({"A4", "A4g-"})
 SPEND_KIND = {"A4": "relay", "A4g-": "relay", "A3r": "answer", "A0": "answer", "A3": "answer"}
+RUN_KINDS = ("relay", "answer")
+JUDGE_KINDS = ("judge",)
+SPEND_FILE = "spend.jsonl"
+
+
+@dataclass(frozen=True)
+class SpendLog:
+    path: Path
+
+    def append(self, kind: str, usd: float, **slot: object) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"kind": kind, "usd": round(usd, 6), **slot}, sort_keys=True, default=str) + "\n")
+
+    def total(self, kinds: Iterable[str]) -> float:
+        if not self.path.exists():
+            return 0.0
+        wanted = set(kinds)
+        entries = (json.loads(line) for line in self.path.read_text(encoding="utf-8").splitlines() if line.strip())
+        return round(sum(float(e.get("usd") or 0) for e in entries if e.get("kind") in wanted), 6)
+
+
+def spend_log(runs_dir: Path, round_id: str) -> SpendLog:
+    return SpendLog(runs_dir / round_id / SPEND_FILE)
 
 
 def anthropic_cost_usd(record: RunRecord, model: str) -> float:
@@ -48,22 +74,26 @@ class AgnesLedger:
             return []
         if any((r.raw or {}).get("session_id") for r, _ in self.pending):
             self.sleep(max(0.0, agnes.LEDGER_FLUSH_S - (time.monotonic() - self.finished_at)))
-        settled = [self._settle_one(record, estimate) for record, estimate in self.pending]
-        self.pending = []
-        return settled
+        pending, self.pending = self.pending, []
+        return [self._settle_one(record, estimate) for record, estimate in pending]
+
+    def _charge_estimate(self, record: RunRecord, estimate: float, problem: str) -> RunRecord:
+        self.budget.settle("relay", estimate, estimate)
+        raw = dict(record.raw or {}) | {"cost_usd": estimate, "cost_estimated": True}
+        return replace(record, raw=raw, errors=[*record.errors, problem])
 
     def _settle_one(self, record: RunRecord, estimate: float) -> RunRecord:
         raw = dict(record.raw or {})
         session_id = raw.get("session_id")
         if not session_id:
-            self.budget.settle("relay", estimate)
-            return record
+            return self._charge_estimate(record, estimate, "no session_id; the answer model cannot be verified")
         try:
             rows = self.admin.session_rows(str(session_id))
-        except httpx.HTTPError as exc:
-            self.budget.settle("relay", estimate, estimate)
-            return replace(record, errors=[*record.errors, f"cannot read llm_calls for {session_id}: {exc}"])
-        spent = round(sum(float(r.get("cost_usd") or 0) for r in rows), 6)
+            if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+                raise ValueError(f"llm_calls rows are {type(rows).__name__}, not a list of objects")
+            spent = round(sum(float(r.get("cost_usd") or 0) for r in rows), 6)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            return self._charge_estimate(record, estimate, f"cannot read llm_calls for {session_id}: {exc}")
         self.budget.settle("relay", estimate, spent)
         calls = [r for r in rows if r.get("workload") not in agnes.SIDE_WORKLOADS]
         models = agnes.turn_models(calls)

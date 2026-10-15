@@ -49,10 +49,11 @@ import httpx
 from scripts.eval.prompts import Prompt
 from scripts.eval.records import RunRecord, TokenCounts, ToolCall, Turn
 from scripts.eval.tool_chain import extract_tool_calls
-from src.tool_call_capture import extract_tool_results
+from src.tool_call_capture import MalformedTranscript
 
 _ANTHROPIC_TIMEOUT_S = 120.0
 _MESSAGES_PAGE_SIZE = 500
+_FINISHED_TOOL_STATES = ("output-available", "output-error")
 _AGENT_PAT_REFUSED = "persona token cannot read tool results; use the persona user's PAT, not an agent PAT"
 
 
@@ -248,6 +249,27 @@ class AgentSurface(abc.ABC):
         return None
 
 
+def finished_tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for message in messages:
+        parts = message.get("parts") if isinstance(message, dict) else None
+        if parts is not None and not isinstance(parts, list):
+            raise MalformedTranscript(f"`parts` is {type(parts).__name__}, not a list")
+        for part in parts or []:
+            if not isinstance(part, dict) or part.get("type") != "tool":
+                continue
+            if part.get("state") not in _FINISHED_TOOL_STATES:
+                continue
+            name = part.get("tool") or part.get("name")
+            if not name:
+                continue
+            result = part.get("result")
+            content = result if isinstance(result, str) else json.dumps(result, sort_keys=True, default=str)
+            failed = part.get("state") == "output-error" or bool(part.get("is_error"))
+            out.append({"tool": str(name), "content": content, "is_error": failed})
+    return out
+
+
 class ChatSurface(AgentSurface):
     """One-shot request/response over `POST /api/v1/agents/{slug}/
     responses`, polling `GET /api/v1/jobs/{id}` on a `202` -- the same two
@@ -345,7 +367,7 @@ class ChatSurface(AgentSurface):
 
     def fetch_tool_results(
         self, result: dict[str, Any], *, token: str, timeout_s: float
-    ) -> list[dict[str, str]] | None:
+    ) -> list[dict[str, Any]] | None:
         session_id = self._session_id(result)
         if not session_id:
             return None
@@ -357,18 +379,9 @@ class ChatSurface(AgentSurface):
         ) as client:
             messages = self._messages(client, session_id)
         try:
-            results = extract_tool_results(messages)
-        except ValueError as exc:
+            return finished_tool_results(messages)
+        except MalformedTranscript as exc:
             raise ArmExecutionError(f"session {session_id} transcript is malformed: {exc}") from exc
-        return [
-            {
-                "tool": r["tool"],
-                "content": r["result"]
-                if isinstance(r["result"], str)
-                else json.dumps(r["result"], sort_keys=True, default=str),
-            }
-            for r in results
-        ]
 
     def _messages(self, client: httpx.Client, session_id: str) -> list[dict[str, Any]]:
         path = f"/api/chat/sessions/{session_id}/messages"

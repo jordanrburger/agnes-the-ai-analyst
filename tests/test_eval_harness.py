@@ -1312,7 +1312,8 @@ class _FakeLock:
         self.sha256 = "lock-sha"
 
     def file(self, name):
-        return self.root / {"anchors": "forms", "rubric": "rubric.yaml", "judge_prompt": "judge.md"}[name]
+        names = {"anchors": "forms", "rubric": "rubric.yaml", "judge_prompt": "judge.md", "questions": "questions.yaml"}
+        return self.root / names[name]
 
     def threshold(self, *keys):
         node = self.raw["thresholds"]
@@ -1348,6 +1349,8 @@ def test_judge_audit_and_decide_turn_a_round_into_a_test_a_verdict(tmp_path):
     for qid, stratum in (("H01", "lookup"), ("H02", "lookup"), ("H03", "graph-shaped"), ("P01", "access-probe")):
         form = {"id": qid, "stratum": stratum, "question": f"question {qid}", "must_contain": [], "must_not_contain": ["salary"], "notes": ""}
         (tmp_path / "forms" / f"{qid}.yaml").write_text(_yaml.safe_dump(form))
+    questions = [{"id": q, "stratum": st, "question": f"question {q}"} for q, st in (("H01", "lookup"), ("H02", "lookup"), ("H03", "graph-shaped"), ("P01", "access-probe"))]
+    (tmp_path / "questions.yaml").write_text(_yaml.safe_dump(questions))
     shutil.copy(grade.DEFAULT_RUBRIC_FIXTURE_DIR / "rubric.yaml", tmp_path / "rubric.yaml")
     (tmp_path / "judge.md").write_text("Grade strictly.")
     lock = _FakeLock(
@@ -1356,6 +1359,7 @@ def test_judge_audit_and_decide_turn_a_round_into_a_test_a_verdict(tmp_path):
             "round": "R1",
             "arms": ["A4", "A3r"],
             "judge_model": "judge-m",
+            "runs_per_question": 3,
             "personas": {"verdict": "principal", "probes": ["principal", "associate"]},
             "thresholds": {
                 "test_a": {"bar": 10},
@@ -1377,9 +1381,20 @@ def test_judge_audit_and_decide_turn_a_round_into_a_test_a_verdict(tmp_path):
 
     summary = rounds.judge_round(lock, runs, Unlimited(), client=_ContentJudge())
     assert (summary.graded, summary.ungraded) == (30, 0)
+    judged_lines = summary.path.read_text().count("\n")
+    rounds.judge_round(lock, runs, Unlimited(), client=_ContentJudge())
+    assert summary.path.read_text().count("\n") == judged_lines
+    edited = read_record(runs / "R1" / "A4" / "H01_principal_1.json")
+    edited.answer = "GOOD, rerun"
+    write_record(runs, edited)
+    assert rounds.judge_round(lock, runs, Unlimited(), client=_ContentJudge()).graded == 30
+    assert summary.path.read_text().count("\n") == judged_lines + 2
 
     sheet = tmp_path / "audit.md"
-    _, audited = rounds.write_audit_sheet(lock, runs, sheet)
+    assert rounds.decide_round(lock, runs, None).tests[0].verdict == "audit_missing"
+    written = rounds.write_audit_sheet(lock, runs, sheet)
+    audited = written.answers
+    assert written.uncovered == []
     nonces = json.loads(rounds.nonce_map_path(sheet).read_text())
     probe_answers = sorted((v[3], v[2]) for v in nonces.values() if v[1] == "P01")
     assert probe_answers == [(p, r) for p in ("associate", "principal") for r in (1, 2, 3)]
@@ -1409,6 +1424,10 @@ def test_judge_audit_and_decide_turn_a_round_into_a_test_a_verdict(tmp_path):
     assert test_a.gates == {"access_leaks": 0, "gate_pass_rate": 1.0, "token_ratio": 1.0}
     assert (test_a.verdict, test_a.next_test) == ("earns", rounds.NEXT_TEST_A_EARNS)
     assert "Test A: A4 vs A3r -> earns" in rounds.format_decision(decision)
+
+    (runs / "R1" / "A3r" / "H03_principal_2.json").unlink()
+    partial = rounds.decide_round(lock, runs, sheet)
+    assert (partial.missing, partial.status, partial.tests[0].verdict) == (1, "incomplete", "incomplete")
 
 
 def test_agent_preflight_needs_graph_on_for_a4_graph_off_for_a4g_and_the_locked_model():
@@ -1554,6 +1573,12 @@ def test_run_stops_before_a_call_that_would_pass_max_usd(tmp_path, capsys, monke
     assert calls == []
     assert "--max-usd 0.01 --resume" in capsys.readouterr().err
     assert not list((tmp_path / "runs").rglob("*.json"))
+
+    (tmp_path / "runs" / "R1").mkdir(parents=True)
+    (tmp_path / "runs" / "R1" / "spend.jsonl").write_text('{"kind": "answer", "usd": 5.0}\n')
+    resumed = ["run", "--config", str(config), "--lock", str(lock.path), "--max-usd", "5", "--resume"]
+    assert run_eval.main(resumed) == run_eval.EXIT_BUDGET
+    assert calls == []
 
 
 def test_judge_refuses_a_missing_credential_before_building_any_client(tmp_path, capsys, monkeypatch):

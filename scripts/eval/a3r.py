@@ -10,12 +10,17 @@ from scripts.eval.records import RunRecord, TokenCounts, read_record, record_pat
 SOURCE_ARM = "A4"
 
 
+def _evidence(result: dict) -> str:
+    failed = ' error="true"' if result.get("is_error") else ""
+    return f'<evidence tool="{result["tool"]}"{failed}>\n{result["content"]}\n</evidence>'
+
+
 def build_context(seed_pack: str, record: RunRecord) -> str:
     results = (record.raw or {}).get("tool_results")
     if results is None:
         raise ValueError(f"{record.prompt_id} run {record.run_index} has no tool_results; rerun A4 with result capture")
     blocks = [f"<seed_pack>\n{seed_pack}\n</seed_pack>"]
-    blocks += [f'<evidence tool="{r["tool"]}">\n{r["content"]}\n</evidence>' for r in results]
+    blocks += [_evidence(r) for r in results]
     return "\n\n".join(blocks)
 
 

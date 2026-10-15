@@ -892,7 +892,9 @@ def test_tool_results_follow_the_cursor_across_every_page(monkeypatch):
                 {
                     "role": "assistant",
                     "parts": [
-                        {"type": "tool", "tool": "collection_search", "state": "output-available", "result": "B"}
+                        {"type": "tool", "tool": "collection_search", "state": "output-available", "result": "B"},
+                        {"type": "tool", "tool": "graph_claims", "state": "output-error", "result": "timeout"},
+                        {"type": "tool", "tool": "graph_edges", "state": "input-available"},
                     ],
                 }
             ],
@@ -914,8 +916,9 @@ def test_tool_results_follow_the_cursor_across_every_page(monkeypatch):
     assert rec.errors == []
     assert rec.raw["session_id"] == "chat-1"
     assert rec.raw["tool_results"] == [
-        {"tool": "graph_search", "content": '{"hits": 1}'},
-        {"tool": "collection_search", "content": "B"},
+        {"tool": "graph_search", "content": '{"hits": 1}', "is_error": False},
+        {"tool": "collection_search", "content": "B", "is_error": False},
+        {"tool": "graph_claims", "content": "timeout", "is_error": True},
     ]
 
 

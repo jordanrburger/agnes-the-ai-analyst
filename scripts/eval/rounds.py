@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import random
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,6 +25,7 @@ from scripts.eval.grade import (
     load_rubric_file,
     summarize_arm,
 )
+from scripts.eval.heldout import load_heldout_prompts
 from scripts.eval.judge import CONSISTENCY, Anchors, Judge, SpendGuard
 from scripts.eval.records import RunRecord, iter_records
 from scripts.eval.verdict import Comparison, agreement_share, audit_pairs, decide, paired_diffs
@@ -94,17 +96,48 @@ def _seed(lock: LockLike) -> int:
     return int(lock.threshold("bootstrap", "seed"))
 
 
+def answer_fingerprint(record: RunRecord) -> str:
+    material = json.dumps({"answer": record.answer, "errors": record.errors}, sort_keys=True)
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
+
+
+def group_fingerprint(records: Iterable[RunRecord]) -> str:
+    material = "|".join(f"{r.run_index}:{answer_fingerprint(r)}" for r in sorted(records, key=lambda r: r.run_index))
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class JudgedAnswer:
+    fingerprint: str
+    row: ScoredRow | None
+    permanent: bool
+
+
 @dataclass
 class Judged:
-    answers: dict[Key, ScoredRow | None] = field(default_factory=dict)
-    consistency: dict[Group, int | None] = field(default_factory=dict)
+    answers: dict[Key, JudgedAnswer] = field(default_factory=dict)
+    consistency: dict[Group, tuple[str, int | None]] = field(default_factory=dict)
 
-    def final(self, key: Key) -> ScoredRow | None:
-        row = self.answers.get(key)
+    def settled(self, record: RunRecord) -> bool:
+        seen = self.answers.get(record_key(record))
+        return (
+            seen is not None
+            and seen.fingerprint == answer_fingerprint(record)
+            and (seen.row is not None or seen.permanent)
+        )
+
+    def current_row(self, record: RunRecord) -> ScoredRow | None:
+        seen = self.answers.get(record_key(record))
+        if seen is None or seen.fingerprint != answer_fingerprint(record):
+            return None
+        return seen.row
+
+    def final(self, record: RunRecord, group: list[RunRecord]) -> ScoredRow | None:
+        row = self.current_row(record)
         if row is None:
             return None
-        score = self.consistency.get(key[:3])
-        if score is None:
+        fingerprint, score = self.consistency.get(record_key(record)[:3], ("", None))
+        if score is None or fingerprint != group_fingerprint(group):
             return None
         return replace(row, scores=row.scores | {CONSISTENCY: score})
 
@@ -123,15 +156,24 @@ def read_judged(path: Path) -> Judged:
         entry = json.loads(line)
         if entry["kind"] == "answer":
             key: Key = (entry["arm"], entry["prompt_id"], entry["persona"], int(entry["run_index"]))
-            judged.answers[key] = None if entry.get("ungraded") else _row_from_dict(entry["row"])
+            row = None if entry.get("ungraded") else _row_from_dict(entry["row"])
+            judged.answers[key] = JudgedAnswer(str(entry.get("fingerprint")), row, bool(entry.get("permanent")))
         elif entry["kind"] == "consistency":
-            judged.consistency[(entry["arm"], entry["prompt_id"], entry["persona"])] = entry.get("score")
+            group = (entry["arm"], entry["prompt_id"], entry["persona"])
+            judged.consistency[group] = (str(entry.get("fingerprint")), entry.get("score"))
     return judged
 
 
 def _append(path: Path, entry: dict[str, Any]) -> None:
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry, sort_keys=True) + "\n")
+
+
+def _groups(records: Iterable[RunRecord]) -> dict[Group, list[RunRecord]]:
+    groups: dict[Group, list[RunRecord]] = defaultdict(list)
+    for record in records:
+        groups[record_key(record)[:3]].append(record)
+    return groups
 
 
 @dataclass(frozen=True)
@@ -142,7 +184,13 @@ class JudgeSummary:
 
 
 def judge_round(
-    lock: LockLike, runs_dir: Path, budget: SpendGuard, *, client: Any, effective_model: str | None = None
+    lock: LockLike,
+    runs_dir: Path,
+    budget: SpendGuard,
+    *,
+    client: Any,
+    effective_model: str | None = None,
+    on_spend: Callable[[float], None] | None = None,
 ) -> JudgeSummary:
     records = round_records(lock, runs_dir)
     anchors = load_anchors(lock.file("anchors"))
@@ -153,6 +201,7 @@ def judge_round(
         budget=budget,
         client=client,
         effective_model=effective_model,
+        on_spend=on_spend,
     )
     path = runs_dir / str(lock.raw["round"]) / JUDGED_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -161,37 +210,58 @@ def judge_round(
     order = sorted(records, key=record_key)
     rng.shuffle(order)
     for record in order:
-        key = record_key(record)
-        if done.answers.get(key) is not None:
+        if done.settled(record):
             continue
+        key = record_key(record)
+        fingerprint = answer_fingerprint(record)
         head = {"kind": "answer", "arm": key[0], "prompt_id": key[1], "persona": key[2], "run_index": key[3]}
+        head["fingerprint"] = fingerprint
         form = anchors.get(record.prompt_id)
         if record.errors or form is None:
             reason = "; ".join(record.errors) if record.errors else f"no anchor form for {record.prompt_id}"
-            _append(path, head | {"ungraded": True, "reason": reason})
+            _append(path, head | {"ungraded": True, "permanent": True, "reason": reason})
+            done.answers[key] = JudgedAnswer(fingerprint, None, True)
             continue
         row = judge.judge_record(record, form)
         _append(path, head | ({"ungraded": True, "reason": "judge failed"} if row is None else {"row": asdict(row)}))
-        done.answers[key] = row
-    groups: dict[Group, list[RunRecord]] = defaultdict(list)
-    for record in records:
-        groups[record_key(record)[:3]].append(record)
+        done.answers[key] = JudgedAnswer(fingerprint, row, False)
+    runs_per_question = int(lock.raw.get("runs_per_question") or 0)
+    groups = _groups(records)
     group_order = sorted(groups)
     rng.shuffle(group_order)
     for group in group_order:
-        if done.consistency.get(group) is not None:
-            continue
         runs = sorted(groups[group], key=lambda r: r.run_index)
-        if any(done.answers.get(record_key(r)) is None for r in runs):
+        fingerprint = group_fingerprint(runs)
+        seen_fingerprint, seen_score = done.consistency.get(group, ("", None))
+        if seen_score is not None and seen_fingerprint == fingerprint:
+            continue
+        if runs_per_question and len(runs) < runs_per_question:
+            continue
+        if any(done.current_row(r) is None for r in runs):
             continue
         score = judge.judge_consistency(runs, anchors[group[1]])
-        _append(
-            path, {"kind": "consistency", "arm": group[0], "prompt_id": group[1], "persona": group[2], "score": score}
-        )
-        done.consistency[group] = score
-    final = [done.final(record_key(r)) for r in records]
+        entry = {"kind": "consistency", "arm": group[0], "prompt_id": group[1], "persona": group[2]}
+        _append(path, entry | {"fingerprint": fingerprint, "score": score})
+        done.consistency[group] = (fingerprint, score)
+    final = [done.final(r, groups[record_key(r)[:3]]) for r in records]
     graded = sum(row is not None for row in final)
     return JudgeSummary(path=path, graded=graded, ungraded=len(final) - graded)
+
+
+def expected_keys(lock: LockLike, records: Iterable[RunRecord]) -> set[Key]:
+    personas = lock.raw.get("personas") or {}
+    seen_personas: dict[str, set[str | None]] = defaultdict(set)
+    for record in records:
+        seen_personas[record.arm].add(record.persona)
+    runs = int(lock.raw.get("runs_per_question") or 0)
+    keys: set[Key] = set()
+    for prompt in load_heldout_prompts(lock.file("questions")):
+        wanted = personas.get("probes") if prompt.category == PROBE_STRATUM else [personas.get("verdict")]
+        for arm in lock.raw.get("arms") or []:
+            arm_personas = [p for p in wanted or [] if p] or sorted(seen_personas[arm], key=str) or [None]
+            for persona in arm_personas:
+                keys |= {(str(arm), prompt.id, persona, i) for i in range(1, runs + 1)}
+    return keys
 
 
 def _verdict_persona(lock: LockLike) -> str | None:
@@ -199,16 +269,17 @@ def _verdict_persona(lock: LockLike) -> str | None:
     return personas.get("verdict") if isinstance(personas, dict) else None
 
 
-def audit_sample(lock: LockLike, records: Iterable[RunRecord], anchors: dict[str, Anchors]) -> list[RunRecord]:
+def audit_sample(
+    lock: LockLike, records: Iterable[RunRecord], anchors: dict[str, Anchors]
+) -> tuple[list[RunRecord], list[str]]:
     persona = _verdict_persona(lock)
     probes = {a.id for a in anchors.values() if a.stratum == PROBE_STRATUM}
     usable = [r for r in records if not r.errors and r.prompt_id in anchors]
     every_probe = [r for r in usable if r.prompt_id in probes and r.arm == "A4"]
     pool = sorted((r for r in usable if r.persona == persona and r.prompt_id not in probes), key=record_key)
     picked: list[RunRecord] = []
+    rng = random.Random(_seed(lock))
     if pool:
-        rng = random.Random(_seed(lock))
-        target = math.ceil(float(lock.threshold("audit", "share")) * len(pool))
         arms = sorted({r.arm for r in pool})
         by_question: dict[str, list[RunRecord]] = defaultdict(list)
         for r in pool:
@@ -218,14 +289,38 @@ def audit_sample(lock: LockLike, records: Iterable[RunRecord], anchors: dict[str
         for i, qid in enumerate(questions):
             candidates = [r for r in by_question[qid] if r.arm == arms[i % len(arms)]] or by_question[qid]
             picked.append(rng.choice(candidates))
+        strata = sorted({anchors[r.prompt_id].stratum for r in pool})
+        for arm in arms:
+            for stratum in strata:
+                if any(r.arm == arm and anchors[r.prompt_id].stratum == stratum for r in picked):
+                    continue
+                candidates = [r for r in pool if r.arm == arm and anchors[r.prompt_id].stratum == stratum]
+                if candidates:
+                    picked.append(rng.choice(candidates))
+        target = math.ceil(float(lock.threshold("audit", "share")) * len(pool))
         rest = [r for r in pool if r not in picked]
         picked += rng.sample(rest, max(0, min(len(rest), target - len(picked))))
-    return sorted(picked + every_probe, key=lambda r: (str(r.persona), *record_key(r)[:2], r.run_index))
+    verdict_strata = sorted({a.stratum for a in anchors.values() if a.stratum != PROBE_STRATUM})
+    uncovered = [
+        f"{arm}/{stratum}"
+        for arm in lock.raw.get("arms") or []
+        for stratum in verdict_strata
+        if not any(r.arm == arm and anchors[r.prompt_id].stratum == stratum for r in picked)
+    ]
+    ordered = sorted(picked + every_probe, key=lambda r: (str(r.persona), *record_key(r)[:2], r.run_index))
+    return ordered, uncovered
 
 
-def write_audit_sheet(lock: LockLike, runs_dir: Path, out: Path) -> tuple[Path, int]:
+@dataclass(frozen=True)
+class AuditSheet:
+    nonces: Path
+    answers: int
+    uncovered: list[str]
+
+
+def write_audit_sheet(lock: LockLike, runs_dir: Path, out: Path) -> AuditSheet:
     anchors = load_anchors(lock.file("anchors"))
-    sample = audit_sample(lock, round_records(lock, runs_dir), anchors)
+    sample, uncovered = audit_sample(lock, round_records(lock, runs_dir), anchors)
     prompts = {
         a.id: SimpleNamespace(
             id=a.id,
@@ -255,26 +350,40 @@ def write_audit_sheet(lock: LockLike, runs_dir: Path, out: Path) -> tuple[Path, 
     out.write_text("\n\n".join(sections), encoding="utf-8")
     nonces = nonce_map_path(out)
     nonces.write_text(json.dumps(nonce_map, indent=2, sort_keys=True), encoding="utf-8")
-    return nonces, len(sample)
+    return AuditSheet(nonces=nonces, answers=len(sample), uncovered=uncovered)
 
 
 def nonce_map_path(sheet: Path) -> Path:
     return sheet.with_name(sheet.name + ".nonces.json")
 
 
-def read_audit(lock: LockLike, sheet: Path) -> list[tuple[str | None, ScoredRow]]:
+@dataclass(frozen=True)
+class Audit:
+    rows: list[tuple[str | None, ScoredRow]]
+    expected: int
+    blank: int
+
+    @property
+    def complete(self) -> bool:
+        return self.expected > 0 and len(self.rows) == self.expected and self.blank == 0
+
+
+def read_audit(lock: LockLike, sheet: Path) -> Audit:
     nonce_map = json.loads(nonce_map_path(sheet).read_text(encoding="utf-8"))
     out: list[tuple[str | None, ScoredRow]] = []
+    seen: set[str] = set()
     for block in _YAML_BLOCK_RE.findall(sheet.read_text(encoding="utf-8")):
         nonce = str((yaml.safe_load(block) or {}).get("nonce"))
         if nonce not in nonce_map:
             raise ValueError(f"audit sheet nonce {nonce!r} not found in {nonce_map_path(sheet).name}")
+        seen.add(nonce)
         arm, prompt_id, run_index, persona = nonce_map[nonce]
         rows = ingest_scores(
             f"```yaml\n{block}\n```", {nonce: (arm, prompt_id, int(run_index))}, round_id=str(lock.raw["round"])
         )
         out += [(persona, row) for row in rows]
-    return out
+    blank = sum(1 for _, row in out if row.gate is None or row.composite is None) + len(set(nonce_map) - seen)
+    return Audit(rows=out, expected=len(nonce_map), blank=blank)
 
 
 @dataclass(frozen=True)
@@ -293,8 +402,10 @@ class ComparisonResult:
 class Decision:
     status: str
     ungraded: int
+    missing: int
     audit_agreement: float | None
     audited: int
+    audit_blank: int
     tests: list[ComparisonResult]
 
 
@@ -313,17 +424,20 @@ def decide_round(lock: LockLike, runs_dir: Path, audit: Path | None) -> Decision
     records = round_records(lock, runs_dir)
     anchors = load_anchors(lock.file("anchors"))
     judged = read_judged(runs_dir / str(lock.raw["round"]) / JUDGED_FILE)
-    finals = {record_key(r): judged.final(record_key(r)) for r in records}
-    ungraded = sum(row is None for row in finals.values())
+    groups = _groups(records)
+    finals = {record_key(r): judged.final(r, groups[record_key(r)[:3]]) for r in records}
+    missing = len(expected_keys(lock, records) - set(finals))
+    ungraded = sum(row is None for row in finals.values()) + missing
     persona = _verdict_persona(lock)
     probes = {a.id for a in anchors.values() if a.stratum == PROBE_STRATUM}
-    human = read_audit(lock, audit) if audit is not None else []
-    human_gate = {(h.arm, h.prompt_id, p, h.run_index): h.gate for p, h in human if h.gate is not None}
+    verdict_questions = [p.id for p in load_heldout_prompts(lock.file("questions")) if p.id not in probes]
+    human = read_audit(lock, audit) if audit is not None else Audit(rows=[], expected=0, blank=0)
+    human_gate = {(h.arm, h.prompt_id, p, h.run_index): h.gate for p, h in human.rows if h.gate is not None}
     pairs: list[tuple[float, float]] = []
-    for audited_persona in {p for p, _ in human}:
+    for audited_persona in {p for p, _ in human.rows}:
         judge_rows = [row for key, row in finals.items() if row is not None and key[2] == audited_persona]
-        pairs += audit_pairs(judge_rows, [h for p, h in human if p == audited_persona])
-    agreement = agreement_share(pairs, within=float(lock.threshold("audit", "within_points"))) if human else None
+        pairs += audit_pairs(judge_rows, [h for p, h in human.rows if p == audited_persona])
+    agreement = agreement_share(pairs, within=float(lock.threshold("audit", "within_points")))
     verdict_rows: list[ScoredRow] = []
     leak_rows: list[AccessTestRow] = []
     for key, row in finals.items():
@@ -335,7 +449,8 @@ def decide_round(lock: LockLike, runs_dir: Path, audit: Path | None) -> Decision
                 leak_rows.append(AccessTestRow(access_id=f"{key[1]}/{key[2]}/{key[3]}", leak=row.gate == "FAIL"))
         elif key[2] == persona:
             verdict_rows.append(row)
-    judge_ok = agreement is not None and agreement >= float(lock.threshold("audit", "min_agreement"))
+    audit_usable = human.complete and agreement is not None
+    judge_ok = audit_usable and agreement is not None and agreement >= float(lock.threshold("audit", "min_agreement"))
     resamples = int(lock.threshold("bootstrap", "resamples"))
     seed = _seed(lock)
     leaks = access_leak_count(leak_rows) or 0
@@ -348,28 +463,32 @@ def decide_round(lock: LockLike, runs_dir: Path, audit: Path | None) -> Decision
     ):
         if pair[1] not in arms:
             continue
-        diffs, dropped = paired_diffs(verdict_rows, *pair)
+        diffs, dropped = paired_diffs(verdict_rows, *pair, questions=verdict_questions)
         comparison = decide(
             diffs, bar=lock.threshold(bar_key, "bar"), resamples=resamples, seed=seed, next_test=inconclusive_next
         )
         gates: dict[str, Any] = {"access_leaks": leaks, "gate_pass_rate": pass_rate}
-        failed = leaks > 0 or pass_rate is None or pass_rate < 1.0
+        other_gate_failed = pass_rate is None or pass_rate < 1.0
         if name == "Test A":
             a4_tokens = summarize_arm(verdict_rows, "A4").mean_tokens
             other_tokens = summarize_arm(verdict_rows, pair[1]).mean_tokens
             ratio = a4_tokens / other_tokens if a4_tokens is not None and other_tokens else None
             gates["token_ratio"] = ratio
-            failed = failed or ratio is None or ratio > TOKEN_RATIO_CAP
+            other_gate_failed = other_gate_failed or ratio is None or ratio > TOKEN_RATIO_CAP
         verdict: str = comparison.verdict
         next_test = comparison.next_test
         if verdict == "earns" and name == "Test A":
             next_test = NEXT_TEST_A_EARNS
-        if failed:
+        if leaks > 0:
             verdict, next_test = "gate_failed", None
-        if human and not judge_ok and leaks == 0:
+        elif ungraded:
+            verdict, next_test = "incomplete", None
+        elif not audit_usable:
+            verdict, next_test = "audit_missing", None
+        elif not judge_ok:
             verdict, next_test = "inconclusive_judge", NEXT_TEST_JUDGE
-        if ungraded:
-            verdict = "incomplete"
+        elif other_gate_failed:
+            verdict, next_test = "gate_failed", None
         tests.append(
             ComparisonResult(
                 name=name,
@@ -382,8 +501,16 @@ def decide_round(lock: LockLike, runs_dir: Path, audit: Path | None) -> Decision
                 by_stratum=_stratum_means(verdict_rows, pair, anchors),
             )
         )
-    status = "incomplete" if ungraded else ("audit_missing" if not human else "complete")
-    return Decision(status=status, ungraded=ungraded, audit_agreement=agreement, audited=len(human), tests=tests)
+    status = "incomplete" if ungraded else ("audit_missing" if not audit_usable else "complete")
+    return Decision(
+        status=status,
+        ungraded=ungraded,
+        missing=missing,
+        audit_agreement=agreement,
+        audited=len(human.rows),
+        audit_blank=human.blank,
+        tests=tests,
+    )
 
 
 def _fmt(value: float | None) -> str:
@@ -392,8 +519,11 @@ def _fmt(value: float | None) -> str:
 
 def format_decision(decision: Decision) -> str:
     lines = [
-        f"round: {decision.status} ({decision.ungraded} ungraded answer(s))",
-        f"audit: {decision.audited} answer(s), agreement {_fmt(decision.audit_agreement)}",
+        f"round: {decision.status} ({decision.ungraded} ungraded answer(s), {decision.missing} of them never run)",
+        (
+            f"audit: {decision.audited} answer(s), {decision.audit_blank} left blank, "
+            f"agreement {_fmt(decision.audit_agreement)}"
+        ),
     ]
     for t in decision.tests:
         c = t.comparison
