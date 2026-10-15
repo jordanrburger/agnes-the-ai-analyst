@@ -101,19 +101,25 @@ def _person(user: Any = Depends(get_current_user)) -> dict:
                 "message": "the personal artifact agent is switched off on this instance",
             },
         )
-    from src.personal_agent.audience import audience_decision, refusal_code
+    from src.personal_agent.audience import audience_decision
 
     eligible, reason = audience_decision(human_id(user))
     if not eligible:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": refusal_code(reason),
-                "reason": reason,
-                "message": "the personal artifact agent is not available to you on this instance",
-            },
-        )
+        raise _not_available(reason)
     return user
+
+
+def _not_available(reason: str | None) -> HTTPException:
+    from src.personal_agent.audience import refusal_code
+
+    return HTTPException(
+        status_code=409,
+        detail={
+            "error": refusal_code(reason),
+            "reason": reason,
+            "message": "the personal artifact agent is not available to you on this instance",
+        },
+    )
 
 
 def _pause_state(user_id: str) -> tuple[bool, str | None]:
@@ -231,9 +237,10 @@ def update_settings(body: PersonalAgentSettingsUpdate, user: dict = Depends(_per
                 status_code=400,
                 detail={"error": "invalid_timezone", "message": "timezone must be an IANA name, e.g. Europe/Prague"},
             ) from exc
-    row = personal_agent_settings_repo().update(human_id(user), **fields)
     if pause is not None:
         _set_pause(human_id(user), bool(pause))
+    row = personal_agent_settings_repo().update(human_id(user), **fields)
+    if pause is not None:
         fields["paused"] = pause
     log_safe(
         user_id=human_id(user),
@@ -245,10 +252,13 @@ def update_settings(body: PersonalAgentSettingsUpdate, user: dict = Depends(_per
 
 
 def _set_pause(user_id: str, paused: bool) -> None:
-    from src.personal_agent.provisioning import ensure_personal_agent
+    from src.personal_agent.provisioning import PersonalAgentUnavailable, ensure_personal_agent
     from src.repositories import personal_agents_repo
 
-    binding = ensure_personal_agent(user_id)
+    try:
+        binding = ensure_personal_agent(user_id)
+    except PersonalAgentUnavailable as exc:
+        raise _not_available(exc.reason) from exc
     repo = personal_agents_repo()
     if paused:
         repo.set_state(user_id, "paused", "user")

@@ -78,7 +78,7 @@ def enqueue_pending(limit: int = DELIVER_BATCH_LIMIT) -> int:
 
 def _blocked(repo: Any, outbox_id: str, user_id: str) -> tuple[str, str] | None:
     reason = live_reason(user_id)
-    if reason in ("paused", "account_inactive"):
+    if reason in ("paused", "account_inactive", "audience"):
         return "dropped", reason
     if reason is not None:
         return "deferred", reason
@@ -191,7 +191,7 @@ def _gate(repo: Any, row: dict[str, Any]) -> dict[str, Any] | None:
     user_id = str(row["user_id"])
     reason = live_reason(user_id)
     if row.get("digest_id"):
-        if reason in ("paused", "account_inactive") or (reason is None and not digest_enabled()):
+        if reason in ("paused", "account_inactive", "audience") or (reason is None and not digest_enabled()):
             _release_digest(row)
             return {"released": reason or "digest_off"}
         if reason is not None:

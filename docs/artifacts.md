@@ -2114,7 +2114,8 @@ is not offered to gets `409 personal_artifact_agent_not_available` (`reason:
 "audience"`) on every `/api/me/artifact-follows`, `/api/me/artifact-events` and
 `/api/me/personal-agent*` route, so on the CLI and MCP tools too, and no new
 follow, backfill, provisioning, wake, delivery, digest or rule change; the
-navigation entry and `/me/personal-agent` page are hidden for them. Their own
+navigation entry and `/me/personal-agent` page are hidden for them. Messages and
+digests not yet delivered to them are dropped, as for a user pause. Their own
 actions still record events for other followers. Their follows, checkpoint,
 rules and agent profile are kept and their ordinary chat with the agent still
 works; nothing is written to the binding, so once it is offered to them again
