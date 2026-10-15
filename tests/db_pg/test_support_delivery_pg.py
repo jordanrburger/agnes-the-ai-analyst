@@ -490,9 +490,6 @@ def test_a_resolve_that_wins_the_race_is_not_overwritten(state_backend, seeded_a
     assert stored["resolution_note"] == "fixed while it was being filed"
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="the orphan ticket's push reopens a locally resolved report"
-)
 def test_a_resolve_that_wins_the_race_is_not_reopened_by_the_orphan_tickets_push(
     state_backend, seeded_app_both, configured, monkeypatch
 ):

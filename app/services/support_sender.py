@@ -776,7 +776,7 @@ def _deliver_report(issue_id: str) -> bool:
             # plainly rather than logged as a debug line.
             logger.warning(
                 "issue %s was resolved locally while it was being filed; the tracker created %s and Agnes "
-                "will not link it. Close %s there — nothing will retry it.",
+                "will neither link it nor apply its updates. Close %s there.",
                 issue_id,
                 result.external_id,
                 result.external_id,

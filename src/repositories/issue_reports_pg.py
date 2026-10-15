@@ -683,7 +683,7 @@ class IssueReportsPgRepository:
             prior = (
                 conn.execute(
                     sa.text(
-                        "SELECT external_key, status, external_replies_closed FROM issue_reports "
+                        "SELECT external_key, status, external_replies_closed, resolved_by FROM issue_reports "
                         "WHERE id = :id FOR UPDATE"
                     ),
                     {"id": issue_id},
@@ -692,6 +692,13 @@ class IssueReportsPgRepository:
                 .first()
             )
             prior_key = prior["external_key"] if prior else None
+            if prior and prior_key is None and prior["status"] == "resolved" and prior["resolved_by"] is not None:
+                logger.warning(
+                    "support change for %s from %s ignored: the report was resolved here before it was linked",
+                    issue_id,
+                    external_key,
+                )
+                return {**self._not_applied("stale"), "attachments_removed": 0}
             previous = (
                 {"status": prior["status"], "replies_closed": prior["external_replies_closed"]} if prior else None
             )
@@ -763,13 +770,7 @@ class IssueReportsPgRepository:
             ).rowcount
             if not applied:
                 exists = conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id"), {"id": issue_id}).scalar()
-                outcome: dict[str, Any] = {
-                    "applied": False,
-                    "reason": "stale" if exists else "unknown_issue",
-                    "comments_added": 0,
-                    "attachments_added": 0,
-                    "last_new_support_comment_id": None,
-                }
+                outcome: dict[str, Any] = self._not_applied("stale" if exists else "unknown_issue")
             else:
                 outcome = {
                     **self._apply_snapshot_comments(conn, issue_id, comments),
@@ -783,6 +784,16 @@ class IssueReportsPgRepository:
         # a row that still says the bytes are here with the bytes gone.
         unlink_removed_files(issue_id, files)
         return outcome
+
+    @staticmethod
+    def _not_applied(reason: str) -> dict[str, Any]:
+        return {
+            "applied": False,
+            "reason": reason,
+            "comments_added": 0,
+            "attachments_added": 0,
+            "last_new_support_comment_id": None,
+        }
 
     @staticmethod
     def _apply_snapshot_comments(conn: Any, issue_id: str, comments: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1723,7 +1734,8 @@ class IssueReportsPgRepository:
         that request was made before either write. A pre-send claim could
         prevent it, at the cost of a claim that leaks on a crash and blocks
         the report for ever, which is a worse failure than an orphan ticket a
-        human can close. The caller logs loudly instead.
+        human can close, and whose pushes ``apply_external_change`` ignores.
+        The caller logs loudly instead.
 
         Setting ``external_key`` is what hands the report's status over: from
         here the tracker is the system of record for it, and the local
