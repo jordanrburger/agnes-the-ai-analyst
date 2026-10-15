@@ -98,9 +98,13 @@ copy the token anywhere.
    `/api/admin/users/<id>/activity` for activity in the last 30 minutes. If
    another run is active, stop and ask the operator: two runs on one instance
    measure each other, and flags one run toggles break the other's checks.
-4. The guarded state is recorded on both instances before anything else
-   writes to them: the operator account, the Admin group members and every
-   flag's effective value and source.
+4. The guarded state is recorded on both instances before any agent writes
+   to them, after the profile convergence below (the converged state is the
+   run's reference): the operator account, the Admin group members and every
+   flag's effective value and source. The state before convergence is kept
+   once as `$RUN/baseline/server-config.original.<instance>.json` (non-secret
+   fields), so the operator can see what convergence changed and restore it
+   after the run if they want the instance back as it was.
    ```bash
    S=.claude/skills/agnes-rc-regression/scripts
    (set -a; . $RUN/rc.env; set +a; python -I $S/rc_guard.py snapshot $RUN/baseline/guard.rc.json)
@@ -182,7 +186,8 @@ Everything that changed since `<prev>` is in scope; nothing else is.
   `$RUN/scope/changelog.md`. Every **BREAKING** bullet gets at least one check.
 - New and changed migrations: `git diff --name-only <prev>..<commit> -- migrations/versions/`.
 - Switch changes: `git diff <prev>..<commit> -- app/switches.py` (new flags, new
-  defaults, locked flags). Record the live values from `/admin/server-config`
+  defaults, locked flags). Record the live values from `/admin/server-config`,
+  after the profile convergence and together with the guard snapshot (step 1),
   into `$RUN/baseline/server-config.before.json` (non-secret fields only).
 - Added routes: route decorators added under `app/api/` and `app/web/`.
 - Churn by area (`git diff --stat`) ranks the risk: shared paths every user
@@ -255,12 +260,14 @@ operator's installed CLI (it may be another release):
 S=$PWD/.claude/skills/agnes-rc-regression/scripts
 (set -a; . $RUN/rc.env; set +a; python -I $S/fetch_live.py --out $RUN/coverage/live --state $RUN/state.json)
 (cd $RUN/src && PYTHONPATH=$RUN/src python $S/cli_commands.py --out $RUN/coverage/live/cli_commands.json)
-(cd $RUN/src && PYTHONPATH=$RUN/src python $S/app_routes.py --out $RUN/coverage/live/app_routes.json)
+(cd $RUN/src && PYTHONPATH=$RUN/src python $S/app_routes.py --out $RUN/coverage/live/app_routes.json --mcp-out $RUN/coverage/live/mcp_registered.json)
 python -I $S/build_inventory.py --run-dir $RUN
 ```
 
-`app_routes.py` adds what `/openapi.json` hides: WebSocket routes and routes
-declared with `include_in_schema=False`. `build_inventory.py` assigns each
+`app_routes.py` adds what `/openapi.json` hides: WebSocket routes, routes
+declared with `include_in_schema=False` and routes of mounted sub-apps, and
+with `--mcp-out` every registered MCP foundation tool, so a tool `tools/list`
+hides on the RC (a feature that is off) still gets an inventory row. `build_inventory.py` assigns each
 page, API route (shown or hidden), WebSocket, MCP tool, CLI command and flag
 to a charter; adjust the split when one charter gets far more than the
 others. The bootstrap `routes` list per persona (`routes.<persona>.json`) is
@@ -330,8 +337,9 @@ python -I $S/rc_guard.py leakcheck --env-file $RUN/rc.env --env-file $RUN/baseli
 
 `leakcheck` counts occurrences of both operator tokens in the agent's
 transcript and, recursively, its directory (skipping the credential stores
-themselves: a `*.auth` or `*.env` file whose every line is a bearer header
-or an `AGNES_RC_URL`/`AGNES_RC_TOKEN` assignment, each named in the output) and prints counts
+themselves: only a persona header file `$RUN/<id>/*.auth` of mode 0600 whose
+every line is a bearer header, each named in the output; one readable by
+others is an error) and prints counts
 only; a missing path is an error, never a clean result. Any hit stops the run: stop
 every agent, tell the operator which token leaked and where, and have it
 revoked before anything else. `verify` reports drift from the snapshot: the

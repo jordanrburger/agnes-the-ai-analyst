@@ -60,7 +60,9 @@ def test_leakcheck_finds_either_token_in_nested_evidence_and_skips_credential_st
     nested = tmp_path / "C1" / "evidence" / "response.txt"
     nested.parent.mkdir(parents=True)
     nested.write_text(f"token={baseline_token}\n")
-    (tmp_path / "C1" / "analyst.auth").write_text(f"Authorization: Bearer {rc_token}\n")
+    store = tmp_path / "C1" / "analyst.auth"
+    store.write_text(f"Authorization: Bearer {rc_token}\n")
+    store.chmod(0o600)
     disguised = tmp_path / "C1" / "evidence" / "notes.env"
     disguised.write_text(f"copied from the transcript: {rc_token}\n")
     (tmp_path / "C1" / "findings.jsonl").write_text('{"id": "X1-1", "steps": "GET /api/me with the admin PAT"}\n')
@@ -73,6 +75,12 @@ def test_leakcheck_finds_either_token_in_nested_evidence_and_skips_credential_st
 def test_leakcheck_refuses_a_missing_path_or_a_token_too_short_to_search_for(tmp_path):
     with pytest.raises(FileNotFoundError):
         guard.leak_counts([tmp_path / "missing"], ["agnes_pat_" + "x" * 32])
+    exposed = tmp_path / "C2" / "analyst.auth"
+    exposed.parent.mkdir()
+    exposed.write_text("Authorization: Bearer " + "x" * 32 + "\n")
+    exposed.chmod(0o644)
+    with pytest.raises(PermissionError):
+        guard.leak_counts([tmp_path / "C2"], ["agnes_pat_" + "x" * 32])
     with pytest.raises(ValueError):
         guard.leak_counts([], ["short"])
 

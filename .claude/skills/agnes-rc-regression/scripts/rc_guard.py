@@ -27,15 +27,15 @@ Reads AGNES_RC_URL and AGNES_RC_TOKEN from the environment and never prints eith
       inside the run window. Prints ids and start times only, never titles.
   rc_guard.py leakcheck [--env-file <file>]... <file or directory>...
       Count occurrences of the operator tokens (AGNES_RC_TOKEN from each --env-file, or from
-      the environment) in agent outputs and evidence, directories recursively. A *.auth or
-      *.env file is skipped (and named) only when every line is a bearer header or an
-      AGNES_RC_URL/AGNES_RC_TOKEN assignment; prints counts only and exits 1 on any hit, a
-      missing path or nothing to scan.
+      the environment) in agent outputs and evidence, directories recursively. Only a persona header file
+      (*.auth directly inside a scanned directory, mode 0600, every line a bearer header) is
+      skipped and named; a store readable by others is an error. Prints counts only and exits
+      1 on any hit, an unsafe store, a missing path or nothing to scan.
 """
 
 ADMIN_GROUP = "Admin"
-CREDENTIAL_STORE_SUFFIXES = (".auth", ".env")
-CREDENTIAL_STORE_LINE = re.compile(r"^(Authorization: Bearer \S+|AGNES_RC_URL=\S*|AGNES_RC_TOKEN=\S*)$")
+CREDENTIAL_STORE_SUFFIXES = (".auth",)
+CREDENTIAL_STORE_LINE = re.compile(r"^Authorization: Bearer \S+$")
 LIST_KEYS = ("items", "sessions", "groups", "members", "users")
 
 
@@ -101,9 +101,16 @@ def chats_in_window(sessions: list[dict], since: str, until: str) -> list[dict]:
     return picked
 
 
-def is_credential_store(path: Path) -> bool:
-    if path.suffix not in CREDENTIAL_STORE_SUFFIXES:
+def is_approved_location(path: Path, roots: list[Path]) -> bool:
+    resolved = path.resolve()
+    return resolved.suffix == ".auth" and any(resolved.parent == root.resolve() for root in roots if root.is_dir())
+
+
+def is_credential_store(path: Path, roots: list[Path]) -> bool:
+    if path.suffix not in CREDENTIAL_STORE_SUFFIXES or not is_approved_location(path, roots):
         return False
+    if path.stat().st_mode & 0o077:
+        raise PermissionError(f"credential store readable by others: {path}")
     lines = [line for line in path.read_text(errors="replace").splitlines() if line.strip()]
     return bool(lines) and all(CREDENTIAL_STORE_LINE.match(line) for line in lines)
 
@@ -118,7 +125,7 @@ def scan_files(paths: list[Path]) -> list[Path]:
         for candidate in candidates:
             if not candidate.is_file():
                 continue
-            if is_credential_store(candidate):
+            if is_credential_store(candidate, paths):
                 print(f"skipped credential store: {candidate}")
                 continue
             files.append(candidate)
@@ -230,7 +237,7 @@ def main(argv: list[str]) -> int:
             args = args[:at] + args[at + 2 :]
         try:
             counts = leak_counts([Path(a) for a in args], tokens_from(env_files))
-        except (FileNotFoundError, ValueError) as err:
+        except (FileNotFoundError, PermissionError, ValueError) as err:
             print(f"leakcheck could not run: {err}")
             return 1
         for path, hits in counts.items():

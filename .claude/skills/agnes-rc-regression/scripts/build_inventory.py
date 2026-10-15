@@ -92,7 +92,22 @@ def hidden_routes(live: Path, known_ids: set[str]):
 
 
 def mcp_tools(live: Path):
-    for tool in json.loads((live / "mcp_tools.json").read_text()):
+    listed = json.loads((live / "mcp_tools.json").read_text())
+    names = {tool["name"] for tool in listed}
+    registered_file = live / "mcp_registered.json"
+    if not registered_file.is_file():
+        raise SystemExit(f"{registered_file} missing: run app_routes.py with --mcp-out first")
+    hidden = sorted(set(json.loads(registered_file.read_text())) - names)
+    for name in hidden:
+        yield {
+            "id": f"MCP-{name}",
+            "surface": "mcp",
+            "item": name,
+            "owner": owner_of(MCP_OWNERS, name, "C8"),
+            "source": "registered",
+            "note": "hidden from tools/list on the RC",
+        }
+    for tool in listed:
         yield {
             "id": f"MCP-{tool['name']}",
             "surface": "mcp",
