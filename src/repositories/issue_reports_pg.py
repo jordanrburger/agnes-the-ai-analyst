@@ -1115,11 +1115,15 @@ class IssueReportsPgRepository:
             ).first()
         return (int(row[0]), int(row[1])) if row else (0, 0)
 
-    def mark_attachment_error(self, attachment_id: str, *, error: str | None) -> None:
+    def mark_attachment_error(self, attachment_id: str, *, error: str | None) -> bool:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE issue_comment_attachments SET fetch_error = :err WHERE id = :id"),
-                {"id": attachment_id, "err": error},
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_comment_attachments SET fetch_error = :err WHERE id = :id AND stored_path IS NULL"
+                    ),
+                    {"id": attachment_id, "err": error},
+                ).rowcount
             )
 
     # -- uploads: the files a reporter attached to their OWN comment ----

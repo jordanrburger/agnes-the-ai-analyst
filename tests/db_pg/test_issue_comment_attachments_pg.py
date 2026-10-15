@@ -881,11 +881,6 @@ class TestChunkedFetch:
         stored = repo.get_attachment(row["id"], "26793")
         assert stored["fetch_error"] is None and stored["stored_path"]
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="the give-up stamp does not check that the file is still unstored",
-    )
     def test_a_give_up_does_not_stamp_a_file_another_process_stored_meanwhile(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch
     ):
@@ -920,11 +915,6 @@ class TestChunkedFetch:
         assert stored["stored_path"]
         assert stored["fetch_error"] is None
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="a permanent refusal is stamped without checking that the file is still unstored",
-    )
     def test_a_permanent_refusal_does_not_stamp_a_file_another_process_stored(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch
     ):
