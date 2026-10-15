@@ -770,15 +770,17 @@ def _deliver_report(issue_id: str) -> bool:
         # tracker took ownership of a report an admin had just closed, and
         # its next snapshot reopened it.
         if not repo.mark_external_filed(issue_id, external_key=result.external_id):
-            # The ticket exists on the tracker and Agnes will not point at
-            # it. That is the better of the two outcomes — the alternative
-            # reopens a closed report — but it is not free, so it is said
-            # plainly rather than logged as a debug line.
+            current = repo.get(issue_id) or {}
+            if current.get("external_key") == result.external_id:
+                return True
+            resolved_here = current.get("status") == "resolved" and current.get("external_key") is None
             logger.warning(
-                "issue %s was resolved locally while it was being filed; the tracker created %s and Agnes "
-                "will not link it. Close %s there — nothing will retry it.",
+                "issue %s was not linked to %s, which the tracker created: %s. Close %s there.",
                 issue_id,
                 result.external_id,
+                "it was resolved locally while it was being filed, and Agnes will not apply that ticket's updates"
+                if resolved_here
+                else "the report changed while it was being filed",
                 result.external_id,
             )
             return False
@@ -1648,12 +1650,20 @@ _FETCH_GIVE_UP_ATTEMPTS = 17
 _FETCH_GAVE_UP_ERROR = f"not fetched: {_FETCH_GIVE_UP_ATTEMPTS} attempts failed, so the instance stopped trying"
 
 
+def _stamp_attachment(repo: Any, attachment_id: str, error: str) -> bool:
+    if repo.mark_attachment_error(attachment_id, error=error):
+        return True
+    logger.info("support attachment %s was stored by another fetch; it is not stamped", attachment_id)
+    return False
+
+
 def _back_off_attachment(repo: Any, attachment_id: str, *, file_fault: bool) -> None:
     attempts, faults = repo.record_failed_attachment_fetch(
         attachment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS, file_fault=file_fault
     )
     if faults >= _FETCH_GIVE_UP_ATTEMPTS:
-        repo.mark_attachment_error(attachment_id, error=_FETCH_GAVE_UP_ERROR)
+        if not _stamp_attachment(repo, attachment_id, _FETCH_GAVE_UP_ERROR):
+            return
         logger.error(
             "support attachment %s failed %d times (%d of them its own); giving up, it is stamped and not fetched again",
             attachment_id,
@@ -1698,7 +1708,7 @@ def _fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> 
             "than retrying a value that cannot become valid",
             attachment_id,
         )
-        repo.mark_attachment_error(attachment_id, error="unusable attachment id from support intake")
+        _stamp_attachment(repo, attachment_id, "unusable attachment id from support intake")
         return False
 
     declared = int(row.get("size_bytes") or 0)
@@ -1710,9 +1720,7 @@ def _fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> 
             declared,
             _MAX_FETCH_BYTES,
         )
-        repo.mark_attachment_error(
-            attachment_id, error=f"{declared} bytes is over the {_MAX_FETCH_BYTES} byte fetch limit"
-        )
+        _stamp_attachment(repo, attachment_id, f"{declared} bytes is over the {_MAX_FETCH_BYTES} byte fetch limit")
         return False
 
     try:
@@ -1720,7 +1728,7 @@ def _fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> 
             received = _receive_attachment(row, out, declared, deadline)
     except _FetchStopped as stopped:
         if stopped.stamp is not None:
-            repo.mark_attachment_error(attachment_id, error=stopped.stamp)
+            _stamp_attachment(repo, attachment_id, stopped.stamp)
         elif stopped.backoff:
             _back_off_attachment(repo, attachment_id, file_fault=stopped.file_fault)
         return False

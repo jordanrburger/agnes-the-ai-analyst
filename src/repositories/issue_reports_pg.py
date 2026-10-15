@@ -683,7 +683,7 @@ class IssueReportsPgRepository:
             prior = (
                 conn.execute(
                     sa.text(
-                        "SELECT external_key, status, external_replies_closed FROM issue_reports "
+                        "SELECT external_key, status, external_replies_closed, resolved_by FROM issue_reports "
                         "WHERE id = :id FOR UPDATE"
                     ),
                     {"id": issue_id},
@@ -692,6 +692,13 @@ class IssueReportsPgRepository:
                 .first()
             )
             prior_key = prior["external_key"] if prior else None
+            if prior and prior_key is None and prior["status"] == "resolved" and prior["resolved_by"] is not None:
+                logger.warning(
+                    "support change for %s (ticket %s) ignored: the report was resolved here while it had no key",
+                    issue_id,
+                    external_key or "unnamed",
+                )
+                return self._not_applied("stale")
             previous = (
                 {"status": prior["status"], "replies_closed": prior["external_replies_closed"]} if prior else None
             )
@@ -763,13 +770,7 @@ class IssueReportsPgRepository:
             ).rowcount
             if not applied:
                 exists = conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id"), {"id": issue_id}).scalar()
-                outcome: dict[str, Any] = {
-                    "applied": False,
-                    "reason": "stale" if exists else "unknown_issue",
-                    "comments_added": 0,
-                    "attachments_added": 0,
-                    "last_new_support_comment_id": None,
-                }
+                outcome: dict[str, Any] = self._not_applied("stale" if exists else "unknown_issue")
             else:
                 outcome = {
                     **self._apply_snapshot_comments(conn, issue_id, comments),
@@ -783,6 +784,17 @@ class IssueReportsPgRepository:
         # a row that still says the bytes are here with the bytes gone.
         unlink_removed_files(issue_id, files)
         return outcome
+
+    @staticmethod
+    def _not_applied(reason: str) -> dict[str, Any]:
+        return {
+            "applied": False,
+            "reason": reason,
+            "comments_added": 0,
+            "attachments_added": 0,
+            "last_new_support_comment_id": None,
+            "attachments_removed": 0,
+        }
 
     @staticmethod
     def _apply_snapshot_comments(conn: Any, issue_id: str, comments: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1115,11 +1127,15 @@ class IssueReportsPgRepository:
             ).first()
         return (int(row[0]), int(row[1])) if row else (0, 0)
 
-    def mark_attachment_error(self, attachment_id: str, *, error: str | None) -> None:
+    def mark_attachment_error(self, attachment_id: str, *, error: str | None) -> bool:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE issue_comment_attachments SET fetch_error = :err WHERE id = :id"),
-                {"id": attachment_id, "err": error},
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_comment_attachments SET fetch_error = :err WHERE id = :id AND stored_path IS NULL"
+                    ),
+                    {"id": attachment_id, "err": error},
+                ).rowcount
             )
 
     # -- uploads: the files a reporter attached to their OWN comment ----
@@ -1751,8 +1767,9 @@ class IssueReportsPgRepository:
                         "UPDATE issue_reports "
                         "   SET external_key = :key, external_filed_at = current_timestamp, "
                         "       updated_at = current_timestamp "
-                        " WHERE id = :id AND status <> 'resolved' "
-                        "   AND external_key IS NULL AND external_error IS NULL"
+                        " WHERE id = :id AND external_error IS NULL "
+                        "   AND ((external_key IS NULL AND status <> 'resolved') "
+                        "        OR (external_key = :key AND external_filed_at IS NULL))"
                     ),
                     {"id": issue_id, "key": key},
                 ).rowcount
