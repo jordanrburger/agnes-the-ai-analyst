@@ -48,7 +48,11 @@ function provenanceFacts(row: Decision): Fact[] {
   if (row.supersedes_id) {
     facts.push({
       label: 'Replaces',
-      value: <AppLink href={decisionPath(row.supersedes_id)}>{row.supersedes_id}</AppLink>,
+      value: row.can_manage ? (
+        <AppLink href={decisionPath(row.supersedes_id)}>{row.supersedes_id}</AppLink>
+      ) : (
+        'an earlier decision'
+      ),
     })
   }
   if (row.review_by) {
