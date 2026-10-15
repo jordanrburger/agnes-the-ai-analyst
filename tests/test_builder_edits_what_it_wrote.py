@@ -124,7 +124,7 @@ def test_both_edit_pages_refuse_an_id_that_is_not_a_row():
         ("admin_mcp_builder_edit", "mcp_source_not_found"),
         ("admin_package_builder_edit", "data_package_not_found"),
     ):
-        body = re.search(rf"async def {fn}\(.*?\n\n\n", src, re.S)
+        body = re.search(rf"(?:async )?def {fn}\(.*?\n\n\n", src, re.S)
         assert body, f"{fn} moved — re-point this guard"
         assert missing in body.group(0), f"{fn} renders a builder for an id that does not exist"
 

@@ -2204,6 +2204,16 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
         not isinstance(message_cap, int) or isinstance(message_cap, bool) or message_cap <= 0
     ):
         raise HTTPException(status_code=422, detail="chat.max_message_chars must be a positive integer")
+    from app.instance_config import SLACK_RECHECK_MAX_SECONDS
+
+    recheck = chat.get("slack_recheck_seconds")
+    if recheck is not None and (
+        not isinstance(recheck, int) or isinstance(recheck, bool) or not 0 < recheck <= SLACK_RECHECK_MAX_SECONDS
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=f"chat.slack_recheck_seconds must be an integer from 1 to {SLACK_RECHECK_MAX_SECONDS}",
+        )
     cap = chat.get("concurrency_per_user")
     if cap is None:
         return
@@ -3001,6 +3011,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "certified_queries": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
+    "company_decisions": "live",
     "semantic_layer": "live",
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
@@ -3017,6 +3028,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
+    ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
     ("chat", "sidecar_max_parts"): "live",
     ("chat", "sidecar_continuation_streak_cap"): "live",
@@ -3324,6 +3336,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Seconds a gateway's claim on a chat lasts when durable chat turns are on "
                 "(chat_durable_turns). Another server can take the chat only after the claim "
                 "lapses or is released. Read on every call, so a save applies without a restart."
+            ),
+        },
+        "slack_recheck_seconds": {
+            "kind": "int",
+            "default": 15,
+            "hint": (
+                "Seconds between the gateway's checks of the Slack tokens in the vault. A saved token "
+                "is picked up at once; this check catches a missed change and retries the bot identity "
+                "lookup. Socket Mode connect, disconnect and recovery deadlines stay at the fixed 15 s "
+                "lease ttl. Whole seconds from 1 to 86400; read on every check, so a save applies without a restart."
             ),
         },
         "durable_turn_retention_days": {
@@ -4369,6 +4391,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "job does any work. Turn it off to keep facets without topics."
                     ),
                 },
+                "cold_refit_interval_days": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "Days between cold refits. Routine refits start from the current "
+                        "topics so they stay stable; a cold refit starts from scratch so early "
+                        "topics cannot lock in. Clamped 1-3650. Read on every fit, no restart."
+                    ),
+                },
             },
         },
     },
@@ -4377,6 +4408,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("semantic_layer", "annotations_enabled", False),
             "hint": "Merge approved semantic annotations into every reader of a source-owned semantic model.",
+        },
+    },
+    "company_decisions": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("company_decisions", "enabled", False),
+            "hint": "Turn on the company decision log. Postgres-only.",
         },
     },
     "corporate_memory_v2": {

@@ -13,7 +13,7 @@ async function renderAt(
   path: string,
   page: number,
   totalPages: number,
-  range?: { total: number; pageSize: number; noun?: string },
+  range?: { total: number; pageSize: number; noun?: string; reachable?: number },
 ) {
   const rootRoute = createRootRoute()
   const route = createRoute({
@@ -56,6 +56,11 @@ describe('Pager', () => {
 
   it('offers only a way forward on the first page', async () => {
     await renderAt('/notes', 1, 2)
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+  })
+
+  it('stops at the last page the server can still serve', async () => {
+    await renderAt('/notes?page=5', 5, 0, { total: 1204, pageSize: 100, reachable: 500 })
     expect(screen.getAllByRole('link')).toHaveLength(1)
   })
 

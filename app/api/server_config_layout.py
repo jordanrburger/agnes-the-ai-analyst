@@ -964,6 +964,15 @@ FIELDS: dict[str, _Field] = {
         "It needs the embeddings add-on installed, or the page just "
         "says so.",
     },
+    "session_analysis.clustering.cold_refit_interval_days": {
+        "label": "Days between full topic refits",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Topics are normally refitted from the current ones, so they "
+        "stay stable. Every this many days they are refitted from scratch "
+        "instead. 1 to 3650.",
+    },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
         "area": "costs",
@@ -2189,6 +2198,14 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 28,
     },
+    "company_decisions.enabled": {
+        "label": "Company decision log",
+        "area": "knowledge",
+        "group": "Company decisions",
+        "tier": "basic",
+        "help": "Lets people with decision rights record binding company decisions that every agent follows.",
+        "control": "toggle",
+    },
     "semantic_layer.annotations_enabled": {
         "label": "Turn on semantic annotations",
         "area": "knowledge",
@@ -2796,6 +2813,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long a server keeps its claim on a chat before another server may take it over.",
+    },
+    "chat.slack_recheck_seconds": {
+        "label": "Check the Slack tokens every",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How often the server re-reads the saved Slack tokens. A saved token is picked up at "
+        "once; this check catches a change the server missed.",
     },
     "chat.durable_turn_retention_days": {
         "label": "Keep records of finished answers",

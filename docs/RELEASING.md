@@ -316,7 +316,12 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   monitor's autofix (Claude Code desktop's CI popover, or `ccd_pr set_monitor`
   with `auto_fix` + `address_comments`) so the session is woken on CI failures,
   merge conflicts and review comments, and arm auto-merge. The only manual step
-  left is addressing what the review finds. Exception: on a PR that already
+  left is addressing what the review finds. The monitor does not see the merge
+  queue: CI there runs on `gh-readonly-queue/main/pr-<N>-<sha>` branches, so an
+  ejection (`failed_checks`, or a conflict with a PR queued ahead) leaves the
+  PR head green and turns auto-merge off without telling anyone. Use the
+  `merge-queue-babysit` skill (`python3 scripts/ci/mq_triage.py own`, then
+  `triage <N>`) to notice an ejection of your own PR and learn why. Exception: on a PR that already
   carries an approval from an earlier head (back to draft and out again, or
   commits pushed after the bridge approved), arm auto-merge only once Devin's
   status is on the current head — approvals survive a push here

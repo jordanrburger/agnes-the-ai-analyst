@@ -2060,6 +2060,10 @@ def _build_workspace_archive_once(
     # CLAUDE.md over whatever the workspace carries, override mode included),
     # so the render is skipped outright rather than computed and discarded.
     agent_members = {} if session is None else _agent_workspace_members(session)
+    if session is not None:
+        from app.chat.turn_record import record_delivery
+
+        record_delivery(session)
     # A static chat profile (Discuss in Agnes, the agent/data-package
     # builders, the Studio authors) outranks both: it REPLACES the agent's
     # persona and identity skill — memories stay, as they do natively — and

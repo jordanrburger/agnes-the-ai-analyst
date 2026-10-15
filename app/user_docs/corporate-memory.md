@@ -101,7 +101,7 @@ If you work with the {{ brand }} CLI (see [The {{ brand }} CLI and Claude Code](
 - `agnes search "<words>"` searches documents, knowledge, metrics, glossary terms and tables in one go.
 - {{ brand }} counts which memory items your Claude Code sessions used, so reviewers can see whether an item helps. `agnes pull` remembers which items it wrote, and `agnes push` sends that list with each session it uploads. A knowledge search inside a Claude Code session, through `agnes search` or the agent's `knowledge_search` tool, also records the items it found for that session. Only item ids are recorded, never your messages, and only items you can still receive count.
 - `agnes memory items list` shows the memory items you receive. `agnes memory items dismiss <id>` and `restore <id>` change what reaches you, and `agnes memory items report <id> --note "<what is wrong>"` reports a problem to a reviewer.
-- Type `/agnes-private` in a Claude Code session to keep that session's transcript from being uploaded. It also removes any copy of that session that was already uploaded.
+- Type `/agnes-private` in a Claude Code session to keep that session's transcript from being uploaded. It also removes any copy of that session that was already uploaded, and erases its content from live session telemetry.
 
 ### For admins and curators
 

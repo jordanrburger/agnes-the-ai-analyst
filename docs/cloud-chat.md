@@ -122,9 +122,9 @@ multi-worker topology, with a fatal log line.
 1. At api.slack.com/apps → Create New App → From manifest, paste
    `services/slack_bot/manifest.yaml` (replace `YOUR-AGNES-HOST` with
    your server's public hostname).
-2. Install to your workspace; copy the Bot User OAuth Token to
-   `SLACK_BOT_TOKEN` and the Signing Secret to `SLACK_SIGNING_SECRET`
-   in Agnes env.
+2. Install to your workspace; save the Bot User OAuth Token as
+   `SLACK_BOT_TOKEN` and the Signing Secret as `SLACK_SIGNING_SECRET`
+   in `/admin/server-config` → Slack bot (stored in the vault).
 3. Slack users DM the bot to receive a 6-digit verification code,
    which they paste at `/setup` while logged into Agnes.
 
@@ -608,7 +608,7 @@ account, a sandbox or a connector token.
 The default agent is seeded in `memory_write_mode: auto`, so personal notes
 save automatically unless the user picks **Ask before saving** (`propose`) or
 **Don't remember** (`off`) on `/me/memories`; an agent created any other way
-still starts in `propose`. Migration `0313` switched every default agent
+still starts in `propose`. Migration `0320` switched every default agent
 still in `propose` to `auto` and stamped `agents.memory_auto_notice_at`. The
 first time such a person's notes are delivered to a chat session
 (`app/api/kai.py::_user_memory_members`),

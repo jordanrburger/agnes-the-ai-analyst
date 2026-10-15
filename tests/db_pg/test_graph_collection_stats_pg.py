@@ -741,11 +741,11 @@ def test_ingest_batch_replace_never_runs_a_full_collection_regroup(pg_env, repo)
 def test_concurrent_ingest_batch_bumps_on_the_same_fact_do_not_raise(pg_env, repo, monkeypatch):
     """Two concurrent `ingest_batch` calls, each for a DIFFERENT document,
     both evidencing the SAME (PRE-EXISTING) fact — real threads, real
-    Postgres. A `threading.Barrier` forces both calls' own
-    `_bump_collection_stats_impl` to reach the database at (as near as
-    possible) the same moment, exercising the `INSERT ... ON CONFLICT DO
-    UPDATE` this depends on for correctness rather than hoping OS thread
-    scheduling happens to create the overlap on its own. The fact/alias
+    Postgres. A `threading.Barrier` releases both calls' `add_claim` at
+    (as near as possible) the same moment, so the two claim inserts, the
+    `node_collection_acl_membership` triggers and the `INSERT ... ON
+    CONFLICT DO UPDATE` bumps race for the same rows rather than hoping OS
+    thread scheduling happens to create the overlap on its own. The fact/alias
     is seeded BEFORE the concurrent pair runs (a separate, unrelated race
     on `_resolve_alias`'s own fact-creation path — not what this test is
     about — would otherwise make one thread block on a DB lock the OTHER
@@ -796,13 +796,13 @@ def test_concurrent_ingest_batch_bumps_on_the_same_fact_do_not_raise(pg_env, rep
     )
 
     barrier = threading.Barrier(2)
-    original_bump = GraphPgRepository._bump_collection_stats_impl
+    original_add_claim = GraphPgRepository.add_claim
 
-    def _barriered_bump(self, conn, **kwargs):
+    def _barriered_add_claim(self, *args, **kwargs):
         barrier.wait(timeout=5)
-        return original_bump(self, conn, **kwargs)
+        return original_add_claim(self, *args, **kwargs)
 
-    monkeypatch.setattr(GraphPgRepository, "_bump_collection_stats_impl", _barriered_bump)
+    monkeypatch.setattr(GraphPgRepository, "add_claim", _barriered_add_claim)
 
     errors: list = []
 

@@ -44,6 +44,7 @@ from src.repositories import (
     table_registry_repo,
 )
 from src.search.unified import unified_search
+from src.sharepoint_access import turn_marks
 from src.sharepoint_access.scope import ReadScope
 
 #: The chunk leg's note for a genuine OUTAGE (#2151). Per-leg-only, unlike
@@ -469,6 +470,7 @@ async def knowledge_search(
     corpus_slugs = file_corpora_repo().slugs_for_ids(corpus_ids) if corpus_ids else {}
     for hit in results:
         hit["open"] = _open_route(hit, corpus_slugs)
+    turn_marks.note_search_hits(results)
     payload: dict = {"query": q, "results": results, "retrieval": retrieval_mode()}
     # P0 OOM fix, 2026-09: the chunk leg's candidate scan is bounded
     # (`min(knowledge.retrieval.max_candidate_chunks, collections.
@@ -670,6 +672,7 @@ async def get_knowledge_digest_content(
     except Exception:
         logger.exception("audit_log write failed for knowledge.digest_download; continuing")
 
+    turn_marks.note_digests([d])
     generated_at = d.get("generated_at")
     return {
         "id": d["id"],

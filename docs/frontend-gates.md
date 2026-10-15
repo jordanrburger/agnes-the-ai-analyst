@@ -352,8 +352,9 @@ Most manifest entries carry the full gate. A templated entry such as
 `/admin/data-packages/{package_id}` is gated through its seed; like every
 page not yet flipped, it runs the pixel selftest and the axe audit, and the
 structure gate and the `/_legacy` comparison start when its `route` record
-flips. `/documentation/api` carries the axe audit alone (`skipParity`),
-and every entry with a `skip` says why it renders nothing to compare. The
+flips. Every entry with a `skip` says why it is not gated — most render
+nothing to compare, while `/documentation/api` renders but is too tall for
+any per-page gate to finish or stabilise. The
 totals move as pages are added and skips are repaired, so this page does not
 state them; count them from the manifest:
 

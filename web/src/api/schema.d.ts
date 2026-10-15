@@ -551,7 +551,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/data-packages/{pkg_id}/edit": {
+    "/admin/data-packages/{package_id}/edit": {
         parameters: {
             query?: never;
             header?: never;
@@ -569,7 +569,7 @@ export interface paths {
          *     /admin/tables, assigning a table to a package that does not exist yet);
          *     editing on purpose gets the page.
          */
-        get: operations["admin_package_builder_edit_admin_data_packages__pkg_id__edit_get"];
+        get: operations["admin_package_builder_edit_admin_data_packages__package_id__edit_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3548,7 +3548,9 @@ export interface paths {
          * @description Recompute the collection-stats summary from `claims` — bounded PER
          *     COLLECTION (see `GraphPgRepository.rebuild_collection_stats`'s
          *     docstring), so this is safe to run on a live, multi-million-claim
-         *     instance. Response: ``{"collections_rebuilt": n}``.
+         *     instance. Also recomputes the per-ACL-set membership that SharePoint
+         *     document mode reads for Library facets. Response:
+         *     ``{"collections_rebuilt": n, "acl_membership_collections_rebuilt": m}``.
          */
         post: operations["facts_stats_rebuild_api_admin_graph_stats_rebuild_post"];
         delete?: never;
@@ -8187,6 +8189,11 @@ export interface paths {
          * Refit Topics
          * @description Enqueue a fit under the SAME fixed key the assign job uses.
          *
+         *     A fit normally starts from the active run's topics (a warm refit), so they
+         *     stay stable. ``cold=true`` asks for a cold refit instead, from scratch. A
+         *     cold request that lands while another fit is already queued or running
+         *     answers ``busy`` rather than joining it, since that fit may be warm.
+         *
          *     Sharing the key means clicking this during an automatic fit joins that
          *     run rather than racing a second KMeans over the same corpus — the jobs
          *     table's partial unique index covers status IN ('queued', 'running'). No
@@ -10953,7 +10960,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Slack Secret
-         * @description Drop the vault row for ``name``. Resolution falls back to env / disabled.
+         * @description Drop the vault row for ``name``.
          */
         delete: operations["delete_slack_secret_api_admin_slack_secrets__name__delete"];
         options?: never;
@@ -12244,6 +12251,26 @@ export interface paths {
          *     Audit-logged with deleted-row counts.
          */
         post: operations["reprocess_usage_api_admin_telemetry_reprocess_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/telemetry/required": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Required Telemetry
+         * @description Members of the groups that must send session telemetry, with when each one's last session arrived; `stale` when none arrived within `stale_after_days`.
+         */
+        get: operations["required_telemetry_api_admin_telemetry_required_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -17604,6 +17631,160 @@ export interface paths {
         get: operations["debug_throw_api_debug_throw_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Decisions
+         * @description List company decisions you can see: active ones in domains you receive, and every status in domains you own.
+         *
+         *     An agent or connector credential sees active decisions only, whatever its person could see.
+         */
+        get: operations["list_decisions_api_decisions_get"];
+        put?: never;
+        /**
+         * Record Decision
+         * @description Record a company decision. Naming another decider makes it pending until that person confirms it.
+         */
+        post: operations["record_decision_api_decisions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decisions/{decision_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Decision
+         * @description Read one company decision. A decision you cannot see answers 404.
+         *
+         *     An agent or connector credential sees active decisions only, whatever its person could see.
+         */
+        get: operations["get_decision_api_decisions__decision_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Edit Decision
+         * @description Edit an active decision's title, rationale or review date. What was decided changes only by superseding it.
+         *
+         *     A pending decision cannot be edited: withdraw it and record it again.
+         */
+        patch: operations["edit_decision_api_decisions__decision_id__patch"];
+        trace?: never;
+    };
+    "/api/decisions/{decision_id}/confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Decision
+         * @description Confirm a decision recorded in your name. Only the named decider can confirm it.
+         */
+        post: operations["confirm_decision_api_decisions__decision_id__confirmation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decisions/{decision_id}/reaffirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reaffirm Decision
+         * @description Confirm a decision still holds and set its next review date.
+         */
+        post: operations["reaffirm_decision_api_decisions__decision_id__reaffirmation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decisions/{decision_id}/rejection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Decision
+         * @description Reject a pending decision recorded in your name, or withdraw one you recorded.
+         */
+        post: operations["reject_decision_api_decisions__decision_id__rejection_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decisions/{decision_id}/retirement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retire Decision
+         * @description End a decision without a replacement. Any pending replacement of it is rejected.
+         */
+        post: operations["retire_decision_api_decisions__decision_id__retirement_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decisions/{decision_id}/supersession": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Supersede Decision
+         * @description Record a decision that replaces this one; it takes effect at once, or on confirmation when another person decided it.
+         */
+        post: operations["supersede_decision_api_decisions__decision_id__supersession_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -24288,6 +24469,37 @@ export interface paths {
          * @description Upload CLAUDE.local.md content for corporate memory processing.
          */
         post: operations["upload_local_md_api_upload_local_md_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/upload/private-sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark Session Private
+         * @description Mark one of the caller's own Claude Code or Codex sessions private.
+         *
+         *     The session stays listed with its token counts, models, timing and which
+         *     tools, skills and subagents it called; its content goes. The person's
+         *     messages, the agent's replies and the tool inputs and outputs already
+         *     received as live session telemetry are erased, the raw export batches that
+         *     carry them are deleted, the analysis derived from them (facets, memory
+         *     signals, improvement-proposal evidence) is deleted, and telemetry that
+         *     arrives later is stored the same way. Idempotent; a
+         *     session id the server has not seen yet is recorded too and applies only to
+         *     telemetry that arrives attributed to the caller. Answers 404 when a stored
+         *     copy of the session is not attributed to the caller.
+         */
+        put: operations["mark_session_private_api_upload_private_sessions__session_id__put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -36185,6 +36397,70 @@ export interface components {
             /** Version */
             version?: number | null;
         };
+        /** CollectionFileListOut */
+        CollectionFileListOut: {
+            /** Files */
+            files: components["schemas"]["CollectionFileOut"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+        };
+        /** CollectionFileOut */
+        CollectionFileOut: {
+            /** Corpus Id */
+            corpus_id: string;
+            /** Created At */
+            created_at?: string | null;
+            /** File Id */
+            file_id: string;
+            /** File Type */
+            file_type?: string | null;
+            /** Filename */
+            filename: string;
+            /** Parent File Id */
+            parent_file_id?: string | null;
+            /** Path */
+            path?: string | null;
+            /** Processing Detail */
+            processing_detail?: {
+                [key: string]: unknown;
+            } | null;
+            /** Processing Status */
+            processing_status: string;
+            /** Sha256 */
+            sha256?: string | null;
+            /** Size Bytes */
+            size_bytes?: number | null;
+        };
+        /** CollectionListOut */
+        CollectionListOut: {
+            /** Items */
+            items: components["schemas"]["CollectionOut"][];
+        };
+        /** CollectionOut */
+        CollectionOut: {
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** Source */
+            source?: {
+                [key: string]: unknown;
+            } | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
         /** ColumnMetadataItem */
         ColumnMetadataItem: {
             /** Basetype */
@@ -36222,6 +36498,147 @@ export interface components {
              * @enum {string}
              */
             status: "open" | "addressed" | "dismissed";
+        };
+        /** CompanyDecisionIn */
+        CompanyDecisionIn: {
+            /** Decided At */
+            decided_at?: string | null;
+            /** Decided By User Id */
+            decided_by_user_id?: string | null;
+            /** Domain Id */
+            domain_id?: string | null;
+            /** Rationale */
+            rationale?: string | null;
+            /** Review By */
+            review_by?: string | null;
+            /** Source Refs */
+            source_refs?: components["schemas"]["CompanyDecisionSourceRef"][];
+            /** Statement */
+            statement: string;
+            /** Title */
+            title: string;
+        };
+        /** CompanyDecisionListOut */
+        CompanyDecisionListOut: {
+            /** Decision Domain Ids */
+            decision_domain_ids: string[] | null;
+            /** Decision Domains */
+            decision_domains: components["schemas"]["DecisionDomainOut"][] | null;
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["CompanyDecisionOut"][];
+        };
+        /** CompanyDecisionOut */
+        CompanyDecisionOut: {
+            /** Binding */
+            binding: boolean;
+            /** Can Confirm */
+            can_confirm: boolean;
+            /** Can Manage */
+            can_manage: boolean;
+            /** Confirmed At */
+            confirmed_at: string | null;
+            /**
+             * Decided At
+             * Format: date-time
+             */
+            decided_at: string;
+            /** Decided By Name */
+            decided_by_name: string;
+            /** Decided By User Id */
+            decided_by_user_id: string | null;
+            /** Domain Id */
+            domain_id: string | null;
+            /** Id */
+            id: string;
+            /** Question Key */
+            question_key: string | null;
+            /** Rationale */
+            rationale: string | null;
+            /** Reaffirmed At */
+            reaffirmed_at: string | null;
+            /** Reaffirmed By */
+            reaffirmed_by: string | null;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+            /** Recorded By */
+            recorded_by: string | null;
+            /** Reject Note */
+            reject_note: string | null;
+            /** Rejected At */
+            rejected_at: string | null;
+            /** Rejected By */
+            rejected_by: string | null;
+            /** Request Id */
+            request_id: string | null;
+            /** Retire Reason */
+            retire_reason: string | null;
+            /** Retired At */
+            retired_at: string | null;
+            /** Retired By */
+            retired_by: string | null;
+            /** Review By */
+            review_by: string | null;
+            /** Review Overdue */
+            review_overdue: boolean;
+            /** Source Refs */
+            source_refs: components["schemas"]["CompanyDecisionSourceRef"][];
+            /** Statement */
+            statement: string;
+            /** Status */
+            status: string;
+            /** Superseded At */
+            superseded_at: string | null;
+            supersedes: components["schemas"]["CompanyDecisionRef"] | null;
+            /** Supersedes Id */
+            supersedes_id: string | null;
+            /** Title */
+            title: string;
+        };
+        /** CompanyDecisionPatch */
+        CompanyDecisionPatch: {
+            /** Rationale */
+            rationale?: string | null;
+            /** Review By */
+            review_by?: string | null;
+            /** Title */
+            title?: string | null;
+        };
+        /** CompanyDecisionReaffirmIn */
+        CompanyDecisionReaffirmIn: {
+            /** Review By */
+            review_by?: string | null;
+        };
+        /** CompanyDecisionRef */
+        CompanyDecisionRef: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+        };
+        /** CompanyDecisionRejectIn */
+        CompanyDecisionRejectIn: {
+            /** Note */
+            note: string;
+        };
+        /** CompanyDecisionRetireIn */
+        CompanyDecisionRetireIn: {
+            /** Reason */
+            reason: string;
+        };
+        /** CompanyDecisionSourceRef */
+        CompanyDecisionSourceRef: {
+            /** Id */
+            id: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "open_question" | "decision_request" | "memory_item" | "memory_proposal" | "artifact_decision" | "conversation" | "url";
         };
         /** ConfigSurfaceResponse */
         ConfigSurfaceResponse: {
@@ -38248,6 +38665,13 @@ export interface components {
              */
             version_number?: number | null;
         };
+        /** DecisionDomainOut */
+        DecisionDomainOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** DecisionDraft */
         DecisionDraft: {
             /**
@@ -39790,6 +40214,11 @@ export interface components {
             /** Improvement Suggestion */
             improvement_suggestion?: string | null;
             /**
+             * Is Probe
+             * @default false
+             */
+            is_probe: boolean;
+            /**
              * Is Technical Failure
              * @default false
              */
@@ -40816,6 +41245,22 @@ export interface components {
             q?: string | null;
             /** Type */
             type?: string | null;
+        };
+        /** GraphTypeCount */
+        GraphTypeCount: {
+            /** Count */
+            count: number;
+            /** Type */
+            type: string;
+        };
+        /** GraphTypeMapOut */
+        GraphTypeMapOut: {
+            /** Edge Types */
+            edge_types: components["schemas"]["GraphTypeCount"][];
+            /** Total */
+            total: number;
+            /** Types */
+            types: components["schemas"]["GraphTypeCount"][];
         };
         /** GroupBrief */
         GroupBrief: {
@@ -45379,6 +45824,35 @@ export interface components {
              */
             name: string;
         };
+        /** OntologyDraftOut */
+        OntologyDraftOut: {
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Document Sample */
+            document_sample?: unknown[];
+            /** Dry Run Results */
+            dry_run_results?: unknown | null;
+            /** Edge Types */
+            edge_types?: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: string;
+            /** Leftover Report */
+            leftover_report?: string | null;
+            /** Name */
+            name: string;
+            /** Node Types */
+            node_types?: {
+                [key: string]: unknown;
+            };
+            /** Saved Model Slug */
+            saved_model_slug?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
         /** OntologyDraftUpdate */
         OntologyDraftUpdate: {
             /** Document Sample */
@@ -45393,6 +45867,44 @@ export interface components {
             node_types?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** OntologyDryRunEdge */
+        OntologyDryRunEdge: {
+            /** Dst Type */
+            dst_type?: string | null;
+            /** Quote */
+            quote?: string | null;
+            /** Src Type */
+            src_type?: string | null;
+            /** Type */
+            type: string;
+        };
+        /** OntologyDryRunFact */
+        OntologyDryRunFact: {
+            /** Attrs */
+            attrs?: {
+                [key: string]: unknown;
+            } | null;
+            /** Quote */
+            quote?: string | null;
+            /** Type */
+            type: string;
+        };
+        /** OntologyDryRunMiss */
+        OntologyDryRunMiss: {
+            /** Reason */
+            reason?: string | null;
+            /** Sentence */
+            sentence: string;
+        };
+        /** OntologyDryRunOut */
+        OntologyDryRunOut: {
+            /** Edges */
+            edges: components["schemas"]["OntologyDryRunEdge"][];
+            /** Facts */
+            facts: components["schemas"]["OntologyDryRunFact"][];
+            /** Not Captured */
+            not_captured: components["schemas"]["OntologyDryRunMiss"][];
         };
         /** OntologyDryRunRequest */
         OntologyDryRunRequest: {
@@ -45409,10 +45921,25 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** OntologyImportOut */
+        OntologyImportOut: {
+            draft: components["schemas"]["OntologyDraftOut"];
+            /** Report */
+            report: string;
+        };
         /** OntologyImportRequest */
         OntologyImportRequest: {
             /** Text */
             text: string;
+        };
+        /** OntologySaveOut */
+        OntologySaveOut: {
+            /** Model */
+            model: {
+                [key: string]: unknown;
+            };
+            /** Report */
+            report: string;
         };
         /**
          * OpenInFullChatResponse
@@ -46555,6 +47082,19 @@ export interface components {
             /** People */
             people?: number | null;
         };
+        /** PrivateSessionResponse */
+        PrivateSessionResponse: {
+            /** Failed */
+            failed: string[];
+            /** Removed */
+            removed: {
+                [key: string]: number;
+            };
+            /** Session Id */
+            session_id: string;
+            /** Status */
+            status: string;
+        };
         /** ProfileAccount */
         ProfileAccount: {
             /** Active */
@@ -47357,7 +47897,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "enqueued" | "skipped";
+            status: "enqueued" | "skipped" | "busy";
         };
         /**
          * RefreshGroupsResponse
@@ -47615,6 +48155,43 @@ export interface components {
              * @description People to notify: user ids or emails of people who can read this thread (422 mention_not_allowed otherwise).
              */
             mentions?: string[] | null;
+        };
+        /** RequiredGroupRow */
+        RequiredGroupRow: {
+            /** Found */
+            found: boolean;
+            /** Members */
+            members: number;
+            /** Name */
+            name: string;
+        };
+        /** RequiredMemberRow */
+        RequiredMemberRow: {
+            /** Email */
+            email: string;
+            /** Groups */
+            groups: string[];
+            /** Last Telemetry At */
+            last_telemetry_at: string | null;
+            /** Name */
+            name: string | null;
+            /** Stale */
+            stale: boolean;
+            /** Telemetry Token */
+            telemetry_token: boolean;
+            /** User Id */
+            user_id: string;
+        };
+        /** RequiredTelemetryResponse */
+        RequiredTelemetryResponse: {
+            /** Groups */
+            groups: components["schemas"]["RequiredGroupRow"][];
+            /** Members */
+            members: components["schemas"]["RequiredMemberRow"][];
+            /** Stale After Days */
+            stale_after_days: number;
+            /** Stale Members */
+            stale_members: number;
         };
         /** RescopeSurfaceResponse */
         RescopeSurfaceResponse: {
@@ -49638,6 +50215,8 @@ export interface components {
             days: number;
             /** Enabled */
             enabled: boolean;
+            /** Probes */
+            probes: number;
             /** Succeeded */
             succeeded: number;
             /** Technical Failures */
@@ -52535,6 +53114,8 @@ export interface components {
             embedding_version?: number | null;
             /** Error */
             error?: string | null;
+            /** Fit Mode */
+            fit_mode?: ("warm" | "cold") | null;
             /** Id */
             id: string;
             /** K */
@@ -55546,7 +56127,7 @@ export interface operations {
             };
         };
     };
-    admin_package_builder_edit_admin_data_packages__pkg_id__edit_get: {
+    admin_package_builder_edit_admin_data_packages__package_id__edit_get: {
         parameters: {
             query?: {
                 from?: string | null;
@@ -55555,7 +56136,7 @@ export interface operations {
                 authorization?: string | null;
             };
             path: {
-                pkg_id: string;
+                package_id: string;
             };
             cookie?: never;
         };
@@ -66724,7 +67305,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OntologyDraftOut"][];
                 };
             };
             /** @description Not authenticated */
@@ -66773,7 +67354,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OntologyDraftOut"];
                 };
             };
             /** @description Not authenticated */
@@ -66820,7 +67401,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OntologyDraftOut"];
                 };
             };
             /** @description Not authenticated */
@@ -66871,7 +67452,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OntologyDraftOut"];
                 };
             };
             /** @description Not authenticated */
@@ -66967,7 +67548,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OntologyImportOut"];
                 };
             };
             /** @description Not authenticated */
@@ -67014,7 +67595,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OntologySaveOut"];
                 };
             };
             /** @description Not authenticated */
@@ -67063,7 +67644,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OntologyDryRunOut"];
                 };
             };
             /** @description Not authenticated */
@@ -71914,7 +72495,9 @@ export interface operations {
     };
     refit_topics_api_admin_session_analysis_topics_refit_post: {
         parameters: {
-            query?: never;
+            query?: {
+                cold?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -77705,6 +78288,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    required_telemetry_api_admin_telemetry_required_get: {
+        parameters: {
+            query?: {
+                stale_after_days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequiredTelemetryResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -86423,7 +87053,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["CollectionListOut"];
                 };
             };
             /** @description Not authenticated */
@@ -86719,7 +87349,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["CollectionFileListOut"];
                 };
             };
             /** @description Not authenticated */
@@ -88825,6 +89455,455 @@ export interface operations {
             };
         };
     };
+    list_decisions_api_decisions_get: {
+        parameters: {
+            query?: {
+                status?: "active" | "pending" | "superseded" | "retired" | "rejected" | "all";
+                domain_id?: string | null;
+                q?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDecisionListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_decision_api_decisions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyDecisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_decision_api_decisions__decision_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                decision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_decision_api_decisions__decision_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                decision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyDecisionPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_decision_api_decisions__decision_id__confirmation_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                decision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reaffirm_decision_api_decisions__decision_id__reaffirmation_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                decision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyDecisionReaffirmIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_decision_api_decisions__decision_id__rejection_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                decision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyDecisionRejectIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retire_decision_api_decisions__decision_id__retirement_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                decision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyDecisionRetireIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    supersede_decision_api_decisions__decision_id__supersession_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                decision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyDecisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDecisionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_design_systems_api_design_systems_get: {
         parameters: {
             query?: {
@@ -89962,9 +91041,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["GraphTypeMapOut"];
                 };
             };
             /** @description Not authenticated */
@@ -102280,6 +103357,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_session_private_api_upload_private_sessions__session_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivateSessionResponse"];
                 };
             };
             /** @description Not authenticated */

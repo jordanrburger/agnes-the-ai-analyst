@@ -1015,7 +1015,7 @@ Still open:
   that defines a level without Open Items (implementation plan §1). Decided 2026-10-13 (product owner): such a
   site is not hidden. Agnes warns on the connection panel, in the wizard scope step and in the `read_model` help
   text that Graph may report the level as `read` and its holders may then read the content; the customer's IT is
-  consulted before the switch (plan §6 step 4).
+  consulted before the switch (plan §6 step 6).
 - **Site groups with hidden membership** (v6: measured, E10): such a group appears as an ordinary `siteGroup` entry
   and its members answer `403` through SharePoint REST with read-only consent. Whether a SharePoint-API full-control
   app can read them is not tested (no such app exists on the tenant); under N9 such a group grants nobody.

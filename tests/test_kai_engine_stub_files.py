@@ -13,7 +13,6 @@ import base64
 import hashlib
 import hmac
 import json
-import os
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -92,7 +91,7 @@ def _agnes_client(
 ) -> TestClient:
     """The real Agnes routes, engine transport bound to the real stub app,
     mint stubbed to a locally signed (but contract-true) session JWT."""
-    os.environ["DATA_DIR"] = str(tmp_path / "data")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
 
     import app.api.chat_session_files as mod
     from app.api import kai
