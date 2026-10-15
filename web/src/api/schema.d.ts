@@ -24470,6 +24470,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/upload/private-sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark Session Private
+         * @description Mark one of the caller's own Claude Code or Codex sessions private.
+         *
+         *     The session stays listed with its token counts, models, timing and which
+         *     tools, skills and subagents it called; its content goes. The person's
+         *     messages, the agent's replies and the tool inputs and outputs already
+         *     received as live session telemetry are erased, the raw export batches that
+         *     carry them are deleted, the analysis derived from them (facets, memory
+         *     signals, improvement-proposal evidence) is deleted, and telemetry that
+         *     arrives later is stored the same way. Idempotent; a
+         *     session id the server has not seen yet is recorded too and applies only to
+         *     telemetry that arrives attributed to the caller. Answers 404 when a stored
+         *     copy of the session is not attributed to the caller.
+         */
+        put: operations["mark_session_private_api_upload_private_sessions__session_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/upload/sessions": {
         parameters: {
             query?: never;
@@ -47017,6 +47048,19 @@ export interface components {
             is_everyone: boolean;
             /** People */
             people?: number | null;
+        };
+        /** PrivateSessionResponse */
+        PrivateSessionResponse: {
+            /** Failed */
+            failed: string[];
+            /** Removed */
+            removed: {
+                [key: string]: number;
+            };
+            /** Session Id */
+            session_id: string;
+            /** Status */
+            status: string;
         };
         /** ProfileAccount */
         ProfileAccount: {
@@ -103274,6 +103318,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_session_private_api_upload_private_sessions__session_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivateSessionResponse"];
                 };
             };
             /** @description Not authenticated */
