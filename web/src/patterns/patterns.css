@@ -4705,8 +4705,6 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
 
 .builder-shell__panes {
   min-height: 560px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-card);
 }
 
 .builder-shell__stack {
