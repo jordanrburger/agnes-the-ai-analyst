@@ -29,15 +29,25 @@ def _payload(agent: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _store_and_publish(user_id: str, payload: dict[str, Any]) -> None:
+    from app.notifications import inbox_envelope, publish_notification
+    from src.repositories import notifications_inbox_repo
+
+    envelope = inbox_envelope(payload)
+    if envelope is None:
+        return
+    if notifications_inbox_repo().add(user_id=user_id, **envelope) is not False:
+        publish_notification(user_id, payload, inbox=False)
+
+
 def notify_memory_auto_default(agent: dict[str, Any]) -> None:
     if agent.get("memory_auto_notice_at") is None:
         return
     try:
-        from app.notifications import publish_notification
         from src.repositories import agents_repo
 
         if agent.get("memory_write_mode") == "auto":
-            publish_notification(str(agent["owner_user_id"]), _payload(agent))
+            _store_and_publish(str(agent["owner_user_id"]), _payload(agent))
         agents_repo().clear_memory_auto_notice(str(agent["id"]))
     except Exception:
         logger.warning("memory auto default: notice failed for agent %s", agent.get("id"), exc_info=True)
