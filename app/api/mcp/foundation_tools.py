@@ -8468,7 +8468,7 @@ def register_foundation_tools(
         outside the chat sandbox, ask `data_app_git_credential`: a PAT client
         (agnes CLI, or a local agnes MCP server signed in with a PAT) or the
         browser gets a URL with a push credential valid for 24 hours, limited
-        to this app's repository and revoked with that PAT. An MCP client
+        to this app's repository; one minted by a PAT is revoked with that PAT. An MCP client
         connected through OAuth (a connector) gets a URL without a credential;
         git asks for credentials: any username and the user's Agnes personal
         access token as the password, or the git credential helper. Never ask
