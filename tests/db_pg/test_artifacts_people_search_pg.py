@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg
+from tests.db_pg.test_artifacts_api_pg import _auth
 
 # ---------------------------------------------------------------------------
 # repository-level tests
@@ -114,8 +114,8 @@ def _create_other(seeded_app_both):
     users_repo().create(id="findme1", email="findme@example.com", name="Findme")
 
 
+@pytest.mark.pg_only
 def test_min_length(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
 
     r = c.get("/api/artifacts/people", params={"q": "a"}, headers=me)
@@ -137,12 +137,12 @@ def test_duckdb_fails_clean_with_typed_501(state_backend, seeded_app_both):
     assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
 
 
+@pytest.mark.pg_only
 def test_disabled_feature_is_404_artifacts_disabled(state_backend, seeded_app_both, monkeypatch):
     """Gated on ``artifacts.enabled`` like ``mint_embed_codes`` (spec §1) —
     a caller who is otherwise entitled still gets the feature's own
     "this instance doesn't have Artifacts" shape, not the query/rate logic
     below it."""
-    _skip_unless_pg(state_backend)
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": False, "host": ""})
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
 
@@ -150,15 +150,15 @@ def test_disabled_feature_is_404_artifacts_disabled(state_backend, seeded_app_bo
     assert r.status_code == 404 and r.json()["detail"]["error"] == "artifacts_disabled"
 
 
+@pytest.mark.pg_only
 def test_anonymous_401(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c = seeded_app_both["client"]
     r = c.get("/api/artifacts/people", params={"q": "findme"})
     assert r.status_code == 401
 
 
+@pytest.mark.pg_only
 def test_non_admin_allowed(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     _create_other(seeded_app_both)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
 
@@ -168,8 +168,8 @@ def test_non_admin_allowed(state_backend, seeded_app_both):
     assert data == [{"user_id": "findme1", "email": "findme@example.com", "name": "Findme"}]
 
 
+@pytest.mark.pg_only
 def test_rate_limited_after_30(state_backend, seeded_app_both, monkeypatch):
-    _skip_unless_pg(state_backend)
     from app.coordination.factory import reset_coordination_for_tests
 
     reset_coordination_for_tests()

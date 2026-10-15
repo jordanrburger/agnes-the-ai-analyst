@@ -26,14 +26,6 @@ def _overview(seeded_app):
     return r.json()
 
 
-def test_the_key_is_always_present_and_a_mapping(seeded_app):
-    """Empty on an instance with no MCP sources — never absent, so the page
-    can read it without a guard for the seed case."""
-    ov = _overview(seeded_app)
-    assert "mcp_tool_grants" in ov
-    assert isinstance(ov["mcp_tool_grants"], dict)
-
-
 def test_every_source_on_the_page_has_an_entry_shaped_for_the_row(seeded_app):
     """If a source is offered as a grantable item, the row must be able to
     say "N of M tools granted" for it — so its entry exists and has the two

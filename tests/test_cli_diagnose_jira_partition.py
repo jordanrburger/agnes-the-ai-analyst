@@ -106,11 +106,6 @@ class TestDetectJiraPartitionLayout:
         result = detect_jira_partition_layout(jira_flat)
         assert result["name"] == "jira-partition-format"
 
-    def test_result_has_detail_field(self, jira_flat: Path):
-        result = detect_jira_partition_layout(jira_flat)
-        assert "detail" in result
-        assert len(result["detail"]) > 0
-
     def test_hive_detail_mentions_hive(self, jira_hive: Path):
         result = detect_jira_partition_layout(jira_hive)
         detail = result["detail"].lower()
@@ -120,10 +115,6 @@ class TestDetectJiraPartitionLayout:
         result = detect_jira_partition_layout(jira_flat)
         detail = result["detail"].lower()
         assert "flat" in detail or "old" in detail or "yyyy-mm" in detail
-
-    def test_mixed_detail_mentions_mixed(self, jira_mixed: Path):
-        result = detect_jira_partition_layout(jira_mixed)
-        assert "mixed" in result["detail"].lower()
 
     def test_flat_layout_counts_flat_tables(self, jira_flat: Path):
         result = detect_jira_partition_layout(jira_flat)

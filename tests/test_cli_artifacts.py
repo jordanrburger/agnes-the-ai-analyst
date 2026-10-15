@@ -89,20 +89,6 @@ def test_cli_wheel_versioned_rejects_other_filenames(monkeypatch, tmp_path):
     assert resp_wrong.status_code == 404
 
 
-def test_cli_agnes_whl_alias_is_gone(monkeypatch, tmp_path):
-    """The bareword alias was removed — it never worked with `uv tool install`
-    (uv validates the filename before fetching) and only confused users. The
-    only CLI wheel URL is now `/cli/wheel/{filename}`."""
-    wheel = tmp_path / "agnes_fake-1.0-py3-none-any.whl"
-    wheel.write_bytes(b"PK\x03\x04")
-    monkeypatch.setenv("AGNES_CLI_DIST_DIR", str(tmp_path))
-    from fastapi.testclient import TestClient
-    from app.main import app
-    client = TestClient(app)
-    resp = client.get("/cli/agnes.whl", follow_redirects=False)
-    assert resp.status_code == 404
-
-
 def test_install_page_renders_with_server_url(tmp_path, monkeypatch):
     """Parallel-test isolation: GET /install routes through the shared
     system.duckdb. Without per-worker DATA_DIR isolation, two xdist

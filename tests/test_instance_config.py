@@ -539,16 +539,12 @@ class TestHiddenLoginFeatures:
         assert mod.get_hidden_login_features() == frozenset()
         mod._instance_config = None
 
-    def test_returns_frozenset(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("AGNES_INSTANCE_HIDE_LOGIN_FEATURES", "mcp")
-        mod = self._reload(tmp_path, monkeypatch)
-        assert isinstance(mod.get_hidden_login_features(), frozenset)
-        mod._instance_config = None
-
     def test_env_comma_separated(self, tmp_path, monkeypatch):
         monkeypatch.setenv("AGNES_INSTANCE_HIDE_LOGIN_FEATURES", "mcp,memory")
         mod = self._reload(tmp_path, monkeypatch)
-        assert mod.get_hidden_login_features() == frozenset({"mcp", "memory"})
+        hidden = mod.get_hidden_login_features()
+        assert type(hidden) is frozenset
+        assert hidden == frozenset({"mcp", "memory"})
         mod._instance_config = None
 
     def test_env_whitespace_case_and_dedupe(self, tmp_path, monkeypatch):
