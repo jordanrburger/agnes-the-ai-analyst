@@ -2004,7 +2004,6 @@ def test_due_pause_wake_rotates_only_pinned_internal_apps(proxy_env, client_gran
     from datetime import datetime, timedelta
 
     from app.api.data_apps import _mint_container_git_token, _mint_service_token
-    from src.db import get_system_db
     from src.repositories import data_apps_repo
 
     repo = data_apps_repo()
@@ -2023,14 +2022,14 @@ def test_due_pause_wake_rotates_only_pinned_internal_apps(proxy_env, client_gran
     git_id, _ = _mint_container_git_token("parent" if mode == "draft" else "due", "due", owner)
     repo.update(app_id, service_token_id=token_id)
     repo.set_state(app_id, "sleeping")
-    conn = get_system_db()
-    try:
-        conn.execute(
-            "UPDATE personal_access_tokens SET expires_at = ? WHERE id = ?",
-            [datetime.now(UTC) + timedelta(days=2), git_id],
-        )
-    finally:
-        conn.close()
+    future = datetime.now(UTC) + timedelta(days=363)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return future if tz is None else future.astimezone(tz)
+
+    monkeypatch.setattr("app.api.data_apps.datetime", _Clock)
     response = client_granted.get("/apps/due/", headers={"accept": "application/json"})
     assert response.status_code == 503
     if mode == "internal":

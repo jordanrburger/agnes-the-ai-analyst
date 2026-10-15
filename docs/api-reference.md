@@ -6941,17 +6941,18 @@ stops any `running` app idle longer than its own `idle_timeout_s`.
 in the scheduler's configured timezone. Runtime and container clone tokens expire after
 365 days. The sweep redeploys running internal non-draft apps whose credentials are due
 within `credential_refresh_days` (default 30), including legacy credentials older than
-365 days minus that window. Redeploy uses the pinned `agnes-live` ref and preserves
-`deployed_sha`; an app whose `agnes-live` no longer points at its recorded `deployed_sha`
-(a commit pushed there without a deploy) is not rotated, so rotation never ships code
-nobody deployed. Linked apps are excluded; drafts and external-repo apps are never
+365 days minus that window. Redeploy clones `agnes-live` and preserves `deployed_sha`;
+an app is rotated only while `agnes-live` points at its recorded `deployed_sha`, so a commit
+pushed there without a deploy is not shipped by rotation. The check runs just before the
+redeploy; a push landing in the seconds between the check and the container's clone is not
+prevented, because the runtime clones a branch, not a commit. Linked apps are excluded; drafts and external-repo apps are never
 automatically redeployed for rotation, including on a pause wake. A sleeping eligible
 pause-mode app renews on wake by redeploy instead of resume. This restarts the app and
 loses its in-memory state. Other sleeping apps keep the existing wake flow.
 Existing credentials without an expiry remain valid until replaced or revoked.
 
 The sweep takes each app's operation lease, skips busy apps and isolates failures.
-Readiness follows deploy: a ready container makes the app `running`, one still starting leaves it `deploying` for the readiness probe or reap-idle to settle, and an exited container records `error`. When a rotation fails, the app stays `running` unless the runner confirms its container is stopped or gone (then `error`); its previous credentials stay valid and the next sweep tries again.
+Readiness follows deploy: a ready container makes the app `running`, one still starting leaves it `deploying` for the readiness probe or reap-idle to settle, and an exited container records `error`. When a rotation fails, the app stays `running` unless the runner confirms its container is stopped or gone (then `error`), and the next sweep tries again. If the runner replaced the container but its answer was lost, the new credentials are rolled back while the replacement may already use them; the app then fails its Agnes calls until the next sweep redeploys it, or it is marked `error` if the container exits.
 The response contains integer counts `rotated`, `skipped_ineligible`, `skipped_busy`,
 `failed`, and `warned` (credentials, rather than apps). Each rotated app records
 `data_app.credentials_rotate`. Any non-linked app's unrevoked credential expiring within

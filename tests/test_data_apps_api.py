@@ -2885,13 +2885,23 @@ class TestIsChatSessionCredential:
         assert is_chat_session_credential(_request_with()) is False
 
 
+def _clock_at(instant):
+    from datetime import datetime
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant if tz is None else instant.astimezone(tz)
+
+    return _Clock
+
+
 def test_credential_rotation_isolates_failures_honors_leases_and_audits(
     api_env, admin_client, fake_runner, monkeypatch
 ):
     from datetime import UTC, datetime, timedelta
 
     from app.api.data_apps import _mint_container_git_token, _mint_service_token, release_op_lease, try_acquire_op_lease
-    from src.db import get_system_db
     from src.repositories import access_token_repo, audit_repo, data_apps_repo
 
     repo = data_apps_repo()
@@ -2920,16 +2930,7 @@ def test_credential_rotation_isolates_failures_honors_leases_and_audits(
         repo.record_deploy(ids[slug], "pinned-sha")
     repo.record_deploy(ids["moved"], "pushed-but-undeployed")
     monkeypatch.setattr("app.api.data_apps.resolve_ref", lambda slug, ref="HEAD": "pinned-sha")
-    conn = get_system_db()
-    try:
-        for pair in credentials.values():
-            for token_id in pair:
-                conn.execute(
-                    "UPDATE personal_access_tokens SET expires_at = ? WHERE id = ?",
-                    [datetime.now(UTC) + timedelta(days=3), token_id],
-                )
-    finally:
-        conn.close()
+    monkeypatch.setattr("app.api.data_apps.datetime", _clock_at(datetime.now(UTC) + timedelta(days=362)))
     up = fake_runner.up
 
     def fail_one(slug, spec, config_json):

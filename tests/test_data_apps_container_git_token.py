@@ -25,6 +25,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -237,10 +238,23 @@ def test_absent_claim_still_allows_a_push(data_apps_git_env):  # noqa: F811
     assert c.get("/data-apps.git/sales/info/refs?service=git-receive-pack", headers=headers).status_code == 200
 
 
-def test_credential_due_checks_both_credentials_and_legacy_age(data_apps_git_env):  # noqa: F811
-    from app.api.data_apps import _mint_container_git_token, _mint_service_token, credential_due
+def _clock_at(instant):
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant if tz is None else instant.astimezone(tz)
+
+    return _Clock
+
+
+def test_credential_due_checks_both_credentials_and_legacy_age(data_apps_git_env, monkeypatch):  # noqa: F811
+    from app.api.data_apps import (
+        _container_git_token_name,
+        _mint_container_git_token,
+        _mint_service_token,
+        credential_due,
+    )
     from app.api.tokens import MAX_PAT_TTL_DAYS
-    from src.db import get_system_db
     from src.repositories import access_token_repo, data_apps_repo
 
     repo = data_apps_repo()
@@ -248,31 +262,40 @@ def test_credential_due_checks_both_credentials_and_legacy_age(data_apps_git_env
     assert credential_due(row)
     owner = {"id": "owner1", "email": "owner@test.local"}
     service_id, _ = _mint_service_token("sales", owner)
-    git_id, _ = _mint_container_git_token("sales", "sales", owner)
+    _mint_container_git_token("sales", "sales", owner)
     repo.update(row["id"], service_token_id=service_id)
     row = repo.get(row["id"])
+    start = datetime.now(UTC)
     assert not credential_due(row)
-    conn = get_system_db()
-    try:
-        conn.execute(
-            "UPDATE personal_access_tokens SET expires_at = ? WHERE id = ?",
-            [datetime.now(UTC) + timedelta(days=10), git_id],
-        )
-        assert credential_due(row)
-        conn.execute(
-            "UPDATE personal_access_tokens SET expires_at = NULL, created_at = ? WHERE id = ?",
-            [datetime.now(UTC) - timedelta(days=MAX_PAT_TTL_DAYS - 31), git_id],
-        )
-        assert not credential_due(row)
-        conn.execute(
-            "UPDATE personal_access_tokens SET created_at = ? WHERE id = ?",
-            [(datetime.now(UTC) - timedelta(days=MAX_PAT_TTL_DAYS - 29)).replace(tzinfo=None).isoformat(), git_id],
-        )
-        assert credential_due(row)
-    finally:
-        conn.close()
-    access_token_repo().revoke(service_id)
+    monkeypatch.setattr("app.api.data_apps.datetime", _clock_at(start + timedelta(days=MAX_PAT_TTL_DAYS - 31)))
+    assert not credential_due(row)
+    monkeypatch.setattr("app.api.data_apps.datetime", _clock_at(start + timedelta(days=MAX_PAT_TTL_DAYS - 29)))
     assert credential_due(row)
+    monkeypatch.setattr("app.api.data_apps.datetime", datetime)
+
+    legacy_row = repo.get_by_slug("sales")
+    tokens = access_token_repo()
+    tokens.revoke(service_id)
+    for token in tokens.list_for_user("owner1", include_revoked=False):
+        if token["name"] == _container_git_token_name("sales", "sales"):
+            tokens.revoke(token["id"])
+    legacy_service = str(uuid.uuid4())
+    for token_id, name in (
+        (legacy_service, "data-app:sales"),
+        (str(uuid.uuid4()), _container_git_token_name("sales", "sales")),
+    ):
+        tokens.create(
+            id=token_id, user_id="owner1", name=name, token_hash=token_id, prefix=token_id[:8], expires_at=None
+        )
+    repo.update(legacy_row["id"], service_token_id=legacy_service)
+    legacy_row = repo.get(legacy_row["id"])
+    monkeypatch.setattr("app.api.data_apps.datetime", _clock_at(start + timedelta(days=MAX_PAT_TTL_DAYS - 31)))
+    assert not credential_due(legacy_row)
+    monkeypatch.setattr("app.api.data_apps.datetime", _clock_at(start + timedelta(days=MAX_PAT_TTL_DAYS - 29)))
+    assert credential_due(legacy_row)
+    monkeypatch.setattr("app.api.data_apps.datetime", datetime)
+    tokens.revoke(legacy_service)
+    assert credential_due(legacy_row)
 
 
 @pytest.mark.parametrize(
