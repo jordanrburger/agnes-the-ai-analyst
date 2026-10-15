@@ -162,6 +162,8 @@ def test_to_row_keys_are_stable():
     expected = {
         "source",
         "thread_id",
+        "user_id",
+        "agent_id",
         "conversation_start",
         "conversation_end",
         "extracted_at",

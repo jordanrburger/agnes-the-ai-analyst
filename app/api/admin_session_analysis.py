@@ -131,6 +131,8 @@ FacetFlag = Literal["low_confidence", "contradiction", "uncategorised", "unlabel
 class FacetRow(BaseModel):
     source: str
     thread_id: str
+    user_id: str | None = None
+    agent_id: str | None = None
     conversation_start: datetime | None = None
     conversation_end: datetime | None = None
     extracted_at: datetime | None = None
@@ -537,6 +539,11 @@ def facets(
         description="One conversation by id — what the sessions browser deep-links to when an "
         "operator clicks a verdict there and wants the rest of the facets.",
     ),
+    agent_id: str | None = Query(
+        default=None,
+        max_length=512,
+        description="Only conversations driven by this agent profile (`agents.id`).",
+    ),
     flag: str | None = Query(
         default=None,
         pattern="^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
@@ -563,6 +570,7 @@ def facets(
         "since": since,
         "flag": flag,
         "thread_id": thread_id,
+        "agent_id": agent_id,
     }
     rows = repo.list_facets(limit=limit, offset=offset, **filters)
     return {
@@ -877,6 +885,7 @@ def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
 
     from app.api.admin_sessions import _resolve_session_target
     from services.session_pipeline.lib import parse_jsonl
+    from services.session_pipeline.runner import resolve_user_id
     from services.session_processors.facets import record_from_turns
     from src.repositories import usage_repo
 
@@ -893,13 +902,13 @@ def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
         basename = session_file.rsplit("/", 1)[-1]
         username = row.get("username") or session_file.rsplit("/", 1)[0]
         try:
-            _dir, path = _resolve_session_target(username, basename)
+            dir_name, path = _resolve_session_target(username, basename)
         except HTTPException:
             continue
         turns = parse_jsonl(path)
         if not turns:
             continue
-        return record_from_turns(turns, thread_id=thread_id)
+        return record_from_turns(turns, thread_id=thread_id, user_id=resolve_user_id(dir_name))
     return None
 
 
