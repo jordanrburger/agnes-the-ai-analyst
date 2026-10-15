@@ -135,8 +135,9 @@ export function PanelSteps({
   const shown = finishedAt !== null ? result : undefined
   const finished = shown !== undefined
 
-  const finish = (at: number) => {
+  const finish = (at: number, closeWithoutResult: boolean) => {
     if (result) setFinishedAt(at)
+    else if (closeWithoutResult) onOpenChange(false)
   }
 
   const attempt = async (
@@ -174,13 +175,13 @@ export function PanelSteps({
         setCurrent(index + 1)
         return
       }
-      void attempt('finish', onFinish, () => finish(index))
+      void attempt('finish', onFinish, () => finish(index, false))
     })
   }
 
   const takeAlternative = (alternative: PanelStepAlternative) => {
     if (working) return
-    void attempt('alternative', alternative.run, () => finish(index))
+    void attempt('alternative', alternative.run, () => finish(index, true))
   }
 
   const back = () => {
