@@ -131,15 +131,16 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
     setMapSaving(true)
     setMapError(null)
     const entries = Object.entries(mapDraft).filter(([, column]) => column)
+    const my = gen.current
     try {
       await client.setProjectionMap(toolId, entries.length ? Object.fromEntries(entries) : null)
     } catch (error) {
-      setMapError(builderErrorText(error))
       setMapSaving(false)
+      if (my === gen.current) setMapError(builderErrorText(error))
       return
     }
     setMapSaving(false)
-    await read(serverId, toolId)
+    if (my === gen.current) await read(serverId, toolId)
   }
 
   const readResult = fetch.kind === 'read' ? fetch.result : null
