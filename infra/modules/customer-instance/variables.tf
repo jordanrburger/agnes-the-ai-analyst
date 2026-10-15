@@ -1080,9 +1080,8 @@ variable "artifacts_enabled" {
     the feature on:
     AGNES_ARTIFACTS_ENABLED, AGNES_ARTIFACTS_HOST (read by the app AND by
     the shipped Caddyfile's reader-host site block, which with
-    tls_mode = "caddy" and a non-empty VM `domain` gets its own
-    certificate (Let's Encrypt when `acme_email` is set, Caddy-internal
-    without it), and in
+    tls_mode = "caddy" and a non-empty VM `domain` gets its own public
+    ACME certificate through Caddy's automatic HTTPS, and in
     corporate-PKI cert-file mode needs the reader host on the loaded
     certificate) and the object-store settings, with a
     per-VM prefix `agnes/artifacts/<vm name>` so instances sharing this
