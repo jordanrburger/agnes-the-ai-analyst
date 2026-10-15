@@ -3653,7 +3653,7 @@ export interface paths {
         get?: never;
         /**
          * Put Entra Config
-         * @description Save the directory (tenant) ID, application (client) ID and optional group prefix. Changing the tenant or client ID turns the source off.
+         * @description Save the directory (tenant) ID, application (client) ID, optional group prefix and optional admin group. Changing the tenant or client ID turns the source off. `admin_group` is an Entra group object ID (a GUID): its members, nested groups included, get the Admin role (a membership the source writes and removes with the group's); changing it does not turn the source off and takes effect at each person's next refresh. An omitted `admin_group` stays as it is; an empty one clears it.
          */
         put: operations["put_entra_config_api_admin_group_sources_entra_config_put"];
         post?: never;
@@ -32006,6 +32006,23 @@ export interface components {
              */
             revoked_grants: number;
         };
+        /** AdminGroupReport */
+        AdminGroupReport: {
+            /** Error Code */
+            error_code: string;
+            /** Hint */
+            hint: string;
+            /** Id */
+            id: string;
+            /** Login Is Member */
+            login_is_member: boolean;
+            /** Member Count */
+            member_count: number | null;
+            /** Name */
+            name: string;
+            /** Readable */
+            readable: boolean | null;
+        };
         /**
          * AdminInitialWorkspaceResponse
          * @description Admin-facing view; surfaces sync state + has_token (no secret leak).
@@ -39874,6 +39891,8 @@ export interface components {
         };
         /** EntraConfigBody */
         EntraConfigBody: {
+            /** Admin Group */
+            admin_group?: string | null;
             /** Client Id */
             client_id: string;
             /**
@@ -39891,6 +39910,8 @@ export interface components {
         };
         /** EntraSourceStatus */
         EntraSourceStatus: {
+            /** Admin Group */
+            admin_group: string;
             /** Bound Users */
             bound_users: number;
             /** Client Id */
@@ -39951,6 +39972,7 @@ export interface components {
         };
         /** EntraTestResult */
         EntraTestResult: {
+            admin_group?: components["schemas"]["AdminGroupReport"] | null;
             /** Enabled */
             enabled: boolean;
             /** Entra User Id */
@@ -45951,23 +45973,6 @@ export interface components {
              */
             ok: boolean;
         };
-        /** OktaAdminGroupReport */
-        OktaAdminGroupReport: {
-            /** Error Code */
-            error_code: string;
-            /** Hint */
-            hint: string;
-            /** Id */
-            id: string;
-            /** Login Is Member */
-            login_is_member: boolean;
-            /** Member Count */
-            member_count: number | null;
-            /** Name */
-            name: string;
-            /** Readable */
-            readable: boolean | null;
-        };
         /** OktaBinding */
         OktaBinding: {
             /** Attempted At */
@@ -46095,7 +46100,7 @@ export interface components {
         };
         /** OktaTestResult */
         OktaTestResult: {
-            admin_group?: components["schemas"]["OktaAdminGroupReport"] | null;
+            admin_group?: components["schemas"]["AdminGroupReport"] | null;
             /**
              * Discovery Path
              * @default

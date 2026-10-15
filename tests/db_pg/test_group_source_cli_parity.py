@@ -158,3 +158,42 @@ def test_status_reports_memberships_left_while_off_and_accounts_not_eligible(cli
     assert "1 accounts get no Okta groups" in result.output
     assert _run(cli, "disable", "--yes").exit_code == 0
     assert "Memberships:    0" in _run(cli, "status").output
+
+
+def test_entra_admin_group_is_set_shown_tested_and_cleared(cli):
+    from app.auth.group_sources import entra
+    from app.auth.group_sources.entra_client import GraphClient
+    from tests._fake_graph import CLIENT_ID, TENANT_ID, FakeGraph
+
+    runner, cli_app, client, admin_token = cli
+    group = "99999999-8888-7777-6666-555555555555"
+
+    def run_entra(*args):
+        return runner.invoke(cli_app, ["admin", "group-source", "entra", *args])
+
+    def status():
+        return client.get("/api/admin/group-sources/entra", headers={"Authorization": f"Bearer {admin_token}"}).json()
+
+    assert run_entra("set", "--tenant-id", TENANT_ID, "--client-id", CLIENT_ID).exit_code == 0
+    assert "Admin group:    (none)" in run_entra("status").output
+    assert run_entra("set", "--admin-group", "Agnes admins").exit_code == 1
+    assert run_entra("set", "--admin-group", group).exit_code == 0
+    assert f"Admin group:    {group}" in run_entra("status").output
+    assert status()["admin_group"] == group
+
+    fake = FakeGraph()
+    fake.add_user("oid-admin", "admin@test.com")
+    fake.set_groups("oid-admin", [(group, "", "Agnes admins")])
+    entra.set_client_factory(lambda tenant, cid, secret: GraphClient(tenant, cid, secret, http=fake.client()))
+    client.put(
+        "/api/admin/group-sources/entra/client-secret",
+        json={"value": fake.client_secret},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    tested = run_entra("test")
+    assert tested.exit_code == 0, tested.output
+    assert f"Admin group: Agnes admins  [{group}]; admin@test.com is a member" in tested.output
+
+    assert run_entra("set", "--admin-group", "").exit_code == 0
+    assert status()["admin_group"] == ""
+    entra.set_client_factory(None)

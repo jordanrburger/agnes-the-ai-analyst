@@ -7,9 +7,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.auth.group_sources import entra_config
+from app.auth.group_sources.apply import admin_report_from_member_groups
 from app.auth.group_sources.entra_client import EntraGroup, GraphClient, GraphNotFound, GraphUnavailable
 from app.auth.group_sources.entra_config import EntraConfig
-from app.auth.group_sources.types import ExternalGroup, FetchResult, Groups, Unavailable, UserGone
+from app.auth.group_sources.types import AdminGroupReport, ExternalGroup, FetchResult, Groups, Unavailable, UserGone
 from app.auth.microsoft_group_sync import MICROSOFT_SYNC_SENTINEL
 from src.entra_identity import entra_group_name
 
@@ -39,6 +40,7 @@ class ProbeResult:
     entra_user_id: str
     login: str
     groups: tuple[ProbeGroup, ...]
+    admin_group: AdminGroupReport | None = None
 
 
 def _close_all_clients() -> None:
@@ -216,7 +218,10 @@ def _apply(user_id: str, email: str) -> str:
         repo.record(user_id, SOURCE, "other_tenant", applied=False)
         return "other_tenant"
     started = repo.db_now()
-    return apply_fetch(SOURCE, ADDED_BY, user_id, fetch(user_id, email), started, ensure=_ensure_group)
+    admin_key = entra_group_name(cfg.admin_group) if cfg.admin_group else None
+    return apply_fetch(
+        SOURCE, ADDED_BY, user_id, fetch(user_id, email), started, ensure=_ensure_group, admin_key=admin_key
+    )
 
 
 def _held_rows(user_id: str) -> list[dict]:
@@ -291,10 +296,10 @@ def probe(login: str, *, cfg: EntraConfig | None = None) -> ProbeResult:
         return ProbeResult(False, exc.code, "", login, ())
     except GraphNotFound:
         return ProbeResult(False, "user_not_found", "", login, ())
-    return ProbeResult(
-        True,
-        "",
-        entra_user.id,
-        entra_user.user_principal_name or login,
-        tuple(ProbeGroup(g.id, _label(g), _mirrored(cfg, g)) for g in groups),
+    mine = tuple(ProbeGroup(g.id, _label(g), _mirrored(cfg, g)) for g in groups)
+    report = (
+        admin_report_from_member_groups(cfg.admin_group, ((g.id, g.name, g.mirrored) for g in mine))
+        if cfg.admin_group
+        else None
     )
+    return ProbeResult(True, "", entra_user.id, entra_user.user_principal_name or login, mine, admin_group=report)

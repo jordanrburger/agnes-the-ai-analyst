@@ -130,6 +130,7 @@ function entra(over: Record<string, unknown> = {}) {
     tenant_id: '11111111-2222-3333-4444-555555555555',
     client_id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
     group_prefix: '',
+    admin_group: '',
     secret_present: true,
     vault_ready: true,
     bound_users: 1,
@@ -350,6 +351,50 @@ describe('signOn connections', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Test with my login' }))
     expect(await screen.findByText(/nobody gets Admin from it/)).toBeInTheDocument()
     expect(screen.getByText('Test failed')).toBeInTheDocument()
+  })
+
+  it('saves the Entra admin group by object ID and warns when the test skips it', async () => {
+    const group = '99999999-8888-7777-6666-555555555555'
+    const api = apiWith({
+      [`GET ${SSO}`]: PG,
+      [`GET ${OKTA}`]: PG,
+      [`GET ${ENTRA}`]: ok(entra()),
+      [`PUT ${ENTRA}/config`]: ok(entra({ admin_group: group })),
+      [`POST ${ENTRA}/test`]: ok({
+        ok: true,
+        enabled: false,
+        error_code: '',
+        hint: '',
+        entra_user_id: 'oid-1',
+        login: 'admin@example.com',
+        groups: [],
+        admin_group: {
+          id: group,
+          name: 'Agnes admins',
+          member_count: null,
+          readable: false,
+          login_is_member: true,
+          error_code: 'admin_group_skipped',
+          hint: 'The group prefix skips this group.',
+        },
+      }),
+    })
+    renderIn(api)
+    await screen.findByText('Ready, switched off')
+    await open('card-entra-group-source-section')
+    const input = screen.getByLabelText('Admin group')
+    await userEvent.type(input, group)
+    const row = input.closest('.connection__key') as HTMLElement
+    await userEvent.click(within(row).getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Saved.')).toBeInTheDocument()
+    expect(api.PUT).toHaveBeenCalledWith(
+      `${ENTRA}/config`,
+      expect.objectContaining({
+        body: expect.objectContaining({ tenant_id: entra().tenant_id, admin_group: group }),
+      }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Test with my login' }))
+    expect(await screen.findByText(/nobody gets Admin from it/)).toBeInTheDocument()
   })
 
   it('reports Entra setup steps, keeps the secret write-only and shows a failed test in plain words', async () => {

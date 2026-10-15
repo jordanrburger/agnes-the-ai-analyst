@@ -382,46 +382,6 @@ def test_only_the_configured_group_id_maps_to_admin(admin_org, alice, settings):
     assert _held(alice["id"]) == {(f"okta:{ADMIN_GROUP}", SOURCE)}
 
 
-def test_leaving_the_okta_group_removes_admin_and_an_outage_changes_nothing(admin_org, alice):
-    _refresh(alice)
-    admin_org.rate_limited = True
-    assert _refresh(alice) == "unavailable"
-    assert ("Admin", SOURCE) in _held(alice["id"])
-    admin_org.rate_limited = False
-    admin_org.set_groups("00u1", [("00g1", "agnes-finance", "OKTA_GROUP")])
-    assert _refresh(alice) == "applied"
-    assert _held(alice["id"]) == {("okta:00g1", SOURCE)}
-
-
-def test_an_admin_added_by_hand_is_never_touched_by_the_source(admin_org, alice):
-    from src.db import SYSTEM_ADMIN_GROUP
-    from src.repositories import group_sync_state_repo, user_group_members_repo, user_groups_repo
-
-    admin_id = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)["id"]
-    user_group_members_repo().add_member(alice["id"], admin_id, "admin", "root@example.com")
-    _refresh(alice)
-    assert ("Admin", "admin") in _held(alice["id"]) and ("Admin", SOURCE) not in _held(alice["id"])
-    admin_org.set_groups("00u1", [])
-    _refresh(alice)
-    group_sync_state_repo().purge_source(SOURCE)
-    assert _held(alice["id"]) == {("Admin", "admin")}
-
-
-def test_a_service_account_never_gets_admin_from_the_source(admin_org, pg_instance):
-    from app.auth import group_resync
-    from app.auth.group_sources import okta
-    from src.repositories import users_repo
-
-    users_repo().create_service_account("u-svc", "svc@example.com", "Service")
-    admin_org.add_user("00uS", "svc@example.com")
-    admin_org.set_groups("00uS", [(ADMIN_GROUP, "agnes-admins", "OKTA_GROUP")])
-    service = {"id": "u-svc", "email": "svc@example.com", "kind": "service"}
-    assert _refresh(service) == "inactive"
-    okta._apply(service["id"], service["email"])
-    assert ("Admin", SOURCE) not in _held(service["id"])
-    assert group_resync.schedule_if_stale(service) is False
-
-
 def test_foreign_group_with_same_key_is_not_adopted(okta_org, alice):
     from src.repositories import user_groups_repo
 

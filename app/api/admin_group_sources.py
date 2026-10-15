@@ -8,12 +8,18 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.group_sources import okta, okta_config, okta_keys
+from app.auth.group_sources.types import AdminGroupReport as DirectoryAdminGroupReport
 from app.auth.rate_limit import limiter as _rate_limiter
 from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/admin/group-sources/okta", tags=["admin-group-sources"])
 
 RESOURCE = "group_source:okta"
+
+ADMIN_GROUP_HINTS = {
+    "admin_group_not_read": "This group is not among the groups Agnes reads, so nobody gets Admin from it. In group mode it must start with the group prefix or be listed in the group IDs.",
+    "admin_group_skipped": "The group prefix skips this group, so nobody gets Admin from it. Change the prefix so it matches the group.",
+}
 
 _HINTS = {
     "not_configured": "Enter the Okta domain and client ID, and generate a key first.",
@@ -35,8 +41,7 @@ _HINTS = {
     "bad_prefix": "The group prefix is empty or contains quotes, backslashes or control characters.",
     "group_not_found": "Okta has no group with this ID.",
     "too_many_members": "The group has more members than can be read.",
-    "admin_group_not_read": "This group is not among the groups Agnes reads, so nobody gets Admin from it. In group mode it must start with the group prefix or be listed in the group IDs.",
-    "admin_group_skipped": "The group prefix skips this group, so nobody gets Admin from it. Use a group whose name starts with the prefix.",
+    **ADMIN_GROUP_HINTS,
 }
 
 
@@ -90,7 +95,7 @@ class OktaGroupReport(BaseModel):
     hint: str
 
 
-class OktaAdminGroupReport(BaseModel):
+class AdminGroupReport(BaseModel):
     id: str
     name: str
     member_count: int | None
@@ -112,7 +117,7 @@ class OktaTestResult(BaseModel):
     discovery_path: str = ""
     listing_error_code: str = ""
     listing_hint: str = ""
-    admin_group: OktaAdminGroupReport | None = None
+    admin_group: AdminGroupReport | None = None
 
 
 class OktaStateBody(BaseModel):
@@ -223,21 +228,21 @@ def _probe_result(result: okta.ProbeResult, *, enabled: bool) -> OktaTestResult:
         discovery_path=result.discovery_path,
         listing_error_code=result.listing_error,
         listing_hint=_HINTS.get(result.listing_error, ""),
-        admin_group=_admin_group_report(result.admin_group),
+        admin_group=admin_group_report(result.admin_group, _HINTS),
     )
 
 
-def _admin_group_report(report: okta.AdminGroupReport | None) -> OktaAdminGroupReport | None:
+def admin_group_report(report: DirectoryAdminGroupReport | None, hints: dict[str, str]) -> AdminGroupReport | None:
     if report is None:
         return None
-    return OktaAdminGroupReport(
+    return AdminGroupReport(
         id=report.id,
         name=report.name,
         member_count=report.member_count,
         readable=report.readable,
         login_is_member=report.login_is_member,
         error_code=report.error_code,
-        hint=_HINTS.get(report.error_code, ""),
+        hint=hints.get(report.error_code, ""),
     )
 
 

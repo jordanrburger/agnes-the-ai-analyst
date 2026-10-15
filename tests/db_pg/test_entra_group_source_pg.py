@@ -213,3 +213,21 @@ def test_group_rows_from_the_acl_mirror_are_adopted_and_others_skipped(tenant, a
     tenant.set_groups("oid-alice", [("g-acl", "", "Acl"), ("g-admin", "", "Hand"), ("g-new", "", "New")])
     assert _refresh(alice) == "applied"
     assert set(_groups(alice["id"])) == {"entra:g-acl", "entra:g-new"}
+
+
+def test_member_of_the_mapped_entra_group_gets_admin_and_an_unset_mapping_maps_nothing(tenant, alice, settings):
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_groups_repo
+
+    user_groups_repo().ensure_system(SYSTEM_ADMIN_GROUP, "System: full access to all data and admin actions")
+    tenant.set_groups("oid-alice", [("g-finance", "finance@example.com", "Finance"), ("g-admins", "", "Agnes admins")])
+    assert _refresh(alice) == "applied"
+    assert set(_groups(alice["id"])) == {"entra:g-finance", "entra:g-admins"}
+
+    settings["admin_group"] = "g-admins"
+    assert _refresh(alice) == "applied"
+    assert set(_groups(alice["id"])) == {"entra:g-finance", "entra:g-admins", "Admin"}
+
+    tenant.set_groups("oid-alice", [("g-finance", "finance@example.com", "Finance")])
+    assert _refresh(alice) == "applied"
+    assert set(_groups(alice["id"])) == {"entra:g-finance"}

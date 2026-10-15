@@ -65,12 +65,13 @@ labels each member with its source:
 
 To make someone an admin, add them to the **Admin** group.
 
-An admin can also name one Okta group, by its Okta group ID, as the admin
-group on [Server configuration](/admin/server-config). Everyone in that Okta
-group is then in **Admin** too, labelled as synced from Okta, and leaves it
-when they leave the Okta group, within about 15 minutes. Access will not remove
-that membership; change the Okta group instead. Keep at least one admin added
-by hand, who does not depend on Okta, as a way back in.
+An admin can also name one Okta or Microsoft Entra ID group, by its group ID,
+as the admin group on [Server configuration](/admin/server-config). Everyone in
+that group is then in **Admin** too, labelled as synced from that directory,
+and leaves it when they leave the group, within about 15 minutes. Access will
+not remove that membership; change the group in the directory instead. Keep at
+least one admin added by hand, who does not depend on a directory, as a way
+back in.
 
 ## Grants
 

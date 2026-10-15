@@ -1,11 +1,18 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from typing import Any
 
-from app.auth.group_sources.types import ExternalGroup, FetchResult, Unavailable, UserGone
+from app.auth.group_sources.types import (
+    AdminGroupReport,
+    ExternalGroup,
+    FetchResult,
+    Groups,
+    Unavailable,
+    UserGone,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +34,30 @@ def owned_ensure(source: str, added_by: str) -> EnsureGroup:
     return ensure
 
 
+def _admin_group_id(result: Groups, admin_key: str | None, user_id: str) -> str | None:
+    if not admin_key or all(group.key != admin_key for group in result.groups):
+        return None
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_groups_repo, users_repo
+
+    account = users_repo().get_by_id(user_id)
+    if not account or (account.get("kind") or "human") != "human":
+        return None
+    admin = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    if admin is None:
+        logger.warning("the %s group does not exist; the admin group maps to nothing", SYSTEM_ADMIN_GROUP)
+        return None
+    return admin["id"]
+
+
+def admin_report_from_member_groups(admin_group: str, groups: Iterable[tuple[str, str, bool]]) -> AdminGroupReport:
+    hit = next(((name, mirrored) for gid, name, mirrored in groups if gid == admin_group), None)
+    if hit is None:
+        return AdminGroupReport(admin_group, "", None, None, False, "")
+    name, mirrored = hit
+    return AdminGroupReport(admin_group, name, None, mirrored, True, "" if mirrored else "admin_group_skipped")
+
+
 def apply_fetch(
     source: str,
     added_by: str,
@@ -34,6 +65,7 @@ def apply_fetch(
     result: FetchResult,
     fetch_started_at: datetime,
     ensure: EnsureGroup | None = None,
+    admin_key: str | None = None,
 ) -> str:
     from src.repositories import group_sync_state_repo, user_groups_repo
 
@@ -58,6 +90,9 @@ def apply_fetch(
         if row.get("created_by") == added_by and (row.get("description") or "") != group.label:
             relabel.append((row["id"], group.label))
         group_ids.append(row["id"])
+    admin_id = _admin_group_id(result, admin_key, user_id)
+    if admin_id is not None:
+        group_ids.append(admin_id)
     if not repo.apply_snapshot(user_id, source, group_ids, fetch_started_at, added_by):
         return "superseded"
     for group_id, label in relabel:
