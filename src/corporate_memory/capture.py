@@ -288,14 +288,17 @@ def pending_captures(
     repo = _repo(repo_factory)
     if repo is None or not thread_ids:
         return {}
-    found = {
-        row["thread_id"]: (row["conversation_end"], row["knowledge_signals"])
-        for row in repo.uncaptured_facets(
-            source=source, prompt_version=SIGNALS_PROMPT_VERSION, limit=len(thread_ids), thread_ids=list(thread_ids)
-        )
-    }
+    found = repo.pending_captures(source=source, prompt_version=SIGNALS_PROMPT_VERSION, thread_ids=list(thread_ids))
     found.update(
-        repo.pending_captures(source=source, prompt_version=SIGNALS_PROMPT_VERSION, thread_ids=list(thread_ids))
+        {
+            row["thread_id"]: (row["conversation_end"], row["knowledge_signals"])
+            for row in repo.uncaptured_facets(
+                source=source,
+                prompt_version=SIGNALS_PROMPT_VERSION,
+                limit=len(thread_ids),
+                thread_ids=list(thread_ids),
+            )
+        }
     )
     return found
 
@@ -306,15 +309,21 @@ def due_captures(
     repo = _repo(repo_factory)
     if repo is None:
         return []
-    due = repo.pending_captures_due(source=source, prompt_version=SIGNALS_PROMPT_VERSION, limit=limit)
+    due = {
+        row["thread_id"]: row
+        for row in repo.pending_captures_due(source=source, prompt_version=SIGNALS_PROMPT_VERSION, limit=limit)
+    }
     if len(due) < limit:
-        due += repo.uncaptured_facets(
+        uncaptured = repo.uncaptured_facets(
             source=source,
             prompt_version=SIGNALS_PROMPT_VERSION,
-            limit=limit - len(due),
+            limit=limit,
             older_than=UNCAPTURED_GRACE,
         )
-    return due
+        for row in uncaptured:
+            if row["thread_id"] in due or len(due) < limit:
+                due[row["thread_id"]] = row
+    return list(due.values())
 
 
 def defer_capture(source: str, thread_id: str, *, repo_factory: Callable[[], Any] | None = None) -> None:

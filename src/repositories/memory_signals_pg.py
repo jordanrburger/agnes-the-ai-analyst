@@ -709,7 +709,8 @@ class MemorySignalsPgRepository:
         clauses = [
             "f.source = :source",
             "f.prompt_version = :version",
-            "c.thread_id IS NULL",
+            "(c.thread_id IS NULL OR c.conversation_end < f.conversation_end "
+            "OR (c.conversation_end IS NULL AND f.conversation_end IS NOT NULL))",
             "json_typeof(f.knowledge_signals) = 'array'",
             "json_array_length(CASE WHEN json_typeof(f.knowledge_signals) = 'array' "
             "THEN f.knowledge_signals ELSE '[]'::json END) > 0",

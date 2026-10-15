@@ -67,6 +67,8 @@ CONV = {
 
 KEY = (datetime(2026, 9, 9, 3, tzinfo=UTC), "fc55")
 
+CURRENT: dict = {}
+
 
 class Scripted:
     model = "scripted"
@@ -108,12 +110,16 @@ def stack(pg_engine, monkeypatch):
     monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: extractor)
     monkeypatch.setattr(worker, "build_memory_extractor", lambda: extractor)
 
+    CURRENT.clear()
+    CURRENT.update(conv=dict(CONV), key=KEY)
+
     def _page(*, since, cursor, limit):
         mark = worker.export_watermarks_repo().get(worker.walk_watermark_name(SIGNALS_PROMPT_VERSION))
-        return [] if mark is not None and tuple(mark) >= KEY else [(dict(CONV), KEY)]
+        key = CURRENT["key"]
+        return [] if mark is not None and tuple(mark) >= key else [(dict(CURRENT["conv"]), key)]
 
     monkeypatch.setattr(worker, "_iter_chat_conversations", _page)
-    monkeypatch.setattr(worker, "_chat_records", lambda ids: [dict(CONV)] if "fc55" in ids else [])
+    monkeypatch.setattr(worker, "_chat_records", lambda ids: [dict(CURRENT["conv"])] if "fc55" in ids else [])
     return worker, capture, engine, extractor
 
 
@@ -181,6 +187,33 @@ def test_a_capture_that_failed_after_the_facets_were_stored_is_found_by_the_swee
 
     assert later["signals_recaptured"] == 1
     assert _stored_kinds(engine) == ["user_taught"]
+
+
+def test_a_changed_conversation_whose_new_capture_failed_is_still_swept(stack, monkeypatch):
+    worker, capture, engine, extractor = stack
+    worker.run_session_facets({})
+    assert _ledger(engine)[0]["status"] == "complete"
+
+    CURRENT["conv"] = dict(
+        CONV,
+        conversation_end="2026-09-10T08:00:00+00:00",
+        messages_json=MESSAGES + [{"role": "user", "content": "thanks"}],
+    )
+    CURRENT["key"] = (datetime(2026, 9, 10, 9, tzinfo=UTC), "fc55")
+    real_capture = worker.capture_memory_signals
+
+    def _down(*a, **kw):
+        raise RuntimeError("signal store is down")
+
+    monkeypatch.setattr(worker, "capture_memory_signals", _down)
+    assert worker.run_session_facets({})["processed"] == 1
+    monkeypatch.setattr(worker, "capture_memory_signals", real_capture)
+    monkeypatch.setattr(capture, "UNCAPTURED_GRACE", timedelta(0))
+
+    assert worker.run_session_facets({})["signals_recaptured"] == 1
+    with engine.connect() as conn:
+        ends = {r.conversation_end for r in conn.execute(sa.text("SELECT conversation_end FROM memory_signals"))}
+    assert ends == {datetime(2026, 9, 10, 8, tzinfo=UTC)}
 
 
 def test_a_conversation_without_references_never_takes_a_sweep_slot(stack, monkeypatch):
