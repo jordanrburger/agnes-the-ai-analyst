@@ -285,7 +285,8 @@ EXPECTED_DEFINITIONS = {
         '"e2-small"), disk_size_gb = optional(number, 30), data_disk_gb = '
         'optional(number, 20), image_tag = optional(string, "dev"), tls_mode = '
         'optional(string, "none"), domain = optional(string, ""), '
-        "deletion_protection = optional(bool, false), domain_alias = "
+        "deletion_protection = optional(bool, false), capacity_reservation = "
+        "optional(bool, false), domain_alias = "
         'optional(string, ""), ui_layout = optional(string, ""), theme = '
         'optional(string, ""), role = optional(string, "dev"), app_mem_limit = '
         'optional(string, "auto"), scheduler_mem_limit = optional(string, '
@@ -332,7 +333,8 @@ EXPECTED_DEFINITIONS = {
     (".", "var.prod_instance"): {
         "type": '${object({name = string, machine_type = optional(string, "e2-small"), '
         "disk_size_gb = optional(number, 30), data_disk_gb = optional(number, "
-        "50), deletion_protection = optional(bool, false), image_tag = "
+        "50), deletion_protection = optional(bool, false), capacity_reservation = "
+        "optional(bool, false), image_tag = "
         'optional(string, "stable"), upgrade_mode = optional(string, "auto"), '
         'upgrade_schedule = optional(string, "*/5 * * * *"), '
         'upgrade_max_defer_seconds = optional(string, ""), tls_mode = '
