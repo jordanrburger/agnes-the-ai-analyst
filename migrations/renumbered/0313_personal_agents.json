@@ -2,7 +2,8 @@
   "apply": [
     "0313_session_last_telemetry",
     "0314_company_decisions",
-    "0311_sharepoint_chat_marks"
+    "0311_sharepoint_chat_marks",
+    "0317_node_acl_membership"
   ],
-  "stamp": "0315_personal_agents"
+  "stamp": "0318_personal_agents"
 }

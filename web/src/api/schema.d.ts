@@ -3548,7 +3548,9 @@ export interface paths {
          * @description Recompute the collection-stats summary from `claims` — bounded PER
          *     COLLECTION (see `GraphPgRepository.rebuild_collection_stats`'s
          *     docstring), so this is safe to run on a live, multi-million-claim
-         *     instance. Response: ``{"collections_rebuilt": n}``.
+         *     instance. Also recomputes the per-ACL-set membership that SharePoint
+         *     document mode reads for Library facets. Response:
+         *     ``{"collections_rebuilt": n, "acl_membership_collections_rebuilt": m}``.
          */
         post: operations["facts_stats_rebuild_api_admin_graph_stats_rebuild_post"];
         delete?: never;
