@@ -4576,8 +4576,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Leaf-topic clustering over the facets above — the Topics section of "
                 "/admin/session-analysis. Makes NO LLM calls of its own (the embedding "
                 "model is self-hosted and KMeans is local), but it REQUIRES the "
-                "`agnes[embeddings]` extra for bge-small and scikit-learn, and it does "
-                "nothing until `enabled` above is on too. "
+                "`agnes[embeddings]` extra (in the standard image) for bge-small and "
+                "scikit-learn, and it does nothing until `enabled` above is on too. "
                 "The scheduler registers its row within about a minute of turning this on."
             ),
             "fields": {

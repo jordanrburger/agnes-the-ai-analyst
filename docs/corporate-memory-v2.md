@@ -336,6 +336,64 @@ Any new signal that matches an older one, consumed or not, also keeps the
 older signal's `created_at`, so an Open Knowledge Question's first-seen date
 survives the re-extraction.
 
+**Evidence a new prompt version no longer supports.** The same re-read also
+settles the proposal evidence the older signals contributed, inside the
+capture's own transaction (`reconcile_superseded` in
+`src/corporate_memory/withdrawal.py`, called from
+`replace_for_conversation`). It looks only at `signal` evidence of the
+re-read conversation at the same conversation end; promotion evidence and
+evidence from an earlier, shorter state of the conversation are left alone.
+For each older signal being replaced:
+
+- a new signal matches it by the rule above (kind and normalized subject), or
+  has the same normalized statement (a signal of the old kind first, then
+  one of any kind): the evidence row is
+  **re-pointed** in place to the new signal's statement, quote, kind and
+  attribution, so the proposal keeps its support and the agent's
+  already-recorded check sees the new wording. If the proposal already holds
+  that new evidence, the old row is withdrawn as a duplicate, and the holding
+  row is restored when it had been withdrawn earlier;
+- nothing matches: the evidence row is **withdrawn** (`withdrawn_at`), and it
+  stops counting toward `support_distinct_users` and `min_distinct_users`.
+
+Support is recounted for every proposal touched, and each active item a
+withdrawal reached is assessed by the same rules as a deleted Kai note below:
+a **retire** proposal when no revision keeps live evidence, an **update**
+back to the last supported revision, or a recheck. Nothing retires an item by
+itself, a rejected proposal stays rejected, and a source gap stays on the
+Source gaps tab. Each proposal touched writes one `memory.evidence_superseded`
+audit row with how many rows were withdrawn and re-pointed, and the proposal's
+evidence history shows the withdrawal. A second capture at the same version
+finds no older signals and changes nothing. If the reconcile fails, the whole
+capture rolls back, the older signals stay, and the capture is recorded as
+pending, so it is retried like a capture whose signal pass failed (and
+abandoned after the same number of attempts, with the older signals still in
+place).
+
+This starts with the signals prompt version 5 re-read. The 3 → 4 re-read
+happened before it and deleted the version-3 signals, and the evidence keeps
+only their statement, which version 4 re-extracted, so that transition cannot
+be reconciled after the fact. Before an instance moves to
+`approval_policy: auto`, an admin should look at open proposals whose live
+`signal` evidence no longer matches any stored signal of its conversation:
+
+```sql
+SELECT p.id, p.subject, p.status, p.support_distinct_users
+FROM improvement_proposals p
+WHERE p.status IN ('drafted', 'evaluating', 'unverified', 'verified')
+  AND EXISTS (
+    SELECT 1 FROM improvement_proposal_evidence e
+    WHERE e.proposal_id = p.id AND e.evidence_kind = 'signal' AND e.withdrawn_at IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM memory_signals s
+        WHERE s.source = e.source AND s.thread_id = e.thread_id AND s.signal_kind = e.signal_kind
+          AND lower(regexp_replace(trim(s.statement), '\s+', ' ', 'g'))
+            = lower(regexp_replace(trim(e.statement), '\s+', ' ', 'g'))
+      )
+  )
+ORDER BY p.created_at;
+```
+
 A model error that is the account's, not the request's — rejected credentials,
 an exhausted budget, or a model that does not exist for the configured
 provider — fails the job instead of being papered over: the current
@@ -1101,7 +1159,7 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 |---|---|---|---|
 | `session_analysis.enabled` | `session_analysis` | `true` | Memory needs session analysis (spec §8.2). |
 | `session_analysis.model` | — | a small structured-extraction model id | One call per conversation; blank means the instance's frontier model. |
-| `session_analysis.clustering.enabled` | `session_analysis_clustering` | `true` (`-rich` image only) | Topics for *Impact*'s same-topic comparison. |
+| `session_analysis.clustering.enabled` | `session_analysis_clustering` | `true` | Topics for *Impact*'s same-topic comparison. |
 | `corporate_memory_v2.enabled` | `corporate_memory_v2` | `true` | The rebuilt memory: signals, proposals, checks, delivery, re-checks. |
 | `corporate_memory_v2.approval_policy` | — | `review` | Every proposal waits for a person during the pilot (spec row 2). |
 | `corporate_memory_v2.min_distinct_users` | — | `2` | Only matters under `auto`. |

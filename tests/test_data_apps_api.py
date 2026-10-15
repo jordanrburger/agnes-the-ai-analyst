@@ -2834,6 +2834,41 @@ class TestChatSessionGetsRelayUrlNotCredential:
         assert g.json()["git_clone_url"].startswith("http://agnes:")
 
 
+class TestMcpConnectorGetsPlainGitUrl:
+    @pytest.mark.parametrize(
+        ("endpoint", "payload", "expected_status"),
+        [("git-credential", None, 200), ("drafts", {"branch": "init"}, 201)],
+    )
+    def test_connector_mints_nothing(self, api_env, seeded_repo_with_commit, endpoint, payload, expected_status):
+        from src.repositories import access_token_repo
+
+        tokens = access_token_repo()
+        before = tokens.list_for_user("owner1")
+        response = api_env["client"].post(
+            f"/api/data-apps/sapp/{endpoint}",
+            json=payload,
+            headers=_chat_headers({"scope": "mcp-oauth"}, typ="session"),
+        )
+        assert response.status_code == expected_status, response.text
+        url = response.json()["git_clone_url"]
+        assert "@" not in url
+        assert url.endswith("/data-apps.git/sapp")
+        assert url.startswith(("http://", "https://"))
+        assert tokens.list_for_user("owner1") == before
+        assert not any(token["name"] == "data-app-git:sapp" for token in tokens.list_for_user("owner1"))
+
+    def test_connector_admin_still_requires_owner_authoring(self, api_env, seeded_repo_with_commit):
+        from app.auth.jwt import create_access_token
+
+        _withdraw_authoring_grant()
+        token = create_access_token("admin1", "admin@test.local", typ="session", extra_claims={"scope": "mcp-oauth"})
+        response = api_env["client"].post(
+            "/api/data-apps/sapp/git-credential", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "owner_cannot_author"
+
+
 def _request_with(headers=None, cookies=None):
     from starlette.requests import Request
 
@@ -2887,3 +2922,66 @@ class TestIsChatSessionCredential:
         token = create_access_token("owner1", "owner@test.local", typ="session")
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is False
         assert is_chat_session_credential(_request_with()) is False
+
+
+class TestIsMcpConnectorCredential:
+    @pytest.mark.parametrize("transport", ["bearer", "cookie"])
+    @pytest.mark.parametrize(
+        ("typ", "claims", "expected"),
+        [
+            ("session", {"scope": "mcp-oauth"}, True),
+            ("session", {"scope": "mcp-oauth", "chat_session_id": "s1"}, False),
+            ("session", {"scope": "mcp-oauth", "chat_session_id": None}, False),
+            ("session", {"scope": "chat"}, False),
+            ("session", {}, False),
+            ("pat", {"scope": "mcp-oauth"}, False),
+            ("co_session", {"scope": "mcp-oauth"}, False),
+            ("agent_session", {"scope": "mcp-oauth"}, False),
+        ],
+    )
+    def test_classification(self, e2e_env, transport, typ, claims, expected):
+        from app.auth.dependencies import is_mcp_connector_credential
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token("owner1", "owner@test.local", typ=typ, extra_claims=claims)
+        request = (
+            _request_with({"Authorization": f"Bearer {token}"})
+            if transport == "bearer"
+            else _request_with(cookies={"access_token": token})
+        )
+        assert is_mcp_connector_credential(request) is expected
+
+    def test_missing_or_invalid_token(self, e2e_env):
+        from app.auth.dependencies import is_mcp_connector_credential
+
+        assert is_mcp_connector_credential(_request_with()) is False
+        assert is_mcp_connector_credential(_request_with({"Authorization": "Bearer invalid"})) is False
+
+    def test_token_expiring_after_authentication_keeps_its_connector_identity(self, e2e_env):
+        from datetime import timedelta
+
+        from app.auth.dependencies import is_mcp_connector_credential
+        from app.auth.jwt import create_access_token
+
+        claims = {"scope": "mcp-oauth"}
+        expired = create_access_token(
+            "owner1", "owner@test.local", typ="session", extra_claims=claims, expires_delta=timedelta(seconds=-1)
+        )
+        assert is_mcp_connector_credential(_request_with({"Authorization": f"Bearer {expired}"})) is True
+
+    def test_a_synthetic_authenticated_payload_does_not_override_the_presented_token(self, e2e_env):
+        from app.auth.dependencies import is_mcp_connector_credential
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "mcp-oauth"})
+        request = _request_with({"Authorization": f"Bearer {token}"})
+        request.state.token_payload = {"typ": "session"}
+        assert is_mcp_connector_credential(request) is True
+
+    def test_invalid_bearer_does_not_fall_back_to_connector_cookie(self, e2e_env):
+        from app.auth.dependencies import is_mcp_connector_credential
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "mcp-oauth"})
+        request = _request_with({"Authorization": "Bearer invalid"}, cookies={"access_token": token})
+        assert is_mcp_connector_credential(request) is False

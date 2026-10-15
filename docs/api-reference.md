@@ -7112,18 +7112,32 @@ CLI `agnes app readiness` and the MCP tool `data_app_readiness`; `POST
 /{slug}/stop` the MCP tool `data_app_stop`; `DELETE /{slug}` the MCP tool
 `data_app_delete(slug, confirm_slug)`, irreversible.
 
-`POST /{slug}/git-credential` mints a 24h-scoped PAT (`data-app-git:<slug>`)
-for an AI-authoring session and returns it embedded in a `git+https` clone
-URL, so an agent can push to the app's internal repo without a standing
-credential. A native chat-sandbox caller (a `session`, `co_session` or
-`agent_session` token, or the `scope=chat` claim) gets the credential-free
-relay URL `$AGNES_SERVER_BASE/data-apps.git/<slug>` instead and nothing is
-minted, on both this route and `POST /{slug}/drafts`; Kai-engine and
-clients outside the sandbox get the credential URL. `POST /{slug}/drafts` (wave 3B AI-authoring flow) creates a
-draft copy of a prod app on a new git branch — `ensure_branch` creates the
-branch on the *parent's* repo (a draft has no repo of its own, just a
-`data_apps` row with `is_draft=True` and `parent_app_id` set), and the
-returned `git_clone_url` is minted against that same parent repo. Drafts
+`POST /{slug}/git-credential` returns `{"git_clone_url": "..."}` for the
+app owner's repository. The URL depends on the caller, on both this route
+and `POST /{slug}/drafts`:
+
+- A chat-sandbox caller (`scope=chat`, or token type `co_session` or
+  `agent_session`) gets the credential-free relay URL
+  `$AGNES_SERVER_BASE/data-apps.git/<slug>`; no push credential is minted.
+  A plain `session` token alone does not select the relay.
+- An MCP client connected through OAuth (a connector;
+  `typ=session`, `scope=mcp-oauth`, no `chat_session_id` claim) gets
+  `<base>/data-apps.git/<slug>` without a credential. Git authenticates over
+  HTTP Basic: any username, password = the user's Agnes personal access
+  token, optionally stored in a git credential helper. Alternatively, run
+  `agnes app git-credential <slug>` in a terminal. Never ask the user to
+  paste the token into chat.
+- A PAT client (agnes CLI, local agnes MCP server) or browser gets an
+  embedded 24-hour push credential (`data-app-git:<slug>`), limited to
+  this app's repository. A credential minted by a PAT is revoked with
+  that PAT. Kai-engine and sandbox foundation-MCP bridge tokens carrying
+  `scope=mcp-oauth` **with** `chat_session_id` also keep this credential URL.
+
+`POST /{slug}/drafts` creates a draft of a prod app on a new git branch —
+`ensure_branch` creates the branch on the *parent's* repo (a draft has no
+repo of its own, just a `data_apps` row with `is_draft=True` and
+`parent_app_id` set). Its `git_clone_url` always targets that parent repo,
+using the caller cases above. Drafts
 are excluded from `GET /api/data-apps`'s default listing and instead
 surface inlined as `"drafts": [...]` on the parent's `GET /{slug}` detail
 response (empty/omitted for a draft's own detail — drafts can't themselves

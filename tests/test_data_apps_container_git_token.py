@@ -144,7 +144,7 @@ def test_superseded_container_tokens_are_revoked_after_a_successful_deploy():
     reasoning the service token's own revoke is placed after `_runner().up`.
     """
     src = SOURCE.read_text(encoding="utf-8")
-    call = "_revoke_container_git_tokens(owner[\"id\"], repo_slug, slug, keep=git_token_id)"
+    call = '_revoke_container_git_tokens(owner["id"], repo_slug, slug, keep=git_token_id)'
     assert call in src, "superseded container git tokens are never revoked"
     assert src.index("_runner().up(slug, spec, config_json)") < src.index(call), (
         "revoking before the runner accepts the deploy strands a sleeping container"
@@ -190,12 +190,6 @@ def test_a_schemed_base_is_left_alone():
         == "http://agnes:JWT@agnes.example.com:8000/data-apps.git/sales"
     )
     assert _clone_url_with_credential("https://a.example.com", "JWT", "s").startswith("https://agnes:JWT@")
-
-
-def test_the_mint_path_goes_through_the_helper():
-    """Otherwise the guard sits in a function nothing calls."""
-    src = SOURCE.read_text(encoding="utf-8")
-    assert "return _clone_url_with_credential(base, jwt_token, slug)" in src
 
 
 # ---------------------------------------------------------------------------

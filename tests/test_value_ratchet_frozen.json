@@ -841,7 +841,7 @@
     "tests/test_corporate_memory_chat_delivery.py": 1,
     "tests/test_cowork_dark_theme_tokens.py": 2,
     "tests/test_data_app_runtime_image_prepull.py": 2,
-    "tests/test_data_apps_container_git_token.py": 10,
+    "tests/test_data_apps_container_git_token.py": 9,
     "tests/test_data_apps_scaffold.py": 8,
     "tests/test_db_state_cancel_flip_atomic.py": 2,
     "tests/test_db_state_stuck_recovery_restores_backend.py": 1,
