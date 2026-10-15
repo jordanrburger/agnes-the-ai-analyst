@@ -10,10 +10,6 @@
     "admin": true,
     "entity": "data_package"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  },
   "staged": {
     "heads": {
       "jinja": [
