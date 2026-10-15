@@ -2555,6 +2555,12 @@ def _entity_facet_spec() -> list[tuple[str, str, str]]:
     return out
 
 
+def _admin_uploads_shared() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("library_auto_share_admin_uploads"))
+
+
 def _has_connected_tools(user) -> bool:
     """Whether this reader has already connected Agnes to a tool of theirs.
 
@@ -3234,6 +3240,7 @@ def _render_library(
         # init` actually authenticates with, so holding one IS being
         # connected, however they got there.
         library_connected=_has_connected_tools(user),
+        admin_uploads_shared=_admin_uploads_shared(),
     )
     return templates.TemplateResponse(request, "library.html", ctx)
 
@@ -6569,6 +6576,7 @@ async def admin_package_builder(
     # builder floating on nothing.
     ctx = _build_context(request, user=user)
     ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, None)
+    ctx["admin_uploads_shared"] = _admin_uploads_shared()
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
@@ -6600,6 +6608,7 @@ def admin_package_builder_edit(
     ctx = _build_context(request, user=user)
     ctx["edit_pkg_id"] = package_id
     ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, package_id)
+    ctx["admin_uploads_shared"] = _admin_uploads_shared()
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
@@ -7097,6 +7106,7 @@ def admin_data_sources_page(
     # BigQuery, Jira, uploaded files. Rendered as cards in the SAME list, so
     # "Sources" is every source. See `_source_inventory`.
     ctx["derived_sources"] = inventory["derived"]
+    ctx["admin_uploads_shared"] = _admin_uploads_shared()
     return templates.TemplateResponse(request, "admin_data_sources.html", ctx)
 
 
