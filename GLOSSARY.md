@@ -705,6 +705,10 @@ _Avoid_: Conversation analytics, observability (alone), session telemetry (that 
 One structured fact Session Analysis records about one conversation, such as what the person wanted, whether it succeeded, why it failed, or how the person reacted. It holds no names or literal data values.
 _Avoid_: Tag, label, annotation (a Semantic Annotation), metadata
 
+**Facet Extraction Failure**:
+The latest Session Analysis run of one corpus that the AI provider refused for every conversation, because it does not serve the model asked for, rejects the credentials or reports the budget spent. It names the corpus, the model and when it happened, and clears once a later run of that corpus succeeds. A conversation that fails on its own is not one.
+_Avoid_: error (alone), outage, provider error (it is the provider's answer, not a fault in it)
+
 **User Sentiment**:
 The Conversation Facet for how the person reacted to the answers, judged only from what they wrote after their first request: no reaction, positive, neutral, negative or frustrated. **No reaction** means they wrote nothing after the request, or nothing that shows how they took it; it is the default and is never counted as neutral. Sentiment is reported over conversations with more than one turn, and no reaction is one of the levels counted there.
 _Avoid_: Satisfaction, mood, tone

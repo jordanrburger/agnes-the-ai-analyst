@@ -193,6 +193,7 @@
   .cfg-banner.is-visible { display: block; }
   .cfg-banner.success { background: var(--ds-accent-success-bg); border-color: var(--ds-accent-success-line); color: var(--ds-accent-success-ink); }
   .cfg-banner.error { background: var(--ds-accent-danger-bg); border-color: var(--ds-accent-danger-line); color: var(--ds-accent-danger-ink); }
+  .cfg-banner.warn { background: var(--ds-accent-warn-bg); border-color: var(--ds-accent-warn-line); color: var(--ds-accent-warn-ink); }
 
   /* Admin-triggered process restarts (spec 2026-09-29): the "Restart … now"
      offer after a save whose effect is `restart`, and the Processes card. */
@@ -1370,7 +1371,7 @@ function showBanner(msg, kind) {
   // Auto-dismiss success (and neutral) banners after 4 s; leave errors
   // visible until the next action so the operator can read them.
   clearTimeout(_bannerTimer);
-  if (kind !== "error") {
+  if (kind !== "error" && kind !== "warn") {
     _bannerTimer = setTimeout(hideBanner, 4000);
   }
 }
@@ -2841,7 +2842,8 @@ async function postPatch(section, patch, confirmDanger) {
       showBanner(`Save failed: ${window.apiDetailText(data.detail) || status}`, "error");
       return;
     }
-    showBanner(saveResultMessage(section, data), "success");
+    const warnings = data.warnings || [];
+    showBanner([saveResultMessage(section, data), ...warnings].join(" "), warnings.length ? "warn" : "success");
     showRestartOffer(data.restart_targets);
     // Re-fetch so the form reflects the new (still-redacted) state.
     await loadConfig();

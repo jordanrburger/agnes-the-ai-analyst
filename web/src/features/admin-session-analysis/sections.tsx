@@ -157,17 +157,46 @@ export function sessionAnalysisHeader(ctx: PageContext): DetailHeader {
   }
 }
 
-export function sessionAnalysisNotes(summary: Summary): ReactNode {
-  if (summary.enabled) return null
+const FAILURE_REASONS: Record<NonNullable<Status['last_failure']>['kind'], string> = {
+  model_not_found: 'the provider does not serve model',
+  auth: 'the provider rejected the credentials for model',
+  quota_exhausted: 'the provider budget is spent for model',
+}
+
+function failureNote(failure: NonNullable<Status['last_failure']>): ReactNode {
   return (
     <Note
-      tone="neutral"
-      heading="Session analysis is off"
-      action={{ label: 'Configure', href: '/admin/server-config#session_analysis' }}
+      tone="warn"
+      heading="Facet extraction is failing"
+      action={{
+        label: 'Check the model in Configure',
+        href: '/admin/server-config#session_analysis',
+      }}
     >
-      Turn on session_analysis.enabled in Configure to start extracting facets; the schedule starts
-      within about a minute. Any rows already stored are still shown below.
+      The {failure.corpus} run failed: {FAILURE_REASONS[failure.kind]} {failure.model} (
+      {failure.kind.replaceAll('_', ' ')}), last <Timestamp value={failure.at} empty="recently" />.
+      No {failure.corpus} conversations are analyzed until it is fixed.
     </Note>
+  )
+}
+
+export function sessionAnalysisNotes(summary: Summary, status: Status | undefined): ReactNode {
+  const failure = status?.last_failure
+  if (summary.enabled && !failure) return null
+  return (
+    <>
+      {!summary.enabled && (
+        <Note
+          tone="neutral"
+          heading="Session analysis is off"
+          action={{ label: 'Configure', href: '/admin/server-config#session_analysis' }}
+        >
+          Turn on session_analysis.enabled in Configure to start extracting facets; the schedule
+          starts within about a minute. Any rows already stored are still shown below.
+        </Note>
+      )}
+      {failure && failureNote(failure)}
+    </>
   )
 }
 
