@@ -56,7 +56,7 @@ Something the Knowledge Graph asserts to a given caller because at least one Cla
 _Avoid_: Using "fact" for a Node, a table, or the extraction stage
 
 **Alias**:
-An identifier an Entity is known by and searched by; one Entity can have several, gathered by Entity Resolution. A caller sees only the Aliases that came from Collections they may read. An Alias is for matching, not for display: a name to show is an Attribute's job.
+An identifier an Entity is known by and searched by; one Entity can have several, gathered by Entity Resolution. A caller sees only the Aliases that came from Collections they may read; under the Document model, an Alias from a SharePoint Collection only through a Document they may read that it came from. An Alias is for matching, not for display: a name to show is an Attribute's job.
 _Avoid_: Natural key, slug, producer id, label, name
 
 **Correction**:
@@ -72,7 +72,7 @@ A Correction saying something is true but must not be shown, such as a legal hol
 _Avoid_: Hidden, private, confidential
 
 **Revealed**:
-A Correction publishing knowledge that is not itself restricted, even though the Documents it came from are: the Entity or Relationship and its Aliases are shown to every signed-in user, while its Quotes and Documents stay withheld.
+A Correction publishing knowledge that is not itself restricted, even though the Documents it came from are: the Entity or Relationship and its Aliases are shown to every signed-in user, while its Quotes and Documents stay withheld. Under the Document model, Revealed does not show knowledge that only SharePoint Documents the caller cannot open support.
 _Avoid_: Public, published, unrestricted
 
 **Graph Review Item**:
@@ -395,6 +395,10 @@ _Avoid_: Beta, experiment, feature flag (a UI preview is one page, and the ratin
 A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
 _Avoid_: Tag, ping
 
+**Follow**:
+A person's own interest in an Artifact, created by interacting with it (creating, publishing, commenting, being mentioned or shared with, or opening it) or by hand. Only a Follow that came from opening expires. It decides which of the Artifact's events concern the person, and is private to them. Not a Watch, which is the delivery subscription that routes changes into a channel.
+_Avoid_: Subscribe, bookmark
+
 **Instruction Artifact**:
 An Artifact an agent follows as its instructions, in chat and in Voice Calls, always at its latest version; a call keeps the version it started with. Its Editors can therefore change how the agent behaves, and a person may use the agent only if they can read the Artifact themselves. When the agent can no longer read it, the agent refuses to work rather than fall back to older instructions.
 _Avoid_: Prompt artifact, bound document, system prompt (as the name of the Artifact)
@@ -475,11 +479,11 @@ _Avoid_: Incognito chat, private chat (it is saved like any other), temporary ch
 
 What the organization has decided and every agent must follow, and the questions it has not decided yet. A Company Decision is authority, not evidence: Corporate Memory, documents and conversations never change or outrank it, and no agent or automatic policy ever records one.
 
-**Company Decision** _(not built yet)_:
+**Company Decision**:
 A choice the organization has made that every agent must follow, such as a policy, a definition or a standard, with who decided it, when, why, and which Memory Domain it governs. It stays in force until a later Company Decision supersedes it or a Decision Owner retires it, and only a Decision Owner, never an agent, records one. One recorded on someone else's behalf binds nothing until that person confirms it.
 _Avoid_: Decision (alone), policy (the memory approval policy and Action Policy are different things), ruling, resolution, rule, Memory Item (evidence, not authority)
 
-**Decision Log** _(not built yet)_:
+**Decision Log**:
 Every Company Decision the organization has recorded, including superseded and retired ones, so the history of what was decided, by whom and what replaced it is never lost.
 _Avoid_: Decision register, policy library, ADR (a design record in this repository, not an organization's decision)
 
@@ -487,11 +491,11 @@ _Avoid_: Decision register, policy library, ADR (a design record in this reposit
 A question the organization has not decided, routed to the Decision Owners who may decide it. People who ask the same question again join it rather than opening another, and an agent may only draft one, which reaches the Decision Owners once the person it works for confirms it; it ends in a Company Decision, or is declined or withdrawn with a reason, and never expires on its own.
 _Avoid_: Escalation, ticket, approval request, open question (alone; an Open Knowledge Question is where many of them start)
 
-**Decision Owner** _(not built yet)_:
+**Decision Owner**:
 A person who may record, supersede and retire Company Decisions and answer Decision Requests for one Memory Domain, by belonging to a group that holds Decision Rights on it; admins are Decision Owners everywhere. Curating a domain's knowledge does not make someone its Decision Owner.
 _Avoid_: Approver, steward, decider, Memory Curator (curates knowledge, does not decide)
 
-**Decision Rights** _(not built yet)_:
+**Decision Rights**:
 The grant that makes a group's members Decision Owners for one Memory Domain.
 _Avoid_: Decision permission, curation (a different grant)
 

@@ -439,6 +439,17 @@ class ReadScope:
             {**readable.params, "rs_audience_pairs": self.audience_pairs},
         )
 
+    @cached_property
+    def _legacy_alias_collections(self) -> list[str]:
+        readable = self.accessible_collection_ids or frozenset()
+        if not readable:
+            return []
+        query = sa.text(
+            "SELECT c.id FROM unnest(CAST(:rs_candidates AS text[])) AS c(id) "
+            "WHERE NOT EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = c.id AND f.sp_origin = 'sharepoint')"
+        )
+        return sorted(row[0] for row in self._execute(query, {"rs_candidates": sorted(readable)}))
+
     def alias_visible(self, alias: str, revealed_expr: str) -> Sql:
         readable = self.accessible_collection_ids
         if not self.sp_active:
@@ -451,14 +462,46 @@ class ReadScope:
                 "))",
                 {"rs_readable": sorted(readable)},
             )
-        collection = self._collection_clause("s.corpus_id")
+        collection = self._collection_clause("sf.corpus_id")
+        file_rule = self.file_visible("sf")
         return Sql(
-            "EXISTS (SELECT 1 FROM node_alias_sources s "
-            f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key AND {collection.text}"
-            " AND NOT EXISTS (SELECT 1 FROM corpus_files sf"
-            " WHERE sf.corpus_id = s.corpus_id AND sf.sp_origin = 'sharepoint'))",
-            dict(collection.params),
+            "(EXISTS (SELECT 1 FROM node_alias_file_sources s JOIN corpus_files sf ON sf.id = s.corpus_file_id "
+            f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key"
+            f" AND {_and(collection.text, file_rule.text)})"
+            " OR EXISTS (SELECT 1 FROM node_alias_sources s "
+            f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key"
+            " AND s.corpus_id = ANY(:rs_alias_collections)"
+            f" AND (EXISTS (SELECT 1 FROM claims sc WHERE sc.fact_id = {alias}.fact_id AND sc.corpus_id = s.corpus_id)"
+            " OR EXISTS (SELECT 1 FROM claims sc JOIN edges se ON se.id = sc.edge_id"
+            f" WHERE (se.src = {alias}.fact_id OR se.dst = {alias}.fact_id) AND sc.corpus_id = s.corpus_id))))",
+            {**merge_params(collection, file_rule), "rs_alias_collections": self._legacy_alias_collections},
         )
+
+    def facet_labels(self, fact_ids_where: str) -> Sql:
+        rule = self.alias_visible("node_aliases", "FALSE") if self.sp_active else _TRUE
+        return Sql(
+            "SELECT fact_id, MIN(natural_key) AS label FROM node_aliases "
+            f"WHERE {_and(fact_ids_where, rule.text)} GROUP BY fact_id",
+            dict(rule.params),
+        )
+
+    def facet_withheld(self, fact_col: str) -> Sql:
+        if not self.sp_active:
+            return _TRUE
+        return Sql(
+            "NOT EXISTS (SELECT 1 FROM corrections fw WHERE fw.subject_kind = 'fact'"
+            f" AND fw.subject_id = {fact_col} AND fw.verdict IN ('wrong', 'restricted'))"
+        )
+
+    def revealed_with_evidence(self, revealed_expr: str, claim_filter: str) -> str:
+        sp_part = self.revealed_claim_visible("rv")
+        if sp_part.text == "TRUE":
+            return revealed_expr
+        return f"({revealed_expr} AND EXISTS (SELECT 1 FROM claims rv WHERE {claim_filter} AND {sp_part}))"
+
+    def revealed_or(self, revealed_expr: str, alias: str) -> str:
+        sp_part = self.revealed_claim_visible(alias)
+        return revealed_expr if sp_part.text == "TRUE" else f"({revealed_expr} AND {sp_part})"
 
     def file_visible(self, alias: str) -> Sql:
         if not self.sp_active:
@@ -477,6 +520,18 @@ class ReadScope:
         if conn is not None:
             return conn.execute(query, params).first() is not None
         return bool(self._execute(query, params))
+
+    def sharepoint_claim_files(self, node_ids: list[str], edge_ids: list[str]) -> list[tuple[str, str]]:
+        if not node_ids and not edge_ids:
+            return []
+        claims = self.readable_claims("c")
+        query = sa.text(
+            f"SELECT DISTINCT f.id, f.sha256 FROM {claims.text} JOIN corpus_files f ON f.id = c.corpus_file_id "
+            "WHERE f.sp_origin = 'sharepoint' AND f.sha256 IS NOT NULL "
+            "AND (c.fact_id = ANY(:rs_node_ids) OR c.edge_id = ANY(:rs_edge_ids))"
+        )
+        params = {**claims.params, "rs_node_ids": sorted(set(node_ids)), "rs_edge_ids": sorted(set(edge_ids))}
+        return [(row[0], row[1]) for row in self._execute(query, params)]
 
 
 def sp_enforced_now() -> bool:

@@ -69,3 +69,31 @@ class TestTableNotInStackMessage:
         )
         assert r.status_code == 403
         _expect_stack_message(r.json().get("detail"), "secret_data2")
+
+    def test_a_granted_package_not_in_the_stack_is_named_with_the_command_to_add_it(self, seeded_app, monkeypatch):
+        from src.db import get_system_db
+        from tests.conftest import grant_table_via_package
+
+        monkeypatch.setenv("AGNES_STACK_AUTO_MEMBERSHIP", "0")
+        monkeypatch.delenv("AGNES_INSTANCE_EXPERIENCE", raising=False)
+        client = seeded_app["client"]
+        _register_table(client, seeded_app["admin_token"], "addable_data")
+        _register_table(client, seeded_app["admin_token"], "other_data")
+        conn = get_system_db()
+        try:
+            pkg_id = grant_table_via_package(conn, "addable_data", "analyst1", requirement="available")
+            other_pkg_id = grant_table_via_package(
+                conn, "other_data", "admin1", group_name="not-the-analysts", requirement="available"
+            )
+        finally:
+            conn.close()
+
+        def denial(table):
+            r = client.post("/api/query", json={"sql": f"SELECT * FROM {table}"}, headers=_auth(seeded_app["analyst_token"]))
+            assert r.status_code == 403, r.text
+            detail = r.json().get("detail")
+            return str(detail.get("message") if isinstance(detail, dict) else detail)
+
+        assert pkg_id in denial("addable_data")
+        assert pkg_id in denial("main.addable_data")
+        assert other_pkg_id not in denial("other_data")

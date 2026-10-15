@@ -19,7 +19,7 @@ canaries:
   - text: Lisbon office move
     visible_to:
       collection: [p-full, p-a-only, p-admin, p-admin-stack, p-disabled]
-      document: [p-admin]
+      document: [p-full, p-a-only, p-direct, p-admin]
   - text: bonus pool
     visible_to:
       collection: [p-full, p-a-only, p-admin, p-admin-stack, p-disabled]
@@ -27,11 +27,11 @@ canaries:
   - text: Brenmoor Ltd for 41 million
     visible_to:
       collection: [p-full, p-admin, p-admin-stack, p-disabled]
-      document: [p-admin]
+      document: [p-full, p-admin]
   - text: Kelvenna
     visible_to:
       collection: [p-full, p-admin, p-admin-stack, p-disabled]
-      document: [p-admin]
+      document: [p-full, p-admin]
   - text: canteen will close
     visible_to:
       collection: [p-full, p-a-only, p-admin, p-admin-stack, p-disabled]
@@ -53,13 +53,13 @@ fact_subjects:
     type: client
     visible_to:
       collection: [p-full, p-admin, p-admin-stack, p-disabled]
-      document: [p-admin]
+      document: [p-full, p-admin]
   - id: <subject id of Kelvenna Ltd>
     name: kelvenna-ltd
     type: client
     visible_to:
       collection: [p-full, p-admin, p-admin-stack, p-disabled]
-      document: [p-admin]
+      document: [p-full, p-admin]
 
 personas:
   - name: p-full

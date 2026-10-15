@@ -718,6 +718,9 @@ def get_data_source_type() -> str:
     return os.environ.get("DATA_SOURCE") or "local"
 
 
+SLACK_RECHECK_MAX_SECONDS = 86400
+
+
 def get_slack_transport() -> str:
     """Inbound Slack transport for this instance: "http" (default) | "socket".
 
@@ -2726,6 +2729,10 @@ def get_mcp_connector_ui_enabled() -> bool:
 
 def get_metric_governance_enabled() -> bool:
     return feature_enabled("features", "metric_governance_enabled", default=False)
+
+
+def get_company_decisions_enabled() -> bool:
+    return feature_enabled("company_decisions", "enabled", default=False)
 
 
 def get_mcp_source_url_runtime_enforce() -> bool:
