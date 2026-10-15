@@ -270,6 +270,7 @@ def unfollow(user_id: str, artifact_id: str, *, create: bool = False, now: datet
 
 
 BACKFILL_STALE_AFTER = timedelta(hours=1)
+EVENTS_RETENTION_CEILING = timedelta(days=365)
 _BACKFILL_SQL = """
 SELECT a.id AS artifact_id, 'created' AS source, a.created_at AS at
   FROM artifacts a
@@ -371,7 +372,9 @@ def run_maintenance_job(payload: dict) -> dict:
     from src.repositories import artifact_events_repo, personal_agent_settings_repo
 
     moment = datetime.now(UTC)
-    purged = artifact_events_repo().purge_older_than(moment - timedelta(days=events_retention_days()))
+    purged = artifact_events_repo().purge_older_than(
+        moment - timedelta(days=events_retention_days()), moment - EVENTS_RETENTION_CEILING
+    )
     stale = personal_agent_settings_repo().stale_running_backfills(moment - BACKFILL_STALE_AFTER)
     _enqueue_backfill(stale)
     return {"purged": purged, "requeued": len(stale)}

@@ -356,9 +356,14 @@ own proposal. To remove a rule, ask the agent in a chat to propose its removal
 and confirm that the same way.
 
 It is paused when you pause it (`agnes artifact follow settings --pause`) and
-also for the rest of the month when its allowance for background work is used
-up; the settings say which. Nothing is lost while it is paused: it picks up
-where it stopped. `agnes personal-agent runs` shows each of its recent wakes,
+also while its allowance for background work this month has too little left
+for another wake; the settings say which. When the allowance runs out you get
+one notification that month, and the agent tries again every 15 minutes, so it
+resumes on its own when your administrator raises the allowance or on the 1st
+of the next month. Your daily digest still arrives meanwhile. Nothing is lost
+while it is paused: it picks up where it stopped. It has no daily message
+limit; if it messages you too often, tell it in a chat what you want to hear
+about. `agnes personal-agent runs` shows each of its recent wakes,
 how many changes it messaged you about and how many it left alone.
 
 **Your daily digest.** Once a day, at the time you choose (08:00 by default, in
