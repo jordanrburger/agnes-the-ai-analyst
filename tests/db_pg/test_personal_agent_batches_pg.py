@@ -193,23 +193,123 @@ def test_paused_agent_defers_and_delivers_nothing(world, pg_engine, monkeypatch)
     assert rows(pg_engine, "SELECT state FROM personal_agent_batches")[0]["state"] == "claimed"
 
 
-def test_budget_exhausted_defers_to_next_period(world, pg_engine, monkeypatch):
+def _budget_notices(pg_engine):
+    return [
+        (n["user_id"], n["event_key"])
+        for n in rows(pg_engine, "SELECT * FROM notifications WHERE kind = 'personal_agent_budget'")
+    ]
+
+
+def test_budget_exhausted_mid_wake_retries_in_fifteen_minutes(world, pg_engine, monkeypatch):
+    from src.personal_agent import wake
+
     settings = setting_overrides(monkeypatch)
-    settings["autonomous_budget_usd"] = 0.000001
     pub = make_artifact(world)
     share_event(pg_engine, pub["id"])
     batch = claim_batch()
+    settings["autonomous_budget_usd"] = 0.000001
     messages = install_client(monkeypatch, [reply(text("unused"))])
+    fixed = datetime(2026, 10, 16, 9, 30, tzinfo=UTC)
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed
+
+    monkeypatch.setattr(wake, "datetime", FixedClock)
 
     result = run(batch)
 
     assert result["state"] == "deferred"
     assert messages.calls == []
     held = rows(pg_engine, "SELECT * FROM personal_agent_batches")[0]
-    now = datetime.now(UTC)
-    first_of_next = datetime(now.year + (now.month == 12), now.month % 12 + 1, 1, tzinfo=UTC)
-    assert (held["defer_reason"], held["retry_at"]) == ("budget", first_of_next)
+    assert (held["defer_reason"], held["retry_at"]) == ("budget", fixed + timedelta(minutes=15))
+    assert len(rows(pg_engine, "SELECT * FROM personal_agent_wake_starts")) == 1
+    assert _budget_notices(pg_engine) == [(PERSON, "personal_agent_budget:2026-10")]
     assert _checkpoint(pg_engine) == 0
+
+
+def test_budget_admission_defers_without_a_wake_and_notifies_once(world, pg_engine, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.personal_agent.batches import sweep
+
+    settings = setting_overrides(monkeypatch)
+    settings["autonomous_budget_usd"] = 0.000001
+    pub = make_artifact(world)
+    share_event(pg_engine, pub["id"])
+    now = datetime.now(UTC).replace(day=15, hour=9, minute=0, second=0, microsecond=0)
+    period = now.strftime("%Y-%m")
+
+    assert sweep(now) == 0
+    held = rows(pg_engine, "SELECT * FROM personal_agent_batches")[0]
+    assert (held["state"], held["defer_reason"], held["retry_at"]) == (
+        "deferred",
+        "budget",
+        now + timedelta(minutes=15),
+    )
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE personal_agent_batches SET retry_at = :r"), {"r": now + timedelta(days=30)})
+    assert sweep(now + timedelta(minutes=1)) == 0
+    assert rows(pg_engine, "SELECT retry_at FROM personal_agent_batches")[0]["retry_at"] == now + timedelta(minutes=16)
+
+    assert sweep(now + timedelta(minutes=20)) == 0
+    assert rows(pg_engine, "SELECT retry_at FROM personal_agent_batches")[0]["retry_at"] == now + timedelta(minutes=35)
+    assert rows(pg_engine, "SELECT * FROM personal_agent_wake_starts") == []
+    assert rows(pg_engine, "SELECT * FROM jobs WHERE kind = 'personal-agent-wake'") == []
+    assert _budget_notices(pg_engine) == [(PERSON, f"personal_agent_budget:{period}")]
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM notifications WHERE kind = 'personal_agent_budget'"))
+    assert sweep(now + timedelta(minutes=40)) == 0
+    assert _budget_notices(pg_engine) == []
+
+    settings["autonomous_budget_usd"] = 100
+    assert sweep(now + timedelta(minutes=60)) == 1
+    reopened = rows(pg_engine, "SELECT state, event_positions FROM personal_agent_batches")[0]
+    assert (reopened["state"], reopened["event_positions"]) == ("claimed", held["event_positions"])
+
+
+def test_event_purge_keeps_only_events_waiting_for_an_agent(world, pg_engine):
+    import sqlalchemy as sa
+
+    from src.repositories import artifact_events_repo, personal_agent_batches_repo
+
+    def age_all(days):
+        with pg_engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE artifact_events SET created_at = CURRENT_TIMESTAMP - make_interval(days => :d)"),
+                {"d": days},
+            )
+
+    def purge():
+        now = datetime.now(UTC)
+        artifact_events_repo().purge_older_than(now - timedelta(days=90), now - timedelta(days=365))
+        return [r["position"] for r in rows(pg_engine, "SELECT position FROM artifact_events ORDER BY position")]
+
+    pub = make_artifact(world)
+    share_event(pg_engine, pub["id"])
+    share_event(pg_engine, pub["id"])
+    age_all(120)
+    first, second = [r["position"] for r in rows(pg_engine, "SELECT position FROM artifact_events ORDER BY position")][
+        -2:
+    ]
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE personal_agents SET checkpoint_position = :p, state = 'active'"), {"p": first})
+    batches = personal_agent_batches_repo()
+    assert batches.claim("pab_waiting", PERSON, first, second, [second], defer_reason="budget")
+
+    assert purge() == [second]
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM personal_agent_batches"))
+    assert purge() == []
+
+    share_event(pg_engine, pub["id"])
+    age_all(400)
+    assert batches.claim("pab_ancient", PERSON, first, second + 10, [second + 1], defer_reason="budget")
+    assert purge() == []
 
 
 def test_restaging_a_dropped_intent_revives_it_but_final_stays(world, pg_engine):
@@ -360,21 +460,6 @@ def _two_messages(world, pg_engine, monkeypatch, importance="normal"):
     )
     run(batch)
     return rows(pg_engine, "SELECT * FROM personal_agent_outbox ORDER BY text")
-
-
-def test_concurrent_deliveries_respect_the_daily_message_cap(world, pg_engine, monkeypatch):
-    from app import notifications
-    from src.personal_agent.delivery import deliver
-
-    monkeypatch.setattr(notifications, "publish_notification", lambda user, payload, **kw: None)
-    setting_overrides(monkeypatch)["max_messages_per_day"] = 1
-    outbox = _two_messages(world, pg_engine, monkeypatch)
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(lambda row: deliver(row["id"]), outbox))
-
-    assert sorted(next(iter(r)) for r in results) == ["delivered", "dropped"]
-    assert len(rows(pg_engine, "SELECT * FROM notifications WHERE kind = 'personal_agent_message'")) == 1
 
 
 def test_external_send_rechecks_the_gate_after_the_earlier_send(world, pg_engine, monkeypatch):

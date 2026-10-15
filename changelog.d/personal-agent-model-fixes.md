@@ -3,7 +3,7 @@
   error.** The agent is now created without a model pin, so a chat with it uses
   the instance's default model; background wakes always use the
   `personal_agent.model` setting and are never blocked by a model the owner
-  pins later. Migration `0327_pa_undecided_wakes` removes the pin from existing
+  pins later. Migration `0328_pa_undecided_wakes` removes the pin from existing
   personal agents that still carry the value provisioning wrote.
 - **The personal artifact agent no longer re-sends a message staged by a wake
   that crashed.** A retry drops what the earlier wake staged and judges those

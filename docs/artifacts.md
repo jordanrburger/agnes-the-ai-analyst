@@ -2039,7 +2039,11 @@ status events for followers, and the feed hides an artifact the reader can no
 longer open. `version`, `status` and `comment` events have the `followers` audience; `mention`
 and `share` have the `recipient` audience and reach only the person named.
 `artifact-follow-maintenance` (hourly) deletes events older than
-`artifacts.follows.events_retention_days` (90) and requeues backfills stuck in
+`artifacts.follows.events_retention_days` (90), except events positioned after
+the checkpoint of a personal agent that still has an open batch (claimed,
+running or deferred) or is paused on an active account, so work still waiting
+for an agent is not lost. An idle agent protects nothing, and every event older
+than 365 days is deleted regardless. The job also requeues backfills stuck in
 `running` for over an hour.
 
 **How a follow is made.** Creating or publishing an artifact, commenting or
@@ -2160,17 +2164,31 @@ for `importance: high` and only when linked; the gate runs again immediately
 before each of those sends, each destination is tracked on its own and an
 unconfirmed send is `uncertain`, never resent. A link in the message that does
 not point at this instance's own hosts is replaced by `[link removed]` before a
-Slack or Telegram send. At most `max_messages_per_day` per UTC day, counted and
-claimed under a per-person lock so concurrent deliveries cannot exceed it. Existing mention and share notifications stay
-active and are not replaced.
+Slack or Telegram send. There is no per-person message cap: each destination is
+claimed once, and the person controls volume through their standing rules (the
+`max_wakes_per_day` cap on wakes still applies). Existing mention and share
+notifications stay active and are not replaced.
 
 **Money.** `personal_agent_spend` reserves the upper bound of every model call
 (settled this month + outstanding reservations + the call's cap in tokens at model
 price, cache writes included) under a per-person lock before the call and
 settles it with the real usage. A call whose outcome is unknown keeps its
 reservation; a reservation unsettled for five wake deadlines becomes `unknown`.
-At `autonomous_budget_usd` (2) per calendar month wakes are deferred to the first
-of the next month and the settings show `pause_reason: budget`.
+Before a wake starts, the sweep admits the batch only when one more call at the
+token caps fits (settled + outstanding + the call's upper bound within
+`autonomous_budget_usd`, 2 per calendar month, the same calculation as the
+reservation). A refused batch, new or retried, stays `deferred` with reason
+`budget` and `retry_at` 15 minutes later: no wake start is counted and no job
+runs, so a raised budget takes effect at the next retry and the new month frees
+it on its own. A reservation refused inside a wake defers the batch the same way;
+that wake counts. A deferred batch keeps its frozen events; newer events wait
+for the next batch. The page and settings show `pause_reason: budget` from the
+same calculation, and the first refusal in a UTC month, before or inside a
+wake, leaves one inbox notification (`personal_agent_budget`). The month it was
+sent for is kept on `personal_agents.budget_notice_period`, so deleting the
+notification does not bring it back that month. A budget deferral made before
+this rule, waiting for the 1st, is pulled in to the 15-minute retry by the next
+sweep. The daily digest and messages already staged are delivered regardless of budget.
 
 **Pause and rules.** A person pauses with `PATCH /api/me/personal-agent/settings
 {"paused": true}`: no further model calls, staged messages are dropped, the batch
@@ -2196,8 +2214,7 @@ prompt.
 Settings (`/admin/server-config`, section `personal_agent`): `model`,
 `autonomous_budget_usd`, `max_wakes_per_day`, `batch_window_minutes`,
 `max_model_calls`, `max_tool_calls`, `max_input_tokens`, `max_output_tokens`,
-`wake_deadline_seconds`, `instance_concurrency`, `max_messages_per_day`,
-`rules_max_chars`.
+`wake_deadline_seconds`, `instance_concurrency`, `rules_max_chars`.
 
 **Daily digest.** Once per local date (`personal_agent_settings.digest_local_time`
 in `timezone`, `08:00` UTC until set) the sweep enqueues a `personal-agent-digest`
@@ -2210,8 +2227,7 @@ row in state `empty` and sends nothing. A nonexistent local time (spring forward
 is due at the first valid time after it, the repeated hour (fall back) produces
 no second digest, and after downtime only today's digest is made. Pausing stops
 digests; a digest staged before the pause is released back to `pending` and the
-next one covers it. The digest takes no model call and no budget, ignores
-`max_messages_per_day`, and is turned off with the `personal_agent_digest`
+next one covers it. The digest takes no model call and no budget, and is turned off with the `personal_agent_digest`
 switch. Items become `delivered` only after the inbox insert, which is idempotent
 on the outbox event key, so a retry after a crash reuses the row and sends one
 notification. An inbox destination left `uncertain` by a crash is reconciled by
