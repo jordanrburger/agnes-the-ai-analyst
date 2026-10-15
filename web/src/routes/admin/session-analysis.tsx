@@ -134,7 +134,7 @@ function SessionAnalysisRoute() {
     <DetailPage<Summary>
       query={summary}
       header={() => sessionAnalysisHeader(ctx)}
-      notes={sessionAnalysisNotes}
+      notes={(data) => sessionAnalysisNotes(data, status.data)}
       sections={(data) => sessionAnalysisSections(data, ctx)}
       wide
       loading="Loading session analysis…"

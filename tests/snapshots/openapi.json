@@ -30140,6 +30140,55 @@
         "title": "FacetValueCount",
         "type": "object"
       },
+      "FacetsFailure": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "corpus": {
+            "enum": [
+              "chat",
+              "analyst"
+            ],
+            "title": "Corpus",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "model_not_found",
+              "auth",
+              "quota_exhausted"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "corpus",
+          "kind",
+          "model",
+          "detail",
+          "at"
+        ],
+        "title": "FacetsFailure",
+        "type": "object"
+      },
       "FactsConfigPatch": {
         "properties": {
           "cache_user_turn": {
@@ -58565,6 +58614,14 @@
             "const": "ok",
             "title": "Status",
             "type": "string"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
           }
         },
         "required": [
@@ -58806,6 +58863,16 @@
             ],
             "title": "Last Analyst Run"
           },
+          "last_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FacetsFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "max_concurrent": {
             "anyOf": [
               {
@@ -58843,7 +58910,8 @@
           "max_concurrent",
           "model",
           "analyzed_count",
-          "last_analyst_run"
+          "last_analyst_run",
+          "last_failure"
         ],
         "title": "SessionAnalysisStatus",
         "type": "object"
