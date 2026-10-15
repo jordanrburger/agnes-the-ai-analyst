@@ -1029,6 +1029,10 @@ POSTURE: dict[str, str] = {
     "POST /api/me/artifact-follows": "artifact.follow.add",
     "DELETE /api/me/artifact-follows/{artifact_id}": "artifact.follow.remove",
     "PATCH /api/me/personal-agent/settings": "personal_agent.settings.update",
+    "POST /api/me/personal-agent/rules": "personal_agent.rule.set",
+    "DELETE /api/me/personal-agent/rules/{rule_id}": "personal_agent.rule.remove",
+    "POST /api/me/personal-agent/rules/{rule_id}/confirmation": "personal_agent.rule.confirm",
+    "POST /api/me/personal-agent/rules/{rule_id}/rejection": "personal_agent.rule.reject",
     # Wave 3: a version's summary + keywords, edited after publishing. The
     # text is the author's content and never enters params.
     "PATCH /api/artifacts/{artifact_id}/versions/{number}/summary": "artifact.version.summary.update",
@@ -2297,6 +2301,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/artifact-follows": "exempt:self",
     "GET /api/me/artifact-events": "exempt:self",
     "GET /api/me/personal-agent/settings": "exempt:self",
+    "GET /api/me/personal-agent": "exempt:self",
+    "GET /api/me/personal-agent/rules": "exempt:self",
     # Wave 2 Task 5 (spec §3): a distinct action from "artifact.read" —
     # this is specifically the readership panel, not the document.
     "GET /api/artifacts/{artifact_id}/reads": "artifact.reads.read",
@@ -2656,6 +2662,10 @@ JOB_POSTURE: dict[str, str] = {
     "artifact-event-sequence": "job.run",
     "artifact-follow-backfill": "job.run",
     "artifact-follow-maintenance": "job.run",
+    "personal-agent-provision": "job.run",
+    "personal-agent-wake": "job.run",
+    "personal-agent-sweep": "job.run",
+    "personal-agent-deliver": "job.run",
     # The viewer-data security review: its handler writes the more specific
     # `artifact.code_review.complete` row per verdict (a genuine second row,
     # see "Names a more specific action" above); the model call lands in the
@@ -2679,6 +2689,7 @@ JOB_POSTURE: dict[str, str] = {
     # already writes is the only one.
     "session-topics-assign": "job.run",
     "session-topics-fit": "job.run",
+    "corpus-chunks-embed": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "corpus-extraction": "job.run",
@@ -3125,6 +3136,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_follow_remove": "artifact.follow.remove",
     "artifact_events": "exempt:self",
     "personal_agent_settings": "personal_agent.settings.update",
+    "personal_agent_status": "exempt:self",
+    "personal_agent_rules": "exempt:self",
+    "personal_agent_rule_set": "personal_agent.rule.set",
+    "personal_agent_rule_remove": "personal_agent.rule.remove",
     "issue_unlink_external": "issue.external_unlinked",
     "remember": "agent.memory.write",
 }

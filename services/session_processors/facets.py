@@ -31,7 +31,7 @@ from services.session_pipeline.lib import CONVERSATION_TURN_TYPES, parse_jsonl, 
 from services.session_processors.telemetry_merge import store_owns_file
 from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
 from src.corporate_memory.llm_client import build_memory_extractor, configured_memory_model
-from src.session_analysis.extract import extract_facets
+from src.session_analysis.extract import FacetExtractionError, extract_facets, provider_refusal
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import render_transcript
 from src.session_analysis.record import (
@@ -398,13 +398,19 @@ class FacetsProcessor:
 
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.
-        facets = extract_facets(
-            record,
-            self._extractor,
-            model=self._model,
-            timeout_s=_call_budget(),
-            knowledge_signals=self._knowledge_signals,
-        )
+        try:
+            facets = extract_facets(
+                record,
+                self._extractor,
+                model=self._model,
+                timeout_s=_call_budget(),
+                knowledge_signals=self._knowledge_signals,
+            )
+        except FacetExtractionError as exc:
+            refusal = provider_refusal(exc, self._model)
+            if refusal is None:
+                raise
+            raise refusal from refusal.cause
         stored = repo.upsert(facets.to_row())
         if not stored:
             # See SessionFacetsRepositoryPg.upsert: a concurrent pass already

@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection, Engine
+
+
+class PersonalAgentsPgRepository:
+    def __init__(self, engine: Engine):
+        self._engine = engine
+
+    @property
+    def engine(self) -> Engine:
+        return self._engine
+
+    def lock_user(self, conn: Connection, user_id: str) -> None:
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext('personal_agents:' || CAST(:uid AS TEXT)))"),
+            {"uid": user_id},
+        )
+
+    def get(self, user_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return self.get_in(conn, user_id)
+
+    def get_in(self, conn: Connection, user_id: str) -> dict[str, Any] | None:
+        row = (
+            conn.execute(sa.text("SELECT * FROM personal_agents WHERE user_id = :uid"), {"uid": user_id})
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
+    def get_by_agent(self, agent_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text("SELECT * FROM personal_agents WHERE agent_id = :aid"), {"aid": agent_id})
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def is_personal_agent(self, agent_id: str) -> bool:
+        return self.get_by_agent(agent_id) is not None
+
+    def insert(self, conn: Connection, user_id: str, agent_id: str) -> None:
+        conn.execute(
+            sa.text("INSERT INTO personal_agents (user_id, agent_id) VALUES (:uid, :aid) ON CONFLICT DO NOTHING"),
+            {"uid": user_id, "aid": agent_id},
+        )
+
+    def set_state(self, user_id: str, state: str, reason: str | None = None) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE personal_agents SET state = :state, paused_reason = :reason, "
+                    "updated_at = CURRENT_TIMESTAMP WHERE user_id = :uid"
+                ),
+                {"state": state, "reason": reason if state == "paused" else None, "uid": user_id},
+            )
+            return self.get_in(conn, user_id)
+
+    def list_active_user_ids(self) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT user_id FROM personal_agents WHERE state = 'active' ORDER BY user_id"))
+            return [str(row[0]) for row in rows]

@@ -84,7 +84,9 @@ def memory_world(migrated, monkeypatch, tmp_path):
     users_repo().create(id="u1", email="analyst@example.com", name="Analyst")
     _grant_chat("u1")
     owner = users_repo().get_by_email("analyst@example.com")
-    agent = agents_repo().get_or_create_default("u1")
+    seeded = agents_repo().get_or_create_default("u1")
+    agents_repo().update(seeded["id"], memory_write_mode="propose")
+    agent = agents_repo().get_by_id(seeded["id"])
 
     def conversation(**kw):
         return chat_session_repo().create_session(
@@ -159,6 +161,34 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(memory_wor
     assert kai_mod._user_memory_members(quiet, agent) == {}
 
     assert kai_mod._user_memory_agent(second, memory_world.owner)["id"] == agent["id"]
+
+
+def test_the_first_memory_delivery_after_the_switch_posts_one_inbox_notice(memory_world, migrated):
+    from src.repositories import agents_repo
+
+    agent_id = memory_world.agent["id"]
+    with migrated.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE agents SET memory_write_mode = 'auto', memory_auto_notice_at = now() WHERE id = :id"),
+            {"id": agent_id},
+        )
+
+    def notices() -> list[tuple[str, str]]:
+        with migrated.connect() as conn:
+            return [
+                (r.user_id, r.url)
+                for r in conn.execute(
+                    sa.text("SELECT user_id, url FROM notifications WHERE event_key = :key"),
+                    {"key": f"memory_auto_default:{agent_id}"},
+                )
+            ]
+
+    memory_world.kai._user_memory_members(memory_world.conversation(), agents_repo().get_by_id(agent_id))
+    assert notices() == [("u1", "/me/memories")]
+    assert agents_repo().get_by_id(agent_id)["memory_auto_notice_at"] is None
+
+    memory_world.kai._user_memory_members(memory_world.conversation(), agents_repo().get_by_id(agent_id))
+    assert len(notices()) == 1
 
 
 def test_an_auto_mode_replacement_retires_the_replaced_note(memory_world):

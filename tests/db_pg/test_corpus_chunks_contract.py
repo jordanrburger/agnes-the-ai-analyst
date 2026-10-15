@@ -285,6 +285,32 @@ def test_embedding_round_trips(repo):
     assert abs(stored[1] - 0.01) < 1e-6
 
 
+def test_missing_embeddings_are_listed_in_id_order_and_filled_once(repo):
+    vec = [0.01 * i for i in range(384)]
+    repo.add_many(
+        [
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "has a vector", "embedding": vec},
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "first without"},
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 2, "text": "second without"},
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 3, "text": ""},
+        ]
+    )
+
+    missing = repo.list_missing_embeddings(after_id=None, limit=10)
+    assert sorted(r["text"] for r in missing) == ["first without", "second without"]
+    assert [r["id"] for r in missing] == sorted(r["id"] for r in missing)
+    assert repo.list_missing_embeddings(after_id=missing[0]["id"], limit=10) == missing[1:]
+    assert repo.list_missing_embeddings(after_id=None, limit=1) == missing[:1]
+
+    with_vector = next(r["id"] for r in repo.list_for_file(FILE_ID) if r["text"] == "has a vector")
+    other = [0.5] * 384
+    assert repo.set_missing_embeddings({missing[0]["id"]: other, with_vector: other}) == 1
+    assert [r["id"] for r in repo.list_missing_embeddings(after_id=None, limit=10)] == [missing[1]["id"]]
+    stored = {r["id"]: r["embedding"] for r in repo.list_for_file(FILE_ID)}
+    assert abs(stored[with_vector][1] - 0.01) < 1e-6
+    assert abs(stored[missing[0]["id"]][1] - 0.5) < 1e-6
+
+
 def test_wrong_dim_embedding_rejected(repo):
     import pytest
 

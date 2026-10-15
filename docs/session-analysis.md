@@ -229,9 +229,33 @@ served (`LLMModelNotFoundError`, e.g. a mistyped `session_analysis.model` or a
 model not enabled in Vertex Model Garden), the credentials are rejected
 (`LLMAuthError`) or the budget is spent (`LLMQuotaExhaustedError`) — is not a
 per-conversation failure. The chat driver starts no further calls once it sees
-one, holds its watermark, and re-raises it so the `session-facets` job is
-`failed` with the provider's error rather than `done`. A refusal or an
+one, holds its watermark, and fails the `session-facets` job with
+`FacetsProviderRefused` (`src/session_analysis/extract.py`). A refusal or an
 unparseable answer for one conversation still advances past it.
+
+`FacetsProviderRefused` writes its message as
+`provider_refused:<kind>:<model>: <provider's words>`, where `<kind>` is
+`model_not_found`, `auth` or `quota_exhausted`, so the condition is readable
+from storage that already exists. On the chat side that is the failed job's
+`jobs.error`. On the analyst side the processor raises the same exception for
+the session, and both `POST /api/admin/run-session-processor` and the page's
+Run now copy the first such error into a `run_session_processor:facets` audit
+row as `provider_refused`.
+The analyst runner still attempts every session in the tick, so the tick stops
+early on the chat side only. `GET /api/admin/session-analysis/status` reads
+both as `last_failure` (`corpus`, `kind`, `model`, `detail`, `at`; `null` when
+healthy), and `/admin/session-analysis` shows it as an error banner naming the
+model that was requested. Chat clears on the next `session-facets` job that
+finishes `done`. Analyst clears on the next processor run that records no
+refusal.
+
+`/admin/server-config` also warns at save time when `ai.model`,
+`session_analysis.model` or `corporate_memory_v2.model` holds an id that looks
+like a Claude model (starts with `claude`, optionally after `anthropic.`) but
+matches no entry in the price table, and suggests the closest one
+(`claude-haiku-5.5` → `claude-haiku-5-5`). The save still goes through, so a
+model newer than the table is never blocked. Ids for OpenAI-compatible
+providers are not checked.
 
 The chat driver resumes from a keyset watermark in `export_watermarks`
 (`(last_message_at, id)` of the last row on the page, straight from
@@ -835,15 +859,15 @@ be a regression of this idea, not an optimization of it.
 Design rationale:
 [`superpowers/specs/2026-09-16-session-analysis-clustering-design.md`](superpowers/specs/2026-09-16-session-analysis-clustering-design.md).
 
-**This requires the `agnes[embeddings]` extra — the published `-rich`
-image.** Agnes ships a self-hosted embedder (`src/ingest/embeddings.py`,
-bge-small-en-v1.5, 384-dim), but that module lives behind the `embeddings`
-extra, which pulls in `torch` and is not part of the default server image.
-Clustering additionally needs `scikit-learn` (also declared in that extra).
-On any other image, `session_analysis.clustering.enabled` can still be set
-to `true`, but every read and job reports a clean "requires
-`agnes[embeddings]`" reason rather than an error — see
-[Availability](#availability) below.
+**This requires the `agnes[embeddings]` extra, which the standard image
+ships.** Agnes has a self-hosted embedder (`src/ingest/embeddings.py`,
+bge-small-en-v1.5, 384-dim) behind the `embeddings` extra, with CPU-only
+`torch` on Linux; clustering also needs `scikit-learn` from the same extra.
+The image carries the model's weights too (`HF_HOME=/opt/agnes-models/huggingface`),
+so a worker never downloads them. A bare-metal install without the extra
+can still set `session_analysis.clustering.enabled: true`, but every read
+and job then reports a clean "requires `agnes[embeddings]`" reason rather
+than an error — see [Availability](#availability) below.
 
 Clustering is **on by default** whenever facet extraction is on: it is a
 separate gate nested under `session_analysis.enabled`, and
@@ -1036,7 +1060,7 @@ operator down the wrong fix:
    failed, or the model never loaded at all. **Restart the worker** (for a
    model that never loaded, fix its weight cache or the host's egress
    first) — not the extra's fault.
-4. the `agnes[embeddings]` extra is absent — **rebuild with the `-rich` image**.
+4. the `agnes[embeddings]` extra is absent — **install it**, or run the standard image, which ships it.
 5. the app-state backend is DuckDB — every read answers `available: false`
    with the reason `requires the Postgres app-state backend`, as a clean
    `200` rather than an error; both worker jobs degrade the same way (a
@@ -1152,18 +1176,16 @@ Both gates are `_clustering_availability`, called with and without
   decide explicitly whether naming follows a refit automatically or waits
   for an operator to trigger it — this is recorded here so that call gets
   made deliberately rather than inherited by default.
-- **Embedding-model weights are fetched on first load, not baked into the
-  image.** This feature is the first *unattended* caller of `embed_texts`
-  running inside a worker (every prior caller was a request-driven admin
-  action) — `_load_model` (`src/ingest/embeddings.py`) instantiates
-  `SentenceTransformer(_MODEL_NAME)`, which downloads weights from the model
-  hub on first use when nothing is already cached locally; nothing in the
-  `-rich` image pre-bakes them. On an egress-restricted instance that
-  download fails, `embed_texts` degrades exactly like a real encode failure
-  would — the cached model latches to `False` permanently (see
-  [Availability](#availability) above) — so the gate reports "restart the
-  worker to recover" / "rebuild with the `-rich` image" for what is actually
-  a network-egress problem, not a missing extra or a dead process.
+- **Only the default model's weights are in the image.** The image
+  downloads `BAAI/bge-small-en-v1.5` at build time into `HF_HOME`, so the
+  default model loads with no network. An instance that sets
+  `AGNES_EMBED_MODEL` to another model, or a bare-metal install with an
+  empty cache, downloads weights from the Hugging Face Hub on first use. On
+  an egress-restricted host that download fails, and `embed_texts` degrades
+  exactly like a real encode failure would: the cached model latches to
+  `False` permanently (see [Availability](#availability) above). The gate
+  then reports "restart the worker to recover" for what is actually a
+  network-egress problem.
 - **Refit churn is expected during the initial backfill, not a bug.** At
   `max_embed_per_run = 2000` on a corpus of 25k conversations, drift exceeds
   the default 20% threshold on nearly every assign tick from roughly the

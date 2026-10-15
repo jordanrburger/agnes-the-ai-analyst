@@ -31,6 +31,7 @@ routes above.
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -59,6 +60,7 @@ from src.session_analysis.extract import (
     MAX_RESPONSE_TOKENS,
     SIGNALS_MAX_RESPONSE_TOKENS,
     extract_facets,
+    parse_provider_refusal,
 )
 from src.session_analysis.facet_text import EMBEDDING_VERSION
 from src.session_analysis.fit import clustering_available
@@ -215,6 +217,14 @@ class ClusteringAvailability(BaseModel):
     reason: str | None
 
 
+class FacetsFailure(BaseModel):
+    corpus: Literal["chat", "analyst"]
+    kind: Literal["model_not_found", "auth", "quota_exhausted"]
+    model: str
+    detail: str
+    at: str | None
+
+
 class SessionAnalysisStatus(BaseModel):
     enabled: bool
     clustering: ClusteringAvailability
@@ -226,6 +236,7 @@ class SessionAnalysisStatus(BaseModel):
     model: str
     analyzed_count: int
     last_analyst_run: str | None
+    last_failure: FacetsFailure | None
 
 
 class RunCorpusDetail(BaseModel):
@@ -487,6 +498,65 @@ def _resolved_model(cfg: dict | None) -> str:
     return pinned or "unknown"
 
 
+_RECENT_FACETS_JOBS = 5
+
+
+def _iso(value: Any) -> str | None:
+    if isinstance(value, str) and value:
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return value
+    if not isinstance(value, datetime):
+        return None
+    return (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
+
+
+def _chat_failure() -> dict | None:
+    try:
+        recent = jobs_repo().list(kind="session-facets", limit=_RECENT_FACETS_JOBS)
+    except Exception:
+        logger.debug("session-analysis: could not read recent session-facets jobs", exc_info=True)
+        return None
+    for job in recent:
+        if job.get("status") == "done":
+            return None
+        if not job.get("error"):
+            continue
+        refusal = parse_provider_refusal(job["error"])
+        if refusal is None:
+            return None
+        return {**refusal, "corpus": "chat", "at": _iso(job.get("finished_at") or job.get("started_at"))}
+    return None
+
+
+def _analyst_failure() -> dict | None:
+    try:
+        from src.repositories import audit_repo
+
+        rows = audit_repo().query_actions(["run_session_processor:facets"], limit=1)
+    except Exception:
+        logger.debug("session-analysis: could not read the last analyst processor run", exc_info=True)
+        return None
+    if not rows:
+        return None
+    params = rows[0].get("params") or {}
+    if isinstance(params, str):
+        try:
+            params = json.loads(params)
+        except ValueError:
+            return None
+    refusal = parse_provider_refusal(params.get("provider_refused") if isinstance(params, dict) else None)
+    if refusal is None:
+        return None
+    return {**refusal, "corpus": "analyst", "at": _iso(rows[0].get("timestamp"))}
+
+
+def _last_failure() -> dict | None:
+    failures = [f for f in (_chat_failure(), _analyst_failure()) if f is not None]
+    return max(failures, key=lambda f: f["at"] or "") if failures else None
+
+
 def _repo() -> Any:
     """Indirection so tests can substitute a fake without a database."""
     return session_facets_repo()
@@ -657,6 +727,7 @@ def status(_user: dict = Depends(require_admin)) -> dict:
         "model": _resolved_model(cfg),
         "analyzed_count": repo.count_rows(None),
         "last_analyst_run": last_run.isoformat() if last_run else None,
+        "last_failure": _last_failure(),
     }
 
 
@@ -692,7 +763,11 @@ def run_now(
         if "analyst" not in cfg["corpora"]:
             skipped.append({"corpus": "analyst", "reason": "not in session_analysis.corpora"})
         else:
-            from app.api.admin import _get_processor_run_lock, _session_processor_max_per_run
+            from app.api.admin import (
+                _get_processor_run_lock,
+                _session_processor_max_per_run,
+                record_session_processor_run,
+            )
             from services.session_processors.facets import build_facets_processor
             from services.session_processors.facets_store import run_facets_tick
 
@@ -724,6 +799,7 @@ def run_now(
                         if isinstance(c, int) and c > 0
                     ]
                     stats = run_facets_tick(None, proc, max_sessions_per_run=min(caps) if caps else None)
+                    record_session_processor_run(_user, "facets", stats)
                     started.append("analyst")
                     skipped.append(
                         {"corpus": "analyst", "stats": {k: v for k, v in stats.items() if k != "errors_detail"}}
@@ -1147,9 +1223,9 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
                 f"the embedding model degraded on a worker at {degraded['at']} — restart the worker to recover"
             )
         if not embedding_capability():
-            return None, "clustering requires the agnes[embeddings] extra's embedding model (the -rich image)"
+            return None, "clustering requires the agnes[embeddings] extra's embedding model, which the standard image ships"
     if not clustering_available():
-        return None, "clustering requires the agnes[embeddings] extra's scikit-learn dependency (the -rich image)"
+        return None, "clustering requires the agnes[embeddings] extra's scikit-learn dependency, which the standard image ships"
     # LAST, and unconditional on `needs_embedder`: resolving a PG-only repo on
     # a DuckDB instance raises, and both callers need that answer. `/topics`
     # already caught it at its own repo call, but `/topics/refit` touches only

@@ -218,6 +218,64 @@ class TestAuthLogin:
         assert mock_capture.call_args[0][0] == "https://saved.example.com"
 
 
+class TestLoginKeepsOtherServerProfile:
+    @staticmethod
+    def _signed_in_default(tmp_path):
+        (tmp_path / "config" / "config.yaml").write_text("server: https://a.example.com\n")
+
+    @staticmethod
+    def _login(args, **kwargs):
+        exch = _make_response(200, {"token": "tok", "email": "a@example.com", "expires_at": None})
+        with patch("cli.lib.loopback.capture_code_via_browser", return_value="c") as capture:
+            with patch("cli.commands.auth.api_post", return_value=exch):
+                result = runner.invoke(app, ["auth", "login", "--no-browser", *args], **kwargs)
+        return result, capture
+
+    def test_other_server_without_a_terminal_stops_and_names_the_profile_command(self, tmp_path):
+        self._signed_in_default(tmp_path)
+        result, capture = self._login(["--server", "https://agnes.b.example.org"])
+        assert result.exit_code == 2, result.output
+        assert "agnes --profile agnes-b-example-org auth login --server https://agnes.b.example.org" in result.output
+        assert "--replace" in result.output
+        capture.assert_not_called()
+        assert (tmp_path / "config" / "config.yaml").read_text() == "server: https://a.example.com\n"
+
+    def test_replace_repoints_the_active_profile(self, tmp_path):
+        import yaml
+
+        self._signed_in_default(tmp_path)
+        result, _ = self._login(["--server", "https://b.example.org", "--replace"])
+        assert result.exit_code == 0, result.output
+        cfg = yaml.safe_load((tmp_path / "config" / "config.yaml").read_text())
+        assert cfg["server"] == "https://b.example.org"
+
+    def test_terminal_choice_one_signs_in_to_a_new_profile(self, tmp_path, monkeypatch):
+        import yaml
+
+        monkeypatch.setattr("cli.lib.login_profile.stdin_is_interactive", lambda: True)
+        self._signed_in_default(tmp_path)
+        result, _ = self._login(["--server", "https://b.example.org"], input="\n")
+        assert result.exit_code == 0, result.output
+        assert "agnes --profile b-example-org <command>" in result.output
+        assert (tmp_path / "config" / "config.yaml").read_text() == "server: https://a.example.com\n"
+        new_profile = tmp_path / "config" / "profiles" / "b-example-org"
+        assert yaml.safe_load((new_profile / "config.yaml").read_text())["server"] == "https://b.example.org"
+        assert json.loads((new_profile / "token.json").read_text())["access_token"] == "tok"
+
+    def test_suggested_names_tell_path_instances_apart_and_stay_valid(self, tmp_path):
+        from cli.profile import PROFILE_NAME_RE, suggest_profile_for
+
+        team_a = suggest_profile_for("https://example.com/team-a").name
+        team_b = suggest_profile_for("https://example.com/team-b").name
+        assert team_a != team_b
+        base = "a" * 32
+        profiles = tmp_path / "config" / "profiles"
+        for name in [base, *(f"{base[: 32 - len(str(n)) - 1]}-{n}" for n in range(2, 100))]:
+            (profiles / name).mkdir(parents=True)
+        crowded = suggest_profile_for(f"https://{base}.example").name
+        assert PROFILE_NAME_RE.fullmatch(crowded)
+
+
 class TestExchangeCliAuthCode:
     """`exchange_cli_auth_code` / `browser_login` — the shared helpers
     `agnes auth login`, `agnes onboard --setup-code` and
@@ -611,6 +669,7 @@ class TestAuthWhoami:
                         result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 0
         assert "alice@example.com" in result.output
+        assert "Profile: default" in result.output
 
     def test_whoami_invalid_token(self):
         """Whoami with garbled token exits with error."""

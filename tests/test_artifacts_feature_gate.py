@@ -17,6 +17,8 @@ _OFF_GET_ROUTES = (
     "/api/me/artifact-follows",
     "/api/me/artifact-events",
     "/api/me/personal-agent/settings",
+    "/api/me/personal-agent",
+    "/api/me/personal-agent/rules",
     "/api/design-systems",
     "/api/design-systems/some-ref",
 )

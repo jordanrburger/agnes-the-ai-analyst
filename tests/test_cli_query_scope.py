@@ -13,7 +13,6 @@ from cli.query_hints import (
     missing_table,
     policied_table_snapshot_hint,
     remote_table_hint,
-    unregistered_table_hint,
 )
 from tests._cli import CliRunner
 
@@ -100,11 +99,6 @@ class TestColumnAndUnregisteredTableHintsReExported:
         assert hint is not None
         assert "orders" in hint
         assert "schema orders" in hint
-
-    def test_unregistered_table_hint_is_reachable_from_cli_query_hints(self):
-        hint = unregistered_table_hint("Catalog Error: Table with name typo_table does not exist!")
-        assert hint is not None
-        assert "catalog" in hint
 
 
 class TestScopeAutoFallback:

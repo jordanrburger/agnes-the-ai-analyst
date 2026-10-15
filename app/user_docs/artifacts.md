@@ -314,6 +314,9 @@ form answer, so the author reads it with the other comments. Someone who is
 not signed in yet is asked to sign in, and then presses the form's send
 button again.
 
+The form's send button can be an ordinary submit button. Only pressing the
+button sends the answers: pressing Enter in a field of the form sends nothing.
+
 If the same person answers twice, their latest answer is the current one and
 the earlier ones stay as history. The form does not show a previous answer
 back. To keep answers private, turn off **Comments are visible to everyone who
@@ -808,6 +811,14 @@ copies any of the four. In the command line the Knowledge map is
   follow it by hand. Turn automatic following off for yourself with
   `agnes artifact follow settings --auto-follow off`; read what you follow with
   `agnes artifact follow list` and the changes with `agnes artifact events`.
+- Once you follow something, {{ brand }} gives you a **personal agent** (see
+  [Agents](/documentation/agents)). It reads the changes on what you follow and
+  sends you a message in {{ brand }} only when one matters to you; an
+  important one also reaches Slack or Telegram if you have linked them. It can
+  read only what you can read and can never change an artifact. Pause it with
+  `agnes artifact follow settings --pause` and resume with `--resume`; its
+  settings also show when it paused itself because this month's allowance for
+  it was used up. See what it did with `agnes personal-agent runs`.
 - **Watch** an artifact someone shared with you — the *Watch* toggle on its
   row at [Artifacts](/artifacts) — to be told about new versions and
   comments. Manage what you watch and where the updates go at
