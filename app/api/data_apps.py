@@ -78,6 +78,7 @@ from app.auth.dependencies import (
     _get_db,
     get_current_user,
     is_chat_session_credential,
+    is_mcp_connector_credential,
     reject_keboola_header_credential,
     revocable_credential_id,
 )
@@ -1070,6 +1071,13 @@ def _require_owner_can_author(row: dict) -> None:
         raise HTTPException(status_code=409, detail="owner_cannot_author")
 
 
+def _git_base_url() -> str:
+    base = get_public_url() or (os.environ.get("SERVER_URL") or "").strip().rstrip("/") or AGNES_INTERNAL_URL
+    if "://" not in base:
+        base = f"https://{base}"
+    return base
+
+
 def _mint_git_credential(row: dict, *, parent_token_id: str | None = None) -> str:
     """Mint a PAT scoped `data-app-git:<slug>` for this app's owner and
     return a clone URL with it embedded as `agnes:<jwt>@` basic-auth.
@@ -1098,15 +1106,16 @@ def _mint_git_credential(row: dict, *, parent_token_id: str | None = None) -> st
     """
     _require_owner_can_author(row)
     _token_id, jwt_token = mint_git_token(row, parent_token_id=parent_token_id)
-    slug = row["slug"]
-    base = get_public_url() or (os.environ.get("SERVER_URL") or "").strip().rstrip("/") or AGNES_INTERNAL_URL
-    return _clone_url_with_credential(base, jwt_token, slug)
+    return _clone_url_with_credential(_git_base_url(), jwt_token, row["slug"])
 
 
 def _git_url_for_caller(row: dict, request: Request) -> str:
     if is_chat_session_credential(request):
         _require_owner_can_author(row)
         return f"$AGNES_SERVER_BASE/data-apps.git/{row['slug']}"
+    if is_mcp_connector_credential(request):
+        _require_owner_can_author(row)
+        return f"{_git_base_url()}/data-apps.git/{row['slug']}"
     return _mint_git_credential(row, parent_token_id=revocable_credential_id(request))
 
 
@@ -2481,11 +2490,13 @@ async def mint_git_credential(
     user: dict = Depends(require_data_app_authoring),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Mint the app owner's 24-hour `data-app-git:<slug>` push credential.
+    """Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.
 
     A chat-session caller gets the credential-free relay URL
     (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no
-    push token reaches the conversation transcript.
+    push token reaches the conversation transcript. An MCP client connected
+    through OAuth gets the plain repository URL with no credential and nothing
+    is minted; git then signs in with the user's own personal access token.
 
     Deliberately gated by `get_current_user`, NOT `require_session_token`:
     `agnes app git-credential` authenticates with the PAT `agnes login` wrote
@@ -2589,9 +2600,10 @@ async def create_draft(
     the default list (Task 6). ``ensure_branch`` (Task 2) creates the
     branch on the *prod* app's git repo (drafts don't get their own repo —
     they're a ref + a registry row layered on top of the parent's); the
-    git credential handed back is likewise minted against the parent
-    (``_mint_git_credential(parent)``), since that's the repo the branch —
-    and thus any push — actually lives in.
+    clone URL handed back points at the parent's repo, since that's the repo
+    the branch — and thus any push — actually lives in; it carries a minted
+    credential only for a PAT, browser or Kai-engine caller
+    (``_git_url_for_caller``).
 
     The draft starts with its parent's data identity and follows later changes
     to it (``patch_data_app``).
