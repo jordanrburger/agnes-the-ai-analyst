@@ -1252,6 +1252,8 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
     async def handler(request: Request, user: dict | None = Depends(dependency)) -> Response:
         if route.session_only:
             if user is None:
+                if request.headers.get("authorization"):
+                    raise HTTPException(status_code=401, detail="Not authenticated")
                 target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
                 return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
             user = await run_in_threadpool(require_session_token, request, user)
