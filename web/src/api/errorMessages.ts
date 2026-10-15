@@ -33,7 +33,6 @@ function joined(value: unknown): string {
 }
 
 const FILES_UNAVAILABLE_BY_REASON: Record<string, string> = {
-  coming_soon: 'Coming soon',
   object_store_not_configured:
     'File storage is not set up on this instance. Ask an admin to configure it in Server config, Data apps.',
   gcs_unavailable:

@@ -10,7 +10,6 @@ import { CoverDialog } from '../../features/data-app-detail/CoverDialog'
 import { CoverMark } from '../../features/data-app-detail/CoverMark'
 import { DescriptionLine } from '../../features/data-app-detail/DescriptionLine'
 import { DescriptionDialog } from '../../features/data-app-detail/DescriptionDialog'
-import { useFilesQuery } from '../../features/data-app-detail/useFilesQuery'
 import { useDataAppHeaderActions } from '../../features/data-app-detail/headerActions'
 import { DETAIL_QUERY_KEY } from '../../features/data-app-detail/keys'
 import { appFacts, appStatus } from '../../features/data-app-detail/present'
@@ -43,9 +42,6 @@ function DataAppDetailRoute() {
     query.data !== undefined &&
     (query.data.owner_user_id === bootstrap.user.id || bootstrap.user.is_admin)
 
-  const filesEnabled = canManage && query.data?.kind === 'hosted' && query.data.is_draft !== true
-  const { unavailableReason: filesReason } = useFilesQuery(api, slug, filesEnabled)
-
   const form = useFormSections()
   const [editingDescription, setEditingDescription] = useState(false)
   const [editingCover, setEditingCover] = useState(false)
@@ -73,7 +69,6 @@ function DataAppDetailRoute() {
             app={app}
             canEdit={canManage && app.kind === 'hosted' && !app.is_draft}
             onEdit={() => setEditingCover(true)}
-            comingSoon={filesReason === 'coming_soon'}
           />
         ),
         primaryAction: actions?.primaryAction,

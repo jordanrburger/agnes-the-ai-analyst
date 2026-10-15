@@ -123,7 +123,7 @@ a set of tabs next to the app's state:
   rows stays with the app.
 - **Files** lists the files the app stores, previews images, lets you upload
   (choose a file or drop it on the page), copy a file's address and delete it.
-  It shows "Coming soon" until your admin turns app files on.
+  It tells you when your admin has not set up file storage yet.
 - **Logs** shows the latest lines of the app's output.
 
 Next to the state, the page shows whether the app is ready and lets you refresh
@@ -166,13 +166,12 @@ display inline; the other kinds download rather than open, so an uploaded
 file can never run as a page. Ask {{ brand }} to set this up when you build
 the app ("let editors upload a cover image").
 
-App files are coming soon and are switched off for now: the Files section and
-the cover image on an app's page show "Coming soon", and `agnes app files`
-answers "App files are not available yet." An admin turns them on in
-[Server configuration](/admin/server-config) (Data apps, app files switch).
-Storing files then also needs a file store, which your admin sets up once in
-the same place (see the [admin guide](/documentation/admin-guide)). If the page
-says file storage is not set up, ask your admin; nothing is lost.
+App files work once your admin has set up a file store, which is done once in
+[Server configuration](/admin/server-config) under Data apps (see the
+[admin guide](/documentation/admin-guide)). Until then the Files section and
+the cover image on an app's page, `agnes app files` and the {{ brand }} tools
+say that file storage is not set up on this instance; ask your admin, nothing
+is lost.
 
 ## Deployment history and rolling back
 

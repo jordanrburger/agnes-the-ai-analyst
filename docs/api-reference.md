@@ -7072,8 +7072,7 @@ bytes must match it (`422 content_type_mismatch`), a missing or
 body is `422 empty_file`. Caps come from `data_apps.files_max_file_bytes`
 (10 MiB, `413 file_too_large`), `files_max_files_per_app` (1000) and
 `files_max_total_bytes_per_app` (1 GiB), the last two answering `413
-files_quota_exceeded` with `quota: files|bytes`. While `features.data_app_files_enabled` is off (the default) every route answers `503
-data_app_files_unavailable` with `reason: coming_soon`. The store is
+files_quota_exceeded` with `quota: files|bytes`. The store is
 `data_apps.object_store.backend`: `s3` (default; bucket, optional prefix,
 endpoint and region, keys in the vault), `gcs` (bucket and optional prefix, the
 instance's service account, no key) or `local` (a folder inside `DATA_DIR`,

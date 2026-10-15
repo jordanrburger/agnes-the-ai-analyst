@@ -26,15 +26,13 @@ def _put(client, slug, path, data, token, content_type="image/png"):
     )
 
 
-def _write_data_apps_config(data_dir, files_enabled=True, **overrides) -> None:
+def _write_data_apps_config(data_dir, **overrides) -> None:
     from app import instance_config
 
     cfg = {"enabled": True, "allow_same_origin": True, **overrides}
     state_dir = data_dir / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
-    (state_dir / "instance.yaml").write_text(
-        yaml.dump({"data_apps": cfg, "features": {"data_app_files_enabled": files_enabled}})
-    )
+    (state_dir / "instance.yaml").write_text(yaml.dump({"data_apps": cfg}))
     instance_config._instance_config = None
 
 
@@ -275,18 +273,6 @@ class TestValidation:
 
 
 class TestStoreFailures:
-    def test_every_file_route_is_coming_soon_while_the_switch_is_off(self, env):
-        _write_data_apps_config(env["data_dir"], files_enabled=False)
-        client, slug, token = env["client"], env["slug"], env["owner_token"]
-        expected = {"error": "data_app_files_unavailable", "reason": "coming_soon"}
-        for resp in (
-            client.get(f"/api/data-apps/{slug}/files", headers=_auth(token)),
-            _put(client, slug, "a.png", PNG, token),
-            client.delete(f"/api/data-apps/{slug}/files/a.png", headers=_auth(token)),
-        ):
-            assert resp.status_code == 503
-            assert resp.json()["detail"] == expected
-
     def test_listing_with_an_unconfigured_store_is_a_typed_503(self, env, monkeypatch):
         def _unavailable():
             raise files_store.FilesStoreUnavailable("object_store_not_configured")

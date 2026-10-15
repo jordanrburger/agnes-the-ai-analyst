@@ -103,7 +103,7 @@ def test_put_failures_explain_themselves(tmp_path):
         (
             503,
             {"detail": {"error": "data_app_files_unavailable", "reason": "object_store_not_configured"}},
-            "object_store_not_configured",
+            "File storage is not set up on this instance",
         ),
         (501, {"error": "requires_postgres_backend", "detail": "x"}, "Postgres"),
         (404, {"detail": "data_app_not_found"}, "agnes app list"),

@@ -1848,8 +1848,11 @@ def _file_fail(resp, slug: str) -> None:
         _fail(resp)
         return
     code = detail.get("error", "")
-    if code == "data_app_files_unavailable" and detail.get("reason") == "coming_soon":
-        typer.echo("App files are not available yet.", err=True)
+    if code == "data_app_files_unavailable" and detail.get("reason") == "object_store_not_configured":
+        typer.echo(
+            "File storage is not set up on this instance. Ask an admin to configure it in Server config, Data apps.",
+            err=True,
+        )
         raise typer.Exit(1)
     typer.echo(f"Failed: {_code_message(code, detail) if code else resp.text}", err=True)
     if code == "file_too_large":

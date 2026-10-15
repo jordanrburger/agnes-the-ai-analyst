@@ -637,23 +637,6 @@ SWITCHES: tuple[Switch, ...] = (
         description="Hosted user web apps (data apps). New feature — off by default.",
     ),
     Switch(
-        name="data_apps_files",
-        config_keys=("features", "data_app_files_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "App-owned files: uploading, listing and deleting the files a hosted app stores, "
-            "and the cover image on an app's card. Off by default while the feature is not "
-            "released: every file route then answers 503 data_app_files_unavailable with "
-            "reason coming_soon, and the Apps page shows Files and Cover image as coming soon. "
-            "Turning it on still needs the file store (data_apps.object_store.bucket)."
-        ),
-    ),
-    Switch(
         name="data_apps_allow_same_origin",
         config_keys=("data_apps", "allow_same_origin"),
         env_var="AGNES_DATA_APPS_ALLOW_SAME_ORIGIN",

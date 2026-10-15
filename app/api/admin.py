@@ -5720,15 +5720,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "console UTF-8 setup the full CLI performs."
             ),
         },
-        "data_app_files_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_files_enabled", False),
-            "hint": (
-                "App files: uploads, the Files section and the cover image of an app. OFF by default "
-                "until released; the pages then show Coming soon and every file route answers 503 "
-                "coming_soon. Turning it on also needs the file store under Data apps."
-            ),
-        },
         "issue_reports_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reports_enabled", False),

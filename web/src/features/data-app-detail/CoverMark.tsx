@@ -7,12 +7,10 @@ export function CoverMark({
   app,
   canEdit,
   onEdit,
-  comingSoon = false,
 }: {
   app: DataAppDetail
   canEdit: boolean
   onEdit: () => void
-  comingSoon?: boolean
 }) {
   return (
     <span style={{ position: 'relative', display: 'inline-block', flexShrink: 0 }}>
@@ -29,8 +27,7 @@ export function CoverMark({
           variant="secondary"
           size="icon"
           aria-label="Change cover image"
-          title={comingSoon ? 'Cover images: coming soon' : 'Change cover image'}
-          disabled={comingSoon}
+          title="Change cover image"
           onClick={onEdit}
           style={{
             position: 'absolute',

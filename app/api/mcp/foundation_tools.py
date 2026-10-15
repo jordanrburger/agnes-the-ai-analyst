@@ -140,8 +140,10 @@ def _raise_for_files_status(r: httpx.Response) -> None:
             detail = r.json().get("detail")
         except (ValueError, AttributeError):
             detail = None
-        if isinstance(detail, dict) and detail.get("reason") == "coming_soon":
-            raise ValueError("App files are not available yet.")
+        if isinstance(detail, dict) and detail.get("reason") == "object_store_not_configured":
+            raise ValueError(
+                "File storage is not set up on this instance. Ask an admin to configure it in Server config, Data apps."
+            )
     _raise_for_status_with_detail(r)
 
 

@@ -297,10 +297,7 @@ describe('DataAppDetailPage', () => {
     expect(screen.getByRole('button', { name: 'Upload' })).toBeInTheDocument()
   })
 
-  it.each([
-    ['coming_soon', /Coming soon/],
-    ['object_store_not_configured', /File storage is not set up on this instance/],
-  ])(
+  it.each([['object_store_not_configured', /File storage is not set up on this instance/]])(
     'replaces the upload form with a notice when files are unavailable (%s)',
     async (reason, notice) => {
       const user = userEvent.setup()
