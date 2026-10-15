@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 
 import pytest
 
@@ -352,6 +353,7 @@ def test_start_slack_socket_transport_happy(monkeypatch, slack_vault):
 
     reset_coordination_for_tests()
     started: list[str] = []
+    start_seen = threading.Event()
 
     class FakeDispatcher:
         def __init__(self, *, app, app_token, bot_token):
@@ -359,6 +361,7 @@ def test_start_slack_socket_transport_happy(monkeypatch, slack_vault):
 
         async def start(self):
             started.append("start")
+            start_seen.set()
 
         async def stop(self):
             started.append("stop")
@@ -374,13 +377,10 @@ def test_start_slack_socket_transport_happy(monkeypatch, slack_vault):
 
     import asyncio
     import contextlib
-    import time
 
     async def _run():
         await main_mod._start_slack_socket_transport(app)
-        deadline = time.monotonic() + 2
-        while time.monotonic() < deadline and started != ["start"]:
-            await asyncio.sleep(0.01)
+        assert await asyncio.to_thread(start_seen.wait, 2)
         assert started == ["start"]
         assert isinstance(app.state.slack_socket_dispatcher, FakeDispatcher)
         # Shutdown path: cancel the lease task like the lifespan teardown

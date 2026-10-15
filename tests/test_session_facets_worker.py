@@ -379,12 +379,14 @@ def test_a_call_near_the_deadline_gets_only_the_remainder(monkeypatch):
     """Each call gets the REMAINING tick budget, not the whole thing again:
     recorded timeout_s values must never exceed the budget and must not grow
     across successive calls on the same tick."""
-    import time as time_mod
+    from types import SimpleNamespace
 
     import app.worker.kinds_session_facets as mod
     import connectors.llm as llm_mod
 
     budget = 10.0
+    clock = [1000.0]
+    monkeypatch.setattr(mod, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     _facets, marks = _enable(monkeypatch, mod, max_concurrent=1)
     monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
     monkeypatch.setattr(mod, "TICK_BUDGET_SECONDS", budget)
@@ -394,7 +396,7 @@ def test_a_call_near_the_deadline_gets_only_the_remainder(monkeypatch):
     class RecordingExtractor:
         def extract_json(self, **kwargs):
             recorded.append(kwargs["timeout_s"])
-            time_mod.sleep(0.05)
+            clock[0] += 2.0
             return {
                 "task_summary": "s",
                 "task_label": "l",
@@ -419,8 +421,7 @@ def test_a_call_near_the_deadline_gets_only_the_remainder(monkeypatch):
 
     assert out["processed"] == 3
     assert len(recorded) == 3
-    assert all(t is not None and 0 < t <= budget for t in recorded)
-    assert recorded == sorted(recorded, reverse=True), f"timeout_s grew across attempts: {recorded}"
+    assert recorded == [10.0, 8.0, 6.0]
     assert marks.value is not None
 
 

@@ -269,7 +269,7 @@ def test_discover_as_metadata_non_200_raises():
 
 
 def test_require_pkce_s256_accepts_s256():
-    require_pkce_s256({"code_challenge_methods_supported": ["plain", "S256"]})  # no raise
+    assert require_pkce_s256({"code_challenge_methods_supported": ["plain", "S256"]}) is None
 
 
 def test_require_pkce_s256_rejects_missing_s256():
@@ -359,12 +359,14 @@ def test_register_dynamic_client_missing_client_id_raises():
 
 
 def test_best_effort_revoke_registration_swallows_errors():
+    attempts = []
+
     def handler(request):
+        attempts.append((request.method, str(request.url), request.headers.get("authorization")))
         raise httpx.ConnectError("boom")
 
     async def _impl():
         async with _client(handler) as client:
-            # Must not raise.
             await best_effort_revoke_registration(
                 registration_endpoint="https://as.example.com/register",
                 client_id="old-client",
@@ -373,11 +375,15 @@ def test_best_effort_revoke_registration_swallows_errors():
             )
 
     run(_impl())
+    assert attempts == [("DELETE", "https://as.example.com/register/old-client", "Bearer old-rat")]
 
 
 def test_best_effort_revoke_registration_no_op_without_prerequisites():
-    async def _unused(request):
-        raise AssertionError("should not make an HTTP call")
+    attempts = []
+
+    def _unused(request):
+        attempts.append(request)
+        return httpx.Response(204)
 
     async def _impl():
         async with _client(_unused) as client:
@@ -389,6 +395,7 @@ def test_best_effort_revoke_registration_no_op_without_prerequisites():
             )
 
     run(_impl())
+    assert attempts == []
 
 
 # ---------------------------------------------------------------------------

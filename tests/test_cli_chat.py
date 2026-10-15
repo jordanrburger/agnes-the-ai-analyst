@@ -28,6 +28,7 @@ import cli.commands.chat as chat_mod
 from cli.client import AgnesTransportError
 from cli.main import app
 from tests._cli import CliRunner
+from tests._wait import wait_until
 
 runner = CliRunner()
 
@@ -1875,12 +1876,7 @@ class TestOverlappingCards:
                 "command": "one",
                 "timeout_seconds": 30,
             }
-            # Synchronise on the answer actually being posted rather than on
-            # a sleep: the second card is only emitted once the first one's
-            # decision is on the wire.
-            deadline = time.monotonic() + 5
-            while not posted and time.monotonic() < deadline:
-                time.sleep(0.005)
+            wait_until(lambda: posted)
             yield {
                 "type": "APPROVAL_REQUEST",
                 "request_id": "appr-2",
@@ -2120,28 +2116,24 @@ class TestOwnerAnswerFailureIsReported:
     print something instead of vanishing until the server's own timeout."""
 
     def test_an_unexpected_exception_from_answer_is_printed(self, monkeypatch, capsys):
-        import time as _time
+        import threading
 
         import cli.commands.chat as chat_mod
         from cli.commands.chat import _LineSource, _send_turn
 
-        class _DelayedStream:
-            """Serves its one line only after `delay` — long enough that
-            the synchronous card-open drain (which runs first, and fast)
-            sees nothing queued, so this line reaches the `_CardOwner`
-            instead, not `_drain_pending_lines`."""
+        card_open = threading.Event()
+        answer_attempted = threading.Event()
 
-            def __init__(self, line: str, delay: float) -> None:
-                self._line = line
-                self._delay = delay
+        class _TypedAfterTheCard:
+            def __init__(self) -> None:
                 self._served = False
 
             def readline(self) -> str:
                 if self._served:
                     return ""
                 self._served = True
-                _time.sleep(self._delay)
-                return self._line
+                assert card_open.wait(5), "the card never opened"
+                return "a\n"
 
         def _events():
             yield {"type": "RUN_STARTED"}
@@ -2153,21 +2145,19 @@ class TestOwnerAnswerFailureIsReported:
                 "reason": "r",
                 "timeout_seconds": 5,
             }
-            # Real SSE timing, unlike a plain list: gives the owner (grace
-            # period + the delayed stream below) time to actually read the
-            # line and fail before the stream's own RUN_FINISHED retires it
-            # first.
-            _time.sleep(0.5)
+            card_open.set()
+            assert answer_attempted.wait(5), "the owner never tried to answer"
             yield {"type": "RUN_FINISHED"}
 
         monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: _events())
 
         def _boom(path, **kw):
+            answer_attempted.set()
             raise RuntimeError("boom")
 
         monkeypatch.setattr(chat_mod, "api_post", _boom)
 
-        source = _LineSource(stream=_DelayedStream("a\n", delay=0.2))
+        source = _LineSource(stream=_TypedAfterTheCard())
         _send_turn("s1", "go", live_render=True, interactive=True, source=source)
 
         out = capsys.readouterr().out
