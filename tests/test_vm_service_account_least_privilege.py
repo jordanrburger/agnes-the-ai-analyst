@@ -18,9 +18,11 @@ VM_SA = "google_service_account.vm"
 REVIEW_MESSAGE = (
     "an IAM change in the customer-instance module needs a security review; "
     "update the expected inventory in this test and, for the VM service account, "
-    "the decision in agnes-fleet docs/decisions/identities-and-fleet-infra.md (T10)"
+    "the decision in agnes-fleet docs/decisions/identities-and-fleet-infra.md (T10); "
+    "variable values supplied by callers are outside this inventory"
 )
 REACH_ATTRIBUTES = {
+    "account_id",
     "role",
     "member",
     "members",
@@ -51,7 +53,13 @@ FORBIDDEN_ROLES = {
     "roles/resourcemanager.projectIamAdmin",
     "roles/secretmanager.admin",
 }
-EXPECTED_SERVICE_ACCOUNTS = {("main.tf", "resource", "google_service_account", "vm")}
+EXPECTED_SERVICE_ACCOUNTS = {
+    ("main.tf", "resource", "google_service_account", "vm"): {
+        "account_id": "agnes-${var.customer_name}-vm",
+        "project": "${var.gcp_project_id}",
+    }
+}
+EXPECTED_MODULE_CALLS = {}
 REFERENCES = re.compile(r"\b(?:local|var|data\.google_iam_policy)\.[\w-]+")
 EXPECTED = {
     ("main.tf", "resource", "google_storage_hmac_key", "artifacts"): {
@@ -155,6 +163,77 @@ EXPECTED = {
     },
 }
 
+EXPECTED_DEFINITIONS = {
+    (".", "local.all_instances"): '${concat([merge(var.prod_instance, {role = "prod"})], [for d in '
+    "var.dev_instances : merge(local.dev_defaults, d)])}",
+    (".", "local.artifacts_hmac"): '${var.artifacts_enabled && var.artifacts_store_backend == "s3"}',
+    (".", "local.artifacts_secret_env"): "${local.artifacts_hmac ? "
+    "{(google_secret_manager_secret.artifacts_access_key[0].secret_id) = "
+    '"AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY", '
+    "(google_secret_manager_secret.artifacts_secret_key[0].secret_id) = "
+    '"AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY"} : {}}',
+    (".", "local.datadog_secrets"): "${var.enable_datadog ? "
+    "setsubtract(toset(compact([var.datadog_api_key_secret])), "
+    "setunion(toset(keys(var.runtime_secret_env)), "
+    "toset(keys(var.runtime_secret_env_multiline)), "
+    "toset(var.runtime_secrets), local.dispatcher_secrets, "
+    "local.kai_agent_secrets, local.per_instance_oauth_secrets)) : toset([])}",
+    (".", "local.dev_defaults"): {
+        "data_disk_gb": 20,
+        "disk_size_gb": 30,
+        "domain": "",
+        "domain_alias": "",
+        "role": "dev",
+        "theme": "",
+        "tls_mode": "none",
+        "ui_layout": "",
+        "upgrade_mode": "auto",
+    },
+    (".", "local.dispatcher_any_enabled"): "${anytrue([for inst in local.all_instances : inst.dispatcher_enabled])}",
+    (".", "local.dispatcher_secrets"): "${local.dispatcher_any_enabled ? "
+    "toset(compact([var.dispatcher_key_secret, "
+    "var.dispatcher_vertex_sa_secret])) : toset([])}",
+    (".", "local.kai_agent_any_enabled"): "${anytrue([for inst in local.all_instances : inst.kai_agent_enabled])}",
+    (".", "local.kai_agent_secrets"): "${local.kai_agent_any_enabled ? "
+    "setsubtract(toset(compact([var.kai_agent_jwt_secret])), "
+    "setunion(toset(keys(var.runtime_secret_env)), "
+    "toset(keys(var.runtime_secret_env_multiline)), "
+    "toset(var.runtime_secrets), local.dispatcher_secrets, "
+    "local.per_instance_oauth_secrets)) : toset([])}",
+    (".", "local.per_instance_oauth_secrets"): "${toset(flatten([for k, v in local.per_vm_oauth : [v.id, v.secret]]))}",
+    (".", "local.per_vm_oauth"): '${var.oauth_secret_name_template == "" ? {} : {for inst in '
+    "local.all_instances : inst.name => {id = "
+    'replace(replace(replace(var.oauth_secret_name_template, "{kind}", "id"), '
+    '"{role}", inst.role), "{name}", inst.name), secret = '
+    'replace(replace(replace(var.oauth_secret_name_template, "{kind}", '
+    '"secret"), "{role}", inst.role), "{name}", inst.name)}}}',
+    (".", "local.per_vm_runtime_secret_env_keys"): "${setsubtract(toset(flatten([for inst in "
+    "local.all_instances : keys(inst.runtime_secret_env)])), "
+    "setunion(toset(keys(var.runtime_secret_env)), "
+    "toset(keys(var.runtime_secret_env_multiline)), "
+    "toset(var.runtime_secrets), local.dispatcher_secrets, "
+    "local.kai_agent_secrets, "
+    "local.per_instance_oauth_secrets, "
+    "local.datadog_secrets))}",
+    (".", "local.runtime_secret_env_effective"): "${merge(var.runtime_secret_env, local.artifacts_secret_env)}",
+    (".", "var.artifacts_enabled"): {"default": False},
+    (".", "var.artifacts_store_backend"): {"default": "s3"},
+    (".", "var.customer_name"): {},
+    (".", "var.datadog_api_key_secret"): {"default": ""},
+    (".", "var.dev_instances"): {"default": []},
+    (".", "var.dispatcher_key_secret"): {"default": ""},
+    (".", "var.dispatcher_vertex_sa_secret"): {"default": ""},
+    (".", "var.enable_datadog"): {"default": False},
+    (".", "var.enable_gcp_logging"): {"default": True},
+    (".", "var.gcp_project_id"): {},
+    (".", "var.kai_agent_jwt_secret"): {"default": ""},
+    (".", "var.oauth_secret_name_template"): {"default": ""},
+    (".", "var.prod_instance"): {},
+    (".", "var.runtime_secret_env"): {"default": {}},
+    (".", "var.runtime_secret_env_multiline"): {"default": {}},
+    (".", "var.runtime_secrets"): {"default": ["keboola-storage-token"]},
+}
+
 
 def _normalize(value):
     if isinstance(value, dict):
@@ -188,28 +267,89 @@ def _blocks(documents):
 def _iam_relevant(kind, block_type):
     if kind == "data":
         return block_type == "google_iam_policy"
-    return (
-        any(
-            fnmatchcase(block_type, f"google_*_iam_{suffix}")
-            for suffix in ("member", "binding", "policy", "audit_config", "custom_role")
-        )
-        or block_type in {"google_service_account_key", "google_storage_hmac_key"}
-        or block_type.startswith("google_service_account_iam_")
-    )
+    return fnmatchcase(block_type, "google_*_iam_*") or block_type in {
+        "google_service_account_key",
+        "google_storage_hmac_key",
+        "google_storage_bucket_access_control",
+        "google_storage_bucket_acl",
+        "google_storage_default_object_access_control",
+        "google_storage_default_object_acl",
+        "google_storage_object_access_control",
+        "google_storage_object_acl",
+    }
 
 
 def _definitions(documents):
     definitions = {}
-    for path, document in documents.items():
+    errors = []
+    for path, document in sorted(documents.items()):
         scope = definitions.setdefault(str(Path(path).parent), {})
-        for block in document.get("locals", []):
-            scope.update((f"local.{name}", value) for name, value in block.items())
-        for block in document.get("variable", []):
-            scope.update((f"var.{name}", body.get("default")) for name, body in block.items())
-    for (path, kind, block_type, name), body in _blocks(documents):
-        if kind == "data" and block_type == "google_iam_policy":
-            definitions[str(Path(path).parent)][f"data.{block_type}.{name}"] = body
-    return definitions
+        entries = [(f"local.{name}", value) for block in document.get("locals", []) for name, value in block.items()]
+        entries.extend(
+            (f"var.{name}", {"default": body["default"]} if "default" in body else {})
+            for block in document.get("variable", [])
+            for name, body in block.items()
+        )
+        entries.extend(
+            (f"data.{block_type}.{name}", body)
+            for (block_path, kind, block_type, name), body in _blocks({path: document})
+            if kind == "data" and block_type == "google_iam_policy"
+        )
+        for name, value in entries:
+            if name in scope:
+                errors.append(f"{path}: duplicate definition {name}")
+            scope[name] = _normalize(value)
+    return definitions, errors
+
+
+def _referenced_definitions(entries, definitions):
+    inventory = {}
+    errors = []
+    for key, body in sorted(entries.items()):
+        scope_name = str(Path(key[0]).parent)
+        scope = definitions.get(scope_name, {})
+        pending = [body]
+        seen = set()
+        while pending:
+            value = pending.pop()
+            if isinstance(value, dict):
+                pending.extend(value.keys())
+                pending.extend(value.values())
+            elif isinstance(value, list):
+                pending.extend(value)
+            elif isinstance(value, str):
+                for reference in REFERENCES.findall(value):
+                    if reference in seen:
+                        continue
+                    seen.add(reference)
+                    if reference not in scope:
+                        errors.append(f"{key}: undefined reference {reference}")
+                        continue
+                    inventory[(scope_name, reference)] = scope[reference]
+                    pending.append(scope[reference])
+    return inventory, errors
+
+
+def _inventory_errors(label, actual, expected):
+    expected = _normalize(expected)
+    errors = []
+    for key in sorted(actual.keys() | expected.keys()):
+        if key not in expected:
+            errors.append(f"{key}: extra {label} entry: {pformat(actual[key])}")
+        elif key not in actual:
+            errors.append(f"{key}: missing {label} entry: {pformat(expected[key])}")
+        elif actual[key] != expected[key]:
+            if isinstance(actual[key], dict) and isinstance(expected[key], dict):
+                changes = [
+                    f"{attr}: expected {expected[key].get(attr, '<absent>')!r}, actual {actual[key].get(attr, '<absent>')!r}"
+                    for attr in sorted(actual[key].keys() | expected[key].keys())
+                    if (attr in actual[key]) != (attr in expected[key])
+                    or actual[key].get(attr) != expected[key].get(attr)
+                ]
+                errors.append(f"{key}: changed {label} entry: {'; '.join(changes)}")
+            else:
+                errors.append(f"{key}: changed {label} entry: expected {expected[key]!r}, actual {actual[key]!r}")
+    return errors
 
 
 def _strings(value, definitions, seen=frozenset()):
@@ -249,20 +389,36 @@ def _prohibited_roles(value, definitions, seen=frozenset()):
                 yield from _prohibited_roles(definitions[reference], definitions, seen | {reference})
 
 
-def _check_module(documents, expected=EXPECTED):
+def _check_module(
+    documents,
+    expected=EXPECTED,
+    expected_definitions=None,
+    expected_module_calls=EXPECTED_MODULE_CALLS,
+    expected_service_accounts=EXPECTED_SERVICE_ACCOUNTS,
+):
     errors = []
     inventory = {}
-    service_accounts = set()
+    service_accounts = {}
+    module_calls = {}
+    for path, document in sorted(documents.items()):
+        if document.get("import"):
+            errors.append(f"{path}: import blocks are not inventoried")
+        for block in document.get("module", []):
+            for name, body in block.items():
+                key = (path, "module", name)
+                if key in module_calls:
+                    errors.append(f"{key}: duplicate module call")
+                module_calls[key] = _normalize(body)
     for key, body in _blocks(documents):
         _, kind, block_type, _ = key
         if _iam_relevant(kind, block_type):
             if key in inventory:
                 errors.append(f"{key}: duplicate IAM entry")
-            inventory[key] = _normalize({attr: body[attr] for attr in REACH_ATTRIBUTES if attr in body})
+            inventory[key] = _normalize(body)
         if kind == "resource" and block_type == "google_service_account":
             if key in service_accounts:
                 errors.append(f"{key}: duplicate service account")
-            service_accounts.add(key)
+            service_accounts[key] = _normalize({attr: body[attr] for attr in REACH_ATTRIBUTES if attr in body})
         if kind == "resource" and block_type == "google_compute_instance":
             expected_account = [{"email": "${google_service_account.vm.email}", "scopes": ["cloud-platform"]}]
             account = _normalize(body.get("service_account"))
@@ -275,25 +431,18 @@ def _check_module(documents, expected=EXPECTED):
                     f"actual {account!r}, dynamic {dynamic_accounts!r}"
                 )
     expected = _normalize(expected)
-    for key in sorted(inventory.keys() | expected.keys()):
-        if key not in expected:
-            errors.append(f"{key}: extra IAM entry: {pformat(inventory[key])}")
-        elif key not in inventory:
-            errors.append(f"{key}: missing IAM entry: {pformat(expected[key])}")
-        elif inventory[key] != expected[key]:
-            changes = [
-                f"{attr}: expected {expected[key].get(attr, '<absent>')!r}, actual {inventory[key].get(attr, '<absent>')!r}"
-                for attr in sorted(inventory[key].keys() | expected[key].keys())
-                if (attr in inventory[key]) != (attr in expected[key])
-                or inventory[key].get(attr) != expected[key].get(attr)
-            ]
-            errors.append(f"{key}: changed IAM entry: {'; '.join(changes)}")
-    if service_accounts != EXPECTED_SERVICE_ACCOUNTS:
-        errors.append(
-            f"service accounts changed: missing {sorted(EXPECTED_SERVICE_ACCOUNTS - service_accounts)}, "
-            f"extra {sorted(service_accounts - EXPECTED_SERVICE_ACCOUNTS)}"
+    errors.extend(_inventory_errors("IAM", inventory, expected))
+    errors.extend(_inventory_errors("service account", service_accounts, expected_service_accounts))
+    errors.extend(_inventory_errors("module call", module_calls, expected_module_calls))
+    definitions, definition_errors = _definitions(documents)
+    errors.extend(definition_errors)
+    referenced, reference_errors = _referenced_definitions(inventory | service_accounts | module_calls, definitions)
+    errors.extend(reference_errors)
+    errors.extend(
+        _inventory_errors(
+            "definition", referenced, EXPECTED_DEFINITIONS if expected_definitions is None else expected_definitions
         )
-    definitions = _definitions(documents)
+    )
     for source, entries in (("expected", expected), ("actual", inventory)):
         for key, body in sorted(entries.items()):
             scope = definitions.get(str(Path(key[0]).parent), {})
@@ -511,7 +660,7 @@ def test_vm_service_account_iam_is_explicitly_allowlisted():
         pytest.param(
             {"main.tf": 'resource "google_service_account" "other" { account_id = "other" }'},
             "other",
-            "service accounts changed",
+            "extra service account entry",
             id="extra-service-account",
         ),
         pytest.param(
@@ -546,6 +695,145 @@ def test_checker_rejects_vm_service_account_widening(sources, entry, detail):
     documents = {path: hcl2.loads(text, serialization_options=HCL_OPTIONS) for path, text in sources.items()}
     errors = _check_module(documents)
     assert any(entry in error and detail in error and REVIEW_MESSAGE in error for error in errors), errors
+
+
+@pytest.mark.parametrize(
+    "overrides,detail",
+    [
+        pytest.param(
+            {
+                "locals.tf": """locals {
+                targets = concat(var.secrets, ["extra-secret"])
+                indirect = local.targets
+            }"""
+            },
+            "local.targets'): changed definition entry",
+            id="transitive-local-widened",
+        ),
+        pytest.param(
+            {
+                "variables.tf": """variable "secrets" { default = ["allowed-secret", "extra-secret"] }
+                variable "project" { default = "example-project" }"""
+            },
+            "var.secrets'): changed definition entry",
+            id="variable-default-widened",
+        ),
+        pytest.param(
+            {
+                "cloud-pg/extra.tf": """module "extra" {
+                source = "../unreviewed"
+                project = var.project
+            }"""
+            },
+            "extra module call entry",
+            id="extra-child-module-call",
+        ),
+        pytest.param(
+            {
+                "acl.tf": """resource "google_storage_bucket_access_control" "vm" {
+                bucket = "other-bucket"
+                role = "OWNER"
+                entity = "user-${google_service_account.vm.email}"
+            }"""
+            },
+            "extra IAM entry",
+            id="bucket-acl-to-vm",
+        ),
+        pytest.param(
+            {
+                "cloud-pg/import.tf": """import {
+                to = google_project_iam_member.imported
+                id = "example-project roles/editor serviceAccount:vm@example.iam.gserviceaccount.com"
+            }"""
+            },
+            "cloud-pg/import.tf: import blocks are not inventoried",
+            id="import-in-child-directory",
+        ),
+        pytest.param(
+            {
+                "account.tf": """resource "google_service_account" "vm" {
+                account_id = "different-vm"
+                project = var.project
+            }"""
+            },
+            "account_id: expected 'example-vm', actual 'different-vm'",
+            id="changed-account-id",
+        ),
+        pytest.param(
+            {
+                "variables.tf": """variable "secrets" { default = ["allowed-secret"] }
+                variable "project" { default = "different-project" }"""
+            },
+            "var.project'): changed definition entry",
+            id="service-account-project-default-changed",
+        ),
+        pytest.param(
+            {"locals.tf": "locals { indirect = local.missing }"},
+            "undefined reference local.missing",
+            id="undefined-local-fails-closed",
+        ),
+        pytest.param(
+            {"extra.tf": 'locals { targets = ["extra-secret"] }'},
+            "duplicate definition local.targets",
+            id="duplicate-definition-fails-closed",
+        ),
+    ],
+)
+def test_checker_freezes_referenced_definitions_and_indirect_grants(overrides, detail):
+    sources = {
+        "main.tf": """resource "google_secret_manager_secret_iam_member" "runtime" {
+            for_each = toset(local.indirect)
+            project = var.project
+            secret_id = each.value
+            role = "roles/secretmanager.secretAccessor"
+            member = "serviceAccount:${google_service_account.vm.email}"
+        }""",
+        "variables.tf": """variable "secrets" { default = ["allowed-secret"] }
+            variable "project" { default = "example-project" }""",
+        "locals.tf": """locals {
+            targets = var.secrets
+            indirect = local.targets
+        }""",
+        "account.tf": """resource "google_service_account" "vm" {
+            account_id = "example-vm"
+            project = var.project
+        }""",
+    }
+    expected = {
+        ("main.tf", "resource", "google_secret_manager_secret_iam_member", "runtime"): {
+            "for_each": "${toset(local.indirect)}",
+            "project": "${var.project}",
+            "secret_id": "${each.value}",
+            "role": "roles/secretmanager.secretAccessor",
+            "member": "serviceAccount:${google_service_account.vm.email}",
+        }
+    }
+    expected_definitions = {
+        (".", "local.indirect"): "${local.targets}",
+        (".", "local.targets"): "${var.secrets}",
+        (".", "var.secrets"): {"default": ["allowed-secret"]},
+        (".", "var.project"): {"default": "example-project"},
+    }
+    expected_service_accounts = {
+        ("account.tf", "resource", "google_service_account", "vm"): {
+            "account_id": "example-vm",
+            "project": "${var.project}",
+        }
+    }
+    for edits, accepted in (({}, True), (overrides, False)):
+        documents = {
+            path: hcl2.loads(text, serialization_options=HCL_OPTIONS) for path, text in (sources | edits).items()
+        }
+        errors = _check_module(
+            documents,
+            expected,
+            expected_definitions=expected_definitions,
+            expected_service_accounts=expected_service_accounts,
+        )
+        if accepted:
+            assert errors == []
+        else:
+            assert any(detail in error and REVIEW_MESSAGE in error for error in errors), errors
 
 
 @pytest.mark.parametrize("role", sorted(FORBIDDEN_ROLES))
