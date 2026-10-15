@@ -6911,6 +6911,7 @@ def _pending_semantic_draft_count() -> tuple[int, bool]:
     return len(rows), False
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/tables", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/tables", response_class=HTMLResponse)
 async def admin_tables(
     request: Request,
