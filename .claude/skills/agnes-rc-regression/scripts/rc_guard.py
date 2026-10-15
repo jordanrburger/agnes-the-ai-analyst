@@ -91,6 +91,8 @@ def chats_in_window(sessions: list[dict], since: str, until: str) -> list[dict]:
     start, end = parse_instant(since), parse_instant(until)
     if start is None or end is None:
         raise ValueError("the run window needs ISO timestamps")
+    if start > end:
+        raise ValueError("the run window starts after it ends")
     picked = []
     for session in sessions:
         started = parse_instant(str(session.get("started_at") or ""))
@@ -251,7 +253,11 @@ def main(argv: list[str]) -> int:
         print("\n".join(diffs) if diffs else "no drift: lead admin, Admin members and flags match the snapshot")
         return 1 if diffs else 0
     if cmd == "chats":
-        hits = chats_in_window(all_sessions(client), args[0], args[1])
+        try:
+            hits = chats_in_window(all_sessions(client), args[0], args[1])
+        except ValueError as err:
+            print(f"chats could not run: {err}")
+            return 1
         for s in hits:
             print(f"chat {s['id']} {str(s.get('started_at'))[:19]}")
         failed = 0

@@ -88,6 +88,8 @@ def test_only_chats_started_inside_the_run_window_are_selected():
     picked = guard.chats_in_window(sessions, "2026-10-13T18:40", "2026-10-13T19:30")
 
     assert [s["id"] for s in picked] == ["c1"]
+    with pytest.raises(ValueError):
+        guard.chats_in_window(sessions, "2026-10-13T19:30", "2026-10-13T18:40")
 
 
 def test_verify_during_the_run_tolerates_only_the_runs_local_admin():

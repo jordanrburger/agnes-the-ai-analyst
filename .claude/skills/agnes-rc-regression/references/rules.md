@@ -60,9 +60,11 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
 - Delete what you created at the end; list what you could not delete.
 - No blind write sweeps: never send POST/PUT/PATCH/DELETE to a list of routes
   by script. A write goes only to your own object, after reading its handler
-  in $RUN/src. Never call reprocess, rebuild, purge, reset, reindex, publish,
-  sync-trigger or restart endpoints (a blind sweep once wiped an instance's
-  usage rollups).
+  in $RUN/src. Never call an instance-wide maintenance endpoint (reprocess,
+  rebuild, purge, reindex, sync-trigger, restart, or a reset or publish that
+  acts on the whole instance; a blind sweep once wiped an instance's usage
+  rollups). A reset or publish of your own object is allowed: C3 resets the
+  passwords of its own throwaway users, a lifecycle may publish its own draft.
 - Probe sizes: request bodies at most 1 MiB, id lists at most 100 items,
   results at most 20 MB. An availability problem is shown at the smallest size
   that proves it, measured as /api/health latency, never by taking the instance
