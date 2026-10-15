@@ -352,7 +352,7 @@ def _normalize(value):
     if isinstance(value, list):
         return [_normalize(item) for item in value]
     if isinstance(value, str) and value.startswith("${") and value.endswith("}"):
-        return "${" + value[2:-1].strip() + "}"
+        return "${" + " ".join(value[2:-1].split()) + "}"
     return value
 
 
@@ -567,6 +567,12 @@ def _check_module(
             "definition", referenced, EXPECTED_DEFINITIONS if expected_definitions is None else expected_definitions
         )
     )
+    for key, body in _blocks(documents):
+        if key in inventory or key[2] in ("google_service_account", "google_compute_instance"):
+            continue
+        scope = definitions.get(str(Path(key[0]).parent), {})
+        if any(VM_SA in item for item in _strings(body, scope)):
+            errors.append(f"{key}: uses the VM service account outside the reviewed IAM inventory")
     for source, entries in (("expected", expected), ("actual", inventory)):
         for key, body in sorted(entries.items()):
             scope = definitions.get(str(Path(key[0]).parent), {})
@@ -852,6 +858,18 @@ def test_vm_service_account_iam_is_explicitly_allowlisted():
             "privileged",
             "extra IAM entry",
             id="group-membership",
+        ),
+        pytest.param(
+            {
+                "main.tf": """resource "google_cloud_run_v2_service" "side" {
+                template {
+                    service_account = google_service_account.vm.email
+                }
+            }"""
+            },
+            "side",
+            "outside the reviewed IAM inventory",
+            id="other-workload-uses-vm-identity",
         ),
         pytest.param(
             {"main.tf": 'resource "google_service_account" "other" { account_id = "other" }'},
