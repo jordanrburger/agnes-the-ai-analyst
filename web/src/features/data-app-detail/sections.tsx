@@ -1173,11 +1173,6 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
             </ButtonInline>
           </span>
         )}
-        {hosted && app.visibility !== 'private' && (
-          <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-            It appears in the Library once a deployment is approved.
-          </span>
-        )}
       </Block>
       {hosted && (
         <Block title="Data" icon={<Database aria-hidden size={14} />}>
