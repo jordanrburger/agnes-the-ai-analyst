@@ -1203,6 +1203,71 @@ def check_shipped_markers(name_status: str) -> list[Finding]:
     return findings
 
 
+LABELS_PATH = ".github/backlog/labels.yml"
+_PREFIX_LINE = re.compile(r'^\s*- prefix:\s*"?(?P<prefix>[^"]+?)"?\s*$')
+_PREDATES_LINE = re.compile(r"^\s*predates_pattern:\s*(?P<value>.*)$")
+
+
+def _label_exemptions(text: str) -> tuple[dict[str, tuple[int, dict[str, str]]], list[int]]:
+    exemptions: dict[str, tuple[int, dict[str, str]]] = {}
+    unreadable: list[int] = []
+    prefix: str | None = None
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        prefix_match = _PREFIX_LINE.match(line)
+        if prefix_match:
+            prefix = prefix_match.group("prefix")
+            continue
+        predates_match = _PREDATES_LINE.match(line)
+        if not predates_match or prefix is None:
+            continue
+        try:
+            value = json.loads(predates_match.group("value"))
+        except json.JSONDecodeError:
+            value = None
+        if not isinstance(value, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
+            unreadable.append(lineno)
+            continue
+        exemptions[prefix] = (lineno, value)
+    return exemptions, unreadable
+
+
+def check_label_exemptions(base_text: str, head_text: str) -> list[Finding]:
+    if not head_text:
+        return []
+    head, unreadable = _label_exemptions(head_text)
+    base, _ = _label_exemptions(base_text)
+    findings = [
+        Finding(
+            file=LABELS_PATH,
+            line=lineno,
+            severity=BLOCKING,
+            rule="label-pattern-exemptions-only-shrink",
+            message="predates_pattern must stay a one-line JSON mapping of label name to description digest.",
+            mirror=LABELS_PATH,
+        )
+        for lineno in unreadable
+    ]
+    for prefix, (lineno, exempt) in head.items():
+        if prefix not in base:
+            continue
+        grown = sorted(name for name, digest in exempt.items() if base[prefix][1].get(name) != digest)
+        if grown:
+            findings.append(
+                Finding(
+                    file=LABELS_PATH,
+                    line=lineno,
+                    severity=BLOCKING,
+                    rule="label-pattern-exemptions-only-shrink",
+                    message=(
+                        f"{prefix}* exemptions added or changed: {grown}. A label exempt from the prefix patterns "
+                        "keeps its description, and the exemption list only shrinks."
+                    ),
+                    mirror=LABELS_PATH,
+                )
+            )
+    return findings
+
+
 MIGRATION_VERSIONS_PREFIX = "migrations/versions/"
 MIGRATION_HEAD_PATH = "migrations/HEAD"
 
@@ -1397,6 +1462,10 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     name_status = _git_or_empty("diff", "--name-status", "-M", base)
     findings += check_shipped_markers(name_status)
     findings += check_migration_head(name_status)
+    findings += check_label_exemptions(
+        _git_or_empty("show", f"{base}:{LABELS_PATH}"),
+        _read_or_empty(REPO_ROOT / LABELS_PATH),
+    )
     findings += check_scope_flags(added, sources)
     findings += check_remote_attach(added)
     findings += check_entity_scoped_authz(added, sources)

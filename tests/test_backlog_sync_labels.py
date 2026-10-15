@@ -232,11 +232,19 @@ LONG_DESCRIPTION = "d" * 101
         (
             (
                 b"prefixes:\n  - prefix: feedback-\n    label_description_pattern: '^Client feedback round-up, [A-Z][a-z]+ 20[0-9]{2}$'\n"
-                b"    predates_pattern: [feedback-jun26]\nlabels:\n"
+                b"    predates_pattern: {feedback-jun26: 260bf749e13164eb}\nlabels:\n"
                 b"  - {name: feedback-jun26, color: c87283, description: Round-up (Jane + Acme)}\n"
                 b"  - {name: feedback-oct26, color: c87283, description: Round-up (Jane + Acme)}\n"
             ),
             "(feedback-oct26): a feedback-* description must match",
+        ),
+        (
+            (
+                b"prefixes:\n  - prefix: feedback-\n    name_pattern: '^feedback-(?P<month>[a-z]{3})(?P<year>[0-9]{2})$'\n"
+                b"    label_description_pattern: '^Client feedback round-up, (?P<month>[A-Z][a-z]+) 20(?P<year>[0-9]{2})$'\n"
+                b"labels:\n  - {name: feedback-oct26, color: c87283, description: 'Client feedback round-up, January 2020'}\n"
+            ),
+            "the month in the name (oct) and the description (January) differ",
         ),
     ],
 )

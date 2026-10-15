@@ -25,6 +25,7 @@ from scripts.verify_syncmap import (
     _is_changelog_fragment,
     check_changelog,
     check_entity_scoped_authz,
+    check_label_exemptions,
     check_openapi_spa_types,
     check_remote_attach,
     check_resource_type_registry,
@@ -789,3 +790,32 @@ def test_read_guard_frozen_files_may_not_grow():
     other = "50\t1\tapp/api/other.py\n"
     assert [f.severity for f in _read_guard("x.py", "", numstat=grew)] == [BLOCKING]
     assert _read_guard("x.py", "", numstat=shrank + other) == []
+
+
+def _labels_with(exempt: str) -> str:
+    return f'prefixes:\n  - prefix: "feedback-"\n    predates_pattern: {exempt}\n  - prefix: "sr:"\n'
+
+
+@pytest.mark.parametrize(
+    ("base", "head", "blocked"),
+    [
+        (
+            _labels_with('{"feedback-jun26": "aa"}'),
+            _labels_with('{"feedback-jun26": "aa", "feedback-oct26": "bb"}'),
+            True,
+        ),
+        (_labels_with('{"feedback-jun26": "aa"}'), _labels_with('{"feedback-jun26": "cc"}'), True),
+        (_labels_with('{"feedback-jun26": "aa"}'), _labels_with('["feedback-jun26"]'), True),
+        (
+            _labels_with('{"feedback-jun26": "aa", "feedback-jul24": "bb"}'),
+            _labels_with('{"feedback-jun26": "aa"}'),
+            False,
+        ),
+        ('prefixes:\n  - prefix: "feedback-"\n', _labels_with('{"feedback-jun26": "aa"}'), False),
+    ],
+    ids=["new-exemption", "changed-description", "not-a-mapping", "shrinks", "introduced-with-the-pattern"],
+)
+def test_label_exemptions_only_shrink(base: str, head: str, blocked: bool):
+    findings = check_label_exemptions(base, head)
+    assert bool(findings) == blocked
+    assert all(f.severity == BLOCKING and f.rule == "label-pattern-exemptions-only-shrink" for f in findings)
