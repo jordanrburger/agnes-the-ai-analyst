@@ -1010,7 +1010,9 @@ def extraction(
     if record is None:
         return {"state": "gone", "row": row}
     knowledge_signals = get_memory_config() is not None
-    current_version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    current_version = facets_prompt_version(
+        knowledge_signals=knowledge_signals, personal_signals=_personal_signals(source, knowledge_signals)
+    )
     if row.get("prompt_version") != current_version:
         return {"state": "stale", "row": row, "current_prompt_version": current_version}
     transcript, _truncated = transcript_for_extraction(record, knowledge_signals=knowledge_signals)
@@ -1020,6 +1022,12 @@ def extraction(
         "transcript": transcript,
         "prompt_version": current_version,
     }
+
+
+def _personal_signals(source: str, knowledge_signals: bool) -> bool:
+    from src.corporate_memory.personal_capture import personal_capture_on
+
+    return knowledge_signals and source == "chat" and personal_capture_on()
 
 
 @router.post("/facets/{source}/{thread_id}/reextract", response_model=ReextractResult)
@@ -1054,12 +1062,14 @@ def reextract(
         )
 
     extractor, model = _build_extractor(cfg)
+    knowledge_signals = get_memory_config() is not None
     facets = extract_facets(
         record,
         extractor,
         model=model,
         timeout_s=120.0,
-        knowledge_signals=get_memory_config() is not None,
+        knowledge_signals=knowledge_signals,
+        personal_signals=_personal_signals(source, knowledge_signals),
     )
     repo = _repo()
     if not repo.upsert(facets.to_row()):
