@@ -597,7 +597,7 @@ those ids; an id outside the window is refused:
 ```bash
 S=.claude/skills/agnes-rc-regression/scripts
 (set -a; . <env-file>; set +a; python -I $S/rc_guard.py chats <run start, UTC ISO> <run end, UTC ISO>)
-(set -a; . <env-file>; set +a; python -I $S/rc_guard.py chats <run start, UTC ISO> <run end, UTC ISO> --delete <reviewed ids>)
+(set -a; . <env-file>; set +a; python -I $S/rc_guard.py chats <run start, UTC ISO> <run end, UTC ISO> --delete <reviewed ids, comma-separated, no spaces>)
 ```
 
 Then the final check on each instance, against that instance's own snapshot and without `--allow`, must report no drift: the

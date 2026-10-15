@@ -373,6 +373,9 @@ def main(argv: list[str]) -> int:
         print("\n".join(diffs) if diffs else "no drift: lead admin, Admin members and flags match the snapshot")
         return 1 if diffs else 0
     if cmd == "chats":
+        if len(args) != 2:
+            print("chats takes exactly <since_iso> <until_iso>; pass ids as one comma-separated --delete value")
+            return 2
         try:
             hits = chats_in_window(all_sessions(client), args[0], args[1])
         except ValueError as err:
