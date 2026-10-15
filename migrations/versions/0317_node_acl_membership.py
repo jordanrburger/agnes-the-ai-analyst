@@ -52,14 +52,15 @@ END
 $$
 """,
     f"""
-CREATE FUNCTION ncam_lock_files(p_file_ids text[]) RETURNS void
+CREATE FUNCTION ncam_lock_files(p_corpus_ids text[], p_file_ids text[]) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
     lock_key integer;
 BEGIN
     FOR lock_key IN
-        SELECT DISTINCT abs(hashtext(x) % {FILE_LOCK_BUCKETS}) FROM unnest(p_file_ids) AS x
-        WHERE x IS NOT NULL ORDER BY 1
+        SELECT DISTINCT hashtext(u.corpus_id || '/' || abs(hashtext(u.file_id) % {FILE_LOCK_BUCKETS}))
+        FROM unnest(p_corpus_ids, p_file_ids) AS u(corpus_id, file_id)
+        WHERE u.corpus_id IS NOT NULL AND u.file_id IS NOT NULL ORDER BY 1
     LOOP
         PERFORM pg_advisory_xact_lock({FILE_LOCK_CLASS_ID}, lock_key);
     END LOOP;
@@ -71,7 +72,7 @@ CREATE FUNCTION ncam_lock_claim_files(p_file_ids text[]) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM ncam_lock(ARRAY(SELECT DISTINCT f.corpus_id FROM corpus_files f WHERE f.id = ANY(p_file_ids)), false);
-    PERFORM ncam_lock_files(p_file_ids);
+    PERFORM ncam_lock_files(array_agg(f.corpus_id), array_agg(f.id)) FROM corpus_files f WHERE f.id = ANY(p_file_ids);
 END
 $$
 """,
@@ -108,7 +109,7 @@ BEGIN
         RETURN;
     END IF;
     PERFORM ncam_lock(p_corpus_ids, false);
-    PERFORM ncam_lock_files(p_file_ids);
+    PERFORM ncam_lock_files(p_corpus_ids, p_file_ids);
     SELECT array_agg(s.corpus_id), array_agg(s.read_key), array_agg(s.fact_id), array_agg(s.doc_delta)
     INTO k_corpus, k_set, k_fact, k_delta
     FROM (
@@ -400,7 +401,7 @@ _FUNCTION_SIGNATURES = (
     "ncam_apply_claim_groups(text[], text[], text[], bigint[])",
     "ncam_apply(text[], bigint[], text[], bigint[])",
     "ncam_lock_claim_files(text[])",
-    "ncam_lock_files(text[])",
+    "ncam_lock_files(text[], text[])",
     "ncam_lock(text[], boolean)",
     "ncam_read_key(text, text, bigint)",
 )

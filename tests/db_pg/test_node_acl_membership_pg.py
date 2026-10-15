@@ -276,3 +276,18 @@ def test_multi_file_evidence_writers_in_opposite_order_do_not_deadlock(engine):
     rows = _assert_consistent(engine)
     assert ("col_a", 1, "n4", 1) in rows
     assert ("col_a", 2, "n4", 1) in rows
+
+
+def test_a_bulk_claim_write_in_one_collection_does_not_pause_another(engine):
+    bulk = (
+        "SELECT ncam_lock_files(array_fill('col_a'::text, ARRAY[2000]), "
+        "ARRAY(SELECT 'bulk_' || g FROM generate_series(1, 2000) g))"
+    )
+    with engine.connect() as held:
+        transaction = held.begin()
+        held.execute(sa.text(bulk))
+        with engine.begin() as other:
+            other.execute(sa.text("SET LOCAL lock_timeout = '5s'"))
+            _claims(other, [("c_b", "n4", None, "f_other", None)])
+        transaction.rollback()
+    assert ("col_b", 0, "n4", 1) in _assert_consistent(engine)
