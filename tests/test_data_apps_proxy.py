@@ -2042,7 +2042,13 @@ def test_due_pause_wake_rotates_only_pinned_internal_apps(proxy_env, client_gran
         assert repo.get(app_id)["service_token_id"] == token_id
 
 
-def test_failed_renewal_on_pause_wake_resumes_the_paused_app(proxy_env, client_granted, fake_runner, monkeypatch):
+@pytest.mark.parametrize(
+    ("container", "resumed", "state"),
+    [("paused", True, "running"), ("running", False, "running"), ("absent", False, "error")],
+)
+def test_failed_renewal_on_pause_wake_reconciles_with_the_container(
+    proxy_env, client_granted, fake_runner, monkeypatch, container, resumed, state
+):
     from datetime import datetime, timedelta
 
     from app.api.data_apps import _mint_container_git_token, _mint_service_token
@@ -2070,8 +2076,9 @@ def test_failed_renewal_on_pause_wake_resumes_the_paused_app(proxy_env, client_g
         raise RunnerError(400, "image_not_allowed")
 
     monkeypatch.setattr(fake_runner, "up", refuse)
+    fake_runner._status = {"container": container, "ready": container == "running"}
     client_granted.get("/apps/due/", headers={"accept": "application/json"})
-    assert fake_runner.resume_calls == ["due"]
+    assert fake_runner.resume_calls == (["due"] if resumed else [])
     row = repo.get(app_id)
-    assert row["state"] == "running"
+    assert row["state"] == state
     assert row["service_token_id"] == token_id

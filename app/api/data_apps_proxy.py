@@ -465,12 +465,24 @@ def _renew_or_resume(row: dict) -> None:
     try:
         redeploy_current(row)
     except (RunnerUnavailable, RunnerError, ValueError, OwnerNotFoundError) as renewal_error:
-        logger.warning("credential renewal on wake failed for data app %s; resuming it", row["slug"], exc_info=True)
+        logger.warning("credential renewal on wake failed for data app %s", row["slug"], exc_info=True)
         try:
-            _runner().resume(row["slug"])
+            container = _runner().status(row["slug"]).get("container")
         except (RunnerUnavailable, RunnerError):
+            container = None
+        repo = data_apps_repo()
+        if container == "paused":
+            try:
+                _runner().resume(row["slug"])
+            except (RunnerUnavailable, RunnerError):
+                raise renewal_error from None
+            repo.set_state(row["id"], "running", "credential renewal failed")
+        elif container == "running":
+            repo.set_state(row["id"], "running", "credential renewal failed")
+        elif container is None:
+            repo.set_state(row["id"], "sleeping", "credential renewal failed")
+        else:
             raise renewal_error from None
-        data_apps_repo().set_state(row["id"], "running", "credential renewal failed")
 
 
 _STOPPED_HTML = """<!doctype html>
