@@ -60,7 +60,13 @@ EXPECTED_SERVICE_ACCOUNTS = {
     }
 }
 EXPECTED_MODULE_CALLS = {}
-REFERENCES = re.compile(r"\b(?:local|var|data\.google_iam_policy)\.[\w-]+")
+IDENTITY_ATTRIBUTES = {
+    "google_storage_bucket": {"name", "project"},
+    "google_secret_manager_secret": {"secret_id", "project"},
+}
+REFERENCES = re.compile(
+    r"\b(?:local|var|data\.google_iam_policy|google_storage_bucket|google_secret_manager_secret)\.[\w-]+"
+)
 EXPECTED = {
     ("main.tf", "resource", "google_storage_hmac_key", "artifacts"): {
         "count": "${local.artifacts_hmac ? 1 : 0}",
@@ -164,6 +170,30 @@ EXPECTED = {
 }
 
 EXPECTED_DEFINITIONS = {
+    (".", "google_secret_manager_secret.artifacts_access_key"): {
+        "project": "${var.gcp_project_id}",
+        "secret_id": "agnes-${var.customer_name}-artifacts-access-key",
+    },
+    (".", "google_secret_manager_secret.artifacts_secret_key"): {
+        "project": "${var.gcp_project_id}",
+        "secret_id": "agnes-${var.customer_name}-artifacts-secret-key",
+    },
+    (".", "google_secret_manager_secret.jwt"): {
+        "project": "${var.gcp_project_id}",
+        "secret_id": "agnes-${var.customer_name}-jwt-secret",
+    },
+    (".", "google_secret_manager_secret.postgres"): {
+        "project": "${var.gcp_project_id}",
+        "secret_id": "agnes-${var.customer_name}-postgres-password",
+    },
+    (".", "google_secret_manager_secret.session"): {
+        "project": "${var.gcp_project_id}",
+        "secret_id": "agnes-${var.customer_name}-session-secret",
+    },
+    (".", "google_storage_bucket.artifacts"): {
+        "name": "agnes-${var.customer_name}-artifacts-${random_id.artifacts_bucket[0].hex}",
+        "project": "${var.gcp_project_id}",
+    },
     (".", "local.all_instances"): '${concat([merge(var.prod_instance, {role = "prod"})], [for d in '
     "var.dev_instances : merge(local.dev_defaults, d)])}",
     (".", "local.artifacts_hmac"): '${var.artifacts_enabled && var.artifacts_store_backend == "s3"}',
@@ -175,9 +205,9 @@ EXPECTED_DEFINITIONS = {
     (".", "local.datadog_secrets"): "${var.enable_datadog ? "
     "setsubtract(toset(compact([var.datadog_api_key_secret])), "
     "setunion(toset(keys(var.runtime_secret_env)), "
-    "toset(keys(var.runtime_secret_env_multiline)), "
-    "toset(var.runtime_secrets), local.dispatcher_secrets, "
-    "local.kai_agent_secrets, local.per_instance_oauth_secrets)) : toset([])}",
+    "toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), "
+    "local.dispatcher_secrets, local.kai_agent_secrets, "
+    "local.per_instance_oauth_secrets)) : toset([])}",
     (".", "local.dev_defaults"): {
         "data_disk_gb": 20,
         "disk_size_gb": 30,
@@ -205,33 +235,114 @@ EXPECTED_DEFINITIONS = {
     "local.all_instances : inst.name => {id = "
     'replace(replace(replace(var.oauth_secret_name_template, "{kind}", "id"), '
     '"{role}", inst.role), "{name}", inst.name), secret = '
-    'replace(replace(replace(var.oauth_secret_name_template, "{kind}", '
-    '"secret"), "{role}", inst.role), "{name}", inst.name)}}}',
+    'replace(replace(replace(var.oauth_secret_name_template, "{kind}", "secret"), '
+    '"{role}", inst.role), "{name}", inst.name)}}}',
     (".", "local.per_vm_runtime_secret_env_keys"): "${setsubtract(toset(flatten([for inst in "
     "local.all_instances : keys(inst.runtime_secret_env)])), "
     "setunion(toset(keys(var.runtime_secret_env)), "
     "toset(keys(var.runtime_secret_env_multiline)), "
     "toset(var.runtime_secrets), local.dispatcher_secrets, "
-    "local.kai_agent_secrets, "
-    "local.per_instance_oauth_secrets, "
+    "local.kai_agent_secrets, local.per_instance_oauth_secrets, "
     "local.datadog_secrets))}",
     (".", "local.runtime_secret_env_effective"): "${merge(var.runtime_secret_env, local.artifacts_secret_env)}",
-    (".", "var.artifacts_enabled"): {"default": False},
-    (".", "var.artifacts_store_backend"): {"default": "s3"},
-    (".", "var.customer_name"): {},
-    (".", "var.datadog_api_key_secret"): {"default": ""},
-    (".", "var.dev_instances"): {"default": []},
-    (".", "var.dispatcher_key_secret"): {"default": ""},
-    (".", "var.dispatcher_vertex_sa_secret"): {"default": ""},
-    (".", "var.enable_datadog"): {"default": False},
-    (".", "var.enable_gcp_logging"): {"default": True},
-    (".", "var.gcp_project_id"): {},
-    (".", "var.kai_agent_jwt_secret"): {"default": ""},
-    (".", "var.oauth_secret_name_template"): {"default": ""},
-    (".", "var.prod_instance"): {},
-    (".", "var.runtime_secret_env"): {"default": {}},
-    (".", "var.runtime_secret_env_multiline"): {"default": {}},
-    (".", "var.runtime_secrets"): {"default": ["keboola-storage-token"]},
+    (".", "var.artifacts_enabled"): {"default": False, "type": "bool"},
+    (".", "var.artifacts_store_backend"): {"default": "s3", "type": "string"},
+    (".", "var.customer_name"): {"type": "string"},
+    (".", "var.datadog_api_key_secret"): {"default": "", "type": "string"},
+    (".", "var.dev_instances"): {
+        "default": [],
+        "type": "${list(object({name = string, machine_type = optional(string, "
+        '"e2-small"), disk_size_gb = optional(number, 30), data_disk_gb = '
+        'optional(number, 20), image_tag = optional(string, "dev"), tls_mode = '
+        'optional(string, "none"), domain = optional(string, ""), '
+        "deletion_protection = optional(bool, false), domain_alias = "
+        'optional(string, ""), ui_layout = optional(string, ""), theme = '
+        'optional(string, ""), role = optional(string, "dev"), app_mem_limit = '
+        'optional(string, "auto"), scheduler_mem_limit = optional(string, '
+        '"auto"), app_cpus = optional(string, "2.0"), scheduler_cpus = '
+        'optional(string, "1.0"), dispatcher_enabled = optional(bool, false), '
+        "data_apps_enabled = optional(bool, false), data_apps_subdomain_base = "
+        'optional(string, ""), artifacts_host = optional(string, ""), '
+        "kai_agent_enabled = optional(bool, false), kai_sandbox_backend = "
+        'optional(string, "e2b"), kai_sandbox_gateway_enabled = '
+        "optional(bool), kai_sandbox_warm_pool = optional(number, 0), "
+        'kai_agent_image = optional(string, ""), kai_agent_mem_limit = '
+        'optional(string, "2g"), kai_agent_cpus = optional(string, "1.0"), '
+        'kai_agent_pg_mem_limit = optional(string, "1g"), '
+        "kai_agent_broker_mcp_enabled = optional(bool, false), "
+        "kai_agent_broker_otlp_enabled = optional(bool, false), deployment_env "
+        '= optional(string, ""), runtime_secret_env = optional(map(string), '
+        "{}), extraction_worker_enabled = optional(bool, false), "
+        'extraction_worker_mem_limit = optional(string, "auto"), '
+        'extraction_worker_cpus = optional(string, "2.0"), '
+        "extraction_worker_replicas = optional(number, 1), chat_provider = "
+        'optional(string, ""), upgrade_schedule = optional(string, "*/5 * * * '
+        '*"), upgrade_max_defer_seconds = optional(string, ""), display_name = '
+        'optional(string, ""), logo_svg = optional(string, ""), brand = '
+        'optional(string, ""), brand_short = optional(string, ""), subtitle = '
+        'optional(string, ""), copyright = optional(string, ""), favicon = '
+        'optional(string, ""), theme_colors = optional(object({primary = '
+        "optional(string), primary_dark = optional(string), primary_light = "
+        "optional(string), background = optional(string), surface = "
+        "optional(string), border = optional(string), text_primary = "
+        "optional(string), text_secondary = optional(string), success = "
+        "optional(string), warning = optional(string), error = "
+        "optional(string), font_primary = optional(string), radius = "
+        "optional(string)}), {}), custom_scripts = optional(list(object({name "
+        "= string, enabled = bool, placement = string, html = string})), "
+        "[])}))}",
+    },
+    (".", "var.dispatcher_key_secret"): {"default": "", "type": "string"},
+    (".", "var.dispatcher_vertex_sa_secret"): {"default": "", "type": "string"},
+    (".", "var.enable_datadog"): {"default": False, "type": "bool"},
+    (".", "var.enable_gcp_logging"): {"default": True, "type": "bool"},
+    (".", "var.gcp_project_id"): {"type": "string"},
+    (".", "var.kai_agent_jwt_secret"): {"default": "", "type": "string"},
+    (".", "var.oauth_secret_name_template"): {"default": "", "type": "string"},
+    (".", "var.prod_instance"): {
+        "type": '${object({name = string, machine_type = optional(string, "e2-small"), '
+        "disk_size_gb = optional(number, 30), data_disk_gb = optional(number, "
+        "50), deletion_protection = optional(bool, false), image_tag = "
+        'optional(string, "stable"), upgrade_mode = optional(string, "auto"), '
+        'upgrade_schedule = optional(string, "*/5 * * * *"), '
+        'upgrade_max_defer_seconds = optional(string, ""), tls_mode = '
+        'optional(string, "caddy"), domain = optional(string, ""), '
+        'domain_alias = optional(string, ""), ui_layout = optional(string, '
+        '""), theme = optional(string, ""), app_mem_limit = optional(string, '
+        '"auto"), scheduler_mem_limit = optional(string, "auto"), app_cpus = '
+        'optional(string, "2.0"), scheduler_cpus = optional(string, "1.0"), '
+        "dispatcher_enabled = optional(bool, false), data_apps_enabled = "
+        "optional(bool, false), data_apps_subdomain_base = optional(string, "
+        '""), artifacts_host = optional(string, ""), kai_agent_enabled = '
+        'optional(bool, false), kai_sandbox_backend = optional(string, "e2b"), '
+        "kai_sandbox_gateway_enabled = optional(bool), kai_sandbox_warm_pool = "
+        'optional(number, 0), kai_agent_image = optional(string, ""), '
+        'kai_agent_mem_limit = optional(string, "2g"), kai_agent_cpus = '
+        'optional(string, "1.0"), kai_agent_pg_mem_limit = optional(string, '
+        '"1g"), kai_agent_broker_mcp_enabled = optional(bool, false), '
+        "kai_agent_broker_otlp_enabled = optional(bool, false), deployment_env "
+        '= optional(string, ""), runtime_secret_env = optional(map(string), '
+        "{}), extraction_worker_enabled = optional(bool, false), "
+        'extraction_worker_mem_limit = optional(string, "auto"), '
+        'extraction_worker_cpus = optional(string, "2.0"), '
+        "extraction_worker_replicas = optional(number, 1), chat_provider = "
+        'optional(string, ""), display_name = optional(string, ""), logo_svg = '
+        'optional(string, ""), brand = optional(string, ""), brand_short = '
+        'optional(string, ""), subtitle = optional(string, ""), copyright = '
+        'optional(string, ""), favicon = optional(string, ""), theme_colors = '
+        "optional(object({primary = optional(string), primary_dark = "
+        "optional(string), primary_light = optional(string), background = "
+        "optional(string), surface = optional(string), border = "
+        "optional(string), text_primary = optional(string), text_secondary = "
+        "optional(string), success = optional(string), warning = "
+        "optional(string), error = optional(string), font_primary = "
+        "optional(string), radius = optional(string)}), {}), custom_scripts = "
+        "optional(list(object({name = string, enabled = bool, placement = "
+        "string, html = string})), [])})}"
+    },
+    (".", "var.runtime_secret_env"): {"default": {}, "type": "${map(string)}"},
+    (".", "var.runtime_secret_env_multiline"): {"default": {}, "type": "${map(string)}"},
+    (".", "var.runtime_secrets"): {"default": ["keboola-storage-token"], "type": "${list(string)}"},
 }
 
 
@@ -264,10 +375,13 @@ def _blocks(documents):
                         yield (path, kind, block_type, name), body
 
 
-def _iam_relevant(kind, block_type):
+def _iam_relevant(kind, block_type, body):
     if kind == "data":
         return block_type == "google_iam_policy"
+    if block_type == "google_bigquery_dataset":
+        return "access" in body or any("access" in block for block in body.get("dynamic", []))
     return fnmatchcase(block_type, "google_*_iam_*") or block_type in {
+        "google_bigquery_dataset_access",
         "google_service_account_key",
         "google_storage_hmac_key",
         "google_storage_bucket_access_control",
@@ -286,7 +400,7 @@ def _definitions(documents):
         scope = definitions.setdefault(str(Path(path).parent), {})
         entries = [(f"local.{name}", value) for block in document.get("locals", []) for name, value in block.items()]
         entries.extend(
-            (f"var.{name}", {"default": body["default"]} if "default" in body else {})
+            (f"var.{name}", {attr: body[attr] for attr in ("type", "default") if attr in body})
             for block in document.get("variable", [])
             for name, body in block.items()
         )
@@ -294,6 +408,11 @@ def _definitions(documents):
             (f"data.{block_type}.{name}", body)
             for (block_path, kind, block_type, name), body in _blocks({path: document})
             if kind == "data" and block_type == "google_iam_policy"
+        )
+        entries.extend(
+            (f"{block_type}.{name}", {attr: body[attr] for attr in IDENTITY_ATTRIBUTES[block_type] if attr in body})
+            for (_, kind, block_type, name), body in _blocks({path: document})
+            if kind == "resource" and block_type in IDENTITY_ATTRIBUTES
         )
         for name, value in entries:
             if name in scope:
@@ -411,7 +530,7 @@ def _check_module(
                 module_calls[key] = _normalize(body)
     for key, body in _blocks(documents):
         _, kind, block_type, _ = key
-        if _iam_relevant(kind, block_type):
+        if _iam_relevant(kind, block_type, body):
             if key in inventory:
                 errors.append(f"{key}: duplicate IAM entry")
             inventory[key] = _normalize(body)
@@ -458,6 +577,62 @@ def test_vm_service_account_iam_is_explicitly_allowlisted():
 @pytest.mark.parametrize(
     "sources,entry,detail",
     [
+        pytest.param(
+            {
+                "main.tf": """resource "google_bigquery_dataset_access" "wide" {
+                dataset_id = "private"
+                role = "READER"
+                user_by_email = google_service_account.vm.email
+            }"""
+            },
+            "wide",
+            "extra IAM entry",
+            id="dataset-access",
+        ),
+        pytest.param(
+            {
+                "main.tf": """resource "google_bigquery_dataset" "wide" {
+                dataset_id = "private"
+                access {
+                    role = "READER"
+                    user_by_email = google_service_account.vm.email
+                }
+            }"""
+            },
+            "wide",
+            "extra IAM entry",
+            id="dataset-inline-access",
+        ),
+        pytest.param(
+            {
+                "main.tf": """resource "google_bigquery_dataset" "wide" {
+                dataset_id = "private"
+                dynamic "access" {
+                    for_each = [google_service_account.vm.email]
+                    content {
+                        role = "READER"
+                        user_by_email = access.value
+                    }
+                }
+            }"""
+            },
+            "wide",
+            "extra IAM entry",
+            id="dataset-dynamic-access",
+        ),
+        pytest.param(
+            {
+                "main.tf": """resource "google_bigquery_table_iam_member" "wide" {
+                dataset_id = "private"
+                table_id = "records"
+                role = "roles/bigquery.dataViewer"
+                member = "serviceAccount:${google_service_account.vm.email}"
+            }"""
+            },
+            "wide",
+            "extra IAM entry",
+            id="table-iam",
+        ),
         pytest.param(
             {
                 "main.tf": """resource "google_project_iam_binding" "wide" {
@@ -869,3 +1044,112 @@ def test_module_loader_recurses_and_refuses_terraform_json(tmp_path):
     with pytest.raises(AssertionError, match="unsupported Terraform JSON") as caught:
         _load_module(tmp_path)
     assert REVIEW_MESSAGE in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "source,before,after,detail",
+    [
+        pytest.param(
+            "variables.tf",
+            "runtime_secret_env = optional(map(string), {})",
+            'runtime_secret_env = optional(map(string), {extra = "EXTRA_SECRET"})',
+            "var.instance'): changed definition entry",
+            id="optional-object-default-widened",
+        ),
+        pytest.param(
+            "bucket.tf",
+            "project = local.project",
+            'project = "other-project"',
+            "google_storage_bucket.artifacts'): changed definition entry",
+            id="artifacts-bucket-project-changed",
+        ),
+        pytest.param(
+            "secret.tf",
+            "project = local.project",
+            'project = "other-project"',
+            "google_secret_manager_secret.jwt'): changed definition entry",
+            id="secret-project-changed",
+        ),
+    ],
+)
+def test_checker_freezes_target_identities_and_object_type_defaults(source, before, after, detail):
+    sources = {
+        "variables.tf": """variable "instance" {
+            type = object({
+                name = string
+                runtime_secret_env = optional(map(string), {})
+            })
+        }
+        variable "project" { type = string }""",
+        "locals.tf": """locals {
+            project = var.project
+            bucket_name = "${var.instance.name}-artifacts"
+            secret_name = "${var.instance.name}-jwt"
+        }""",
+        "bucket.tf": """resource "google_storage_bucket" "artifacts" {
+            name = local.bucket_name
+            project = local.project
+        }""",
+        "secret.tf": """resource "google_secret_manager_secret" "jwt" {
+            secret_id = local.secret_name
+            project = local.project
+        }""",
+        "main.tf": """resource "google_storage_bucket_iam_member" "artifacts" {
+            bucket = google_storage_bucket.artifacts.name
+            role = "roles/storage.objectAdmin"
+            member = "serviceAccount:${google_service_account.vm.email}"
+        }
+        resource "google_secret_manager_secret_iam_member" "jwt" {
+            secret_id = google_secret_manager_secret.jwt.secret_id
+            role = "roles/secretmanager.secretAccessor"
+            member = "serviceAccount:${google_service_account.vm.email}"
+        }
+        resource "google_bigquery_dataset" "ungranted" { dataset_id = "private" }
+        resource "google_bigquery_routine" "ungranted" {
+            dataset_id = "private"
+            routine_id = "constant"
+            routine_type = "SCALAR_FUNCTION"
+            definition_body = "1"
+        }""",
+    }
+    expected = {
+        ("main.tf", "resource", "google_storage_bucket_iam_member", "artifacts"): {
+            "bucket": "${google_storage_bucket.artifacts.name}",
+            "role": "roles/storage.objectAdmin",
+            "member": "serviceAccount:${google_service_account.vm.email}",
+        },
+        ("main.tf", "resource", "google_secret_manager_secret_iam_member", "jwt"): {
+            "secret_id": "${google_secret_manager_secret.jwt.secret_id}",
+            "role": "roles/secretmanager.secretAccessor",
+            "member": "serviceAccount:${google_service_account.vm.email}",
+        },
+    }
+    expected_definitions = {
+        (".", "google_storage_bucket.artifacts"): {"name": "${local.bucket_name}", "project": "${local.project}"},
+        (".", "google_secret_manager_secret.jwt"): {"secret_id": "${local.secret_name}", "project": "${local.project}"},
+        (".", "local.project"): "${var.project}",
+        (".", "local.bucket_name"): "${var.instance.name}-artifacts",
+        (".", "local.secret_name"): "${var.instance.name}-jwt",
+        (".", "var.project"): {"type": "string"},
+        (".", "var.instance"): {
+            "type": "${object({name = string, runtime_secret_env = optional(map(string), {})})}",
+        },
+    }
+    for replacement, accepted in ((before, True), (after, False)):
+        documents = {
+            path: hcl2.loads(
+                text.replace(before, replacement) if path == source else text,
+                serialization_options=HCL_OPTIONS,
+            )
+            for path, text in sources.items()
+        }
+        errors = _check_module(
+            documents,
+            expected=expected,
+            expected_definitions=expected_definitions,
+            expected_service_accounts={},
+        )
+        if accepted:
+            assert errors == []
+        else:
+            assert any(detail in error and REVIEW_MESSAGE in error for error in errors), errors
