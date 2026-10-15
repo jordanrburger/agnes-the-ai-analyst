@@ -4628,7 +4628,9 @@ The clear is the one route out of either state.
 It **releases rather than severs**: a tracker that still holds the item
 re-asserts ownership on its next push (`apply_external_change` restores the
 key), so an unnecessary unlink undoes itself and nothing tombstones the
-report against a re-link.
+report against a re-link. The exception is a report an admin resolves here
+while it is unlinked: the tracker's pushes for it are then ignored (see
+`POST /api/support/changes`).
 
 **Since the outbound sender exists, that re-link also happens from this side**,
 and usually within one retry interval: clearing the key returns an open
@@ -4871,6 +4873,14 @@ locally: `POST /api/admin/issues/{id}/resolve`, `agnes admin issue resolve`
 and the `issue_resolve` MCP tool answer `409 externally_managed`, because a
 local resolution is reverted by the tracker's next snapshot. Reports with no
 `external_key` resolve exactly as before.
+
+A change for a report resolved here while it had no `external_key` applies
+nothing, removals included, and is counted `stale`: the report is not linked,
+reopened or stripped of its note, and the ticket's later replies do not
+reach it. The usual case is an admin resolving a report while it was being
+filed, but a lost filing answer or a resolve after an unlink ends the same
+way. Each such change is logged with the issue id. A report with no key that
+is still open is linked by the change as before.
 
 The way back is `POST /api/admin/issues/{id}/unlink-external` (`agnes admin
 issue unlink <id> --reason "<why>"`, MCP `issue_unlink_external`), documented
