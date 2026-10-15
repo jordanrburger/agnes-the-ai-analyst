@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -50,6 +51,11 @@ _PARTITION_FORMAT = {"client_session_events": "%Y_%m", "telemetry_batches": "%Y_
 _DROP_LOCK_TIMEOUT = "5s"
 _LOCK_NOT_AVAILABLE = "55P03"
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
+_PRIVATE_LOCK_NAMESPACE = 7_301_301
+_CONVERSATION_KINDS = ("prompt", "response", "thinking")
+_PRIVATE_SCRUBBED_KINDS = (*_CONVERSATION_KINDS, "tool_call", "tool_result", "error", "note")
+_TOOL_IDENTITY_KEYS = {"Skill": ("skill", "name"), "Task": ("subagent_type",), "Agent": ("subagent_type",)}
+_CONTENT_ATTRS = ("command",)
 VERIFIED_SOURCES = frozenset({"token", "upload"})
 CLAIMED_SOURCES = frozenset({"management", "client"})
 ASSIGNED_SOURCES = frozenset({"admin"})
@@ -94,6 +100,15 @@ class AppendResult:
     created: bool
     changed: bool
     revision: int
+    private: bool = False
+
+
+@dataclass(frozen=True)
+class PrivateMark:
+    sessions: int
+    events: int
+    batches: int
+    legacy_keys: tuple[str, ...] = ()
 
 
 class SessionOwnerConflict(Exception):
@@ -195,6 +210,48 @@ def _resolve_owner(client: str, client_session_id: str, current: Owner, new: Own
     if current_verified and new_verified and new.user_id != current.user_id:
         raise SessionOwnerConflict(client, client_session_id, current.user_id, new.user_id)
     return current
+
+
+def _lock_private_mark(conn: Connection, client_session_id: str) -> None:
+    conn.execute(
+        sa.text("select pg_advisory_xact_lock(:ns, hashtext(:s))"),
+        {"ns": _PRIVATE_LOCK_NAMESPACE, "s": client_session_id},
+    )
+
+
+def _private_markers(conn: Connection, client_session_id: str) -> set[str]:
+    return set(
+        conn.execute(
+            sa.text("select user_id from private_client_sessions where client_session_id = :s"),
+            {"s": client_session_id},
+        ).scalars()
+    )
+
+
+def _tool_identity(tool_name: str | None, content: str | None) -> str | None:
+    keys = _TOOL_IDENTITY_KEYS.get(tool_name or "")
+    if not keys or not content:
+        return None
+    try:
+        value = json.loads(content)
+    except ValueError:
+        return None
+    if not isinstance(value, dict):
+        return None
+    kept = {key: value[key] for key in keys if isinstance(value.get(key), str)}
+    return json.dumps(kept) if kept else None
+
+
+def _private_payload(kind: str, tool_name: str | None, content: str | None, attrs: Any) -> tuple[str | None, dict]:
+    kept_attrs = {key: value for key, value in dict(attrs or {}).items() if key not in _CONTENT_ATTRS}
+    if kind not in _PRIVATE_SCRUBBED_KINDS:
+        return content, kept_attrs
+    return (_tool_identity(tool_name, content) if kind == "tool_call" else None), kept_attrs
+
+
+def _private_event(event: SessionEvent) -> SessionEvent:
+    content, attrs = _private_payload(event.kind, event.tool_name, event.content, event.attrs)
+    return replace(event, content=content, attrs=attrs)
 
 
 def _with_attrs(statement: sa.TextClause) -> sa.TextClause:
@@ -342,6 +399,8 @@ class ClientSessionsPgRepository:
         os_type: str | None = None,
     ) -> AppendResult:
         lower, _ = _month(now.date())
+        _lock_private_mark(conn, client_session_id)
+        markers = _private_markers(conn, client_session_id)
         created_row = conn.execute(
             sa.text(
                 "insert into client_sessions (id, client, client_session_id, part, owner_user_id, owner_source, "
@@ -375,6 +434,9 @@ class ClientSessionsPgRepository:
         sid, part = session["id"], session["part"]
         current = Owner(session["owner_user_id"], session["owner_source"], session["identity_id"])
         resolved = _resolve_owner(client, client_session_id, current, owner)
+        private = resolved.user_id is not None and resolved.user_id in markers
+        if private:
+            events = [_private_event(event) for event in events]
         removed = 0
         if replace_source:
             removed = conn.execute(
@@ -444,6 +506,7 @@ class ClientSessionsPgRepository:
             created=created_row is not None,
             changed=changed,
             revision=revision,
+            private=private,
         )
 
     def _upsert_event(self, conn: Connection, row: dict[str, Any], source: str) -> str:
@@ -722,6 +785,64 @@ class ClientSessionsPgRepository:
                 survivors.append(row.id)
         return len(sessions), survivors
 
+    def mark_private(self, client_session_id: str, user_id: str, *, at: datetime | None = None) -> PrivateMark | None:
+        with self._engine.begin() as conn:
+            _lock_private_mark(conn, client_session_id)
+            sessions = conn.execute(
+                sa.text(
+                    "select id, part, legacy_key, owner_user_id, first_received_at from client_sessions "
+                    "where client_session_id = :s for update"
+                ),
+                {"s": client_session_id},
+            ).all()
+            if any(row.owner_user_id != user_id for row in sessions):
+                return None
+            conn.execute(
+                sa.text(
+                    "insert into private_client_sessions (client_session_id, user_id, marked_at) "
+                    "values (:s, :u, :at) on conflict (client_session_id, user_id) do nothing"
+                ),
+                {"s": client_session_id, "u": user_id, "at": _utc(at)},
+            )
+            if not sessions:
+                return PrivateMark(0, 0, 0)
+            stripped = 0
+            for row in sessions:
+                events = conn.execute(
+                    sa.text(
+                        "select event_key, kind, tool_name, content, attrs from client_session_events "
+                        "where part = :p and session_id = :sid and (content is not null or jsonb_exists_any(attrs, :attrs))"
+                    ),
+                    {"p": row.part, "sid": row.id, "attrs": list(_CONTENT_ATTRS)},
+                ).all()
+                for event in events:
+                    content, attrs = _private_payload(event.kind, event.tool_name, event.content, event.attrs)
+                    if content == event.content and attrs == dict(event.attrs or {}):
+                        continue
+                    conn.execute(
+                        _with_attrs(
+                            sa.text(
+                                "update client_session_events set content = :content, attrs = :attrs "
+                                "where part = :part and session_id = :session_id and event_key = :event_key"
+                            )
+                        ),
+                        {
+                            "content": content,
+                            "attrs": attrs,
+                            "part": row.part,
+                            "session_id": row.id,
+                            "event_key": event.event_key,
+                        },
+                    )
+                    stripped += 1
+            since = min(row.first_received_at for row in sessions).astimezone(UTC).date()
+            batches = conn.execute(
+                sa.text("delete from telemetry_batches where received_on >= :since and position(:needle in body) > 0"),
+                {"since": since, "needle": client_session_id.encode()},
+            ).rowcount
+        keys = tuple(row.legacy_key for row in sessions if row.legacy_key)
+        return PrivateMark(len(sessions), stripped, batches, keys)
+
     def claim_projection_in(self, conn: Connection, session_id: str, revision: int) -> bool:
         current = conn.execute(
             sa.text("select revision from client_sessions where id = :id for update"), {"id": session_id}
@@ -943,6 +1064,7 @@ class ClientSessionsPgRepository:
             if personal:
                 conn.execute(sa.text("delete from client_identities where id = any(:ids)"), {"ids": personal})
             conn.execute(sa.text("delete from telemetry_batches where owner_user_id = :u"), {"u": user_id})
+            conn.execute(sa.text("delete from private_client_sessions where user_id = :u"), {"u": user_id})
         return len(sessions)
 
     def prune_sessions(self, retention_days: int, *, now: datetime | None = None) -> int:

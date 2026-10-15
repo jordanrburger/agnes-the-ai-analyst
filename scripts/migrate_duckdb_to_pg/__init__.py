@@ -80,6 +80,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_turns": ["chat_id", "turn_id"],
     "client_session_events": ["part", "session_id", "event_key"],
     "telemetry_batches": ["received_on", "id"],
+    "private_client_sessions": ["client_session_id", "user_id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
     "purchased_access_groups": ["access_id", "group_id"],
     "wallet_notice_settings": ["user_id"],
@@ -187,6 +188,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # per-type companion to graph_collection_stats (0110) — PG-only with no
     # DuckDB source; keyed by (collection, type), not "id".
     "node_collection_type_counts": ["corpus_id", "type"],
+    "node_collection_acl_membership": ["corpus_id", "acl_set_id", "fact_id"],
     # conversation-corpus push sink resume point (0118) — PG-only with no
     # DuckDB source; keyed by the sink's name, not "id".
     "export_watermarks": ["name"],

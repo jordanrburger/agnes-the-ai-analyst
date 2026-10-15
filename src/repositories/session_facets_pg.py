@@ -24,12 +24,16 @@ from sqlalchemy.engine import Engine
 
 from src.models.session_facets import SessionFacet
 from src.models.session_topics import SessionTopic, SessionTopicAssignment
+from src.session_analysis.record import MULTI_TURN_MIN_TURNS
 
 _DELETE_CHUNK = 1000
 
 #: Hard ceiling on a single list_facets page, whatever the caller asks for.
 MAX_PAGE = 500
 
+
+
+_FEEDBACK_SIGNAL_SOURCES = frozenset({"explicit_feedback", "external_outcome"})
 
 class SessionFacetsPgRepository:
     def __init__(self, engine: Engine) -> None:
@@ -263,6 +267,7 @@ class SessionFacetsPgRepository:
                 )
             )
             .values(
+                **({"is_probe": False} if success_signal_source in _FEEDBACK_SIGNAL_SOURCES else {}),
                 extracted_at=extracted_at,
                 task_succeeded=task_succeeded,
                 failure_type=failure_type,
@@ -364,6 +369,8 @@ class SessionFacetsPgRepository:
                 stmt = stmt.where(table.c.source == source)
             return stmt
 
+        not_probe = table.c.is_probe.is_(False)
+        probes_sum = sa.func.sum(sa.case((table.c.is_probe.is_(True), 1), else_=0))
         succeeded_sum = sa.func.sum(sa.case((table.c.task_succeeded.is_(True), 1), else_=0))
 
         # Count the technical/behavioral split from the STORED column, not
@@ -377,6 +384,7 @@ class SessionFacetsPgRepository:
             sa.case(
                 (
                     sa.and_(
+                        not_probe,
                         table.c.task_succeeded.is_(False),
                         table.c.is_technical_failure.is_(False),
                     ),
@@ -387,10 +395,11 @@ class SessionFacetsPgRepository:
         )
         totals_stmt = _filtered(
             sa.select(
-                sa.func.count().label("total"),
+                sa.func.count().filter(not_probe).label("total"),
                 succeeded_sum.label("succeeded"),
                 technical_sum.label("technical"),
                 behavioral_sum.label("behavioral"),
+                probes_sum.label("probes"),
             )
         )
 
@@ -422,6 +431,7 @@ class SessionFacetsPgRepository:
                     sa.func.coalesce(sa.func.sum(table.c.tool_error_count), 0).label("tool_errors"),
                 )
             )
+            .where(not_probe)
             .group_by(category_key)
             .order_by(sa.desc(sa.func.count()))
         )
@@ -429,23 +439,31 @@ class SessionFacetsPgRepository:
         by_failure_stmt = (
             _filtered(sa.select(table.c.failure_type, sa.func.count().label("total")))
             .where(table.c.task_succeeded.is_(False))
+            .where(not_probe)
             .where(table.c.failure_type.isnot(None))
             .where(table.c.failure_type != "")
             .group_by(table.c.failure_type)
             .order_by(sa.desc(sa.func.count()))
         )
 
-        by_sentiment_stmt = _filtered(sa.select(table.c.user_sentiment, sa.func.count().label("total"))).group_by(
-            table.c.user_sentiment
+        by_sentiment_stmt = (
+            _filtered(sa.select(table.c.user_sentiment, sa.func.count().label("total")))
+            .where(not_probe)
+            .where(self._multi_turn())
+            .group_by(table.c.user_sentiment)
         )
 
-        by_source_stmt = _filtered(
-            sa.select(
-                table.c.source,
-                sa.func.count().label("total"),
-                succeeded_sum.label("succeeded"),
+        by_source_stmt = (
+            _filtered(
+                sa.select(
+                    table.c.source,
+                    sa.func.count().label("total"),
+                    succeeded_sum.label("succeeded"),
+                )
             )
-        ).group_by(table.c.source)
+            .where(not_probe)
+            .group_by(table.c.source)
+        )
 
         with self._engine.connect() as conn:
             totals = conn.execute(totals_stmt).one()
@@ -454,6 +472,7 @@ class SessionFacetsPgRepository:
                 "succeeded": int(totals.succeeded or 0),
                 "technical_failures": int(totals.technical or 0),
                 "behavioral_failures": int(totals.behavioral or 0),
+                "probes": int(totals.probes or 0),
                 "by_category": [
                     {
                         "task_category": r.task_category,
@@ -503,6 +522,7 @@ class SessionFacetsPgRepository:
             )
             .where(table.c.conversation_start.isnot(None))
             .where(table.c.conversation_start >= since)
+            .where(table.c.is_probe.is_(False))
         )
         if source:
             stmt = stmt.where(table.c.source == source)
@@ -524,13 +544,11 @@ class SessionFacetsPgRepository:
     #: universal truth.
     LOW_CONFIDENCE_BELOW = 0.6
 
-    #: `estimated_satisfaction` at or below this reads as dissatisfied on the
-    #: 1-5 scale the extractor is asked for.
-    DISSATISFIED_AT_OR_BELOW = 2
+    NEGATIVE_SENTIMENTS = ("negative", "frustrated")
 
-    #: ...and at or above this reads as satisfied. The gap between the two is
-    #: deliberate: 3 is neutral and contradicts nothing.
-    SATISFIED_AT_OR_ABOVE = 4
+    @staticmethod
+    def _multi_turn() -> Any:
+        return SessionFacet.__table__.c.turn_count >= MULTI_TURN_MIN_TURNS
 
     #: Sentinel a caller passes as `category` to mean "the rows with no
     #: category at all". `task_category` is nullable, so the overview renders
@@ -558,40 +576,22 @@ class SessionFacetsPgRepository:
             sa.func.trim(table.c.task_category) == "",
             table.c.task_category == "other",
         )
-        return {
+        conditions = {
             "low_confidence": sa.and_(
                 table.c.task_success_confidence.isnot(None),
                 table.c.task_success_confidence < cls.LOW_CONFIDENCE_BELOW,
             ),
-            # A contradiction is the row disagreeing with ITSELF: the verdict
-            # says one thing while the sentiment and satisfaction the same
-            # extraction produced say the other. Explicit user feedback and
-            # an external outcome are not contradictions — reconciliation
-            # Rules 1-2 are SUPPOSED to override the model there, and
-            # counting that as a defect would flag the feature working
-            # correctly.
             "contradiction": sa.and_(
                 table.c.success_signal_source.notin_(("explicit_feedback", "external_outcome")),
+                cls._multi_turn(),
                 sa.or_(
                     sa.and_(
                         table.c.task_succeeded.is_(True),
-                        sa.or_(
-                            table.c.user_sentiment.in_(("negative", "frustrated")),
-                            table.c.estimated_satisfaction <= cls.DISSATISFIED_AT_OR_BELOW,
-                        ),
+                        table.c.user_sentiment.in_(cls.NEGATIVE_SENTIMENTS),
                     ),
-                    # Symmetric with the branch above: EITHER opposing signal
-                    # is a contradiction, not both together. Requiring both
-                    # here meant a failed conversation the extraction scored
-                    # 5/5 went uncounted unless it also read as positive —
-                    # the single strongest disagreement a row can carry,
-                    # silently dropped from the count and the drill-through.
                     sa.and_(
                         table.c.task_succeeded.is_(False),
-                        sa.or_(
-                            table.c.user_sentiment == "positive",
-                            table.c.estimated_satisfaction >= cls.SATISFIED_AT_OR_ABOVE,
-                        ),
+                        table.c.user_sentiment == "positive",
                     ),
                 ),
             ),
@@ -606,6 +606,7 @@ class SessionFacetsPgRepository:
                 sa.func.trim(table.c.task_summary) == "",
             ),
         }
+        return {name: sa.and_(table.c.is_probe.is_(False), condition) for name, condition in conditions.items()}
 
     def audit(self, since: datetime | None, source: str | None) -> dict[str, Any]:
         """Stage-1 quality checks over the stored facets.
@@ -640,12 +641,12 @@ class SessionFacetsPgRepository:
 
         stmt = _filtered(
             sa.select(
-                sa.func.count().label("total"),
+                sa.func.count().filter(table.c.is_probe.is_(False)).label("total"),
                 _count(cond["low_confidence"]).label("low_confidence"),
                 _count(cond["contradiction"]).label("contradictions"),
                 _count(cond["uncategorised"]).label("uncategorised"),
                 _count(cond["unlabelled"]).label("unlabelled"),
-                _count(verdict_only).label("verdict_only"),
+                _count(sa.and_(table.c.is_probe.is_(False), verdict_only)).label("verdict_only"),
                 # The union, so the page can say how many ROWS sit behind the
                 # cards without summing counts that overlap.
                 _count(any_flag).label("flagged"),
@@ -782,6 +783,7 @@ class SessionFacetsPgRepository:
             terms.append(table.c.task_succeeded.is_(succeeded))
         if sentiment:
             terms.append(table.c.user_sentiment == sentiment)
+            terms.append(self._multi_turn())
         if failure_type:
             terms.append(table.c.failure_type == failure_type)
         if since is not None:
@@ -893,10 +895,11 @@ class SessionFacetsPgRepository:
             SessionFacet.thread_id,
             SessionFacet.task_label,
             SessionFacet.task_summary,
+            SessionFacet.is_probe,
         ).order_by(SessionFacet.source, SessionFacet.thread_id)
         with self._engine.connect() as conn:
             for r in conn.execute(stmt):
-                yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3]}
+                yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3], "is_probe": r[4]}
 
     def failing_conversations(self, failure_types: Sequence[str], since: datetime) -> list[dict[str, Any]]:
         ended = sa.func.coalesce(

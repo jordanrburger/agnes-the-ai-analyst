@@ -477,6 +477,47 @@ class ReadScope:
             {**merge_params(collection, file_rule), "rs_alias_collections": self._legacy_alias_collections},
         )
 
+    @cached_property
+    def _audience_corpora(self) -> frozenset[str]:
+        return frozenset(pair.split(":", 1)[0] for pair in self.audience_pairs)
+
+    def acl_membership_visible(self, alias: str) -> Sql:
+        readable = self.accessible_collection_ids or frozenset()
+        corpora = sorted(readable - self._audience_corpora - set(self.tiered_hidden))
+        if not corpora:
+            return Sql("FALSE")
+        return Sql(
+            f"{alias}.corpus_id = ANY(:rs_membership_corpora)"
+            f" AND ({alias}.acl_set_id = 0 OR {alias}.acl_set_id = ANY(:rs_sp_sets))",
+            {"rs_membership_corpora": corpora, "rs_sp_sets": list(self.readable_sets.set_ids)},
+        )
+
+    def fact_claim_visible(self, alias: str, fact_expr: str) -> Sql:
+        if not self.sp_active:
+            rule = self.claim_visible(alias)
+            return Sql(
+                f"EXISTS (SELECT 1 FROM claims {alias} WHERE {alias}.fact_id = {fact_expr} AND {rule.text})",
+                rule.params,
+            )
+        membership = self.acl_membership_visible(f"{alias}_m")
+        audience = self.audience_claims_visible(alias)
+        return Sql(
+            f"(EXISTS (SELECT 1 FROM node_collection_acl_membership {alias}_m"
+            f" WHERE {alias}_m.fact_id = {fact_expr} AND {membership.text})"
+            f" OR EXISTS (SELECT 1 FROM claims {alias} WHERE {alias}.fact_id = {fact_expr} AND {audience.text}))",
+            merge_params(membership, audience),
+        )
+
+    def audience_claims_visible(self, alias: str) -> Sql:
+        corpora = sorted((self.accessible_collection_ids or frozenset()) & self._audience_corpora)
+        if not corpora:
+            return Sql("FALSE")
+        rule = self.claim_visible(alias)
+        return Sql(
+            f"{alias}.corpus_id = ANY(:rs_audience_corpora) AND {rule.text}",
+            {**rule.params, "rs_audience_corpora": corpora},
+        )
+
     def facet_labels(self, fact_ids_where: str) -> Sql:
         rule = self.alias_visible("node_aliases", "FALSE") if self.sp_active else _TRUE
         return Sql(
@@ -520,6 +561,18 @@ class ReadScope:
         if conn is not None:
             return conn.execute(query, params).first() is not None
         return bool(self._execute(query, params))
+
+    def sharepoint_claim_files(self, node_ids: list[str], edge_ids: list[str]) -> list[tuple[str, str]]:
+        if not node_ids and not edge_ids:
+            return []
+        claims = self.readable_claims("c")
+        query = sa.text(
+            f"SELECT DISTINCT f.id, f.sha256 FROM {claims.text} JOIN corpus_files f ON f.id = c.corpus_file_id "
+            "WHERE f.sp_origin = 'sharepoint' AND f.sha256 IS NOT NULL "
+            "AND (c.fact_id = ANY(:rs_node_ids) OR c.edge_id = ANY(:rs_edge_ids))"
+        )
+        params = {**claims.params, "rs_node_ids": sorted(set(node_ids)), "rs_edge_ids": sorted(set(edge_ids))}
+        return [(row[0], row[1]) for row in self._execute(query, params)]
 
 
 def sp_enforced_now() -> bool:

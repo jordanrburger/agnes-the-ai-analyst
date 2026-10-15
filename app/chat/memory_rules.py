@@ -165,39 +165,79 @@ def materialize_memory_rules(user_email: str, workspace: Path, *, conn: Any | No
         return 0
 
 
+def delivered_memory_refs(session: Any, *, owner: dict | None = None) -> list[tuple[str, int]]:
+    from src.corporate_memory.delivery import delivery_enabled
+
+    if session is None or getattr(session, "is_co_session", False) or not delivery_enabled():
+        return []
+    user_email = getattr(session, "user_email", None)
+    if not user_email or not getattr(session, "id", None):
+        return []
+    from src.corporate_memory.check_sessions import is_check_runner
+
+    if is_check_runner(user_email):
+        return []
+    from app.api.memory import build_agent_bundle
+    from app.chat.session_identity import content_principal, narrows_the_caller
+    from src.repositories import users_repo
+
+    person = owner or users_repo().get_by_email(user_email)
+    if not person:
+        return []
+    person = dict(person)
+    subject: Any = person
+    if getattr(session, "agent_id", None):
+        principal = content_principal(session, person)
+        if principal is None:
+            return []
+        if narrows_the_caller(principal, person):
+            subject = principal
+    bundle = build_agent_bundle(subject, None, now=getattr(session, "started_at", None))
+    return [(item["id"], item["revision"]) for item in bundle.get("approved") or [] if "revision" in item]
+
+
+def links_user_rules(session: Any) -> bool:
+    if session is None or getattr(session, "is_co_session", False):
+        return False
+    if not getattr(session, "agent_id", None):
+        return True
+    from app.chat.session_identity import content_principal, narrows_the_caller
+    from src.repositories import users_repo
+
+    person = users_repo().get_by_email(getattr(session, "user_email", None) or "")
+    if not person:
+        return False
+    principal = content_principal(session, dict(person))
+    return principal is not None and not narrows_the_caller(principal, dict(person))
+
+
+def user_memory_refs(user_email: str) -> list[tuple[str, int]]:
+    from src.corporate_memory.delivery import delivery_enabled
+
+    if not delivery_enabled():
+        return []
+    from app.api.memory import build_agent_bundle
+    from src.repositories import users_repo
+
+    person = users_repo().get_by_email(user_email)
+    if not person:
+        return []
+    bundle = build_agent_bundle(dict(person), None)
+    return [(item["id"], item["revision"]) for item in bundle.get("approved") or [] if "revision" in item]
+
+
 def record_session_memory_delivery(session: Any, *, owner: dict | None = None) -> int:
     try:
-        from src.corporate_memory.delivery import delivery_enabled
-
-        if session is None or getattr(session, "is_co_session", False) or not delivery_enabled():
+        refs = delivered_memory_refs(session, owner=owner)
+        if not refs:
             return 0
-        user_email = getattr(session, "user_email", None)
-        thread_id = getattr(session, "id", None)
-        if not user_email or not thread_id:
-            return 0
-        from src.corporate_memory.check_sessions import is_check_runner
-
-        if is_check_runner(user_email):
-            return 0
-        from app.api.memory import build_agent_bundle
-        from app.chat.session_identity import content_principal, narrows_the_caller
         from src.corporate_memory.usage import CHAT_SOURCE, record_delivered
         from src.repositories import users_repo
 
-        person = owner or users_repo().get_by_email(user_email)
-        if not person:
-            return 0
-        person = dict(person)
-        subject: Any = person
-        if getattr(session, "agent_id", None):
-            principal = content_principal(session, person)
-            if principal is None:
-                return 0
-            if narrows_the_caller(principal, person):
-                subject = principal
-        bundle = build_agent_bundle(subject, None, now=getattr(session, "started_at", None))
-        refs = [(item["id"], item["revision"]) for item in bundle.get("approved") or [] if "revision" in item]
-        return record_delivered(str(thread_id), refs, user_id=person.get("id"), source=CHAT_SOURCE)
+        person = owner or users_repo().get_by_email(session.user_email)
+        return record_delivered(
+            str(session.id), refs, user_id=dict(person).get("id") if person else None, source=CHAT_SOURCE
+        )
     except Exception:
         logger.exception("corporate memory delivery could not be recorded for session %s", getattr(session, "id", None))
         return 0

@@ -422,6 +422,9 @@ CATALOG: dict[str, AuditEvent] = {
     "rebuild_registry": AuditEvent("rebuild_registry", "mutation", "The table registry was rebuilt."),
     "register_table": AuditEvent("register_table", "mutation", "A table was registered."),
     "session.upload": AuditEvent("session.upload", "mutation", "A session file was uploaded."),
+    "session.private": AuditEvent(
+        "session.private", "mutation", "An analyst marked one of their Claude Code or Codex sessions private, erasing its content."
+    ),
     "session.retract": AuditEvent(
         "session.retract", "mutation", "An analyst removed a session transcript they had uploaded."
     ),
@@ -1676,6 +1679,35 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "metric.revoke": AuditEvent(
         "metric.revoke", "mutation", "A metric owner or admin revoked the approval of a business metric."
+    ),
+    "decision.record": AuditEvent(
+        "decision.record",
+        "mutation",
+        "A person with decision rights recorded a company decision, pending when it names another decider.",
+    ),
+    "decision.confirm": AuditEvent(
+        "decision.confirm", "mutation", "The named decider confirmed a decision recorded in their name."
+    ),
+    "decision.reject": AuditEvent(
+        "decision.reject",
+        "mutation",
+        "A pending company decision was rejected by its decider, withdrawn by its recorder, "
+        "or rejected automatically when its decider confirmed it after its predecessor stopped being active.",
+    ),
+    "decision.update": AuditEvent(
+        "decision.update", "mutation", "A decision owner edited a decision's title, rationale or review date."
+    ),
+    "decision.supersede": AuditEvent(
+        "decision.supersede", "mutation", "A decision owner recorded a decision that replaces an earlier one."
+    ),
+    "decision.retire": AuditEvent(
+        "decision.retire", "mutation", "A decision owner ended a company decision without a replacement."
+    ),
+    "decision.reaffirm": AuditEvent(
+        "decision.reaffirm", "mutation", "A decision owner confirmed a decision still holds."
+    ),
+    "decision.browse": AuditEvent(
+        "decision.browse", "read", "Someone listed or read company decisions, the binding choices agents follow."
     ),
     "certification_request.file": AuditEvent(
         "certification_request.file",

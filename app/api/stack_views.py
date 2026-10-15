@@ -36,6 +36,7 @@ from src.repositories import (
     usage_repo,
     user_stack_subscriptions_repo,
 )
+from src.sharepoint_access import turn_marks
 from src.sync_state_key import sync_state_row_for_registry_row
 
 logger = logging.getLogger(__name__)
@@ -346,6 +347,7 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
             key=lambda item: ((item.get("title") or "").lower(), item["id"]),
         )
     ]
+    turn_marks.note_memory_items(items)
     requirement: Literal["available", "required"] = "available"
     in_stack = False
     if conn is not None and viewer_id:

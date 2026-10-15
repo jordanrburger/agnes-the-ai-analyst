@@ -41,6 +41,8 @@ def stats_rebuild(
     ingest. Run this once after upgrading to a version carrying this
     feature (the migration that creates the tables does not backfill
     them), or any time the numbers look stale for a specific collection.
+    Also recomputes the per-SharePoint-ACL-set membership that SharePoint
+    document mode reads for Library facets.
     """
     body: dict = {}
     if corpus_id:
@@ -55,6 +57,9 @@ def stats_rebuild(
         typer.echo(json_lib.dumps(data, indent=2))
         return
     typer.echo(f"Rebuilt collection-stats summary for {data.get('collections_rebuilt', 0)} collection(s).")
+    acl_rebuilt = data.get("acl_membership_collections_rebuilt")
+    if acl_rebuilt is not None:
+        typer.echo(f"Rebuilt SharePoint ACL-set membership for {acl_rebuilt} collection(s).")
 
 
 alias_provenance_app = typer.Typer(help="Per-document provenance of fact-graph aliases")
