@@ -2431,7 +2431,8 @@ so each person sees only their own and Editors see all.
 **The helper.** When the switch is on, the document's script gets two calls on
 `window.Agnes`: `Agnes.formResponses()` (true when it is on) and
 `Agnes.respond({title, body})`. `respond` must be called from a click
-handler after `DOMContentLoaded`: it opens the confirmation window with
+handler or a form's bridged `submit` handler (below) after
+`DOMContentLoaded`: it opens the confirmation window with
 `window.open`, which a browser allows only for a user gesture. It resolves
 `{opened: true}` and rejects with `error.code` `popup_blocked`, `too_large`
 (the encoded answer would not fit in a URL), `not_enabled` or `invalid_body`
