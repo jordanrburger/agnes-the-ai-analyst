@@ -85,22 +85,22 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 
 ### Records and facts
 
-| Need                                            | Use                                                                                                               |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Label/value facts of a record                   | `FactList`                                                                                                        |
-| A short row of headline facts under a header    | `FactStrip`                                                                                                       |
-| A point in time (created, updated, last run)    | `Timestamp` (text only: `formatTimestamp` from the barrel)                                                        |
-| "Good fit / Not a fit" guidance                 | `FitGuide`                                                                                                        |
+| Need                                            | Use                                                                                                                                    |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Label/value facts of a record                   | `FactList`                                                                                                                             |
+| A short row of headline facts under a header    | `FactStrip`                                                                                                                            |
+| A point in time (created, updated, last run)    | `Timestamp` (text only: `formatTimestamp` from the barrel)                                                                             |
+| "Good fit / Not a fit" guidance                 | `FitGuide`                                                                                                                             |
 | A titled block of content on a page             | `SectionCard` (a `DetailPage` section is already one; `sectionsBar` adds Expand all / Collapse all above two or more collapsible ones) |
-| Long text clamped behind "Read more"            | `ReadMore`                                                                                                        |
-| Code, SQL or YAML                               | `CodeBlock`, never a raw `<pre>`                                                                                  |
-| Edit code, a template or a prompt in a form     | `code` field in `FormPage` (`CodeField`)                                                                          |
-| Compare an edited text with its default         | the `code` field's `compareTo`                                                                                    |
-| A value people copy (id, URL, key)              | `CopyValue`                                                                                                       |
-| An image people may need at full size           | `ExpandableImage`                                                                                                 |
-| Markdown inside another archetype               | `ProseBlock` from `patterns/ProseView`                                                                            |
-| Stored HTML the server already sanitized (news) | `ProseHtml` from `patterns/ProseView`, or `ProseView` `html`                                                      |
-| Example prompts that open chat                  | `PromptList`                                                                                                      |
+| Long text clamped behind "Read more"            | `ReadMore`                                                                                                                             |
+| Code, SQL or YAML                               | `CodeBlock`, never a raw `<pre>`                                                                                                       |
+| Edit code, a template or a prompt in a form     | `code` field in `FormPage` (`CodeField`)                                                                                               |
+| Compare an edited text with its default         | the `code` field's `compareTo`                                                                                                         |
+| A value people copy (id, URL, key)              | `CopyValue`                                                                                                                            |
+| An image people may need at full size           | `ExpandableImage`                                                                                                                      |
+| Markdown inside another archetype               | `ProseBlock` from `patterns/ProseView`                                                                                                 |
+| Stored HTML the server already sanitized (news) | `ProseHtml` from `patterns/ProseView`, or `ProseView` `html`                                                                           |
+| Example prompts that open chat                  | `PromptList`                                                                                                                           |
 
 ### Conversations
 

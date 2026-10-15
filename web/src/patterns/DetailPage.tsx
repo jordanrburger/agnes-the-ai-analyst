@@ -210,7 +210,9 @@ export function DetailPage<T>({
                 section={s}
                 open={sectionsBar && s.collapsible && s.frame !== false ? isOpen(s) : undefined}
                 onOpenChange={
-                  sectionsBar ? (next) => setOpenIds((prev) => ({ ...prev, [s.id]: next })) : undefined
+                  sectionsBar
+                    ? (next) => setOpenIds((prev) => ({ ...prev, [s.id]: next }))
+                    : undefined
                 }
               />
             ))}
