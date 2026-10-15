@@ -730,7 +730,8 @@
       }
       const MAX_TAG = 40;
       function normalizeTag(value) { return value.replace(/\s+/g, " ").trim().toLowerCase(); }
-      function validTag(tag) { return tag.length > 0 && tag.length <= MAX_TAG && !/\p{Cc}/u.test(tag); }
+      function validTag(tag) { const n = Array.from(tag).length; return n > 0 && n <= MAX_TAG && !/\p{Cc}/u.test(tag); }
+      function tagHref(tag) { return "/artifacts?tags=" + encodeURIComponent(tag.replace(/\\/g, "\\\\").replace(/,/g, "\\,")); }
       function currentTags() {
         return Array.prototype.map.call(tagsList.querySelectorAll("[data-tag]"), function (li) { return li.dataset.tag; });
       }
@@ -742,7 +743,7 @@
           li.dataset.tag = tag;
           const chip = document.createElement("a");
           chip.className = "pill";
-          chip.href = "/artifacts?tags=" + encodeURIComponent(tag);
+          chip.href = tagHref(tag);
           chip.textContent = tag;
           const remove = document.createElement("button");
           remove.type = "button";
@@ -757,13 +758,18 @@
         sectionStatus("pd-tags", tags.length + (tags.length === 1 ? " tag" : " tags"));
         refreshTagOptions();
       }
-      async function changeTags(change) {
-        clearErr(tagsErr);
-        const res = await putJSON(base + "/tags", change);
-        if (!res.ok) { showErr(tagsErr, await errorMessage(res, "Could not save your tags")); return false; }
-        const body = await res.json();
-        renderTags(body.tags || []);
-        return true;
+      let tagQueue = Promise.resolve();
+      function changeTags(change) {
+        const run = tagQueue.then(async function () {
+          clearErr(tagsErr);
+          const res = await putJSON(base + "/tags", change);
+          if (!res.ok) { showErr(tagsErr, await errorMessage(res, "Could not save your tags")); return false; }
+          const body = await res.json();
+          renderTags(body.tags || []);
+          return true;
+        });
+        tagQueue = run.catch(function () { return false; });
+        return run;
       }
       fetch("/api/artifacts/tags", { credentials: "same-origin" })
         .then(function (res) { return res.ok ? res.json() : { data: [] }; })
@@ -771,7 +777,7 @@
           knownTags = (body.data || []).map(function (t) { return t.tag; });
           refreshTagOptions();
         })
-        .catch(function () { /* suggestions are optional */ });
+        .catch(function () {});
       if (window.location.hash === "#pd-tags") window.setTimeout(function () { tagsInput.focus({ preventScroll: true }); }, 350);
       window.addEventListener("hashchange", function () {
         if (window.location.hash === "#pd-tags") window.setTimeout(function () { tagsInput.focus({ preventScroll: true }); }, 350);
