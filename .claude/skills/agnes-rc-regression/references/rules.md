@@ -37,7 +37,8 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
   clean environment, `mkdir -p $RUN/<charter>/workspace && cd
   $RUN/<charter>/workspace && env -i PATH="$PATH" LANG="${LANG:-C.UTF-8}" HOME=$RUN/<charter>/home
   AGNES_CONFIG_DIR=$RUN/<charter>/home/.config/agnes
-  AGNES_LOCAL_DIR=$RUN/<charter>/workspace AGNES_SERVER=$AGNES_RC_URL agnes ...`,
+  AGNES_LOCAL_DIR=$RUN/<charter>/workspace AGNES_SERVER=$AGNES_RC_URL
+  $RUN/venvs/cli/bin/agnes ...` (the RC's own CLI, installed by the lead),
   so no exported server, token, marketplace URL, workspace or client
   directory of the operator redirects it, it never writes to the operator's
   own profiles or workspace, and the cleanup finds its store. Select response fields explicitly with jq.

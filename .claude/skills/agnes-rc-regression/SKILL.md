@@ -74,7 +74,22 @@ RUN=~/agnes-rc-runs/$(date -u +%Y%m%dT%H%M%SZ)-<rc>
 [ $? -eq 0 ] || echo "setup failed: stop, and remove $RUN once you have checked it" >&2
 ```
 
-The block runs in a subshell that stops at the first failure: an existing run
+Then install the RC's own CLI once, from the RC instance, into the run, and
+check its version; every agent runs this executable, never the operator's
+`agnes`:
+
+```bash
+(
+  set -euo pipefail
+  set -a; . "$RUN/rc.env"; set +a
+  python3 -m venv "$RUN/venvs/cli"
+  wheel=$(curl -sf -m 30 "$AGNES_RC_URL/cli/latest" | jq -er .download_url_path)
+  "$RUN/venvs/cli/bin/pip" install -q "$AGNES_RC_URL$wheel"
+  "$RUN/venvs/cli/bin/agnes" --version
+)
+```
+
+The setup block runs in a subshell that stops at the first failure: an existing run
 directory (`mkdir` without `-p`), a sign-in the operator did not approve, a
 profile whose saved server is not the instance asked for, or a missing token.
 Nothing after the failure runs, and `CURRENT` points at the run only when
