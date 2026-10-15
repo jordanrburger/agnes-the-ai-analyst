@@ -18,7 +18,10 @@ describe('mutation-feedback default', () => {
   it('reports a failure nobody handles with the server detail', async () => {
     await run({ mutationFn: fail })
     expect(error).toHaveBeenCalledTimes(1)
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('Name already taken'), expect.anything())
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('Name already taken'),
+      expect.anything(),
+    )
   })
 
   it('stays quiet when the mutation handles its own error', async () => {
