@@ -20707,7 +20707,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/me/personal-agent/rules/{rule_id}/confirm": {
+    "/api/me/personal-agent/rules/{rule_id}/confirmation": {
         parameters: {
             query?: never;
             header?: never;
@@ -20720,14 +20720,14 @@ export interface paths {
          * Confirm Rule
          * @description Confirm a proposed rule or removal so it takes effect. Refused to an agent session, an agent token and any credential that carries a chat session.
          */
-        post: operations["confirm_rule_api_me_personal_agent_rules__rule_id__confirm_post"];
+        post: operations["confirm_rule_api_me_personal_agent_rules__rule_id__confirmation_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/me/personal-agent/rules/{rule_id}/reject": {
+    "/api/me/personal-agent/rules/{rule_id}/rejection": {
         parameters: {
             query?: never;
             header?: never;
@@ -20740,7 +20740,7 @@ export interface paths {
          * Reject Rule
          * @description Reject a proposed rule or removal. Refused to an agent session, an agent token and any credential that carries a chat session.
          */
-        post: operations["reject_rule_api_me_personal_agent_rules__rule_id__reject_post"];
+        post: operations["reject_rule_api_me_personal_agent_rules__rule_id__rejection_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -95437,13 +95437,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            202: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["RuleItem"];
-                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -95470,7 +95468,7 @@ export interface operations {
             };
         };
     };
-    confirm_rule_api_me_personal_agent_rules__rule_id__confirm_post: {
+    confirm_rule_api_me_personal_agent_rules__rule_id__confirmation_post: {
         parameters: {
             query?: never;
             header?: {
@@ -95517,7 +95515,7 @@ export interface operations {
             };
         };
     };
-    reject_rule_api_me_personal_agent_rules__rule_id__reject_post: {
+    reject_rule_api_me_personal_agent_rules__rule_id__rejection_post: {
         parameters: {
             query?: never;
             header?: {

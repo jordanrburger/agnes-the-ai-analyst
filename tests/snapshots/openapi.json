@@ -134213,14 +134213,7 @@
           }
         ],
         "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RuleItem"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {
@@ -134246,10 +134239,10 @@
         ]
       }
     },
-    "/api/me/personal-agent/rules/{rule_id}/confirm": {
+    "/api/me/personal-agent/rules/{rule_id}/confirmation": {
       "post": {
         "description": "Confirm a proposed rule or removal so it takes effect. Refused to an agent session, an agent token and any credential that carries a chat session.",
-        "operationId": "confirm_rule_api_me_personal_agent_rules__rule_id__confirm_post",
+        "operationId": "confirm_rule_api_me_personal_agent_rules__rule_id__confirmation_post",
         "parameters": [
           {
             "in": "path",
@@ -134311,10 +134304,10 @@
         ]
       }
     },
-    "/api/me/personal-agent/rules/{rule_id}/reject": {
+    "/api/me/personal-agent/rules/{rule_id}/rejection": {
       "post": {
         "description": "Reject a proposed rule or removal. Refused to an agent session, an agent token and any credential that carries a chat session.",
-        "operationId": "reject_rule_api_me_personal_agent_rules__rule_id__reject_post",
+        "operationId": "reject_rule_api_me_personal_agent_rules__rule_id__rejection_post",
         "parameters": [
           {
             "in": "path",
