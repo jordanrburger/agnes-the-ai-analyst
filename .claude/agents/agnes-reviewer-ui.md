@@ -88,8 +88,10 @@ the replacement is whatever the catalogue and rules say today.
    a route or under `web/src/features/` that does what a catalogue pattern
    already does (tables, cards, facts, sections, dialogs, side panels, notices,
    empty states, pickers, menus). Look the need up in the catalogue before
-   accepting a local component; if nothing fits, the right outcome is a pattern
-   change in its own PR (see check 18), not a one-off.
+   accepting a local component. A small part in `web/src/features/<page>/`
+   composed only from patterns and `@keboola/design` components is fine and is
+   not a finding; never suggest turning it into a new pattern. Ladder:
+   `.claude/rules/frontend-patterns.md` → *When nothing fits*.
 3. **`@keboola/design` components as shipped.** A design-system component
    restyled (className or `tw:` overrides on its look, wrapper CSS) or used for
    a different job than it was made for (a `Button` as a multi-line clickable
@@ -149,10 +151,14 @@ the replacement is whatever the catalogue and rules say today.
     `GLOSSARY.md` and neighbouring screens); no invented status words; labels
     that say what the control does; errors that name the next step; no jargon a
     non-engineer would stumble on.
-18. **A new pattern without its parts.** A new or grown pattern in
-    `web/src/patterns/` needs a story, a catalogue row, a line in the rules
-    where a rule applies, and a guard where the rule can be checked. Missing
-    parts are findings.
+18. **New and grown patterns.** A new pattern in `web/src/patterns/` is the
+    last step of the ladder (`.claude/rules/frontend-patterns.md` → *When
+    nothing fits*). Report a new pattern that overlaps an existing catalogue
+    row (it should extend that pattern), one used by a single page (it should
+    stay in that feature), and one with no sign of the person's approval in
+    the PR description. A new or grown pattern also needs a story, a catalogue
+    row, a line in the rules where a rule applies, and a guard where the rule
+    can be checked. Missing parts are findings.
 19. **Principles the diff should register (advisory).** A diff that fixes a UX
     problem on one page that would recur elsewhere (a filter added to one
     picker, a state shown one way on one page) should register a principle

@@ -33,17 +33,22 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
    empty, loading and failed states, status, time. Page-specific parts
    (columns, API calls, small composites) live in `web/src/features/<page>/`
    and are composed from patterns and `@keboola/design` components.
-4. **Nothing fits? Propose a pattern change.** Do not build a one-off next to
-   the route. Stop and say what is missing; the change is its own PR with the
-   pattern in `web/src/patterns/`, a story, a catalogue row, a line in the rules
-   where a rule applies, and a guard where the rule can be checked. If the
-   problem is one that will recur on other pages, register a principle
-   (`agnes-ux-principles` skill).
+4. **Nothing fits? Compose, then extend, then ask.** Follow the ladder in
+   `.claude/rules/frontend-patterns.md` → *When nothing fits*: compose the part
+   in `web/src/features/<page>/` from patterns and design-system components;
+   failing that, extend the pattern nearest to the job with a prop, slot or
+   variant. A new pattern is the last step: never create one on your own. Stop
+   and give the person a proposal (the need, the catalogue rows you tried and
+   why each falls short, the pages that would use it, a name and props); the
+   gate asks for their approval when you create a file in `web/src/patterns/`.
+   An approved pattern or extension is its own PR with a story, a catalogue
+   row, a line in the rules where a rule applies, and a guard where the rule
+   can be checked.
 5. **Status.** Show a status only the way the catalogue's "A status on a
    record" row says, with the words neighbouring screens already use for that
    state. Never invent a
    word, a colour or an icon for a state; if the state you need has no name
-   yet, that is a pattern change (step 4). One meaning, one word, one mark.
+   yet, ask the person (step 4). One meaning, one word, one mark.
 6. **Time.** Show every point in time through the shared moment formatter or
    `Timestamp` pattern the catalogue names. Never `toLocaleString`,
    `Intl.DateTimeFormat` or a hand-written "N days ago".
@@ -53,7 +58,7 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
 8. **Design-system components as shipped.** `@keboola/design` components are
    used for the job they were made for, with their own variants, and are never
    restyled locally (no className or `tw:` overrides on their look). A needed
-   look change is a design-system or pattern change.
+   look change is a design-system change or a pattern extension (step 4).
 9. **Tinted surfaces have no border.** A background-tinted surface (callout,
    chip, tinted card) is drawn without a border.
 10. **Tokens, not literals.** Colours, hover, selected, focus, disabled and

@@ -288,7 +288,7 @@ def main(argv: list[str]) -> int:
         elif message:
             sys.stderr.write(message + "\n")
         return code
-    denied = ui_gate(root, "pre-edit", payload)
+    denied = ui_gate(root, "codex-pre-edit", payload)
     if denied:
         sys.stdout.write(denied)
         return 0

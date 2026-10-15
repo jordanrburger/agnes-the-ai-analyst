@@ -18,10 +18,11 @@ every pattern has a story in the published Storybook
    hooks plus that one archetype (`archetype-guard.test.ts`).
 3. Fill its slots with the patterns below. Look for the need in the tables
    before writing any markup of your own.
-4. Nothing fits? That is a pattern change: add or grow the pattern in
-   `web/src/patterns/` in its own PR with a story. Never a one-off component
-   next to the route, and never a local restyle of a `@keboola/design`
-   component.
+4. Nothing fits? Compose it in the feature from these patterns, or extend the
+   pattern nearest to the job. A new pattern comes last, only with the
+   person's approval (`.claude/rules/frontend-patterns.md` → _When nothing
+   fits_). Never a one-off that re-implements a pattern, and never a local
+   restyle of a `@keboola/design` component.
 5. Page-specific parts (columns, API calls, small composites) live in
    `web/src/features/<page>/` and are built from these patterns and
    `@keboola/design` components, not from native elements or page CSS.

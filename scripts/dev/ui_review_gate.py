@@ -16,6 +16,9 @@ STATE_DIR = Path(tempfile.gettempdir()) / "agnes-ui-review-gate"
 BASE_CANDIDATES = ("origin/main", "main")
 LISTED_PATHS = 20
 PATCH_TARGETS = ("*** Add File: ", "*** Update File: ", "*** Move to: ")
+NEW_FILE_PREFIX = "*** Add File: "
+PATTERNS_DIR = "web/src/patterns/"
+PATTERN_LADDER = ".claude/rules/frontend-patterns.md"
 
 
 def is_ui_path(rel: str) -> bool:
@@ -111,6 +114,56 @@ def edited_paths(tool_input: dict, root: Path, cwd: str) -> list[str]:
     return [rel for rel in (relative_to_repo(path, root) for path in raw) if rel is not None]
 
 
+def new_pattern_files(tool_input: dict, root: Path, cwd: str) -> list[str]:
+    file_path = tool_input.get("file_path")
+    command = tool_input.get("command")
+    raw = [file_path] if isinstance(file_path, str) and not Path(file_path).exists() else []
+    if isinstance(command, str):
+        raw += [
+            str(Path(cwd) / line[len(NEW_FILE_PREFIX) :].strip())
+            for line in command.splitlines()
+            if line.startswith(NEW_FILE_PREFIX) and line[len(NEW_FILE_PREFIX) :].strip()
+        ]
+    rels = (relative_to_repo(path, root) for path in raw)
+    return [rel for rel in rels if rel is not None and rel.startswith(PATTERNS_DIR) and is_ui_path(rel)]
+
+
+def new_pattern_decision(paths: list[str], state: dict, codex: bool) -> dict | None:
+    if not paths:
+        return None
+    listed = ", ".join(paths)
+    if not codex:
+        reason = (
+            f"Creating {listed} adds a new shared pattern. That needs the person's explicit approval: approve only "
+            f"after the agent has shown which existing patterns it tried and why use, compose and extend "
+            f"({PATTERN_LADDER}) do not work, and which pages will use the new one."
+        )
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "ask",
+                "permissionDecisionReason": reason,
+            }
+        }
+    asked = state.setdefault("pattern_asked", [])
+    pending = [p for p in paths if p not in asked]
+    if not pending:
+        return None
+    asked.extend(pending)
+    reason = (
+        f"Creating {listed} adds a new shared pattern, which needs the person's explicit approval. Stop and give "
+        f"them a proposal: the need, the catalogue rows you tried and why use, compose and extend "
+        f"({PATTERN_LADDER}) fall short, and the pages that will use it. Retry only after they say yes."
+    )
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }
+
+
 def reads_in_command(command: str) -> list[str]:
     return [doc for doc in REQUIRED_READING if doc in command]
 
@@ -174,9 +227,16 @@ def handle(event: str, payload: dict) -> dict | None:
     rel = relative_to_repo(file_path, root) if isinstance(file_path, str) else None
     actor = actor_of(payload)
 
-    if event == "pre-edit":
+    if event in ("pre-edit", "codex-pre-edit"):
         decisions = (pre_edit_decision(path, state, actor) for path in edited_paths(tool_input, root, cwd))
-        return next((d for d in decisions if d is not None), None)
+        refused = next((d for d in decisions if d is not None), None)
+        if refused is not None:
+            return refused
+        codex = event == "codex-pre-edit"
+        decision = new_pattern_decision(new_pattern_files(tool_input, root, cwd), state, codex)
+        if codex and decision is not None:
+            save_state(session_id, state)
+        return decision
     if event in ("post-read", "post-shell"):
         command = tool_input.get("command")
         reads = reads_in_command(command) if event == "post-shell" and isinstance(command, str) else [rel]

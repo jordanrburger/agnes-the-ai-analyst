@@ -45,3 +45,14 @@ def test_turn_with_unreviewed_ui_changes_is_held_once_and_released_by_a_review()
     assert gate.stop_decision(paths, digest, {"reviewed": "abc"}, stop_hook_active=False) is None
     assert gate.stop_decision(paths, "changed", {"reviewed": "abc"}, stop_hook_active=False) is not None
     assert gate.stop_decision([], "", {}, stop_hook_active=False) is None
+
+
+def test_a_new_shared_pattern_needs_the_persons_approval():
+    paths = ["web/src/patterns/ExportPanel.tsx"]
+    asked = gate.new_pattern_decision(paths, {}, codex=False)
+    assert asked["hookSpecificOutput"]["permissionDecision"] == "ask"
+    state: dict = {}
+    first = gate.new_pattern_decision(paths, state, codex=True)
+    assert first["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert gate.new_pattern_decision(paths, state, codex=True) is None
+    assert gate.new_pattern_decision([], {}, codex=False) is None
