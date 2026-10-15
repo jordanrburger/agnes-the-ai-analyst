@@ -1201,6 +1201,7 @@ READ_POSTURE: dict[str, str] = {
     # GET /api/admin/sharepoint/extraction/runs below.
     "GET /api/admin/knowledge-packaging/status": "exempt:noise",
     "GET /api/admin/registry": "exempt:ui_support",
+    "GET /api/admin/tables/overview": "exempt:ui_support",
     # RBAC-reviewer finding on #1979 (was `exempt:ui_support`): the response
     # carries profiler-derived `samples` — real row values, potentially PII
     # (the endpoint even has a `pii` flag per column) — the same class of

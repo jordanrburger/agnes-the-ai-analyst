@@ -3403,6 +3403,76 @@
         "title": "AdminInitialWorkspaceSyncResponse",
         "type": "object"
       },
+      "AdminTablesOverview": {
+        "properties": {
+          "access_policies_enabled": {
+            "title": "Access Policies Enabled",
+            "type": "boolean"
+          },
+          "connected_source_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Connected Source Types",
+            "type": "array"
+          },
+          "connected_sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Connected Sources",
+            "type": "array"
+          },
+          "data_source_type": {
+            "title": "Data Source Type",
+            "type": "string"
+          },
+          "delivery": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TableDelivery"
+            },
+            "title": "Delivery",
+            "type": "object"
+          },
+          "semantic_draft_pending_count": {
+            "title": "Semantic Draft Pending Count",
+            "type": "integer"
+          },
+          "semantic_draft_pending_overflow": {
+            "title": "Semantic Draft Pending Overflow",
+            "type": "boolean"
+          },
+          "source_connections": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Source Connections",
+            "type": "object"
+          },
+          "studio_enabled": {
+            "title": "Studio Enabled",
+            "type": "boolean"
+          },
+          "sync_cycle_minutes": {
+            "title": "Sync Cycle Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data_source_type",
+          "access_policies_enabled",
+          "studio_enabled",
+          "delivery",
+          "source_connections",
+          "connected_sources",
+          "connected_source_types",
+          "semantic_draft_pending_count",
+          "semantic_draft_pending_overflow",
+          "sync_cycle_minutes"
+        ],
+        "title": "AdminTablesOverview",
+        "type": "object"
+      },
       "AdminTokenItem": {
         "description": "Admin list row: adds owner identity + last IP for incident response.",
         "properties": {
@@ -65939,6 +66009,38 @@
         "title": "TableAccessDiagnosis",
         "type": "object"
       },
+      "TableDelivery": {
+        "properties": {
+          "last_sync": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/TablePackageRef"
+            },
+            "title": "Packages",
+            "type": "array"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "packages",
+          "people"
+        ],
+        "title": "TableDelivery",
+        "type": "object"
+      },
       "TableDocsRequest": {
         "description": "Per-table docs surface \u2014 v52 (sample_questions / things_to_know /\npairs_well_with) extended in v56 with structured fields (grain /\nplatforms / partition_col / history / gotchas) for the\n/catalog/p/<slug> package detail page rewrite.\n\nAll fields optional. Sending `[]` for a list clears it; sending\n`\"\"` for a scalar clears it; omitting leaves it untouched\n(Optional-is-no-op contract).",
         "properties": {
@@ -66062,6 +66164,24 @@
           "body"
         ],
         "title": "TableGotcha",
+        "type": "object"
+      },
+      "TablePackageRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "TablePackageRef",
         "type": "object"
       },
       "TablePolicyDiagnosis": {
@@ -108930,6 +109050,62 @@
         "summary": "Set Support Secret",
         "tags": [
           "admin-support-secrets"
+        ]
+      }
+    },
+    "/api/admin/tables/overview": {
+      "get": {
+        "description": "Typed read model for the /admin/tables page: per-table delivery (packages, reach, last sync), source project names, connected source types, pending semantic drafts and the switches the page branches on.",
+        "operationId": "get_admin_tables_overview_api_admin_tables_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTablesOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Admin Tables Overview",
+        "tags": [
+          "admin"
         ]
       }
     },

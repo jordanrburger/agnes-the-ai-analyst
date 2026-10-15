@@ -41,6 +41,7 @@ from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
+from app.services.admin_tables_overview import AdminTablesOverview, build_admin_tables_overview
 from app.services.sharepoint_crawl_watch import OVERDUE_HOURS_MAX, OVERDUE_HOURS_MIN
 from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
@@ -10060,6 +10061,12 @@ def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
 # Bound automatic dashboard reads across tabs without changing the contract
 # of ordinary CLI/UI/MCP reads. Polls opt into fast rejection and retry.
 _registry_read_lock = threading.Lock()
+
+
+@router.get("/tables/overview", response_model=AdminTablesOverview)
+def get_admin_tables_overview(user: dict = Depends(require_admin)):
+    """Typed read model for the /admin/tables page: per-table delivery (packages, reach, last sync), source project names, connected source types, pending semantic drafts and the switches the page branches on."""
+    return build_admin_tables_overview()
 
 
 @router.get("/registry", response_model=RegistryListResponse, response_model_exclude_unset=True)
