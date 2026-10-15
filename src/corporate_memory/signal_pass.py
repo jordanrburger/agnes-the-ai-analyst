@@ -52,6 +52,7 @@ class MemorySignalDraft:
     entities: tuple[str, ...]
     pii_findings: tuple[str, ...]
     owner_user_id: str | None = None
+    agent_id: str | None = None
 
     def to_row(self, record: ConversationRecord, *, model: str) -> dict[str, Any]:
         return {
@@ -66,6 +67,7 @@ class MemorySignalDraft:
             "entities": list(self.entities),
             "pii_findings": list(self.pii_findings),
             "owner_user_id": self.owner_user_id,
+            "agent_id": self.agent_id,
             "model": model,
         }
 

@@ -471,5 +471,8 @@ def run_improvement(
         logger.warning("memory-improvement: stopped by an account-level model error after %s", run.snapshot())
         raise
     stats = run.snapshot()
+    from src.corporate_memory.agent_capture import route_pending_agents
+
+    stats["agent_lessons_routed"] = route_pending_agents()["written"]
     logger.info("memory-improvement: %s", stats)
     return stats
