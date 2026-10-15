@@ -9,8 +9,10 @@ import {
   IndexPage,
   Note,
   OverflowMenu,
+  SectionTabs,
   type FacetSelection,
 } from '../../patterns'
+import { sectionTabsFor } from '../../bootstrap'
 import { toast } from '../../patterns/toast'
 import { adminTablesApi } from '../../features/admin-tables/api'
 import { AssignDialog } from '../../features/admin-tables/AssignDialog'
@@ -131,9 +133,16 @@ function AdminTablesRoute() {
   )
   const rows = useMemo(() => (all ? sortRows(all, sort) : undefined), [all, sort])
 
-  const packageById = useMemo(
-    () => new Map((packages.data ?? []).map((p) => [p.id, p.name])),
-    [packages.data],
+  const packageById = useMemo(() => {
+    const byId = new Map<string, string>()
+    for (const t of all ?? [])
+      for (const p of t.delivery?.packages ?? []) byId.set(p.id, p.name || p.id)
+    for (const p of packages.data ?? []) byId.set(p.id, p.name)
+    return byId
+  }, [all, packages.data])
+  const packageIdByName = useMemo(
+    () => new Map([...packageById].map(([id, name]) => [name, id])),
+    [packageById],
   )
   const assignTarget = search.assign_to
     ? { id: search.assign_to, name: packageById.get(search.assign_to) ?? search.assign_to }
@@ -157,8 +166,12 @@ function AdminTablesRoute() {
       source: list(next.source),
       project: list(next.project),
       mode: list(next.mode),
-      package: list(next.package),
-      unpackaged: undefined,
+      package: list(
+        (next.package ?? [])
+          .filter((name) => name !== NO_PACKAGE)
+          .map((name) => packageIdByName.get(name) ?? name),
+      ),
+      unpackaged: next.package?.includes(NO_PACKAGE) ? true : undefined,
     })
 
   const chosen = (rows ?? []).filter((t) => selected.has(t.id))
@@ -263,13 +276,16 @@ function AdminTablesRoute() {
   }
 
   const nudge = useMemo(() => (all ? refreshNudgeRows(all) : []), [all])
-  const switchToOnChange = async () => {
-    const { failed, errors } = await settle(nudge, (t) => client.refreshOnChange(t.id))
+  const switchToOnChange = async (targets: TableRow[] = nudge) => {
+    const { failed, errors } = await settle(targets, (t) => client.refreshOnChange(t.id))
     if (failed.length > 0) {
-      reportFailures(nudge, failed.length, 'switch', errors[0])
+      reportFailures(targets, failed.length, 'switch', errors[0])
       return
     }
-    toast(`${plural(nudge.length, 'table', 'tables')} now refresh when the data changes`, 'success')
+    toast(
+      `${plural(targets.length, 'table', 'tables')} now refresh when the data changes`,
+      'success',
+    )
   }
   const dismissNudge = () => {
     try {
@@ -312,7 +328,9 @@ function AdminTablesRoute() {
           tone="neutral"
           action={{
             label: 'Switch to When the data changes',
-            onClick: () => void switchToOnChange(),
+            onClick: () => {
+              if (!busy) void switchToOnChange()
+            },
           }}
         >
           {nudge.length === 1
@@ -355,6 +373,9 @@ function AdminTablesRoute() {
     { label: 'Edit table…', href: editHref(t.id) },
     { label: 'Sync now', onSelect: () => void syncNow([t]) },
     { label: 'Add to a data package…', onSelect: () => setAssigning([t]) },
+    ...(refreshNudgeRows([t]).length > 0
+      ? [{ label: 'Refresh on change', onSelect: () => void switchToOnChange([t]) }]
+      : []),
     { label: 'Who reaches this?', href: `/admin/groups#table:${encodeURIComponent(t.id)}` },
     { label: 'Sync history', href: '/admin/sync' },
     { label: 'Unregister table…', danger: true, onSelect: () => setUnregistering([t]) },
@@ -371,6 +392,7 @@ function AdminTablesRoute() {
         subtitle:
           'Every table Agnes reads from a connected source: how it syncs, which data packages carry it and who it reaches.',
       }}
+      tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/tables')} />}
       notice={notice}
       query={{
         data: rows,
@@ -458,6 +480,8 @@ function AdminTablesRoute() {
         <AssignDialog
           count={assigning.length}
           packages={packages.data ?? []}
+          loading={packages.isPending}
+          error={packages.error}
           initialPackage={assignTarget?.id ?? ''}
           busy={busy}
           onSubmit={(packageId) => void assign(packageId)}

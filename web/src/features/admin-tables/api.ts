@@ -15,7 +15,7 @@ export function adminTablesApi(api: ApiClient) {
       (await unwrap(api.GET('/api/admin/registry'))).tables,
     overview: (): Promise<TablesOverview> => unwrap(api.GET('/api/admin/tables/overview')),
     packages: async (): Promise<PackageOption[]> =>
-      (await unwrap(api.GET('/api/admin/data-packages', { params: { query: { limit: 1000 } } })))
+      (await unwrap(api.GET('/api/admin/data-packages', { params: { query: { limit: 5000 } } })))
         .map(packageOption)
         .filter((p): p is PackageOption => p !== null)
         .sort((a, b) => a.name.localeCompare(b.name)),

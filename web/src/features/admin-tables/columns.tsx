@@ -46,7 +46,9 @@ function PackageCell({ t }: { t: TableRow }) {
       {packages.map((p, i) => (
         <span key={p.id}>
           {i > 0 ? ', ' : null}
-          <AppLink href={`/admin/data-packages/${encodeURIComponent(p.id)}`}>{p.name || p.id}</AppLink>
+          <AppLink href={`/admin/data-packages/${encodeURIComponent(p.id)}`}>
+            {p.name || p.id}
+          </AppLink>
         </span>
       ))}
     </>
@@ -108,8 +110,20 @@ export const TABLE_COLUMNS: Column<TableRow>[] = [
       )
     },
   },
-  { id: 'sync', header: 'Sync', cell: (t) => (t.internal ? <span style={MUTED}>—</span> : <SyncCell t={t} />) },
-  { id: 'package', header: 'Data package', cell: (t) => (t.internal ? null : <PackageCell t={t} />) },
-  { id: 'access', header: 'Access policy', cell: (t) => (t.internal ? null : <AccessCell t={t} />) },
+  {
+    id: 'sync',
+    header: 'Sync',
+    cell: (t) => (t.internal ? <span style={MUTED}>—</span> : <SyncCell t={t} />),
+  },
+  {
+    id: 'package',
+    header: 'Data package',
+    cell: (t) => (t.internal ? null : <PackageCell t={t} />),
+  },
+  {
+    id: 'access',
+    header: 'Access policy',
+    cell: (t) => (t.internal ? null : <AccessCell t={t} />),
+  },
   { id: 'reach', header: 'Reaches', cell: (t) => (t.internal ? null : <ReachCell t={t} />) },
 ]

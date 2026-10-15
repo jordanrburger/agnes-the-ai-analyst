@@ -53,7 +53,8 @@ export function reachText(t: TableRow): { text: string; alarm: boolean } {
   if (!d || d.packages.length === 0) return { text: 'Nobody', alarm: false }
   if (d.people === -1) return { text: 'Everyone', alarm: false }
   if (d.people === 0) return { text: 'Nobody', alarm: true }
-  return { text: `${d.people} ${d.people === 1 ? 'person' : 'people'}`, alarm: false }
+  const count = `${d.people} ${d.people === 1 ? 'person' : 'people'}`
+  return { text: d.packages.length > 1 ? `at least ${count}` : count, alarm: false }
 }
 
 function reachRank(t: TableRow): number {
@@ -75,6 +76,11 @@ export const SORTS: readonly DisplayChoice[] = [
 
 export const DEFAULT_SORT = 'name'
 
+function syncedAt(t: TableRow): number {
+  const at = t.row.last_sync ? Date.parse(t.row.last_sync) : NaN
+  return Number.isNaN(at) ? 0 : at
+}
+
 function byName(a: TableRow, b: TableRow) {
   return a.name.localeCompare(b.name)
 }
@@ -86,7 +92,8 @@ function firstPackage(t: TableRow): string | null {
 const COMPARE: Record<string, (a: TableRow, b: TableRow) => number> = {
   name: byName,
   'name-desc': (a, b) => byName(b, a),
-  source: (a, b) => (a.row.source_type ?? '').localeCompare(b.row.source_type ?? '') || byName(a, b),
+  source: (a, b) =>
+    (a.row.source_type ?? '').localeCompare(b.row.source_type ?? '') || byName(a, b),
   package: (a, b) => {
     const pa = firstPackage(a)
     const pb = firstPackage(b)
@@ -97,8 +104,8 @@ const COMPARE: Record<string, (a: TableRow, b: TableRow) => number> = {
   },
   'reach-desc': (a, b) => reachRank(b) - reachRank(a) || byName(a, b),
   reach: (a, b) => reachRank(a) - reachRank(b) || byName(a, b),
-  'synced-desc': (a, b) => (b.delivery?.last_sync ?? 0) - (a.delivery?.last_sync ?? 0) || byName(a, b),
-  synced: (a, b) => (a.delivery?.last_sync ?? 0) - (b.delivery?.last_sync ?? 0) || byName(a, b),
+  'synced-desc': (a, b) => syncedAt(b) - syncedAt(a) || byName(a, b),
+  synced: (a, b) => syncedAt(a) - syncedAt(b) || byName(a, b),
 }
 
 export function sortRows(rows: TableRow[], sort: string): TableRow[] {
@@ -122,7 +129,10 @@ export const TABLE_FACETS: Facet<TableRow>[] = [
   },
 ]
 
-export function keboolaDisconnected(rows: TableRow[], overview: TablesOverview | undefined): number {
+export function keboolaDisconnected(
+  rows: TableRow[],
+  overview: TablesOverview | undefined,
+): number {
   if (!overview || overview.connected_source_types.includes('keboola')) return 0
   return rows.filter((t) => t.row.source_type === 'keboola').length
 }

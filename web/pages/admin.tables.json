@@ -7,7 +7,8 @@
     "spa": false,
     "title": "Tables",
     "chrome": "admin",
-    "admin": true
+    "admin": true,
+    "section_tabs": true
   },
   "gate": {
     "maxDiffRatio": 0.001,

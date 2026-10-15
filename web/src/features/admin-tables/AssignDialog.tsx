@@ -1,6 +1,7 @@
 import { Button, FormGroup, Label, Select } from '@keboola/design'
 import { useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
+import { StateView } from '../../patterns/StateView'
 import { plural } from './model'
 import type { PackageOption } from './types'
 
@@ -8,6 +9,8 @@ export function AssignDialog({
   count,
   packages,
   initialPackage,
+  loading,
+  error,
   busy,
   onSubmit,
   onCancel,
@@ -15,19 +18,27 @@ export function AssignDialog({
   count: number
   packages: readonly PackageOption[]
   initialPackage: string
+  loading: boolean
+  error: Error | null
   busy: boolean
   onSubmit: (packageId: string) => void
   onCancel: () => void
 }) {
-  const [pkg, setPkg] = useState(initialPackage || packages[0]?.id || '')
+  const [picked, setPicked] = useState(initialPackage)
+  const pkg = picked || packages[0]?.id || ''
+  const ready = !loading && !error
   return (
     <DialogShell
       open
       title="Add to a data package"
       body={
-        packages.length === 0
-          ? 'There is no data package yet. Create one first, then add tables to it.'
-          : `The ${plural(count, 'table', 'tables')} will reach everyone the package is granted to.`
+        error
+          ? `Could not load the data packages: ${error.message} Close this and try again.`
+          : loading
+            ? `Pick the package the ${plural(count, 'table', 'tables')} should join.`
+            : packages.length === 0
+              ? 'There is no data package yet. Create one first, then add tables to it.'
+              : `The ${plural(count, 'table', 'tables')} will reach everyone the package is granted to.`
       }
       initialFocusId="tables-assign-package"
       onDismiss={onCancel}
@@ -36,19 +47,21 @@ export function AssignDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          {packages.length === 0 ? (
+          {ready && packages.length === 0 ? (
             <Button onClick={() => window.location.assign('/admin/data-packages/new')}>
               New data package
             </Button>
           ) : (
-            <Button onClick={() => onSubmit(pkg)} disabled={pkg === '' || busy}>
+            <Button onClick={() => onSubmit(pkg)} disabled={!ready || pkg === '' || busy}>
               {busy ? 'Adding…' : 'Add'}
             </Button>
           )}
         </>
       }
     >
-      {packages.length > 0 ? (
+      {loading ? (
+        <StateView state="loading" message="Loading data packages" />
+      ) : ready && packages.length > 0 ? (
         <FormGroup>
           <Label htmlFor="tables-assign-package">Data package</Label>
           <Select
@@ -56,7 +69,7 @@ export function AssignDialog({
             sizing="medium"
             items={packages.map((p) => ({ value: p.id, label: p.name }))}
             value={pkg}
-            onValueChange={(value) => setPkg(String(value ?? ''))}
+            onValueChange={(value) => setPicked(String(value ?? ''))}
           />
         </FormGroup>
       ) : null}
