@@ -41,7 +41,7 @@ readonly MODULE_VMS_JQ='
       | select(.type == "google_compute_instance" and .mode == "managed")
       | . + {module_vm: (
           .name == "vm"
-          and ((.module_address // "" | gsub("\\[(\"([^\"\\\\]|\\\\.)*\"|[0-9]+)\\]"; "")) as $module | $modules | index($module)) != null
+          and ((.module_address // "" | gsub("\\[(\"([^\"\\\\]|\\\\.)*\"|[0-9]+)\\]"; "")) as $module_path | $modules | index($module_path)) != null
         )}]
 '
 
