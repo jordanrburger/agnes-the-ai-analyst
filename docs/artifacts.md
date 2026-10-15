@@ -129,7 +129,8 @@ So an instance whose prod reader host is `artifacts.<domain>` needs only
 anything else. A dev VM stays opt-in: nothing is derived for it, so turning
 Artifacts on never replaces a dev VM that did not ask for it. Serving a host
 still needs a DNS record for it and TLS on that VM: `tls_mode = "caddy"`
-(Let's Encrypt), or corporate-PKI cert-file mode (`tls_mode = "none"` with
+with a non-empty VM `domain` (Let's Encrypt; an explicit reader host does not
+stand in for the domain), or corporate-PKI cert-file mode (`tls_mode = "none"` with
 certificate files that `agnes-tls-rotate.sh` keeps on disk and that cover the
 reader host). A dev VM defaults to `tls_mode = "none"` without certificates,
 which starts no Caddy.

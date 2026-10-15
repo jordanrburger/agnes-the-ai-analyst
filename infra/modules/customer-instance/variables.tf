@@ -1080,7 +1080,8 @@ variable "artifacts_enabled" {
     the feature on:
     AGNES_ARTIFACTS_ENABLED, AGNES_ARTIFACTS_HOST (read by the app AND by
     the shipped Caddyfile's reader-host site block, which with
-    tls_mode = "caddy" gets its own Let's Encrypt certificate, and in
+    tls_mode = "caddy" and a non-empty VM `domain` gets its own Let's
+    Encrypt certificate, and in
     corporate-PKI cert-file mode needs the reader host on the loaded
     certificate) and the object-store settings, with a
     per-VM prefix `agnes/artifacts/<vm name>` so instances sharing this
@@ -1154,7 +1155,9 @@ variable "artifacts_host" {
     Artifacts only with its own `dev_instances[].artifacts_host`, so turning
     the feature on never replaces a dev VM that did not ask for it. At
     least one VM must resolve a host. Serving it needs DNS for the name and
-    TLS on that VM: `tls_mode = "caddy"`, or corporate-PKI cert-file mode
+    TLS on that VM: `tls_mode = "caddy"` with a non-empty VM `domain` (an
+    explicit reader host does not stand in for it), or corporate-PKI
+    cert-file mode
     (`tls_mode = "none"` with certificate files covering the reader host).
   EOT
   type        = string
