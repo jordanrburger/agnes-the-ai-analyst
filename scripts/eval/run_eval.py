@@ -363,7 +363,7 @@ def _claude_arm_providers(config: RunConfig, lock: Lock, only_arm: str | None) -
         if arm not in _CLAUDE_ARMS or (only_arm is not None and arm != only_arm):
             continue
         settings = arm_settings(config, arm, lock)
-        provider = anthropic_provider(str(settings.get("api_key_env") or "ANTHROPIC_API_KEY"))
+        provider = anthropic_provider(str(settings.get("api_key_env", "ANTHROPIC_API_KEY")))
         lines.append(f"[run_eval] {arm}: {provider.describe(str(settings.get('model')))}")
     return lines
 

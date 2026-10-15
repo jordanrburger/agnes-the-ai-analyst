@@ -1594,4 +1594,6 @@ def test_judge_refuses_a_missing_credential_before_building_any_client(tmp_path,
     assert "$JUDGE_KEY is not set" in capsys.readouterr().err
     assert run_eval.main([*base, "--provider", "vertex", "--vertex-project", "p"]) == 2
     assert "--vertex-region" in capsys.readouterr().err
+    assert run_eval.main([*base, "--provider", "vertex", "--vertex-project", "bad/project", "--vertex-region", "global"]) == 2
+    assert "bad/project" in capsys.readouterr().err
     assert built == []

@@ -36,17 +36,22 @@ class Provider:
 
 
 def anthropic_provider(api_key_env: str) -> Provider:
+    if not api_key_env.strip():
+        raise CredentialMissing("api_key_env is blank; name the env var that holds the Anthropic key")
     if not os.environ.get(api_key_env):
         raise CredentialMissing(f"${api_key_env} is not set; the run uses no other credential in its place")
     return Provider(name="anthropic", api_key_env=api_key_env)
 
 
 def vertex_provider(project: str | None, region: str | None) -> Provider:
-    from connectors.llm.vertex_provider import is_valid_vertex_region
+    from connectors.llm.vertex_provider import invalid_vertex_setting
 
     if not project or not region:
         raise CredentialMissing("a vertex judge needs both --vertex-project and --vertex-region")
-    if not is_valid_vertex_region(region):
+    bad = invalid_vertex_setting(project, region)
+    if bad == "project_id":
+        raise CredentialMissing(f"--vertex-project {project!r} is not a GCP project id")
+    if bad == "region":
         raise CredentialMissing(f"--vertex-region {region!r} is not a Vertex region")
     import google.auth
     import google.auth.exceptions
@@ -58,7 +63,7 @@ def vertex_provider(project: str | None, region: str | None) -> Provider:
             "no Google application-default credentials: set $GOOGLE_APPLICATION_CREDENTIALS "
             "or run `gcloud auth application-default login`"
         ) from exc
-    return Provider(name="vertex", vertex_project=project, vertex_region=region.strip().lower())
+    return Provider(name="vertex", vertex_project=project.strip(), vertex_region=region.strip().lower())
 
 
 def resolve_provider(
