@@ -371,6 +371,19 @@ carrying it into every future run.
 - A conversation reads the notebook when it starts, so sharing or unsharing a
   note reaches a colleague's next conversation, not one already running.
 
+**Lessons your agents learn.** When your organization has turned it on,
+{{ brand }} also learns from conversations with the agents you own and keeps
+what it learns with that agent: a correction someone made, a definition someone
+taught it. Each lesson waits in the agent's notebook for you to approve, with
+the date of the conversation it came from, and once approved every run of the
+agent uses it. It waits even when the agent's mode is `auto`, for now. You see
+the lesson itself, never who said it. A lesson meant for the whole
+organization, with no personal details in it, also goes to your organization's
+review, marked with the agent it was learned in, so a lesson nobody approves
+here is not lost. Delete a lesson and it is not proposed again. Conversations
+with your own default chat are not affected, and an agent whose mode is `off`
+keeps nothing.
+
 There is no page for memories yet: you review them, and see the current mode
 (`agnes agent show <slug>`), with the CLI commands below. The listing shows who
 wrote each note and whether it is shared. The mode itself is changed through
