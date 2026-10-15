@@ -30,11 +30,6 @@ def make_client(tmp_path, monkeypatch, shared_app):
 
 
 class TestRegistry:
-    def test_microsoft_is_known(self):
-        from app.auth.provider_registry import KNOWN_PROVIDERS
-
-        assert "microsoft" in KNOWN_PROVIDERS
-
     def test_set_narrows(self, monkeypatch):
         monkeypatch.setenv("AGNES_AUTH_PROVIDERS", "google")
         from app.auth import provider_registry

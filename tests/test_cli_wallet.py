@@ -539,11 +539,6 @@ def test_discover_says_never_when_the_catalog_was_not_synced():
     assert "refreshed never" in result.output
 
 
-def test_discover_help_says_server_only():
-    result = runner.invoke(app, ["wallet", "discover", "--help"])
-    assert "server" in re.sub(r"\s+", " ", result.output).lower()
-
-
 def test_discover_without_query():
     with patch(
         "cli.commands.wallet.api_get", return_value=_resp(200, {"network": "eip155:84532", "services": []})

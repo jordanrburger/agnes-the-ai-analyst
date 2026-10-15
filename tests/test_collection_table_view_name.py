@@ -144,10 +144,12 @@ def test_policy_on_collection_table_applies_on_v2_schema(collection_env, monkeyp
         f"/api/v2/schema/{collection_env['table_id']}", headers=_auth(collection_env["granted_token"])
     )
     assert r.status_code == 200, r.text
+    assert [c["name"] for c in r.json()["columns"]] == ["id", "unit", "amount"]
 
 
-@pytest.mark.parametrize("by", ["name", "view"])
-def test_policy_on_collection_table_applies_on_v2_scan(collection_env, monkeypatch, by):
+def test_policy_on_collection_table_applies_on_v2_scan(collection_env, monkeypatch):
+    import pyarrow as pa
+
     monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
     policy = POLICY_BY_NAME.replace("FROM sales", f"FROM {collection_env['table_id']}")
     _attach_policy(collection_env, policy)
@@ -157,6 +159,10 @@ def test_policy_on_collection_table_applies_on_v2_scan(collection_env, monkeypat
         headers=_auth(collection_env["granted_token"]),
     )
     assert r.status_code == 200, r.text
+    assert pa.ipc.open_stream(r.content).read_all().to_pylist() == [
+        {"id": 1, "unit": "TeamA", "amount": 100},
+        {"id": 2, "unit": "TeamA", "amount": 150},
+    ]
 
 
 @pytest.mark.parametrize("by", ["name", "view"])
@@ -183,6 +189,9 @@ def test_policy_save_accepts_registry_name_or_view_name(collection_env, monkeypa
         headers=_auth(token),
     )
     assert r.status_code == 200, r.text
+    assert table_registry_repo().get(row["id"])["access_policy_sql"] == (
+        f"SELECT * EXCLUDE (secret) FROM {target} WHERE list_contains($user_groups, unit)"
+    )
 
 
 def test_semantic_binder_resolves_a_collection_table_to_its_view_name(collection_env):

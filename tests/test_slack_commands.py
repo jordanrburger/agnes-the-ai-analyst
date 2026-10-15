@@ -334,7 +334,8 @@ def test_agnes_new_no_existing_still_confirms(monkeypatch):
     cmd = {"command": "/agnes-new", "text": "", "user_id": "U1",
            "channel_id": "C1", "response_url": "https://r/6"}
     __import__("asyncio").run(cmds.dispatch_command(app, cmd))
-    assert eph  # always confirms
+    assert [url for url, _ in eph] == ["https://r/6"]
+    assert eph[0][1].startswith("No active Agnes session to archive")
 
 
 def test_agnes_status_reports_count_and_cap(monkeypatch):

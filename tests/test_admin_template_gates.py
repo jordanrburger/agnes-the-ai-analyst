@@ -64,6 +64,9 @@ def test_workspace_editor_put_allowed(app_client):
         json={"content": valid},
     )
     assert resp.status_code == 200, resp.text
+    assert resp.json() == {"status": "ok"}
+    stored = client.get("/api/admin/workspace-prompt-template", headers=_hdr(token)).json()
+    assert stored["content"] == valid
 
 
 def test_welcome_editor_put_allowed(app_client):

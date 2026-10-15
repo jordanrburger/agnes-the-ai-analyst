@@ -22,6 +22,8 @@ system.db.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from fastapi import Depends
 from fastapi.responses import JSONResponse
@@ -217,9 +219,12 @@ def test_cost_window_narrows_since(monkeypatch):
         return []
 
     monkeypatch.setattr(ChatRepository, "cost_breakdown", fake_cost_breakdown)
+    before = datetime.now(UTC)
     r = client.get(f"/api/chat/sessions/{chat_id}/cost", params={"window": "7d"})
+    after = datetime.now(UTC)
     assert r.status_code == 200, r.text
-    assert seen["since"] is not None
+    assert before - timedelta(days=7) <= seen["since"] <= after - timedelta(days=7)
+    assert r.json()["window"] == "7d"
 
 
 def test_cost_no_rows_reports_the_no_activity_note(monkeypatch):

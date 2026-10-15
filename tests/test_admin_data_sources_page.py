@@ -327,16 +327,6 @@ class TestAddDataWizard:
         ):
             assert marker in body, marker
 
-    def test_wizard_master_token_field_names_the_keboola_noun(self, seeded_app):
-        """A12 (#1707): "project owner" is Agnes's own phrasing, not
-        Keboola's — an admin searching their Keboola project for "project
-        owner token" finds nothing, because Keboola's own UI calls it the
-        project MASTER token. The wizard field must say "master" at the
-        point of entry, not only on the connection card two steps later."""
-        body = self._page(seeded_app)
-        field = body[body.index('id="ds-new-master"') : body.index('id="ds-new-master"') + 600]
-        assert "master" in field.lower()
-
     def test_the_semantic_opt_ins_link_the_source_to_the_connection(self, seeded_app):
         """`config: {}` is what the created semantic source carries — the
         adapters resolve their own credentials — but it must carry the

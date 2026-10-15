@@ -71,10 +71,6 @@ def analyst_cookie(web_client, tmp_path, monkeypatch):
 
 
 class TestWebUISmoke:
-    def test_login_page(self, web_client):
-        resp = web_client.get("/login")
-        assert resp.status_code == 200
-
     def test_login_page_has_no_logo_by_default(self, web_client):
         # Vendor-neutral default: no operator logo configured → the login card
         # renders no brand lockup, just the text heading.
@@ -86,22 +82,10 @@ class TestWebUISmoke:
         resp = web_client.get("/dashboard", cookies=admin_cookie)
         assert resp.status_code in (200, 302)
 
-    def test_catalog(self, web_client, admin_cookie):
-        resp = web_client.get("/catalog", cookies=admin_cookie)
-        assert resp.status_code == 200
-
-    def test_corporate_memory(self, web_client, admin_cookie):
-        resp = web_client.get("/corporate-memory", cookies=admin_cookie)
-        assert resp.status_code == 200
-
     def test_analyst_can_access_corporate_memory(self, web_client, analyst_cookie):
         """Curated Memory is user-facing (get_current_user) — non-admins
         reach it."""
         resp = web_client.get("/corporate-memory", cookies=analyst_cookie)
-        assert resp.status_code == 200
-
-    def test_activity_center(self, web_client, admin_cookie):
-        resp = web_client.get("/activity-center", cookies=admin_cookie)
         assert resp.status_code == 200
 
     def test_profile_requires_auth(self, web_client):

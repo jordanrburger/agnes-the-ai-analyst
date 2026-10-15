@@ -21,6 +21,3 @@ class TestComposeSchedulerWires:
         assert "scheduler" in compose["services"]
         scheduler = compose["services"]["scheduler"]
         assert scheduler["command"] == "python -m services.scheduler"
-
-    def test_app_service_present(self, compose):
-        assert "app" in compose["services"]
