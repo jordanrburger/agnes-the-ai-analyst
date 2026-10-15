@@ -655,7 +655,7 @@ def entered_queue_before(events: Sequence[dict], at: datetime) -> datetime | Non
 
 def latest_ejection(events: Sequence[dict]) -> Removal | None:
     removals = [_removal(e) for e in events if e["__typename"] == "RemovedFromMergeQueueEvent"]
-    removals = [r for r in removals if r.reason not in LANDED_REASONS]
+    removals = [r for r in removals if r.reason not in LANDED_REASONS | MANUAL_REASONS]
     return max(removals, key=lambda r: r.at, default=None)
 
 
@@ -709,7 +709,7 @@ def next_action(
     if stale:
         return "review: the ejection tested an earlier head; queue the current head once Devin's review is on it"
     if state == "queued" and verdict.cls == OWN_DEFECT and attempts > 0:
-        return "dequeue: queued again on the failing head; gh pr merge <N> --disable-auto, then fix"
+        return "fix: queued again on the failing head; the queue re-entry guard takes it back out, fix it meanwhile"
     if state == "queued":
         return "none: the PR is in the queue again"
     if verdict.cls == OWN_DEFECT:
