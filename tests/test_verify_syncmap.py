@@ -792,8 +792,14 @@ def test_read_guard_frozen_files_may_not_grow():
     assert _read_guard("x.py", "", numstat=shrank + other) == []
 
 
-def _labels_with(exempt: str) -> str:
-    return f'prefixes:\n  - prefix: "feedback-"\n    predates_pattern: {exempt}\n  - prefix: "sr:"\n'
+def _labels_with(exempt: str | None, *, prefix: str = '"feedback-"', pattern: bool = True) -> str:
+    lines = ["prefixes:", f"  - prefix: {prefix}"]
+    if pattern:
+        lines.append('    name_pattern: "^feedback-[a-z]{3}[0-9]{2}$"')
+    if exempt is not None:
+        lines.append(f"    predates_pattern: {exempt}")
+    lines += ['  - prefix: "sr:"', "labels:"]
+    return "\n".join(lines) + "\n"
 
 
 @pytest.mark.parametrize(
@@ -806,14 +812,28 @@ def _labels_with(exempt: str) -> str:
         ),
         (_labels_with('{"feedback-jun26": "aa"}'), _labels_with('{"feedback-jun26": "cc"}'), True),
         (_labels_with('{"feedback-jun26": "aa"}'), _labels_with('["feedback-jun26"]'), True),
+        (_labels_with(None), _labels_with('{"feedback-oct26": "bb"}'), True),
+        (
+            _labels_with('{"feedback-jun26": "aa"}'),
+            _labels_with('{"feedback-jun26": "aa", "feedback-oct26": "bb"}', prefix="'feedback-'"),
+            True,
+        ),
         (
             _labels_with('{"feedback-jun26": "aa", "feedback-jul24": "bb"}'),
             _labels_with('{"feedback-jun26": "aa"}'),
             False,
         ),
-        ('prefixes:\n  - prefix: "feedback-"\n', _labels_with('{"feedback-jun26": "aa"}'), False),
+        (_labels_with(None, pattern=False), _labels_with('{"feedback-jun26": "aa"}'), False),
     ],
-    ids=["new-exemption", "changed-description", "not-a-mapping", "shrinks", "introduced-with-the-pattern"],
+    ids=[
+        "new-exemption",
+        "changed-description",
+        "not-a-mapping",
+        "added-after-the-pattern",
+        "single-quoted-prefix",
+        "shrinks",
+        "introduced-with-the-pattern",
+    ],
 )
 def test_label_exemptions_only_shrink(base: str, head: str, blocked: bool):
     findings = check_label_exemptions(base, head)

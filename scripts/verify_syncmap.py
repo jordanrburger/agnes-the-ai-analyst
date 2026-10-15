@@ -1204,65 +1204,105 @@ def check_shipped_markers(name_status: str) -> list[Finding]:
 
 
 LABELS_PATH = ".github/backlog/labels.yml"
-_PREFIX_LINE = re.compile(r'^\s*- prefix:\s*"?(?P<prefix>[^"]+?)"?\s*$')
+_PREFIX_LINE = re.compile(r"^\s*- prefix:\s*(?P<prefix>.*?)\s*$")
 _PREDATES_LINE = re.compile(r"^\s*predates_pattern:\s*(?P<value>.*)$")
+_PATTERN_LINE = re.compile(r"^\s*(?:name_pattern|label_description_pattern):")
 
 
-def _label_exemptions(text: str) -> tuple[dict[str, tuple[int, dict[str, str]]], list[int]]:
-    exemptions: dict[str, tuple[int, dict[str, str]]] = {}
+@dataclass
+class _PrefixEntry:
+    has_pattern: bool = False
+    exemptions: dict[str, str] | None = None
+    exemptions_line: int = 0
+
+
+def _unquote(value: str) -> str | None:
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    if value and not any(ch in value for ch in "\"'#{}[],"):
+        return value
+    return None
+
+
+def _label_prefix_entries(text: str) -> tuple[dict[str, _PrefixEntry], list[int]]:
+    entries: dict[str, _PrefixEntry] = {}
     unreadable: list[int] = []
-    prefix: str | None = None
+    current: _PrefixEntry | None = None
+    in_prefixes = False
     for lineno, line in enumerate(text.splitlines(), start=1):
+        if line and not line[0].isspace() and not line.startswith("#"):
+            in_prefixes = line.rstrip() == "prefixes:"
+            current = None
+            continue
+        if not in_prefixes:
+            continue
         prefix_match = _PREFIX_LINE.match(line)
         if prefix_match:
-            prefix = prefix_match.group("prefix")
+            prefix = _unquote(prefix_match.group("prefix"))
+            if prefix is None:
+                unreadable.append(lineno)
+                current = None
+                continue
+            current = entries.setdefault(prefix, _PrefixEntry())
+            continue
+        if _PATTERN_LINE.match(line) and current is not None:
+            current.has_pattern = True
             continue
         predates_match = _PREDATES_LINE.match(line)
-        if not predates_match or prefix is None:
+        if not predates_match:
             continue
         try:
             value = json.loads(predates_match.group("value"))
         except json.JSONDecodeError:
             value = None
-        if not isinstance(value, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
+        readable = isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
+        if current is None or not readable:
             unreadable.append(lineno)
             continue
-        exemptions[prefix] = (lineno, value)
-    return exemptions, unreadable
+        current.exemptions = value
+        current.exemptions_line = lineno
+    return entries, unreadable
+
+
+def _exemption_finding(lineno: int, message: str) -> Finding:
+    return Finding(
+        file=LABELS_PATH,
+        line=lineno,
+        severity=BLOCKING,
+        rule="label-pattern-exemptions-only-shrink",
+        message=message,
+        mirror=LABELS_PATH,
+    )
 
 
 def check_label_exemptions(base_text: str, head_text: str) -> list[Finding]:
     if not head_text:
         return []
-    head, unreadable = _label_exemptions(head_text)
-    base, _ = _label_exemptions(base_text)
+    head, unreadable = _label_prefix_entries(head_text)
+    base, _ = _label_prefix_entries(base_text)
     findings = [
-        Finding(
-            file=LABELS_PATH,
-            line=lineno,
-            severity=BLOCKING,
-            rule="label-pattern-exemptions-only-shrink",
-            message="predates_pattern must stay a one-line JSON mapping of label name to description digest.",
-            mirror=LABELS_PATH,
+        _exemption_finding(
+            lineno,
+            "a prefix or predates_pattern line this check cannot read; keep '- prefix: \"<prefix>\"' and "
+            "predates_pattern as a one-line JSON mapping of label name to description digest under its prefix.",
         )
         for lineno in unreadable
     ]
-    for prefix, (lineno, exempt) in head.items():
-        if prefix not in base:
+    for prefix, entry in head.items():
+        if not entry.exemptions:
             continue
-        grown = sorted(name for name, digest in exempt.items() if base[prefix][1].get(name) != digest)
+        before = base.get(prefix, _PrefixEntry())
+        if before.exemptions is None and not before.has_pattern:
+            continue
+        allowed = before.exemptions or {}
+        grown = sorted(name for name, digest in entry.exemptions.items() if allowed.get(name) != digest)
         if grown:
             findings.append(
-                Finding(
-                    file=LABELS_PATH,
-                    line=lineno,
-                    severity=BLOCKING,
-                    rule="label-pattern-exemptions-only-shrink",
-                    message=(
-                        f"{prefix}* exemptions added or changed: {grown}. A label exempt from the prefix patterns "
-                        "keeps its description, and the exemption list only shrinks."
-                    ),
-                    mirror=LABELS_PATH,
+                _exemption_finding(
+                    entry.exemptions_line,
+                    f"{prefix}* exemptions added or changed: {grown}. Exemptions are set only in the change that "
+                    "introduces the prefix's patterns; afterwards an exempt label keeps its description and the "
+                    "list only shrinks.",
                 )
             )
     return findings
