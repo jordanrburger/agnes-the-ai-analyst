@@ -30,7 +30,7 @@ MCP_OWNERS = [
     (r"agent|chat|delegate|schedule|session", "C4"),
     (r"fact_|admin|grant|group|user|access", "C2"),
 ]
-CLI_OWNERS = {"auth": "C3", "agent": "C4", "chat": "C4"}
+CLI_OWNERS = {"auth": "C3", "agent": "C4", "chat": "C4", "self-upgrade": "C6", "self-update": "C6"}
 
 
 def owner_of(rules: list[tuple[str, str]], text: str, fallback: str) -> str:

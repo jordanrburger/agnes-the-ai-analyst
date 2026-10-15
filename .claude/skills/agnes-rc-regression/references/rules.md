@@ -41,7 +41,10 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
   $RUN/venvs/cli/bin/agnes ...` (the RC's own CLI, installed by the lead),
   so no exported server, token, marketplace URL, workspace or client
   directory of the operator redirects it, it never writes to the operator's
-  own profiles or workspace, and the cleanup finds its store. Select response fields explicitly with jq.
+  own profiles or workspace, and the cleanup finds its store. A command that
+  reinstalls the CLI (`self-upgrade`, `self-update`) runs only from a
+  disposable venv of your own with the same wheel, never from the shared
+  `$RUN/venvs/cli`. Select response fields explicitly with jq.
   No `curl -v` or `-i` on auth endpoints; when a header matters, print only its
   name or a redacted value (Location on auth redirects, Set-Cookie).
 - Run `python scripts/rc/scan_secrets.py <file>` on every evidence file before
