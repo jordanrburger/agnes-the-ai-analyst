@@ -879,8 +879,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "The most rows one live-data query of a report returns, 1 to 50,000. A query that asks "
-        "for more gets this many.",
+        "help": "The most rows one live-data query of a report returns, 1 to 50,000. A query gets the lower "
+        "of this and its own max_rows, which defaults to 5,000, so a report that needs more must declare it.",
     },
     "artifacts.limits.max_result_bytes": {
         "label": "Largest live-data result",
@@ -888,8 +888,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Integrations",
         "tier": "advanced",
         "unit": "bytes",
-        "help": "The largest result one live-data query of a report may store, 64 KiB to 64 MiB. "
-        "A larger result is refused.",
+        "help": "The largest result one live-data query of a report may store, 64 KiB to 32 MiB. "
+        "A larger result is refused. Results are parsed in server memory on every read, so raise it only "
+        "as far as reports need.",
     },
     "artifacts.limits.max_filtered_cache_bytes_per_artifact": {
         "label": "Filtered result cache per report",

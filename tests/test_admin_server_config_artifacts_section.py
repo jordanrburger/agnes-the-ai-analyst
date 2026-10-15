@@ -202,7 +202,7 @@ def test_saving_usage_telemetry_resumes_a_paused_flush(seeded_app, monkeypatch):
         pytest.param({"limits": None}, id="limits-5"),
         pytest.param({"limits": {"max_rows_per_query": 50001}}, id="limits-6"),
         pytest.param({"limits": {"max_rows_per_query": 0}}, id="limits-7"),
-        pytest.param({"limits": {"max_result_bytes": 67108865}}, id="limits-8"),
+        pytest.param({"limits": {"max_result_bytes": 33554433}}, id="limits-8"),
     ],
 )
 def test_an_invalid_artifacts_value_is_refused_and_nothing_is_written(seeded_app, patch):

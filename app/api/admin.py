@@ -1174,7 +1174,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
     }
 )
 
-_ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 67108864)
+_ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 33554432)
 
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
@@ -4380,7 +4380,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 5242880,
                     "hint": (
-                        "Largest stored live-data result, in bytes (65536 to 67108864). A larger result is "
+                        "Largest stored live-data result, in bytes (65536 to 33554432). A larger result is "
                         "refused as result_too_large. Read per call."
                     ),
                 },
