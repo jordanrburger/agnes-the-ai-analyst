@@ -1162,9 +1162,6 @@ _ARTIFACTS_EDITABLE_CHAT_KEYS: frozenset[str] = frozenset({"enabled", "selection
 
 _ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS: frozenset[str] = frozenset({"endpoint_url", "region"})
 
-#: The one `artifacts.limits` leaf an admin edits at runtime: the byte cap on a
-#: reader's answer to an artifact's form. Read per call (`service()` rebuilds
-#: from `artifacts_limits()`), so a save applies to the next answer.
 _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
     {
         "form_response_max_bytes",
@@ -1172,8 +1169,12 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_filtered_runs_per_identity_per_hour",
         "max_filtered_cache_bytes_per_artifact",
         "viewer_results_per_query",
+        "max_rows_per_query",
+        "max_result_bytes",
     }
 )
+
+_ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 67108864)
 
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
@@ -1231,7 +1232,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
-                "artifacts.chat.enabled, artifacts.chat.selection_images, artifacts.limits.form_response_max_bytes, "
+                "artifacts.chat.enabled, artifacts.chat.selection_images, the live-data and form artifacts.limits.*, "
                 "artifacts.external_access, artifacts.reports.* "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
@@ -1401,8 +1402,26 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 detail=(
                     f"artifacts.limits.{extra[0]} cannot be changed here; only form_response_max_bytes, "
                     "max_filtered_runs_per_hour, max_filtered_runs_per_identity_per_hour and "
-                    "max_filtered_cache_bytes_per_artifact and viewer_results_per_query are."
+                    "max_filtered_cache_bytes_per_artifact, viewer_results_per_query, max_rows_per_query "
+                    "and max_result_bytes are."
                 ),
+            )
+        from src.artifacts.queries import HARD_MAX_ROWS
+
+        rows = limits.get("max_rows_per_query")
+        if rows is not None and (isinstance(rows, bool) or not isinstance(rows, int) or not 1 <= rows <= HARD_MAX_ROWS):
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.limits.max_rows_per_query must be an integer from 1 to {HARD_MAX_ROWS}",
+            )
+        low, high = _ARTIFACTS_MAX_RESULT_BYTES_RANGE
+        result_bytes = limits.get("max_result_bytes")
+        if result_bytes is not None and (
+            isinstance(result_bytes, bool) or not isinstance(result_bytes, int) or not low <= result_bytes <= high
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.limits.max_result_bytes must be an integer from {low} to {high}",
             )
         kept = limits.get("viewer_results_per_query")
         if kept is not None and (isinstance(kept, bool) or not isinstance(kept, int) or not 1 <= kept <= 50):
@@ -2785,7 +2804,9 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.object_store.endpoint_url/region (how the artifact "
         "store is reached; its key pair is a separate vault secret) and "
         "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
-        "artifacts.limits.max_filtered_* caps on reader-filtered runs and "
+        "artifacts.limits.max_filtered_* caps on reader-filtered runs, "
+        "artifacts.limits.viewer_results_per_query, artifacts.limits.max_rows_per_query "
+        "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
@@ -2831,6 +2852,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_filtered_runs_per_identity_per_hour"),
         ("limits", "max_filtered_cache_bytes_per_artifact"),
         ("limits", "viewer_results_per_query"),
+        ("limits", "max_rows_per_query"),
+        ("limits", "max_result_bytes"),
         ("reports", "recommended_design_system"),
         ("reports", "recommended_content_system"),
         ("follows", "max_per_user"),
@@ -4343,6 +4366,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 5,
                     "hint": (
                         "Recent per-reader results of each query that stay inspectable by id (1 to 50). Read per call."
+                    ),
+                },
+                "max_rows_per_query": {
+                    "kind": "int",
+                    "default": 5000,
+                    "hint": (
+                        "Most rows one live-data query of an artifact returns (1 to 50000). A query's own "
+                        "max_rows is clamped to it. Read per call."
+                    ),
+                },
+                "max_result_bytes": {
+                    "kind": "int",
+                    "default": 5242880,
+                    "hint": (
+                        "Largest stored live-data result, in bytes (65536 to 67108864). A larger result is "
+                        "refused as result_too_large. Read per call."
                     ),
                 },
                 "max_filtered_runs_per_hour": {

@@ -874,6 +874,23 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many recent per-reader results of each query stay inspectable by id, 1 to 50.",
     },
+    "artifacts.limits.max_rows_per_query": {
+        "label": "Rows per live-data query",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most rows one live-data query of a report returns, 1 to 50,000. A query that asks "
+        "for more gets this many.",
+    },
+    "artifacts.limits.max_result_bytes": {
+        "label": "Largest live-data result",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The largest result one live-data query of a report may store, 64 KiB to 64 MiB. "
+        "A larger result is refused.",
+    },
     "artifacts.limits.max_filtered_cache_bytes_per_artifact": {
         "label": "Filtered result cache per report",
         "area": "server",
