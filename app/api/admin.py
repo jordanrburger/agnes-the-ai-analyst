@@ -2762,6 +2762,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agent_runtime",
     "knowledge",
     "agents",
+    "personal_agent",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -2996,6 +2997,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "voice": "live",
     "data_apps": "live",
     "agents": "live",
+    "personal_agent": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -3833,6 +3835,82 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "answering (0-120; 0 = do not wait). Serving in time answers running; still "
                 "starting answers 202 deploying; a container that exits answers 502. Read fresh "
                 "on every deploy, so a save applies without a restart."
+            ),
+        },
+    },
+    "personal_agent": {
+        "model": {
+            "kind": "string",
+            "default": "claude-haiku-5-5",
+            "hint": (
+                "The model a new personal artifact agent is pinned to. An existing agent keeps the model it is pinned to. Read when an agent is provisioned and on every wake, so a save applies without a restart."
+            ),
+        },
+        "autonomous_budget_usd": {
+            "kind": "float",
+            "default": 2.0,
+            "hint": (
+                "Most a person's personal agent may spend in USD per calendar month on its own wakes. Spend is reserved before each model call; when the cap is reached wakes are deferred to the next month. Read on every call."
+            ),
+        },
+        "max_wakes_per_day": {
+            "kind": "int",
+            "default": 24,
+            "hint": (
+                "Most wakes one person's personal agent starts in a UTC day. Mentions and shares are still delivered when the limit is reached. Read on every sweep."
+            ),
+        },
+        "batch_window_minutes": {
+            "kind": "int",
+            "default": 10,
+            "hint": (
+                "How many minutes events for one person are collected before a wake handles them together. Read on every sweep."
+            ),
+        },
+        "max_model_calls": {
+            "kind": "int",
+            "default": 3,
+            "hint": ("Most model calls in one wake. Read on every wake."),
+        },
+        "max_tool_calls": {
+            "kind": "int",
+            "default": 6,
+            "hint": ("Most tool calls in one wake. Read on every wake."),
+        },
+        "max_input_tokens": {
+            "kind": "int",
+            "default": 10000,
+            "hint": (
+                "Upper bound on the input tokens of one model call in a wake; also used to reserve spend. Read on every wake."
+            ),
+        },
+        "max_output_tokens": {
+            "kind": "int",
+            "default": 1000,
+            "hint": (
+                "Upper bound on the output tokens of one model call in a wake; also used to reserve spend. Read on every wake."
+            ),
+        },
+        "wake_deadline_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": ("Seconds one wake may run before its unfinished events are deferred. Read on every wake."),
+        },
+        "instance_concurrency": {
+            "kind": "int",
+            "default": 4,
+            "hint": ("Most wakes running at the same time on the instance. Read on every sweep."),
+        },
+        "max_messages_per_day": {
+            "kind": "int",
+            "default": 10,
+            "hint": ("Most messages one person's personal agent delivers in a UTC day. Read on every delivery."),
+        },
+        "rules_max_chars": {
+            "kind": "int",
+            "default": 4000,
+            "hint": (
+                "Most characters of standing rules one person may keep for their personal agent. Read on every rule change."
             ),
         },
     },
