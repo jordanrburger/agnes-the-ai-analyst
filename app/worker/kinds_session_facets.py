@@ -438,6 +438,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
         primary_model=conv.get("primary_model"),
         external_outcome_rating=_external_outcome_rating(conv.get("feedback_json")),
         user_id=str(conv["user_id"]) if conv.get("user_id") else None,
+        agent_id=str(conv["agent_id"]) if conv.get("agent_id") else None,
     )
 
 
