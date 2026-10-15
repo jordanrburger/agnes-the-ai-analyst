@@ -2438,6 +2438,20 @@ handler after `DOMContentLoaded`: it opens the confirmation window with
 (missing or blank `body`). The document learns nothing else: it never
 sees whether the reader pressed Save.
 
+**A `<form>` with a submit button works too.** The sandbox has no
+`allow-forms`, and a browser refuses a sandboxed form submission *before* it
+fires the `submit` event, so on its own a `submit` listener would never run.
+With the switch on, the helper bridges it: a click on a submit control inside
+a form, or Enter in a field that would submit its form implicitly, has its
+default action cancelled, the form's constraint validation runs (unless
+`novalidate`/`formnovalidate`), and the helper dispatches a synthetic,
+cancelable `SubmitEvent` with the right `submitter` on the form. The author's
+`submit` listener therefore runs inside the same click, where `respond` may
+open its window. A click or Enter the document already cancelled is left
+alone. A synthetic event has no default action, so the bridge never makes a
+real submission, navigation or POST possible. A `type="button"` with a
+`click` listener needs no bridge and behaves the same.
+
 With the switch on, `window.Agnes` exists even in a document without live
 data, so a document must never test `window.Agnes` to detect live data: it
 calls `Agnes.data()` and treats a `no_data` rejection as "no live data" (or
@@ -4558,7 +4572,9 @@ main session cookie is scoped to the parent domain, so a request the
 document causes towards the main origin does carry an Admin reader's
 `access_token` (`SameSite=Lax` treats a sibling sub-domain as same-site).
 It still cannot change anything: the document cannot submit a form
-(`sandbox` without `allow-forms`, `form-action 'none'`) or `fetch` the main
+(`sandbox` without `allow-forms`, `form-action 'none'`; the form-responses
+helper's submit bridge only dispatches a synthetic `submit` event, which
+submits nothing) or `fetch` the main
 origin (`connect-src`), so the only request it can cause there is a GET
 navigation, and main-origin GETs do not
 mutate (logout is GET-confirm / POST-act; the MCP OAuth callback checks a

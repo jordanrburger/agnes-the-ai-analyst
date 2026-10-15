@@ -655,6 +655,62 @@
     return;
   }
 
+  var IMPLICIT_SUBMIT_TYPES = /^(text|search|url|tel|email|password|date|month|week|time|datetime-local|number)$/;
+
+  function isSubmitControl(el) {
+    if (!el || !el.form) { return false; }
+    var tag = el.tagName;
+    if (tag === "BUTTON") { return el.type === "submit"; }
+    return tag === "INPUT" && (el.type === "submit" || el.type === "image");
+  }
+
+  function defaultButton(form) {
+    for (var i = 0; i < form.elements.length; i++) {
+      if (isSubmitControl(form.elements[i])) { return form.elements[i]; }
+    }
+    return null;
+  }
+
+  function blocksImplicitSubmission(el) {
+    return el.tagName === "INPUT" && IMPLICIT_SUBMIT_TYPES.test(el.type);
+  }
+
+  function dispatchSubmit(form, submitter) {
+    var novalidate = form.noValidate || (submitter && submitter.formNoValidate);
+    if (!novalidate && typeof form.reportValidity === "function" && !form.reportValidity()) { return; }
+    var event;
+    try {
+      event = new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: submitter });
+    } catch (unsupported) {
+      event = new Event("submit", { bubbles: true, cancelable: true });
+    }
+    form.dispatchEvent(event);
+  }
+
+  function bridgeFormSubmission() {
+    window.addEventListener("click", function (e) {
+      if (e.defaultPrevented || !e.target || typeof e.target.closest !== "function") { return; }
+      var control = e.target.closest("button, input");
+      if (!isSubmitControl(control)) { return; }
+      e.preventDefault();
+      dispatchSubmit(control.form, control);
+    });
+    window.addEventListener("keydown", function (e) {
+      if (e.defaultPrevented || e.key !== "Enter" || e.isComposing) { return; }
+      var field = e.target;
+      if (!field || !field.form || !blocksImplicitSubmission(field) || defaultButton(field.form)) { return; }
+      var blocking = 0;
+      for (var i = 0; i < field.form.elements.length; i++) {
+        if (blocksImplicitSubmission(field.form.elements[i])) { blocking++; }
+      }
+      if (blocking > 1) { return; }
+      e.preventDefault();
+      dispatchSubmit(field.form, null);
+    });
+  }
+
+  if (formResponses && typeof window.addEventListener === "function") { bridgeFormSubmission(); }
+
   if (hasData) {
     scheduleRenewal(script.getAttribute("data-token-ttl"));
 

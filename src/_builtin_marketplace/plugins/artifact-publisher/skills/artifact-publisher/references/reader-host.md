@@ -45,9 +45,11 @@ especially one you cannot reach through the management API (see below).
 
 When the artifact's `form_responses` setting is on, the page's script gets
 `Agnes.formResponses()` (true when on) and `Agnes.respond({title, body})`.
-Call `respond` from a click handler after `DOMContentLoaded`: it opens the
-confirmation window with `window.open`, and nothing is stored until the
-reader presses Save. It resolves `{opened: true}` and rejects with
+Call `respond` from a click handler or a form's `submit` handler after
+`DOMContentLoaded`: it opens the confirmation window with `window.open`, and
+nothing is stored until the reader presses Save. The sandbox refuses real form
+submission, so the helper dispatches a synthetic `submit` event on the form
+when a submit button is clicked or Enter submits it. It resolves `{opened: true}` and rejects with
 `error.code` `popup_blocked`, `too_large` (the answer would not fit in a
 URL), `not_enabled` or `invalid_body` (missing or blank `body`). The
 document never learns whether the reader saved. `window.Agnes` exists with
