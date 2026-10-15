@@ -227,6 +227,7 @@ html.agnes-presenting .pubmenu { display: none; }
 }
 .pubmenu-copy:hover { border-color: var(--pubmenu-accent, #1442e0); }
 .pubmenu-copy[hidden] { display: none; }
+.pubmenu-copy[aria-disabled="true"] { cursor: not-allowed; opacity: .6; }
 .pubmenu-url {
   display: block;
   width: 100%;
@@ -488,9 +489,13 @@ html.agnes-presenting .pubmenu { display: none; }
   var refreshBtn = el("button", "pubmenu-copy", "Refresh data");
   refreshBtn.type = "button";
   refreshBtn.hidden = true;
+  var refreshHint = el("p", null, "");
+  refreshHint.id = "pubmenu-refresh-hint";
+  refreshHint.hidden = true;
   status.appendChild(freshLine);
   status.appendChild(freshNote);
   status.appendChild(refreshBtn);
+  status.appendChild(refreshHint);
 
   function state() {
     return (window.Agnes && typeof window.Agnes.freshness === "function") ? window.Agnes.freshness() : null;
@@ -504,6 +509,32 @@ html.agnes-presenting .pubmenu { display: none; }
     return Math.round(seconds / 86400) + " days ago";
   }
 
+  function formatRefreshTime(iso) {
+    var at = new Date(iso);
+    if (isNaN(at.getTime())) { return ""; }
+    var time = at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+    if (at.toDateString() === new Date().toDateString()) { return time; }
+    return at.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + ", " + time;
+  }
+
+  function setRefreshControl(allowed, nextLabel) {
+    refreshBtn.hidden = !allowed && !nextLabel;
+    if (allowed || !nextLabel) {
+      refreshBtn.removeAttribute("aria-disabled");
+      refreshBtn.removeAttribute("aria-describedby");
+      refreshBtn.removeAttribute("title");
+      refreshHint.hidden = true;
+      refreshHint.textContent = "";
+      return;
+    }
+    refreshBtn.setAttribute("aria-disabled", "true");
+    refreshBtn.setAttribute("aria-describedby", refreshHint.id);
+    refreshBtn.title = "Next refresh available at " + nextLabel;
+    refreshHint.hidden = false;
+    refreshHint.textContent = "Next refresh available at " + nextLabel +
+      " — the author limits how often this data is refreshed.";
+  }
+
   function renderFreshness() {
     var info = state();
     if (info && info.disconnected) {
@@ -514,13 +545,13 @@ html.agnes-presenting .pubmenu { display: none; }
       freshLine.textContent = "Live data disconnected";
       freshNote.hidden = true;
       freshNote.textContent = "";
-      refreshBtn.hidden = true;
+      setRefreshControl(false, "");
       return;
     }
     if (!info || info.mode === "none") {
       freshLine.hidden = true;
       freshNote.hidden = true;
-      refreshBtn.hidden = true;
+      setRefreshControl(false, "");
       return;
     }
     if (info.held) {
@@ -530,7 +561,7 @@ html.agnes-presenting .pubmenu { display: none; }
       freshLine.textContent = "Live data is not shown yet";
       freshNote.hidden = false;
       freshNote.textContent = info.held.message || "Live data is held for this version.";
-      refreshBtn.hidden = true;
+      setRefreshControl(false, "");
       return;
     }
     freshLine.hidden = false;
@@ -546,15 +577,14 @@ html.agnes-presenting .pubmenu { display: none; }
     var notes = [];
     if (info.last_error) { notes.push("Last refresh reported: " + info.last_error); }
     if (info.truncated) { notes.push("A result hit its row limit and is truncated."); }
-    if (!info.can_refresh && info.next_allowed_at) {
-      notes.push("The author set a refresh interval; next refresh allowed at " + info.next_allowed_at + ".");
-    }
     freshNote.hidden = notes.length === 0;
     freshNote.textContent = notes.join(" ");
-    refreshBtn.hidden = !info.can_refresh;
+    var waitUntil = !info.can_refresh && !viewAs ? info.next_allowed_at : null;
+    setRefreshControl(info.can_refresh, waitUntil ? formatRefreshTime(waitUntil) : "");
   }
 
   refreshBtn.addEventListener("click", function () {
+    if (refreshBtn.getAttribute("aria-disabled") === "true") { return; }
     if (!window.Agnes || typeof window.Agnes.refresh !== "function") { return; }
     refreshBtn.disabled = true;
     refreshBtn.textContent = "Refreshing...";
@@ -572,7 +602,13 @@ html.agnes-presenting .pubmenu { display: none; }
 
   /* The helper's tag is appended AFTER this one, so `window.Agnes` does not
      exist yet; its first manifest arrives as this event. */
-  document.addEventListener("agnes:data", renderFreshness);
+  var followingData = false;
+  document.addEventListener("agnes:data", function () {
+    renderFreshness();
+    if (followingData || !window.Agnes || typeof window.Agnes.onData !== "function") { return; }
+    followingData = true;
+    window.Agnes.onData(function () { renderFreshness(); });
+  });
   document.addEventListener("agnes:data-disconnected", renderFreshness);
 
   /* --- primary actions: Copy link, Comment -------------------------------
@@ -769,8 +805,7 @@ html.agnes-presenting .pubmenu { display: none; }
   function focusable() {
     var nodes = panel.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled])');
     /* Only what is actually rendered: a control kept in the DOM with
-       `hidden` (Refresh data before a refresh is allowed, the copy
-       fallbacks) has no client rects, and treating it as the first/last
+       `hidden` (the copy fallbacks) has no client rects, and treating it as the first/last
        stop would let Tab leave the dialog. */
     return Array.prototype.slice.call(nodes).filter(function (node) {
       return node.getClientRects().length > 0;

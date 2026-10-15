@@ -247,9 +247,27 @@
     }
   }
 
+  var cadenceTimer = null;
+  var CADENCE_SKEW_RETRY_MS = 30000;
+  var MAX_TIMEOUT_MS = 2147483647;
+
+  function watchCadence() {
+    if (cadenceTimer) { window.clearTimeout(cadenceTimer); cadenceTimer = null; }
+    if (!token || disconnected || !manifest || manifest.can_refresh || !manifest.next_allowed_at) { return; }
+    var due = Date.parse(manifest.next_allowed_at);
+    if (isNaN(due)) { return; }
+    var wait = due > Date.now() ? due - Date.now() + 1000 : CADENCE_SKEW_RETRY_MS;
+    cadenceTimer = window.setTimeout(function () {
+      cadenceTimer = null;
+      if (disconnected) { return; }
+      loadManifest().then(announce, function () {});
+    }, Math.min(wait, MAX_TIMEOUT_MS));
+  }
+
   function loadManifest() {
     return call("", { method: "GET" }).then(function (body) {
       manifest = body;
+      watchCadence();
       return body;
     });
   }
