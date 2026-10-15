@@ -151,12 +151,14 @@ def finalize(
     unfinished = [p for p, value in dispositions.items() if value == "unfinished"]
     undecided_wakes = int(batch.get("undecided_wakes") or 0)
     open_before = sum(1 for position in members if prior.get(position) not in TERMINAL_DISPOSITIONS)
-    if unfinished and deferral is None:
-        undecided_wakes = 0 if len(unfinished) < open_before else undecided_wakes + 1
-        if undecided_wakes >= MAX_UNDECIDED_WAKES:
-            for position in unfinished:
-                dispositions[position] = "unimportant"
-            unfinished = []
+    if len(unfinished) < open_before:
+        undecided_wakes = 0
+    elif unfinished and deferral is None:
+        undecided_wakes += 1
+    if unfinished and deferral is None and undecided_wakes >= MAX_UNDECIDED_WAKES:
+        for position in unfinished:
+            dispositions[position] = "unimportant"
+        unfinished = []
     state = "deferred" if unfinished else "done"
     effective = deferral or Deferral("caps", moment + timedelta(minutes=int(setting("batch_window_minutes"))))
     run_status = "failed" if summary.error else "succeeded"
