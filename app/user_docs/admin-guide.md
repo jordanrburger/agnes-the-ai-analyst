@@ -861,8 +861,8 @@ and `/api/admin/telemetry/identities`.
   silent in conversation, which enter Review only when you promote one) and open
   knowledge questions you can answer; the same review is in the CLI as `agnes admin
   memory proposals`. Its [Loop health](/admin/improvement/health) tab shows
-  whether each memory job runs, what memory costs, and how many lessons
-  session analysis found in conversations became memory signals: the ones
+  whether each memory job runs, what memory costs, and what became of the
+  memory signals session analysis found in conversations: the ones
   stored, the ones dropped with the reason (for example a quote that is not
   the person's own words), and the ones waiting for a retry or given up after
   repeated failures (`agnes admin memory pipeline`). Memory domains are shared with groups on
