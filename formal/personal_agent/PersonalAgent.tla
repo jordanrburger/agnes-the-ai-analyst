@@ -31,6 +31,9 @@
 (*                                                                         *)
 (* Action -> code                                                          *)
 (*   Emit           src/artifacts/events.py::record_event, build_event     *)
+(*                  (MentionEvents and ShareEvents are the recipient-      *)
+(*                  audience events: one MentionTarget each; D5 writes     *)
+(*                  their obligation in the same step),                    *)
 (*                  (nothing recorded while the switch is off), mention    *)
 (*                  rows src/repositories/artifact_comments_pg.py::        *)
 (*                  _write_events, share rows events.py::                  *)
@@ -95,10 +98,12 @@
 (*   DigestDeliver  delivery.py::deliver digest branch -> mark_delivered   *)
 (*   DigestRelease  delivery.py::_gate -> _release_digest ->               *)
 (*                  personal_agent_digests_pg.py::release                  *)
-(*   StdNotify      today: app/worker/kinds_artifact_mentions.py::         *)
-(*                  run_mention_delivery and the share notification, sent  *)
-(*                  regardless of the agent. D5: the standard path claims  *)
-(*                  the obligation when the recipient has no live agent    *)
+(*   StdNotify      today: mentions app/worker/kinds_artifact_mentions.py::*)
+(*                  run_mention_delivery; shares app/api/sharing.py ->     *)
+(*                  src/artifacts/share_notify.py::notify_new_grantees.    *)
+(*                  Both send regardless of the agent. D5: the standard    *)
+(*                  path claims the obligation when the recipient has no   *)
+(*                  live agent                                             *)
 (*   Fallback       D5 only: the 15-minute fallback claim; rechecks access *)
 (*   Purge(e)       src/artifacts/follows.py::run_maintenance_job ->       *)
 (*                  artifact_events_pg.py::purge_older_than (main: age     *)
@@ -118,7 +123,7 @@
 EXTENDS Naturals, FiniteSets, TLC
 
 CONSTANTS
-  People, N, MentionEvents, MentionTarget, OwnEvents, OwnActor, InitBound,
+  People, N, MentionEvents, ShareEvents, MentionTarget, OwnEvents, OwnActor, InitBound,
   Budget, Retention, Audience, D5, D5Mixed, StaleIntents, LlmOverlap,
   AtomicDelivery, CapInit, CapRaised, MaxWakes, MaxCalls, MaxCrashes,
   MaxModelErrors, MaxEnv, MaxMonths, AllowPause, AllowSwitch, AllowExclude,
@@ -146,11 +151,12 @@ vars == << nEmitted, unrec, purged, switchOn, cap, months, env, crashes, mErrors
            oldSent, obl, oblDue,
            hist, pollStart, badPurge, undec >>
 
-IsMention(e) == e \in MentionEvents
+RecipientEvents == MentionEvents \cup ShareEvents
+IsRecipient(e) == e \in RecipientEvents
 Emitted == 1..nEmitted
 Max(S) == CHOOSE x \in S : \A y \in S : y <= x
 
-Candidate(p, e) == IF IsMention(e) THEN p = MentionTarget ELSE following[p]
+Candidate(p, e) == IF IsRecipient(e) THEN p = MentionTarget ELSE following[p]
 Own(p, e) == e \in OwnEvents /\ p = OwnActor
 Scanned(p, e) == e \in Emitted /\ e \notin unrec /\ e \notin purged /\ Candidate(p, e)
 Visible(p, e) == Scanned(p, e) /\ ~revoked[p] /\ ~Own(p, e)
@@ -221,7 +227,7 @@ Emit ==
      /\ unrec' = IF switchOn THEN unrec ELSE unrec \cup {e}
      /\ rel' = [p \in People |-> [rel[p] EXCEPT ![e] =
                   switchOn /\ binding[p] # "none" /\ Candidate(p, e) /\ ~Own(p, e) /\ ~revoked[p]]]
-     /\ obl' = IF D5 /\ IsMention(e) /\ ~revoked[MentionTarget]
+     /\ obl' = IF D5 /\ IsRecipient(e) /\ ~revoked[MentionTarget]
                THEN [obl EXCEPT ![MentionTarget][e] = "open"] ELSE obl
   /\ UNCHANGED << purged, switchOn, cap, months, env, crashes, mErrors,
                   binding, excluded, following, revoked,
@@ -398,7 +404,7 @@ Reopen(p) ==
   /\ UNCHANGED Common
 
 -----------------------------------------------------------------------------
-MentionsIn(p, S) == {e \in S : IsMention(e) /\ obl[p][e] # "none"}
+MentionsIn(p, S) == {e \in S : IsRecipient(e) /\ obl[p][e] # "none"}
 
 DeliverEnv == << nEmitted, unrec, purged, switchOn, cap, months, env, crashes, mErrors,
                  binding, excluded, following, revoked, rel, checkpoint, fate, bstate,
@@ -471,7 +477,7 @@ DigestRelease(p) ==
   /\ UNCHANGED DeliverEnv
 
 StdNotify(p, e) ==
-  /\ IsMention(e) /\ p = MentionTarget /\ e \in Emitted /\ ~revoked[p]
+  /\ IsRecipient(e) /\ p = MentionTarget /\ e \in Emitted /\ ~revoked[p]
   /\ IF D5
      THEN /\ obl[p][e] = "open"
           /\ (binding[p] = "none" \/ ~Live(p))
@@ -640,7 +646,7 @@ WakeCountExcludesBudgetPolling == ~pollStart
 BudgetNoticeOncePerMonth == \A p \in People : notice[p] <= 1
 
 MentionShareExactlyOnce ==
-  \A p \in People, e \in MentionEvents : Notif(p, e) <= 1
+  \A p \in People, e \in RecipientEvents : Notif(p, e) <= 1
 
 BudgetRaiseUnblocks ==
   ~(\E p \in People :
@@ -652,7 +658,7 @@ IdleAgentsDoNotPin ==
   \A e \in Emitted \ purged :
     (\A p \in People : bstate[p] = "none" /\ binding[p] # "paused") => PurgeAllowed(e)
 
-Done(p, e) == fate[p][e] # "none" \/ ~Candidate(p, e) \/ e \in purged
+Done(p, e) == fate[p][e] # "none" \/ ~Candidate(p, e)
 
 NoLostEvent ==
   \A p \in People, e \in Events : (e \in Emitted /\ rel[p][e]) ~> Done(p, e)
@@ -662,6 +668,6 @@ NoBudgetStall ==
     (cap = CapRaised /\ e \in Emitted /\ rel[p][e]) ~> Done(p, e)
 
 MentionNeverZero ==
-  \A e \in MentionEvents :
+  \A e \in RecipientEvents :
     (e \in Emitted) ~> (Notif(MentionTarget, e) >= 1 \/ revoked[MentionTarget])
 =============================================================================

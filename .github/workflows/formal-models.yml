@@ -47,6 +47,10 @@ on:
       - "src/repositories/artifact_events_pg.py"
       - "app/api/artifact_follows.py"
       - "app/worker/kinds_artifact_mentions.py"
+      - "app/switches.py"
+      - "app/api/sharing.py"
+      - "src/artifacts/share_notify.py"
+      - "src/repositories/artifact_comments_pg.py"
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
