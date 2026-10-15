@@ -141,7 +141,9 @@ class JudgeSummary:
     ungraded: int
 
 
-def judge_round(lock: LockLike, runs_dir: Path, budget: SpendGuard, *, client: Any = None) -> JudgeSummary:
+def judge_round(
+    lock: LockLike, runs_dir: Path, budget: SpendGuard, *, client: Any, effective_model: str | None = None
+) -> JudgeSummary:
     records = round_records(lock, runs_dir)
     anchors = load_anchors(lock.file("anchors"))
     judge = Judge(
@@ -150,6 +152,7 @@ def judge_round(lock: LockLike, runs_dir: Path, budget: SpendGuard, *, client: A
         rubric=load_protocol_rubric(lock.file("rubric")),
         budget=budget,
         client=client,
+        effective_model=effective_model,
     )
     path = runs_dir / str(lock.raw["round"]) / JUDGED_FILE
     path.parent.mkdir(parents=True, exist_ok=True)

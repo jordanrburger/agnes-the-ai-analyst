@@ -13,14 +13,21 @@ class PreflightError(RuntimeError):
     pass
 
 
+def _get(client: httpx.Client, path: str) -> httpx.Response:
+    try:
+        return client.get(path)
+    except httpx.HTTPError as exc:
+        raise PreflightError(f"GET {path} failed: {exc}") from exc
+
+
 def agent_by_slug(client: httpx.Client, slug: str) -> dict[str, Any]:
-    resp = client.get("/api/v1/agents")
+    resp = _get(client, "/api/v1/agents")
     if resp.status_code != 200:
         raise PreflightError(f"GET /api/v1/agents -> {resp.status_code}: {resp.text[:300]}")
     match = next((a for a in resp.json().get("data") or [] if a.get("slug") == slug), None)
     if match is None:
         raise PreflightError(f"agent {slug!r} is not visible to the persona token")
-    resp = client.get(f"/api/v1/agents/{match['id']}")
+    resp = _get(client, f"/api/v1/agents/{match['id']}")
     if resp.status_code != 200:
         raise PreflightError(f"GET /api/v1/agents/{match['id']} -> {resp.status_code}: {resp.text[:300]}")
     return dict(resp.json())

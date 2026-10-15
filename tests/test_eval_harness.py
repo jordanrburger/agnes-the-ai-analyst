@@ -1554,3 +1554,19 @@ def test_run_stops_before_a_call_that_would_pass_max_usd(tmp_path, capsys, monke
     assert calls == []
     assert "--max-usd 0.01 --resume" in capsys.readouterr().err
     assert not list((tmp_path / "runs").rglob("*.json"))
+
+
+def test_judge_refuses_a_missing_credential_before_building_any_client(tmp_path, capsys, monkeypatch):
+    import anthropic
+
+    built: list[dict] = []
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: built.append(kw))
+    monkeypatch.delenv("JUDGE_KEY", raising=False)
+    lock = _protocol(tmp_path)
+    base = ["judge", "--lock", str(lock.path), "--runs", str(tmp_path / "runs"), "--max-usd", "1"]
+
+    assert run_eval.main([*base, "--provider", "anthropic", "--api-key-env", "JUDGE_KEY"]) == 2
+    assert "$JUDGE_KEY is not set" in capsys.readouterr().err
+    assert run_eval.main([*base, "--provider", "vertex", "--vertex-project", "p"]) == 2
+    assert "--vertex-region" in capsys.readouterr().err
+    assert built == []

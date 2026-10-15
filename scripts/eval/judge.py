@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from scripts.eval.grade import Dimension, GateResult, ScoredRow, _extract_json_object, anthropic_client
+from scripts.eval.grade import Dimension, GateResult, ScoredRow, _extract_json_object
 from scripts.eval.records import RunRecord
 from src.llm_pricing import cost_usd
 
@@ -48,16 +48,13 @@ class Judge:
     instructions: str
     rubric: list[Dimension]
     budget: SpendGuard
-    client: Any = None
-    api_key_env: str = "ANTHROPIC_API_KEY"
+    client: Any
     effective_model: str | None = None
 
     def _call(self, text: str) -> dict[str, Any] | None:
         estimate = self.budget.reserve("judge")
         spent: float | None = None
         try:
-            if self.client is None:
-                self.client, self.effective_model = anthropic_client(self.model, self.api_key_env)
             response = self.client.messages.create(
                 model=self.effective_model or self.model,
                 max_tokens=MAX_TOKENS,

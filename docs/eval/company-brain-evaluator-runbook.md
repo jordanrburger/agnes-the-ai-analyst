@@ -266,7 +266,8 @@ arm_config:
 
 ```bash
 python -m scripts.eval.run_eval run --config <private>/run_config.yaml --lock <private>/protocol.lock --max-usd <approved>
-python -m scripts.eval.run_eval judge --lock <private>/protocol.lock --runs <private>/runs --max-usd <approved>
+python -m scripts.eval.run_eval judge --lock <private>/protocol.lock --runs <private>/runs --max-usd <approved> \
+  --provider anthropic --api-key-env <approved key variable>
 python -m scripts.eval.run_eval audit-sheet --lock <private>/protocol.lock --runs <private>/runs --out <private>/audit.md
 python -m scripts.eval.run_eval decide --lock <private>/protocol.lock --runs <private>/runs --audit <private>/audit.md
 ```
@@ -277,6 +278,13 @@ The brain coordinator approves the first two commands, with their estimates and 
   command that resumes it. The resume command adds `--resume`, which skips every run whose record is already on disk
   without errors. A4 runs are checked against the answer model after the ledger's flush window (about 35 seconds after
   the last run of an arm). A run answered by another model is recorded as failed and is never scored.
+- **Credentials are named, never guessed.** `judge` takes `--provider anthropic` with `--api-key-env`, or
+  `--provider vertex` with `--vertex-project` and `--vertex-region` (used as given, with Google application-default
+  credentials). It prints the resolved provider and model before its first call. `run` reads the Claude arms' key
+  from `api_key_env` (default `ANTHROPIC_API_KEY`) and prints it the same way. When the named credential is missing,
+  either command exits with status 2 naming it, before any call. Neither one falls back to another credential, such
+  as an instance's Vertex configuration. Which key and budget a paid run uses is approved per run through the brain
+  coordinator.
 - **`judge`** grades every answer with the lock's `judge_model`, in a seeded random order across arms, and appends to
   `runs/<round>/judged.jsonl`. Re-running the same command resumes it and retries the answers left ungraded. It stops
   at `--max-usd` the same way `run` does.

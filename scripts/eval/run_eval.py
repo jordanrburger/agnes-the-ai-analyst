@@ -61,6 +61,7 @@ from scripts.eval.arms import (  # noqa: E402
     manual_transcript_record,
 )
 from scripts.eval.config import RunConfig, load_run_config  # noqa: E402
+from scripts.eval.credentials import PROVIDERS, CredentialMissing, anthropic_provider, resolve_provider
 from scripts.eval.heldout import (
     build_pool,
     draw,
@@ -92,6 +93,7 @@ _LOCK_KEYS = ("round", "repo_commit", "arms", "runs_per_question", "answer_model
 _PROBE_STRATUM = "access-probe"
 _MODEL_ARMS = ("A0", "A3", "A3r")
 EXIT_BUDGET = 3
+_CLAUDE_ARMS = ("A0", "A3", "A3r")
 
 
 def build_executor(arm: str, arm_config: dict) -> ArmExecutor:
@@ -336,6 +338,17 @@ def _agnes_guards(config: RunConfig, lock: Lock, only_arm: str | None) -> AgnesL
 _NO_BUDGET = Unlimited()
 
 
+def _claude_arm_providers(config: RunConfig, lock: Lock, only_arm: str | None) -> list[str]:
+    lines = []
+    for arm in config.arms:
+        if arm not in _CLAUDE_ARMS or (only_arm is not None and arm != only_arm):
+            continue
+        settings = arm_settings(config, arm, lock)
+        provider = anthropic_provider(str(settings.get("api_key_env") or "ANTHROPIC_API_KEY"))
+        lines.append(f"[run_eval] {arm}: {provider.describe(str(settings.get('model')))}")
+    return lines
+
+
 def _resume_hint(args: argparse.Namespace) -> str:
     argv = list(args.argv)
     if args.command == "run" and "--resume" not in argv:
@@ -354,10 +367,13 @@ def _cmd_run(args: argparse.Namespace) -> int:
         check_lock(lock)
         config = apply_lock(load_run_config(Path(args.config)), lock)
         budget = Budget(max_usd=args.max_usd, ledger=GenerationLedger())
+        providers = _claude_arm_providers(config, lock, args.arm)
         ledger = _agnes_guards(config, lock, args.arm)
-    except (LockMismatch, PreflightError, OSError, KeyError, TypeError, ValueError) as exc:
+    except (LockMismatch, PreflightError, CredentialMissing, OSError, KeyError, TypeError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    for line in providers:
+        print(line)
     if ledger is not None:
         ledger.budget = budget
     print(f"[run_eval] protocol lock {lock.path.name} sha256={lock.sha256}, spend cap ${args.max_usd:.2f}")
@@ -386,8 +402,21 @@ def _verified_lock(path: Path) -> Lock:
 def _cmd_judge(args: argparse.Namespace) -> int:
     try:
         lock = _verified_lock(args.lock)
+        model = str(lock.raw["judge_model"])
+        provider = resolve_provider(
+            args.provider,
+            api_key_env=args.api_key_env,
+            vertex_project=args.vertex_project,
+            vertex_region=args.vertex_region,
+        )
+    except (LockMismatch, CredentialMissing, OSError, KeyError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"[run_eval] judge: {provider.describe(model)}, spend cap ${args.max_usd:.2f}")
+    try:
+        client, effective_model = provider.client(model)
         budget = Budget(max_usd=args.max_usd, ledger=GenerationLedger())
-        summary = rounds.judge_round(lock, args.runs, budget)
+        summary = rounds.judge_round(lock, args.runs, budget, client=client, effective_model=effective_model)
     except BudgetExceeded as exc:
         return _budget_stop(exc, args)
     except (LockMismatch, OSError, KeyError, ValueError) as exc:
@@ -589,6 +618,14 @@ def _build_parser() -> argparse.ArgumentParser:
     judge_p.add_argument("--lock", required=True, type=Path)
     judge_p.add_argument("--runs", required=True, type=Path, help="The run config's output_dir")
     judge_p.add_argument("--max-usd", required=True, type=float, help="Stop before a call would pass this spend")
+    judge_p.add_argument(
+        "--provider", required=True, choices=PROVIDERS, help="Who serves the judge model; nothing falls back to another"
+    )
+    judge_p.add_argument(
+        "--api-key-env", default="ANTHROPIC_API_KEY", help="Env var holding the Anthropic key (--provider anthropic)"
+    )
+    judge_p.add_argument("--vertex-project", default=None, help="GCP project (--provider vertex), with Google ADC")
+    judge_p.add_argument("--vertex-region", default=None, help="Vertex region (--provider vertex), used as given")
     judge_p.set_defaults(func=_cmd_judge)
 
     audit_p = sub.add_parser("audit-sheet", help="Write the blind human audit sheet for a judged round.")
