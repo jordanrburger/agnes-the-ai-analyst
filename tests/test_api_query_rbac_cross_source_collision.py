@@ -137,42 +137,18 @@ def test_admin_bypasses_catalog_gate(two_sources):
 # above, which pins that a genuine quoted-catalog reference must still 403).
 
 
-def test_string_literal_containing_catalog_name_is_not_403(two_sources):
-    """The exact #1394 repro: a literal, not a reference."""
-    c = two_sources["client"]
-    tok = two_sources["analyst_token"]
-    r = c.post(
-        "/api/query",
-        json={"sql": "SELECT 'jira.com' AS x"},
-        headers=_auth(tok),
-    )
+@pytest.mark.parametrize(
+    "sql, rows",
+    [
+        pytest.param("SELECT 'jira.com' AS x", [["jira.com"]], id="1394-string-literal"),
+        pytest.param("SELECT count(*) AS n FROM pub WHERE v LIKE '%@jira.com'", [[0]], id="1394-domain-filter-literal"),
+        pytest.param("SELECT 1 AS n -- jira.com", [[1]], id="1394-comment"),
+    ],
+)
+def test_catalog_name_inside_a_literal_or_comment_is_not_403(two_sources, sql, rows):
+    r = two_sources["client"].post("/api/query", json={"sql": sql}, headers=_auth(two_sources["analyst_token"]))
     assert r.status_code == 200, r.text
-
-
-def test_realistic_domain_filter_literal_is_not_403(two_sources):
-    """The realistic shape from the issue: filtering a granted table by an
-    email-domain literal that happens to spell a registered catalog name."""
-    c = two_sources["client"]
-    tok = two_sources["analyst_token"]
-    r = c.post(
-        "/api/query",
-        json={"sql": "SELECT count(*) AS n FROM pub WHERE v LIKE '%@jira.com'"},
-        headers=_auth(tok),
-    )
-    assert r.status_code == 200, r.text
-
-
-def test_comment_containing_catalog_name_is_not_403(two_sources):
-    """A SQL comment is inert — DuckDB never executes it — so a catalog name
-    inside one must not trip the gate either."""
-    c = two_sources["client"]
-    tok = two_sources["analyst_token"]
-    r = c.post(
-        "/api/query",
-        json={"sql": "SELECT 1 AS n -- jira.com"},
-        headers=_auth(tok),
-    )
-    assert r.status_code == 200, r.text
+    assert r.json()["rows"] == rows
 
 
 def test_decoy_literal_does_not_shield_a_real_catalog_reference(two_sources):

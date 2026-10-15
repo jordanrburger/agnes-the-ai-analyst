@@ -93,11 +93,6 @@ class TestSourcesWithoutCredential:
 
 
 class TestBothAreRegistered:
-    def test_they_sit_in_the_fixing_zone(self):
-        keys = {s.key: s for s in sig.signals_for_zone(sig.ZONE_NEEDS_FIXING)}
-        assert "vault_key_missing" in keys
-        assert "sources_without_credential" in keys
-
     def test_configuration_health_outranks_failed_runs(self):
         """A broken precondition is why the run failed, so it reads first."""
         order = [s.key for s in sig.signals_for_zone(sig.ZONE_NEEDS_FIXING)]

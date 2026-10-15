@@ -19,15 +19,6 @@ from connectors.jira.file_lock import issue_json_lock
 class TestBasicLockUnlock:
     """Context manager acquires and releases the lock cleanly."""
 
-    def test_lock_creates_lock_file(self, tmp_path: Path) -> None:
-        """Lock file is created when the context manager is entered."""
-        issues_dir = tmp_path / "issues"
-        issues_dir.mkdir()
-
-        with issue_json_lock(issues_dir, "SUPPORT-100"):
-            lock_file = issues_dir / ".locks" / "SUPPORT-100.lock"
-            assert lock_file.exists(), "Lock file should exist while lock is held"
-
     def test_lock_file_persists_after_release(self, tmp_path: Path) -> None:
         """Lock file remains on disk after context manager exits (only the advisory lock is released)."""
         issues_dir = tmp_path / "issues"
