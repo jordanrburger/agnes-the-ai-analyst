@@ -19066,6 +19066,34 @@
       },
       "CompanyDecisionListOut": {
         "properties": {
+          "decision_domain_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Domain Ids"
+          },
+          "decision_domains": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DecisionDomainOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Domains"
+          },
           "has_more": {
             "title": "Has More",
             "type": "boolean"
@@ -19080,7 +19108,9 @@
         },
         "required": [
           "items",
-          "has_more"
+          "has_more",
+          "decision_domain_ids",
+          "decision_domains"
         ],
         "title": "CompanyDecisionListOut",
         "type": "object"
@@ -19089,6 +19119,14 @@
         "properties": {
           "binding": {
             "title": "Binding",
+            "type": "boolean"
+          },
+          "can_confirm": {
+            "title": "Can Confirm",
+            "type": "boolean"
+          },
+          "can_manage": {
+            "title": "Can Manage",
             "type": "boolean"
           },
           "confirmed_at": {
@@ -19321,6 +19359,16 @@
             ],
             "title": "Superseded At"
           },
+          "supersedes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompanyDecisionRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "supersedes_id": {
             "anyOf": [
               {
@@ -19355,6 +19403,7 @@
           "rejected_by",
           "reject_note",
           "supersedes_id",
+          "supersedes",
           "superseded_at",
           "retired_at",
           "retired_by",
@@ -19365,7 +19414,9 @@
           "reaffirmed_by",
           "request_id",
           "question_key",
-          "source_refs"
+          "source_refs",
+          "can_manage",
+          "can_confirm"
         ],
         "title": "CompanyDecisionOut",
         "type": "object"
@@ -19430,6 +19481,24 @@
           }
         },
         "title": "CompanyDecisionReaffirmIn",
+        "type": "object"
+      },
+      "CompanyDecisionRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "CompanyDecisionRef",
         "type": "object"
       },
       "CompanyDecisionRejectIn": {
@@ -25143,6 +25212,24 @@
           "title"
         ],
         "title": "DecisionCreate",
+        "type": "object"
+      },
+      "DecisionDomainOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "DecisionDomainOut",
         "type": "object"
       },
       "DecisionDraft": {
