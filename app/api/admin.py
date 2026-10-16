@@ -17942,6 +17942,145 @@ async def run_reap_stuck_reviews(
     return {"ok": True, "details": result}
 
 
+class SourceTablesCell(BaseModel):
+    """Registered tables attributed to one source."""
+
+    count: int
+    basis: str
+    unlinked: int
+    distributable: int
+    unpackaged: int
+
+
+class SourceSyncCell(BaseModel):
+    """The freshest sync across a source's tables."""
+
+    errors: int
+    last_sync: str | None
+    age_minutes: int | None
+    title: str | None = None
+
+
+class SourceSemanticCell(BaseModel):
+    """Keboola-only: the master token and what the Metastore imported."""
+
+    token: bool
+    metrics: int
+    terms: int
+
+
+class SourceCostCell(BaseModel):
+    """BigQuery / Snowflake / Databricks query caps, as the operator wrote them."""
+
+    scan: str
+    materialize: str
+    title: str | None = None
+
+
+class SourceFileCell(BaseModel):
+    """SharePoint status inputs; the full cell stays on ``/source-pipelines``."""
+
+    certificate_status: str | None
+    crawl_status: str | None
+    collections_no_group: int
+
+
+class SourceNextStep(BaseModel):
+    """The one move that gets a source's data to a person."""
+
+    key: Literal["package", "share", "people"]
+    text: str
+    cta: str
+    href: str
+    verify_cta: str | None = None
+    verify_href: str | None = None
+
+
+class SourceFeedsCell(BaseModel):
+    """Packages holding a source's tables and who they reach (``people`` -1 = everyone)."""
+
+    packages: int
+    groups: int
+    people: int
+    next: SourceNextStep | None = None
+
+
+class DataSourceCard(BaseModel):
+    """One card on /admin/data-sources: a connection row or a derived source."""
+
+    id: str
+    name: str
+    source_type: str
+    derived: bool
+    is_default: bool
+    subtitle: str | None = None
+    settings_href: str | None = None
+    settings_label: str | None = None
+    tables: SourceTablesCell | None = None
+    sync: SourceSyncCell | None = None
+    semantic: SourceSemanticCell | None = None
+    cost: SourceCostCell | None = None
+    file_source: SourceFileCell | None = None
+    feeds: SourceFeedsCell | None = None
+
+
+class DataSourcesOverview(BaseModel):
+    """Every source on this instance, connection rows first, derived ones last."""
+
+    can_store_secrets: bool
+    sources: list[DataSourceCard]
+
+
+def _file_source_cell(cell: dict) -> SourceFileCell:
+    return SourceFileCell(
+        certificate_status=(cell.get("certificate") or {}).get("status"),
+        crawl_status=(cell.get("last_crawl") or {}).get("status"),
+        collections_no_group=(cell.get("identity") or {}).get("collections_no_group") or 0,
+    )
+
+
+def _data_source_card(row: dict, cells: dict) -> DataSourceCard:
+    file_source = cells.get("file_source")
+    return DataSourceCard(
+        id=str(row["id"]),
+        name=row.get("name") or str(row["id"]),
+        source_type=row.get("source_type") or "",
+        derived=bool(row.get("derived")),
+        is_default=bool(row.get("is_default")),
+        subtitle=row.get("subtitle"),
+        settings_href=row.get("settings_href"),
+        settings_label=row.get("settings_label"),
+        tables=cells.get("tables"),
+        sync=cells.get("sync"),
+        semantic=cells.get("semantic"),
+        cost=cells.get("cost"),
+        file_source=_file_source_cell(file_source) if file_source else None,
+        feeds=cells.get("feeds"),
+    )
+
+
+@router.get("/data-sources/overview", response_model=DataSourcesOverview)
+def get_data_sources_overview(
+    user: dict = Depends(require_admin),
+) -> DataSourcesOverview:
+    """Every source card with its pipeline cells, typed for the SPA.
+
+    - Same fold as ``/source-pipelines`` (``_source_inventory``), over the one connection read it made.
+    - Derived sources (no connection row) come last, as on the Jinja page.
+    - Plain ``def``: every call below is blocking I/O, so it runs in the thread pool.
+    """
+    from app.secrets_vault import can_store_secrets
+    from app.web.router import _source_inventory
+
+    inventory = _source_inventory(user=user)
+    pipelines = inventory["pipelines"]
+    rows = [*inventory["connections"], *inventory["derived"]]
+    return DataSourcesOverview(
+        can_store_secrets=can_store_secrets(),
+        sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
+    )
+
+
 @router.get("/source-pipelines")
 async def get_source_pipelines(
     user: dict = Depends(require_admin),
