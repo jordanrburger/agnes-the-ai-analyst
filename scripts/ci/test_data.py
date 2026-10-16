@@ -76,6 +76,19 @@ class DirectorySource(Source):
                 yield row
 
 
+def export_bucket(described: dict, url: str) -> str:
+    declared = (described.get("gcsPath") or {}).get("bucket")
+    if declared:
+        return str(declared)
+    parsed = urllib.parse.urlparse(url)
+    if parsed.hostname == "storage.googleapis.com":
+        return parsed.path.lstrip("/").split("/", 1)[0]
+    suffix = ".storage.googleapis.com"
+    if parsed.hostname and parsed.hostname.endswith(suffix):
+        return parsed.hostname[: -len(suffix)]
+    return ""
+
+
 class KeboolaSource(Source):
     def __init__(self, api_url: str, token: str, bucket: str, timeout_s: int) -> None:
         self.storage = Storage(api_url, token, timeout_s)
@@ -125,6 +138,7 @@ class KeboolaSource(Source):
         if not url:
             raise UploadError(f"export {table}: the file detail has no url")
         token = (described.get("gcsCredentials") or {}).get("access_token", "")
+        bucket = export_bucket(described, url)
         first = self.fetch(f"download {table}", url, {})
         if not described.get("isSliced"):
             yield first
@@ -134,6 +148,8 @@ class KeboolaSource(Source):
             if location.scheme == "gs":
                 if not token:
                     raise UploadError(f"export {table}: a gs:// slice needs the file's access token")
+                if not bucket or location.netloc != bucket:
+                    raise UploadError(f"export {table}: a slice names a bucket other than the export's")
                 api = f"{GCS_API}/{urllib.parse.quote(location.netloc, safe='')}/o/"
                 media = f"{api}{urllib.parse.quote(location.path.lstrip('/'), safe='')}?alt=media"
                 yield self.fetch(f"download {table}", media, {"Authorization": f"Bearer {token}"})

@@ -126,6 +126,18 @@ def test_coverage_rows_collapse_files_nearly_every_test_touches_into_one_shared_
     }
 
 
+def test_a_run_keeps_each_tests_latest_recorded_attempt() -> None:
+    def row(attempt: str, outcome: str) -> flakiness_score.Result:
+        return flakiness_score.Result("1", attempt, "schedule", "a" * 40, "", outcome, False, "01")
+
+    by_test = {
+        "t/test_x.py::kept": [row("1", "failed")],
+        "t/test_y.py::reran": [row("1", "failed"), row("2", "passed")],
+    }
+    (collected,) = shadow_recall.collect_runs(by_test, frozenset({"schedule"}))
+    assert collected.outcomes == {"t/test_x.py::kept": "failed", "t/test_y.py::reran": "passed"}
+
+
 @pytest.mark.parametrize(
     "url",
     [

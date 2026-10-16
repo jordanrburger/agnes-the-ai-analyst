@@ -50,17 +50,18 @@ class Run:
     outcomes: dict[str, str]
 
 
+def attempt_number(row: Result) -> int:
+    return int(row.run_attempt) if row.run_attempt.isdigit() else 0
+
+
 def collect_runs(by_test: dict[str, list[Result]], events: frozenset[str]) -> list[Run]:
     runs: dict[str, Run] = {}
-    latest_attempt: dict[str, int] = {}
-    for rows in by_test.values():
-        for row in rows:
-            attempt = int(row.run_attempt) if row.run_attempt.isdigit() else 0
-            latest_attempt[row.run_id] = max(latest_attempt.get(row.run_id, 0), attempt)
     for test_id, rows in by_test.items():
+        latest: dict[str, int] = {}
         for row in rows:
-            attempt = int(row.run_attempt) if row.run_attempt.isdigit() else 0
-            if row.event not in events or attempt != latest_attempt[row.run_id]:
+            latest[row.run_id] = max(latest.get(row.run_id, 0), attempt_number(row))
+        for row in rows:
+            if row.event not in events or attempt_number(row) != latest[row.run_id]:
                 continue
             run = runs.setdefault(
                 row.run_id, Run(row.run_id, row.event, row.head_sha, row.base_sha, row.recorded_at, {})
