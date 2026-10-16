@@ -2,6 +2,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError, errorDetail, fieldErrors, rawDetail, unwrap } from '../../api/errors'
 import type {
   BroadShareConfirmation,
+  DataAppCollaborators,
   DataAppDeployment,
   DataAppDeploymentDetail,
   DataAppDeploymentsList,
@@ -18,7 +19,15 @@ import type {
   DataAppSecretUnsetResult,
   DataAppStopResult,
   DataAppTable,
+  DataAppUsage,
 } from './types'
+
+interface LooseGet {
+  GET: (
+    path: string,
+    init: unknown,
+  ) => Promise<{ data?: unknown; error?: unknown; response: Response }>
+}
 
 async function readBody(response: Response): Promise<unknown> {
   try {
@@ -73,8 +82,34 @@ export function asBroadShareConfirmation(error: unknown): BroadShareConfirmation
   return null
 }
 
+export function asCollaboratorConfirmation(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null
+  try {
+    const detail = JSON.parse(error.message) as { error?: string; message?: string }
+    if (detail.error === 'collaborator_needs_confirmation') {
+      return detail.message ?? 'Adding a collaborator needs your confirmation.'
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
 export function dataAppDetailApi(api: ApiClient) {
   return {
+    collaborators: (slug: string): Promise<DataAppCollaborators> =>
+      unwrap(api.GET('/api/data-apps/{slug}/collaborators', { params: { path: { slug } } })),
+    setCollaborators: (
+      slug: string,
+      principals: { type: 'user' | 'group'; id: string }[],
+      confirmOwnerDataAccess: boolean,
+    ): Promise<DataAppCollaborators> =>
+      unwrap(
+        api.PUT('/api/data-apps/{slug}/collaborators', {
+          params: { path: { slug } },
+          body: { principals, confirm_owner_data_access: confirmOwnerDataAccess },
+        }),
+      ),
     get: (slug: string): Promise<DataAppDetail> =>
       unwrap(api.GET('/api/data-apps/{slug}', { params: { path: { slug } } })),
     patch: (slug: string, payload: DataAppPatchPayload): Promise<DataAppPatchResult> =>
@@ -97,6 +132,19 @@ export function dataAppDetailApi(api: ApiClient) {
       unwrap(
         api.GET('/api/data-apps/{slug}/logs', {
           params: { path: { slug }, query: { tail } },
+        }),
+      ),
+    usage: (slug: string, days: number): Promise<DataAppUsage> =>
+      unwrap(
+        (api as unknown as LooseGet).GET(`/api/data-apps/${encodeURIComponent(slug)}/usage`, {
+          params: { query: { days } },
+        }) as Promise<{ data?: DataAppUsage; error?: unknown; response: Response }>,
+      ),
+    setUsageTracking: (slug: string, enabled: boolean): Promise<DataAppPatchResult> =>
+      unwrap(
+        api.PATCH('/api/data-apps/{slug}', {
+          params: { path: { slug } },
+          body: { confirm_broad_share: false, usage_tracking: enabled } as DataAppPatchPayload,
         }),
       ),
     remove: (slug: string): Promise<void> =>
@@ -146,6 +194,23 @@ export function dataAppDetailApi(api: ApiClient) {
       unwrap(
         api.POST('/api/data-apps/{slug}/deployments/{deployment_id}/approve', {
           params: { path: { slug, deployment_id: deploymentId } },
+        }),
+      ),
+    unapproveDeployment: (slug: string, deploymentId: string): Promise<DataAppDeployment> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/deployments/{deployment_id}/unapprove', {
+          params: { path: { slug, deployment_id: deploymentId } },
+        }),
+      ),
+    setDeploymentNote: (
+      slug: string,
+      deploymentId: string,
+      note: string,
+    ): Promise<DataAppDeployment> =>
+      unwrap(
+        api.PATCH('/api/data-apps/{slug}/deployments/{deployment_id}', {
+          params: { path: { slug, deployment_id: deploymentId } },
+          body: { note },
         }),
       ),
     tables: (slug: string): Promise<{ tables: DataAppTable[] }> =>

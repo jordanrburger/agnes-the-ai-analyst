@@ -2333,10 +2333,30 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "One deployment's record of a hosted data app, including its captured runner log tail, was read.",
     ),
+    "data_app.usage_read": AuditEvent(
+        "data_app.usage_read",
+        "read",
+        "An owner or Admin read a hosted data app's usage: opens, unique viewers and who opened it.",
+    ),
+    "data_app.usage_tracking": AuditEvent(
+        "data_app.usage_tracking",
+        "mutation",
+        "Usage tracking was switched on or off for a hosted data app. Params carry the new state.",
+    ),
     "data_app.deployment_approve": AuditEvent(
         "data_app.deployment_approve",
         "mutation",
         "A hosted data app's succeeded deployment was approved for production, making it a rollback target.",
+    ),
+    "data_app.deployment_unapprove": AuditEvent(
+        "data_app.deployment_unapprove",
+        "mutation",
+        "A hosted data app deployment's approval was revoked, so it is no longer a rollback target.",
+    ),
+    "data_app.deployment_note": AuditEvent(
+        "data_app.deployment_note",
+        "mutation",
+        "A note on a hosted data app's deployment was set or cleared. Params carry the deployment id and the note length, never its text.",
     ),
     "data_app_files.secret.set": AuditEvent(
         "data_app_files.secret.set",
@@ -2352,6 +2372,17 @@ CATALOG: dict[str, AuditEvent] = {
         "data_app_files.secret.read",
         "read",
         "The presence status of the hosted data app files object-store credentials was read.",
+    ),
+    "data_app.collaborator_add": AuditEvent(
+        "data_app.collaborator_add",
+        "mutation",
+        "Users or groups were made collaborators of a data app; params carry the principals and whether the "
+        "owner-data-access confirmation was given.",
+    ),
+    "data_app.collaborator_remove": AuditEvent(
+        "data_app.collaborator_remove",
+        "mutation",
+        "Users or groups stopped being collaborators of a data app; params carry the principals.",
     ),
     "data_app.secret_set": AuditEvent(
         "data_app.secret_set",

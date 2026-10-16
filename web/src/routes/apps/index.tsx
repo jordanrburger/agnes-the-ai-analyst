@@ -21,6 +21,7 @@ import {
   type ViewId,
 } from '../../features/data-apps-index/state'
 import type { DataAppRow } from '../../features/data-apps-index/types'
+import { CollaboratorsEditor } from '../../features/data-app-detail/collaborators'
 import { ShareDialog } from '../../features/share-dialog/ShareDialog'
 import { toast } from '../../patterns/toast'
 import type { OverflowMenuItem } from '../../patterns'
@@ -217,10 +218,7 @@ function AppsIndexRoute() {
       <AppDetailsPanel
         api={api}
         row={all?.find((row) => row.slug === search.sel) ?? null}
-        canManage={
-          (all?.find((row) => row.slug === search.sel)?.owner_user_id ?? '') === userId ||
-          bootstrap.user.is_admin
-        }
+        canManage={all?.find((row) => row.slug === search.sel)?.can_edit === true}
         onClose={() => update({ sel: undefined })}
         onShare={(row) => setSharing(row)}
       />
@@ -230,6 +228,7 @@ function AppsIndexRoute() {
           request={{ resourceType: 'data_app', resourceId: sharing.slug, title: sharing.name }}
           onClose={() => setSharing(null)}
           onDeclinesSeen={() => undefined}
+          extra={<CollaboratorsEditor api={api} slug={sharing.slug} />}
           onSaved={() => {
             for (const queryKey of SHARING_QUERY_KEYS(sharing.slug)) {
               void queryClient.invalidateQueries({ queryKey })

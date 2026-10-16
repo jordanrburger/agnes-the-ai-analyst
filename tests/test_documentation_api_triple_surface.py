@@ -369,6 +369,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}": ("app show", "data_app_get"),
     "/api/data-apps/{slug}/deploy": ("app deploy", "data_app_deploy"),
     "/api/data-apps/{slug}/logs": ("app logs", "data_app_logs"),
+    "/api/data-apps/{slug}/usage": ("app usage", "data_app_usage"),
     # "Add artifacts to My Stack" — Stack membership for personal file
     # Collections (permission = ownership/sharing, not admin-RBAC grants).
     # POST (add) → stack_artefact_add; DELETE (remove) → stack_artefact_remove
@@ -434,6 +435,11 @@ _COHORT: dict[str, tuple[str, str]] = {
         "app deployments approve",
         "data_app_deployment_approve",
     ),
+    "/api/data-apps/{slug}/deployments/{deployment_id}/unapprove": (
+        "app deployments unapprove",
+        "data_app_deployment_unapprove",
+    ),
+    "/api/data-apps/{slug}/collaborators": ("app collaborators ls", "data_app_collaborators"),
     # Artifacts (spec 2026-09-15, plan Task 6). One cohort row per PATH (`_live_surface_paths` collapses
     # methods), matching the MCP foundation tool list of spec §15:
     # artifact_create/update/get/list/versions/diff/comments/comment/share,

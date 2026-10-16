@@ -23,7 +23,7 @@ export const VIEW_LABELS: Record<ViewId, string> = {
 
 export const VIEW_DESCRIPTIONS: Record<ViewId, string> = {
   all: 'Everything you can open: yours, and what others shared with you or with everyone.',
-  mine: 'Apps you own, including the ones your agents built for you.',
+  mine: 'Apps you own or collaborate on, including the ones your agents built for you.',
   shared: 'Apps sent to you or to one of your groups.',
 }
 
@@ -52,8 +52,9 @@ export function validateAppsSearch(raw: Record<string, unknown>): AppsSearch {
 }
 
 export function inView(view: ViewId, row: DataAppRow, userId: string): boolean {
-  if (view === 'mine') return row.owner_user_id === userId
-  if (view === 'shared') return row.owner_user_id !== userId
+  const collaborates = row.my_role === 'collaborator'
+  if (view === 'mine') return row.owner_user_id === userId || collaborates
+  if (view === 'shared') return row.owner_user_id !== userId && !collaborates
   return true
 }
 

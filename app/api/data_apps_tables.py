@@ -43,7 +43,7 @@ from app.api.data_apps import (
     _feature_gate,
     _get_row_or_404,
     _reject_linked,
-    _require_owner_or_admin,
+    _require_app_editor,
 )
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential
@@ -126,7 +126,7 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewe
     ``allow_viewer=True`` (ONLY the ``POST .../rows`` append route) additionally
     accepts a ``DataAppViewerPrincipal`` (a viewer-mode app writing with the
     viewer data token, `app/auth/data_app_viewer.py`) pinned to THIS exact
-    app. Declarations and stats are owner/Admin reads (docs/RBAC.md) and
+    app. Declarations and stats are owner/Admin/collaborator reads (docs/RBAC.md) and
     schema management is an app-level action the app performs with its own
     service token, so list/show/declare/delete refuse every principal. Both
     ``slug`` and ``app_id`` must match, so a token minted for app A can never
@@ -134,7 +134,7 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewe
     attribute-based rather than an ``isinstance`` on the class so the two
     modules stay decoupled; every other restricted principal
     (``SessionPrincipal``/``AgentPrincipal``) is refused. Note the principal
-    branch runs BEFORE ``_require_owner_or_admin``, which indexes ``user["id"]``
+    branch runs BEFORE ``_require_app_editor``, which indexes ``user["id"]``
     and would crash on the frozen dataclass.
     """
     if isinstance(user, PRINCIPAL_TYPES):
@@ -151,7 +151,7 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewe
         return "viewer_token", submitted_by, viewer_user_id
 
     _pin_service_scope(request, slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     _reject_linked(row)
     return _via_for(request), None, user["id"]
 
@@ -310,7 +310,7 @@ async def delete_data_app_table(slug: str, table: str, request: Request, user: A
     app_row = data_apps_repo().get_by_slug(slug)
     if app_row is not None and app_row.get("state") != "linked_hidden":
         _pin_service_scope(request, slug)
-        _require_owner_or_admin(user, app_row)
+        _require_app_editor(user, app_row)
         if _token_payload(request).get("scope", "").startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
             raise HTTPException(status_code=403, detail="service_token_cannot_delete")
         _reject_linked(app_row)

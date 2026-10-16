@@ -6940,10 +6940,12 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/rotate-credentials
 - /api/data-apps/runner-events
 - /api/data-apps/{slug}
+- /api/data-apps/{slug}/collaborators
 - /api/data-apps/{slug}/deploy
 - /api/data-apps/{slug}/deployments
 - /api/data-apps/{slug}/deployments/{deployment_id}
 - /api/data-apps/{slug}/deployments/{deployment_id}/approve
+- /api/data-apps/{slug}/deployments/{deployment_id}/unapprove
 - /api/data-apps/{slug}/deployments/{deployment_id}/rollback
 - /api/data-apps/{slug}/drafts
 - /api/data-apps/{slug}/drafts/{draft_slug}
@@ -6959,13 +6961,39 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/tables
 - /api/data-apps/{slug}/tables/{table}
 - /api/data-apps/{slug}/tables/{table}/rows
+- /api/data-apps/{slug}/usage
+
+**Usage statistics (Postgres-backed instances only).** Off by default per
+app: the owner or an Admin switches it on with `PATCH /{slug}` `{"usage_tracking":
+true}` (audit action `data_app.usage_tracking`; `false` stops recording and keeps
+what was recorded; `501` on a DuckDB-backed instance, `400 linked_app_not_hosted`
+for a linked app). While it is on, the app proxy records one open when a signed-in
+person loads one of the app's pages (a browser navigation, `GET` with
+`Sec-Fetch-Dest: document` or `iframe`, or an HTML `Accept` when that header is
+absent) and the app answers it with a success. Asset, XHR, polling and websocket
+requests, the holding page of a sleeping app, health checks, an in-chat preview
+and a draft app record nothing, and a recording failure never fails or slows the
+page. A person counts at most once per 15 minutes, as for artifact access
+analytics. `GET /{slug}/usage?days=` (1-365, default 30; owner, collaborator or Admin, `403`
+otherwise; audit read action `data_app.usage_read`) returns `{slug,
+usage_tracking, days, summary: {opens, unique_viewers, last_opened_at}, daily:
+[{day, opens, unique_viewers}], viewers: [{user_id, name, email, opens,
+last_opened_at}]}`; `daily` has one row per UTC day of the range, zero-filled, and
+`last_opened_at` is all-time. Rows keep one aggregate counter per app, UTC day
+and viewer, never individual requests, and are deleted with the app. `GET
+/api/data-apps` and `GET /{slug}` add `usage_tracking`; the list adds
+`opens_total` and `opens_unique` (all-time, `null` unless tracking is on and the
+caller is the owner or an Admin). CLI: `agnes app usage <slug> [--days N]
+[--json]` and `agnes app set <slug> --usage-tracking/--no-usage-tracking`. MCP:
+`data_app_usage(slug, days)` and the `usage_tracking` argument of
+`data_app_set_settings`.
 
 **Deployment history (Postgres-backed instances only).** Every deploy of a
 hosted app - `POST /{slug}/deploy`, a rollback, and the wake-on-request
 redeploy of a sleeping `recreate` app - leaves one row, including a deploy that
 failed or was refused (the row carries the short `error`). `GET /{slug}/deployments?limit=`
 (default 20, max 200, newest first) lists `{id, sha, mode, ref, trigger,
-triggered_by, started_at, finished_at, state, error, rollback_of, approval_state}`
+triggered_by, started_at, finished_at, state, error, rollback_of, approval_state, note}`
 without logs; `state` is `deploying`, `succeeded`, `failed` or `superseded` (a
 later success of the same mode replaced it, or a newer deploy started while
 this one was still `deploying`); `trigger` is `manual`, `rollback` or
@@ -6977,21 +7005,31 @@ deployment_not_found`. `POST /{slug}/deployments/{id}/approve` marks a
 `succeeded` or `superseded` deployment `final` (audited as
 `data_app.deployment_approve`); refused with `409 approve_target_not_succeeded`
 for one that never succeeded and `409 approve_target_already_final` for one
-already approved. `POST /{slug}/deployments/{id}/rollback` redeploys that
+already approved (an optional body `{"note": "..."}` stores a note while approving).
+`POST /{slug}/deployments/{id}/unapprove` sets an approved deployment back to
+`draft` (audited as `data_app.deployment_unapprove`); `409
+unapprove_target_not_approved` when it is not approved; the currently deployed
+version may be revoked, which only removes it as a rollback target.
+`PATCH /{slug}/deployments/{id}` with `{"note": "..."}` sets or clears
+(`""`) the deployment's free-text `note` (at most 500 characters, else `422
+{"error": "invalid_note", "max_length": 500}`; audited as
+`data_app.deployment_note` with the note length only); the note survives later
+deploys. `POST /{slug}/deployments/{id}/rollback` redeploys that
 deployment's sha through the same path as `POST /{slug}/deploy` with `sha`
 (trigger `rollback`, `rollback_of` set, audited as `data_app.rollback`); refused
 with `409 rollback_sha_unavailable` when the commit is no longer in the app's
 repo, `409 rollback_target_not_deployed` for a failed deployment,
 `409 rollback_target_not_approved` for a `draft` one, `400 prod_on_draft` for a
-draft and `400 external_repo_sha_unsupported` for an external repo. All four
-routes are owner/Admin only - a view grantee does not see deploy logs. History
+draft and `400 external_repo_sha_unsupported` for an external repo. All
+these routes are owner/Admin only - a view grantee does not see deploy logs. History
 is kept per app up to `data_apps.deployments_keep`
 (default 50, editable in `/admin/server-config`) and deleted with the app.
 `GET /{slug}` carries `last_deployment` `{id, sha, state, finished_at}` (viewers
 get no `id`). A DuckDB-backed instance answers `501 requires_postgres_backend`
-on these routes. CLI: `agnes app deployments ls|show|approve|rollback`. MCP:
+on these routes. CLI: `agnes app deployments ls|show|approve|unapprove|note|rollback`. MCP:
 `data_app_deployments_list`, `data_app_deployment_get`,
-`data_app_deployment_approve`,
+`data_app_deployment_approve`, `data_app_deployment_unapprove`,
+`data_app_deployment_note`,
 `data_app_deployment_rollback` (requires `confirm_sha`, the target sha prefix).
 
 `POST /{slug}/deploy` fast-forwards the app's internal git repo's

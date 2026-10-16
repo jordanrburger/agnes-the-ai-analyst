@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { IconButton } from '../../patterns/IconButton'
 import { Pencil } from '@keboola/design/icons'
 import { AppThumb } from '../data-apps-index/appArt'
 import type { DataAppDetail } from './types'
@@ -22,12 +22,10 @@ export function CoverMark({
         size={44}
       />
       {canEdit && (
-        <Button
-          type="button"
+        <IconButton
           variant="secondary"
           size="icon"
-          aria-label="Change cover image"
-          title="Change cover image"
+          label="Change the cover image"
           onClick={onEdit}
           style={{
             position: 'absolute',
@@ -41,7 +39,7 @@ export function CoverMark({
           }}
         >
           <Pencil aria-hidden size={11} />
-        </Button>
+        </IconButton>
       )}
     </span>
   )

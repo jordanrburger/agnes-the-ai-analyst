@@ -40,7 +40,8 @@ function DataAppDetailRoute() {
 
   const canManage =
     query.data !== undefined &&
-    (query.data.owner_user_id === bootstrap.user.id || bootstrap.user.is_admin)
+    (query.data.can_edit ??
+      (query.data.owner_user_id === bootstrap.user.id || bootstrap.user.is_admin))
 
   const form = useFormSections()
   const [editingDescription, setEditingDescription] = useState(false)
@@ -88,6 +89,7 @@ function DataAppDetailRoute() {
       }
       aside={(app) =>
         asideSections(app, {
+          api,
           canManage,
           isAdmin: bootstrap.user.is_admin,
           isOwner: app.owner_user_id === bootstrap.user.id,

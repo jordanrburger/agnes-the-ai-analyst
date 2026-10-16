@@ -9,9 +9,8 @@ import {
   TextInput,
 } from '@keboola/design'
 import {
-  Check,
   Trash2,
-  Undo2,
+  BarChart3,
   Database,
   FileText,
   History,
@@ -32,7 +31,8 @@ import {
   FactList,
   Timestamp,
   IndexBody,
-  ResultDialog,
+  IconButton,
+  InfoTip,
   StateView,
   type Column,
   type DetailSection,
@@ -44,30 +44,33 @@ import type { FormSections, SelectOption } from '../../patterns/FormPage'
 import { humanError } from '../../api/errorMessages'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { CompactDropZone } from './CompactDropZone'
+import { DeploymentsSection } from './deployments'
 import { FilesUnavailableNotice } from './FilesUnavailableNotice'
 import { useFilesQuery } from './useFilesQuery'
+import { UsageSection } from './usage'
+import { IDENTITY_COPY, OWNER_SHARED_WARNING } from './identityCopy'
 import { sharingReadout } from './present'
+import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
-  DEPLOYMENT_DETAIL_QUERY_KEY,
-  DEPLOYMENTS_QUERY_KEY,
   DETAIL_QUERY_KEY,
   LOGS_QUERY_KEY,
   SECRETS_QUERY_KEY,
   TABLES_QUERY_KEY,
   FILES_QUERY_KEY,
 } from './keys'
-import type {
-  DataAppDeployment,
-  DataAppDeploymentDetail,
-  DataAppDetail,
-  DataAppFile,
-  DataAppPatchResult,
-  DataAppTable,
-} from './types'
+import type { DataAppDetail, DataAppFile, DataAppPatchResult, DataAppTable } from './types'
 
 const IDENTITY_OPTIONS: SelectOption[] = [
-  { value: 'owner', label: "Owner — runs under the app owner's grants" },
-  { value: 'viewer', label: "Viewer — runs under each viewer's own grants" },
+  {
+    value: 'owner',
+    label: IDENTITY_COPY.owner.label,
+    hint: IDENTITY_COPY.owner.oneLiner,
+  },
+  {
+    value: 'viewer',
+    label: IDENTITY_COPY.viewer.label,
+    hint: IDENTITY_COPY.viewer.oneLiner,
+  },
 ]
 
 const SLEEP_MODE_OPTIONS: SelectOption[] = [
@@ -200,9 +203,15 @@ function AccessSection({
       return data as { group_ids?: string[] }
     },
   })
+  const collaborators = useCollaborators(api, app.slug)
   const names = new Map((groups.data ?? []).map((g) => [g.id, g.name]))
   const rows: AccessRow[] = [
     { id: 'owner', name: app.owner_email, access: 'Owner · full control' },
+    ...(collaborators.data?.collaborators ?? []).map((c) => ({
+      id: `collaborator:${c.type}:${c.id}`,
+      name: collaboratorLabel(c),
+      access: 'Can edit',
+    })),
     ...(state.data?.group_ids ?? []).map((id) => ({
       id,
       name: names.get(id) ?? id,
@@ -283,6 +292,7 @@ function IdentityForm({
   const queryClient = useQueryClient()
   const [confirmation, setConfirmation] = useState<{
     hint: string
+    identity: 'owner' | 'viewer'
     resolve: (confirmed: boolean) => void
   } | null>(null)
   const [generation, setGeneration] = useState(0)
@@ -323,7 +333,7 @@ function IdentityForm({
         throw error
       }
       const confirmed = await new Promise<boolean>((resolve) =>
-        setConfirmation({ hint: needed.hint, resolve }),
+        setConfirmation({ hint: needed.hint, identity, resolve }),
       )
       if (!confirmed) {
         setConfirmation(null)
@@ -353,6 +363,24 @@ function IdentityForm({
               label: 'Data identity',
               required: true,
               options: IDENTITY_OPTIONS,
+              tooltip: (
+                <>
+                  <p>{IDENTITY_COPY.owner.long}</p>
+                  <p>{IDENTITY_COPY.viewer.long}</p>
+                </>
+              ),
+              help: (values) => {
+                const viewer = values.data_identity === 'viewer'
+                const copy = viewer ? IDENTITY_COPY.viewer : IDENTITY_COPY.owner
+                return (
+                  <>
+                    {copy.long}
+                    {!viewer && app.visibility !== 'private' && (
+                      <strong style={{ display: 'block' }}>{OWNER_SHARED_WARNING}</strong>
+                    )}
+                  </>
+                )
+              },
             },
           ],
           values: { data_identity: app.data_identity },
@@ -364,7 +392,14 @@ function IdentityForm({
       <ConfirmAction
         open={confirmation !== null}
         title="This change needs confirmation"
-        body={confirmation?.hint}
+        body={
+          confirmation && (
+            <>
+              <p>{confirmation.hint}</p>
+              {confirmation.identity === 'owner' && <p>{IDENTITY_COPY.owner.long}</p>}
+            </>
+          )
+        }
         confirmLabel="Proceed anyway"
         busy={patch.isPending}
         tone="danger"
@@ -672,17 +707,15 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
       id: 'actions',
       header: '',
       cell: (r) => (
-        <Button
-          type="button"
+        <IconButton
           variant="secondary"
           size="small"
           disabled={remove.isPending}
-          aria-label={`Remove ${r.secret ? 'secret' : 'variable'} ${r.name}`}
-          title="Remove"
+          label={`Remove ${r.secret ? 'secret' : 'variable'} ${r.name}`}
           onClick={() => setRemoving(r)}
         >
           <Trash2 aria-hidden size={14} />
-        </Button>
+        </IconButton>
       ),
     },
   ]
@@ -753,177 +786,6 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
           setRemoving(null)
         }}
       />
-    </div>
-  )
-}
-
-function DeploymentDetailDialog({
-  api,
-  slug,
-  deploymentId,
-  onClose,
-}: {
-  api: ApiClient
-  slug: string
-  deploymentId: string
-  onClose: () => void
-}) {
-  const client = useMemo(() => dataAppDetailApi(api), [api])
-  const detail = useQuery({
-    queryKey: DEPLOYMENT_DETAIL_QUERY_KEY(slug, deploymentId),
-    queryFn: () => client.deploymentDetail(slug, deploymentId),
-  })
-
-  return (
-    <ResultDialog title="Deployment details" onClose={onClose}>
-      {detail.isPending ? (
-        <StateView state="loading" message="Loading deployment…" />
-      ) : detail.isError ? (
-        <StateView state="failed" message={errMessage(detail.error)} />
-      ) : (
-        <DeploymentDetailBody detail={detail.data as DataAppDeploymentDetail} />
-      )}
-    </ResultDialog>
-  )
-}
-
-function DeploymentDetailBody({ detail }: { detail: DataAppDeploymentDetail }) {
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-3">
-      <FactList
-        facts={[
-          { label: 'State', value: detail.state },
-          { label: 'Approval', value: detail.approval_state },
-          { label: 'Commit', value: detail.sha || '—' },
-          { label: 'Trigger', value: detail.trigger },
-          { label: 'Started', value: detail.started_at ?? '—' },
-          { label: 'Finished', value: detail.finished_at ?? '—' },
-          ...(detail.error ? [{ label: 'Error', value: detail.error }] : []),
-        ]}
-      />
-      {detail.deploy_check && (
-        <CodeBlock label="Deploy check" code={JSON.stringify(detail.deploy_check, null, 2)} />
-      )}
-      <CodeBlock label="Log tail" code={detail.log_tail || '(empty)'} />
-    </div>
-  )
-}
-
-function DeploymentsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
-  const client = useMemo(() => dataAppDetailApi(api), [api])
-  const queryClient = useQueryClient()
-  const [detailId, setDetailId] = useState<string | null>(null)
-
-  const list = useQuery({
-    queryKey: DEPLOYMENTS_QUERY_KEY(app.slug),
-    queryFn: () => client.deployments(app.slug),
-  })
-
-  const rollback = useMutation({
-    mutationFn: (deploymentId: string) => client.rollback(app.slug, deploymentId),
-    onSuccess: () => {
-      toast('Rollback triggered', 'success')
-      return Promise.all([
-        queryClient.invalidateQueries({ queryKey: DEPLOYMENTS_QUERY_KEY(app.slug) }),
-        queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) }),
-      ])
-    },
-    onError: (e: unknown) => toast.error(errMessage(e)),
-  })
-
-  const approve = useMutation({
-    mutationFn: (deploymentId: string) => client.approveDeployment(app.slug, deploymentId),
-    onSuccess: () => {
-      toast('Approved for production', 'success')
-      return queryClient.invalidateQueries({ queryKey: DEPLOYMENTS_QUERY_KEY(app.slug) })
-    },
-    onError: (e: unknown) => toast.error(errMessage(e)),
-  })
-
-  const columns: Column<DataAppDeployment>[] = [
-    {
-      id: 'state',
-      header: 'State',
-      cell: (d) =>
-        d.state === 'succeeded' || d.state === 'superseded'
-          ? `${d.state} · ${d.approval_state === 'final' ? 'approved' : 'draft'}`
-          : d.state,
-    },
-    { id: 'commit', header: 'Commit', cell: (d) => <code>{(d.sha || '—').slice(0, 12)}</code> },
-    { id: 'trigger', header: 'Trigger', cell: (d) => d.trigger },
-    { id: 'started', header: 'Started', cell: (d) => <Timestamp value={d.started_at} /> },
-    {
-      id: 'actions',
-      header: '',
-      cell: (d) => {
-        const deployed = d.state === 'succeeded' || d.state === 'superseded'
-        return (
-          <div className="tw:flex tw:gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              onClick={() => setDetailId(d.id)}
-            >
-              Details
-            </Button>
-            {deployed && d.approval_state !== 'final' && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="small"
-                disabled={approve.isPending}
-                aria-label="Approve for rollback"
-                title="Approve"
-                onClick={() => approve.mutate(d.id)}
-              >
-                <Check aria-hidden size={14} />
-              </Button>
-            )}
-            {!app.is_draft && deployed && d.approval_state === 'final' && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="small"
-                disabled={rollback.isPending}
-                aria-label="Roll back to this deployment"
-                title="Roll back"
-                onClick={() => rollback.mutate(d.id)}
-              >
-                <Undo2 aria-hidden size={14} />
-              </Button>
-            )}
-          </div>
-        )
-      },
-    },
-  ]
-
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-4">
-      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        Newest first.{' '}
-        {app.is_draft
-          ? 'A draft records no commit, so there is nothing to roll back to.'
-          : 'A succeeded deploy starts as a draft version — approve it to make it a rollback target.'}
-      </p>
-      <IndexBody
-        columns={columns}
-        rows={list.data?.deployments ?? []}
-        rowKey={(d) => d.id}
-        state={list.isPending ? 'loading' : 'ready'}
-        tableClassName="ds-table"
-        messages={{ loading: 'Loading…', empty: 'No deployments yet.' }}
-        view="table"
-      />
-      {detailId && (
-        <DeploymentDetailDialog
-          api={api}
-          slug={app.slug}
-          deploymentId={detailId}
-          onClose={() => setDetailId(null)}
-        />
-      )}
     </div>
   )
 }
@@ -1021,17 +883,15 @@ export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail 
       id: 'actions',
       header: '',
       cell: (f) => (
-        <Button
-          type="button"
+        <IconButton
           variant="secondary"
           size="small"
           disabled={remove.isPending}
-          aria-label={`Delete file ${f.path}`}
-          title="Delete file"
+          label={`Delete file ${f.path}`}
           onClick={() => remove.mutate(f.path)}
         >
           <Trash2 aria-hidden size={14} />
-        </Button>
+        </IconButton>
       ),
     },
   ]
@@ -1112,6 +972,7 @@ export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail 
 }
 
 interface AsideContext {
+  api: ApiClient
   canManage: boolean
   isAdmin: boolean
   isOwner: boolean
@@ -1160,10 +1021,20 @@ function checkOf(app: DataAppDetail): { tone: 'warn' | 'neutral'; text: string }
   return { tone: 'neutral', text: 'Not running yet — deploy it to open it.' }
 }
 
+const ROLE_LABELS = {
+  owner: 'Owner',
+  admin: 'Admin',
+  collaborator: 'Collaborator',
+  viewer: 'Viewer',
+} as const
+
 function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
   const hosted = app.kind === 'hosted'
   const check = checkOf(app)
-  const role = ctx.isOwner ? 'Owner' : ctx.isAdmin ? 'Admin' : 'Viewer'
+  const role =
+    ROLE_LABELS[app.my_role ?? (ctx.isOwner ? 'owner' : ctx.isAdmin ? 'admin' : 'viewer')]
+  const collaborators = useCollaborators(ctx.api, app.slug, ctx.canManage)
+  const collaboratorNames = (collaborators.data?.collaborators ?? []).map(collaboratorLabel)
   const facts: Fact[] = [
     { label: 'Status', value: app.state_label },
     { label: 'Reach', value: sharingReadout(app) },
@@ -1192,14 +1063,24 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
           </span>
         )}
       </Block>
+      {ctx.canManage && collaboratorNames.length > 0 && (
+        <Block title="Who can change it" icon={<Users aria-hidden size={14} />}>
+          <span style={{ fontSize: 14, overflowWrap: 'anywhere' }}>
+            {collaboratorNames.join(', ')}
+          </span>
+        </Block>
+      )}
       {hosted && (
         <Block title="Data" icon={<Database aria-hidden size={14} />}>
           <strong style={{ fontSize: 14 }}>
             {app.data_identity === 'viewer' ? "Each viewer's own grants" : "The owner's grants"}
           </strong>
+          <InfoTip label="What does this mean?">
+            {IDENTITY_COPY[app.data_identity === 'viewer' ? 'viewer' : 'owner'].long}
+          </InfoTip>
           {ctx.canManage && (
             <span>
-              <a href="#identity">Change data</a>
+              <a href="#identity">Change who the data is read as</a>
             </span>
           )}
         </Block>
@@ -1307,7 +1188,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       title: 'Deployments',
       meta: 'Versions: approve one, or roll back to it',
       collapsible: 'closed',
-      body: <DeploymentsSection api={ctx.api} app={app} />,
+      body: <DeploymentsSection api={ctx.api} app={app} canChat={ctx.canChat} />,
     })
     if (!app.is_draft) {
       sections.push({
@@ -1327,6 +1208,16 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       collapsible: 'closed',
       body: <FilesSection api={ctx.api} app={app} />,
     })
+    if (!app.is_draft) {
+      sections.push({
+        id: 'usage',
+        icon: <BarChart3 aria-hidden size={16} />,
+        title: 'Usage',
+        meta: 'How often the app is opened and by whom',
+        collapsible: 'closed',
+        body: <UsageSection api={ctx.api} app={app} form={ctx.form} />,
+      })
+    }
     sections.push({
       id: 'logs',
       icon: <Terminal aria-hidden size={16} />,

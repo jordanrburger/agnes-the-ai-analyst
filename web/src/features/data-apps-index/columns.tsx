@@ -9,7 +9,7 @@ import {
 } from '../../patterns'
 import { STATUS_INK, type StatusTone } from '../../theme/status-ink'
 import { AppArt } from './appArt'
-import type { DataAppRow } from './types'
+import { opensOf, type DataAppRow } from './types'
 
 type BadgeColor = 'green-inverse' | 'blue-inverse' | 'amber-inverse' | 'red' | 'gray-inverse'
 
@@ -83,9 +83,11 @@ export function dataAppCard(
   onActivate?: () => void,
 ) {
   const deployed = row.kind === 'linked' ? null : row.last_deploy_at
+  const opens = opensOf(row)
   const meta: ReactNode[] = [
     row.kind === 'linked' ? 'Keboola' : row.owner_email,
     ...(deployed ? [<Timestamp key="deployed" value={deployed} />] : []),
+    ...(opens ? [`${opens.total} ${opens.total === 1 ? 'open' : 'opens'}`] : []),
   ]
   return (
     <IndexCardLink

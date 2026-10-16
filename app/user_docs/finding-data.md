@@ -11,7 +11,7 @@ The [Library](/library) is where you see everything your agents can draw on: dat
 
 Open [Library](/library). It has two tabs:
 
-- **Knowledge**: what {{ brand }} *knows*. That means data packages, recipes, your files and artifacts, memory domains and, if your instance has them turned on, hosted apps.
+- **Knowledge**: what {{ brand }} *knows*. That means data packages, recipes, your files and artifacts, memory domains and, if your instance has them turned on, hosted apps and the tables those apps collect.
 - **Capabilities**: what your agents can *do*. That means skills, plugins, agent templates and connections to other systems (see [Skills and plugins](/documentation/skills-and-plugins)).
 
 Use the search box to find something by name or description. Open the **Filter** menu to narrow the list by type or source. Every row opens a detail page.
@@ -56,6 +56,12 @@ Admins grant each package at one of two levels:
 A package marked **Coming soon** is not published yet, so it cannot be copied to your computer until an admin publishes it.
 
 This choice only matters if you work with {{ brand }} from the command line or Claude Code, and it only affects speed, not access. In the web chat, your data is queried on the server either way.
+
+## Tables your apps collect
+
+If your instance runs hosted apps and an app saves what people submit into its own tables, those tables are listed in the [Library](/library) as **App table** rows, next to the data packages. A row shows the table's name, the app it belongs to (select the app to open its page), its description, how many columns and rows it has and who owns it. Search matches the table name, the app name and the column names. `agnes library show data_app_table <table>` prints the columns and their types and an example `agnes query` for the table.
+
+Only the app's owner, its collaborators and admins can see these rows and query these tables. Sharing the app itself does not share its tables, and a person without access sees nothing about them. To give more people the data, ask a package manager to add the table to a data package. You cannot add or remove an App table from your agents' stack, so the row has no **Add to my agents** button.
 
 ## Table detail pages
 

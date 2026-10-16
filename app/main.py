@@ -732,9 +732,11 @@ from app.api.cowork_bundle import (
 from app.api.data import router as data_router
 from app.api.data_apps import router as data_apps_router
 from app.api.data_apps_deployments import router as data_apps_deployments_router
+from app.api.data_apps_usage import router as data_apps_usage_router
 from app.api.data_apps_files import router as data_apps_files_router
 from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
+from app.api.data_apps_collaborators import router as data_apps_collaborators_router
 from app.api.data_apps_secrets import router as data_apps_secrets_router
 from app.api.data_apps_tables import router as data_apps_tables_router
 from app.api.data_packages import router as data_packages_router
@@ -3972,7 +3974,9 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_tables_router)
     app.include_router(data_apps_files_router)
     app.include_router(data_apps_secrets_router)
+    app.include_router(data_apps_collaborators_router)
     app.include_router(data_apps_deployments_router)
+    app.include_router(data_apps_usage_router)
 
     # Web UI for hosted data apps: GET /apps (list) + GET /apps/detail/{slug}
     # (detail) — see app/web/router.py's `apps_web_router`. MUST be

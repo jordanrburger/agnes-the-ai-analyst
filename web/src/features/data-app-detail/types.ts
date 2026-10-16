@@ -1,6 +1,8 @@
 import type { components } from '../../api/schema'
 
 export type DataAppDetail = components['schemas']['DataAppDetailOut']
+export type DataAppCollaborator = components['schemas']['CollaboratorOut']
+export type DataAppCollaborators = components['schemas']['CollaboratorsOut']
 export type DataAppPatchPayload = components['schemas']['PatchDataAppRequest']
 export type DataAppPatchResult = components['schemas']['DataAppPatchOut']
 export type DataAppDeployResult = components['schemas']['DataAppDeployOut']
@@ -16,6 +18,25 @@ export type DataAppDeploymentDetail = components['schemas']['DataAppDeploymentDe
 export type DataAppFile = components['schemas']['DataAppFileOut']
 export type DataAppFilesList = components['schemas']['DataAppFilesOut']
 export type DataAppFilePutResult = components['schemas']['DataAppFilePutOut']
+
+export interface DataAppUsage {
+  slug: string
+  usage_tracking: boolean
+  days: number
+  summary: { opens: number; unique_viewers: number; last_opened_at: string | null }
+  daily: { day: string; opens: number; unique_viewers: number }[]
+  viewers: {
+    user_id: string
+    name: string
+    email: string | null
+    opens: number
+    last_opened_at: string | null
+  }[]
+}
+
+export function usageTrackingOf(app: object): boolean {
+  return (app as { usage_tracking?: boolean | null }).usage_tracking === true
+}
 
 export interface DataAppReadiness {
   state: string

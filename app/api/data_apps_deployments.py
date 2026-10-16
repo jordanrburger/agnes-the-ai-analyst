@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -13,7 +13,7 @@ from app.api.data_apps import (
     _feature_gate,
     _get_row_or_404,
     _reject_linked,
-    _require_owner_or_admin,
+    _require_app_editor,
     require_data_app_authoring,
     run_recorded_deploy,
 )
@@ -39,11 +39,20 @@ class DataAppDeploymentOut(BaseModel):
     error: str
     rollback_of: str | None = None
     approval_state: str
+    note: str = ""
 
 
 class DataAppDeploymentDetailOut(DataAppDeploymentOut):
     deploy_check: dict[str, Any] | None = None
     log_tail: str
+
+
+class DeploymentNoteRequest(BaseModel):
+    note: str
+
+
+class DeploymentApproveRequest(BaseModel):
+    note: str | None = None
 
 
 class DataAppDeploymentsOut(BaseModel):
@@ -54,9 +63,19 @@ class DataAppDeploymentsOut(BaseModel):
 def _authorized_row(slug: str, user: dict) -> dict:
     _feature_gate()
     row = _get_row_or_404(slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     _reject_linked(row)
     return row
+
+
+def _validated_note(note: str) -> str:
+    note = note.strip()
+    if len(note) > deployments.NOTE_MAX_CHARS:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid_note", "max_length": deployments.NOTE_MAX_CHARS},
+        )
+    return note
 
 
 def _deployment_or_404(app_id: str, deployment_id: str) -> dict:
@@ -128,14 +147,20 @@ async def rollback_data_app_deployment(
     dependencies=[Depends(reject_keboola_header_credential)],
     response_model=DataAppDeploymentOut,
 )
-def approve_data_app_deployment(slug: str, deployment_id: str, user: dict = Depends(require_data_app_authoring)):
+def approve_data_app_deployment(
+    slug: str,
+    deployment_id: str,
+    payload: DeploymentApproveRequest | None = Body(default=None),
+    user: dict = Depends(require_data_app_authoring),
+):
     row = _authorized_row(slug, user)
+    note = _validated_note(payload.note) if payload is not None and payload.note is not None else None
     target = _deployment_or_404(row["id"], deployment_id)
     if target["state"] not in ("succeeded", "superseded"):
         raise HTTPException(status_code=409, detail="approve_target_not_succeeded")
     if target["approval_state"] == "final":
         raise HTTPException(status_code=409, detail="approve_target_already_final")
-    approved = data_app_deployments_repo().approve(row["id"], deployment_id)
+    approved = data_app_deployments_repo().approve(row["id"], deployment_id, note)
     if approved is None:
         raise HTTPException(status_code=409, detail="approve_target_not_succeeded")
     log_safe(
@@ -145,3 +170,51 @@ def approve_data_app_deployment(slug: str, deployment_id: str, user: dict = Depe
         params={"deployment_id": deployment_id, "sha": approved["sha"]},
     )
     return deployments.serialize(approved)
+
+
+@router.post(
+    "/{slug}/deployments/{deployment_id}/unapprove",
+    dependencies=[Depends(reject_keboola_header_credential)],
+    response_model=DataAppDeploymentOut,
+)
+def unapprove_data_app_deployment(slug: str, deployment_id: str, user: dict = Depends(require_data_app_authoring)):
+    row = _authorized_row(slug, user)
+    target = _deployment_or_404(row["id"], deployment_id)
+    if target["approval_state"] != "final":
+        raise HTTPException(status_code=409, detail="unapprove_target_not_approved")
+    revoked = data_app_deployments_repo().unapprove(row["id"], deployment_id)
+    if revoked is None:
+        raise HTTPException(status_code=409, detail="unapprove_target_not_approved")
+    log_safe(
+        user_id=user["id"],
+        action="data_app.deployment_unapprove",
+        resource=f"data_app:{slug}",
+        params={"deployment_id": deployment_id, "sha": revoked["sha"]},
+    )
+    return deployments.serialize(revoked)
+
+
+@router.patch(
+    "/{slug}/deployments/{deployment_id}",
+    dependencies=[Depends(reject_keboola_header_credential)],
+    response_model=DataAppDeploymentOut,
+)
+def set_data_app_deployment_note(
+    slug: str,
+    deployment_id: str,
+    payload: DeploymentNoteRequest,
+    user: dict = Depends(require_data_app_authoring),
+):
+    row = _authorized_row(slug, user)
+    note = _validated_note(payload.note)
+    _deployment_or_404(row["id"], deployment_id)
+    updated = data_app_deployments_repo().set_note(row["id"], deployment_id, note)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="deployment_not_found")
+    log_safe(
+        user_id=user["id"],
+        action="data_app.deployment_note",
+        resource=f"data_app:{slug}",
+        params={"deployment_id": deployment_id, "note_length": len(note)},
+    )
+    return deployments.serialize(updated)

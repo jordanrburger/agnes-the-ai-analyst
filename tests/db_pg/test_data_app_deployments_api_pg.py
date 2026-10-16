@@ -456,6 +456,81 @@ class TestRollback:
         assert resp.status_code == 403
 
 
+class TestUnapprove:
+    def test_approve_revoke_rollback_refused_approve_again(self, env):
+        _two_deploys(env)
+        target = _list(env).json()["deployments"][-1]
+        base = f"/api/data-apps/{env['slug']}/deployments/{target['id']}"
+        headers = _auth(env["owner_token"])
+        client = env["client"]
+        assert client.post(f"{base}/unapprove", headers=headers).json()["detail"] == "unapprove_target_not_approved"
+        assert _approve(env, target["id"]).status_code == 200
+        revoked = client.post(f"{base}/unapprove", headers=headers)
+        assert revoked.status_code == 200, revoked.text
+        assert revoked.json()["approval_state"] == "draft"
+        refused = client.post(f"{base}/rollback", headers=headers)
+        assert refused.status_code == 409
+        assert refused.json()["detail"] == "rollback_target_not_approved"
+        assert _approve(env, target["id"]).status_code == 200
+
+
+class TestNote:
+    def _patch(self, env, deployment_id, note, token=None):
+        return env["client"].patch(
+            f"/api/data-apps/{env['slug']}/deployments/{deployment_id}",
+            json={"note": note},
+            headers=_auth(token or env["owner_token"]),
+        )
+
+    def test_set_and_clear_a_note(self, env):
+        _two_deploys(env)
+        target = _list(env).json()["deployments"][-1]
+        assert target["note"] == ""
+        resp = self._patch(env, target["id"], "  first version is broken, do not roll back  ")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["note"] == "first version is broken, do not roll back"
+        listed = {d["id"]: d for d in _list(env).json()["deployments"]}
+        assert listed[target["id"]]["note"] == "first version is broken, do not roll back"
+        detail = env["client"].get(
+            f"/api/data-apps/{env['slug']}/deployments/{target['id']}", headers=_auth(env["owner_token"])
+        )
+        assert detail.json()["note"] == "first version is broken, do not roll back"
+        assert self._patch(env, target["id"], "").json()["note"] == ""
+
+    def test_the_limit_and_non_owner_refusal(self, env):
+        _two_deploys(env)
+        target = _list(env).json()["deployments"][-1]
+        too_long = self._patch(env, target["id"], "x" * 501)
+        assert too_long.status_code == 422
+        assert too_long.json()["detail"] == {"error": "invalid_note", "max_length": 500}
+        assert self._patch(env, target["id"], "x" * 500).status_code == 200
+        assert self._patch(env, target["id"], "nope", token=env["other_token"]).status_code == 403
+        assert self._patch(env, "missing", "nope").status_code == 404
+
+    def test_approve_can_carry_a_note(self, env):
+        _two_deploys(env)
+        target = _list(env).json()["deployments"][-1]
+        resp = env["client"].post(
+            f"/api/data-apps/{env['slug']}/deployments/{target['id']}/approve",
+            json={"note": "known good"},
+            headers=_auth(env["owner_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["approval_state"] == "final"
+        assert resp.json()["note"] == "known good"
+
+    def test_the_note_survives_a_later_deploy(self, env):
+        _commit(env["slug"], env["data_dir"], "one")
+        _deploy(env)
+        first = _list(env).json()["deployments"][0]
+        assert self._patch(env, first["id"], "do not roll back to this").status_code == 200
+        _commit(env["slug"], env["data_dir"], "two")
+        _deploy(env)
+        by_id = {d["id"]: d for d in _list(env).json()["deployments"]}
+        assert by_id[first["id"]]["state"] == "superseded"
+        assert by_id[first["id"]]["note"] == "do not roll back to this"
+
+
 class TestDelete:
     def test_deleting_the_app_deletes_its_history(self, env):
         from src.repositories import data_app_deployments_repo

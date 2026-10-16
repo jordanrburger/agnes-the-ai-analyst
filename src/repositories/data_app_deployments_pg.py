@@ -9,7 +9,7 @@ from sqlalchemy.engine import Engine
 
 _SUMMARY_COLUMNS = (
     "id, app_id, sha, mode, ref, trigger, triggered_by, started_at, finished_at, state, error, rollback_of, "
-    "approval_state"
+    "approval_state, note"
 )
 _FULL_COLUMNS = f"{_SUMMARY_COLUMNS}, deploy_check, log_tail"
 
@@ -164,18 +164,54 @@ class DataAppDeploymentsPgRepository:
         rows = self.list_for_app(app_id, limit=1)
         return rows[0] if rows else None
 
-    def approve(self, app_id: str, deployment_id: str) -> dict[str, Any] | None:
+    def approve(self, app_id: str, deployment_id: str, note: str | None = None) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             row = (
                 conn.execute(
                     sa.text(
                         f"""
-                        UPDATE data_app_deployments SET approval_state = 'final'
+                        UPDATE data_app_deployments SET approval_state = 'final', note = COALESCE(:note, note)
                         WHERE app_id = :app_id AND id = :id AND state IN ('succeeded', 'superseded')
                         RETURNING {_SUMMARY_COLUMNS}
                         """
                     ),
+                    {"app_id": app_id, "id": deployment_id, "note": note},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def unapprove(self, app_id: str, deployment_id: str) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"""
+                        UPDATE data_app_deployments SET approval_state = 'draft'
+                        WHERE app_id = :app_id AND id = :id AND approval_state = 'final'
+                        RETURNING {_SUMMARY_COLUMNS}
+                        """
+                    ),
                     {"app_id": app_id, "id": deployment_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def set_note(self, app_id: str, deployment_id: str, note: str) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"""
+                        UPDATE data_app_deployments SET note = :note
+                        WHERE app_id = :app_id AND id = :id
+                        RETURNING {_SUMMARY_COLUMNS}
+                        """
+                    ),
+                    {"app_id": app_id, "id": deployment_id, "note": note},
                 )
                 .mappings()
                 .first()

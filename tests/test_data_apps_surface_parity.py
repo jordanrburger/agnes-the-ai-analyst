@@ -21,6 +21,8 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     "deploy": ("POST /api/data-apps/{slug}/deploy", "app deploy", "data_app_deploy"),
     "stop": ("POST /api/data-apps/{slug}/stop", "app stop", "data_app_stop"),
     "logs": ("GET /api/data-apps/{slug}/logs", "app logs", "data_app_logs"),
+    "usage": ("GET /api/data-apps/{slug}/usage", "app usage", "data_app_usage"),
+    "set_usage_tracking": ("PATCH /api/data-apps/{slug}", "app set", "data_app_set_settings"),
     "readiness": ("GET /api/data-apps/{slug}/readiness", "app readiness", "data_app_readiness"),
     "draft_create": ("POST /api/data-apps/{slug}/drafts", "app draft create", "data_app_create_draft"),
     "draft_delete": ("DELETE /api/data-apps/{slug}/drafts/{draft_slug}", "app draft delete", "data_app_delete_draft"),
@@ -32,6 +34,12 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     ),
     "share_get": ("GET /api/sharing/groups", "app share", "data_app_share_get"),
     "share_set": ("PUT /api/sharing/{resource_type}/{resource_id}", "app share", "data_app_share"),
+    "collaborators_list": ("GET /api/data-apps/{slug}/collaborators", "app collaborators ls", "data_app_collaborators"),
+    "collaborators_set": (
+        "PUT /api/data-apps/{slug}/collaborators",
+        "app collaborators add",
+        "data_app_collaborator_add",
+    ),
     "tables_list": ("GET /api/data-apps/{slug}/tables", "app tables list", "data_app_tables_list"),
     "tables_show": (
         "GET /api/data-apps/{slug}/tables/{table}",
@@ -72,6 +80,16 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
         "app deployments approve",
         "data_app_deployment_approve",
     ),
+    "deployments_unapprove": (
+        "POST /api/data-apps/{slug}/deployments/{deployment_id}/unapprove",
+        "app deployments unapprove",
+        "data_app_deployment_unapprove",
+    ),
+    "deployments_note": (
+        "PATCH /api/data-apps/{slug}/deployments/{deployment_id}",
+        "app deployments note",
+        "data_app_deployment_note",
+    ),
 }
 
 UI_SURFACE: dict[str, tuple[str, str]] = {
@@ -88,11 +106,15 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "deploy": ("data_app_detail.html", "dda-deploy-btn"),
     "stop": ("data_app_detail.html", "dda-stop-btn"),
     "logs": ("data_app_detail.html", "dda-logs"),
+    "usage": ("", "exempt: usage is shown in the Usage section of the React app page"),
+    "set_usage_tracking": ("", "exempt: the Usage tracking switch lives in the React app page settings"),
     "readiness": ("data_app_detail.html", "dda-readiness"),
     "draft_create": ("", "exempt: drafts are created from a coding session, never from the detail page"),
     "draft_delete": ("data_app_detail.html", "dda-delete-btn"),
     "git_credential": ("", "exempt: mints a git credential for a terminal clone, no browser use"),
     "preview_grant": ("", "exempt: mints the in-chat preview iframe cookie, a browser-only artifact"),
+    "collaborators_list": ("", "exempt: collaborators are shown and edited in the React share dialog of the app page"),
+    "collaborators_set": ("", "exempt: collaborators are shown and edited in the React share dialog of the app page"),
     "share_get": ("data_app_detail.html", "dda-vis"),
     "share_set": ("data_app_detail.html", "dda-vis"),
     "tables_list": ("data_app_detail.html", "dda-tables-panel"),
@@ -111,6 +133,8 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "deployments_show": ("data_app_detail.html", "dda-deployment-detail"),
     "deployments_rollback": ("data_app_detail.html", "dda-deployments-panel"),
     "deployments_approve": ("data_app_detail.html", "dda-deployments-panel"),
+    "deployments_note": ("data_app_detail.html", "dda-deployments-panel"),
+    "deployments_unapprove": ("data_app_detail.html", "dda-deployments-panel"),
 }
 
 EXEMPT_ROUTES: dict[str, str] = {

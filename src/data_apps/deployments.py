@@ -8,6 +8,7 @@ from app.instance_config import get_value
 LOG_TAIL_MAX_BYTES = 64 * 1024
 LOG_TAIL_LINES = 500
 ERROR_MAX_CHARS = 500
+NOTE_MAX_CHARS = 500
 SHA_MAX_CHARS = 64
 DEPLOY_CHECK_MAX_FINDINGS = 20
 DEPLOY_CHECK_MAX_BYTES = 16 * 1024
@@ -87,6 +88,7 @@ def serialize(item: dict[str, Any], *, full: bool = False) -> dict[str, Any]:
         "error": item["error"],
         "rollback_of": item["rollback_of"],
         "approval_state": item.get("approval_state", "draft"),
+        "note": item.get("note") or "",
     }
     if full:
         out["deploy_check"] = item.get("deploy_check")

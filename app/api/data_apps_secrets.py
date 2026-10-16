@@ -10,7 +10,7 @@ from app.api.data_apps import (
     _feature_gate,
     _get_row_or_404,
     _reject_linked,
-    _require_owner_or_admin,
+    _require_app_editor,
     release_op_lease,
     require_op_lease,
 )
@@ -81,14 +81,14 @@ def _validated_name(name: str) -> str:
 def _authorised_row(slug: str, user: dict) -> dict:
     _feature_gate()
     row = _get_row_or_404(slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     _reject_linked(row)
     return row
 
 
 @router.get("/{slug}/secrets", response_model=DataAppSecretsListOut)
 async def list_data_app_secrets(slug: str, user: dict = Depends(get_current_user)):
-    """Names of the secrets stored for an app, never their values — owner or Admin."""
+    """Names of the secrets stored for an app, never their values — owner, Admin or collaborator."""
     row = _authorised_row(slug, user)
     values, updated = _load(row)
     log_safe(user_id=user["id"], action="data_app.secrets_list", resource=f"data_app:{slug}", params={})
@@ -102,7 +102,7 @@ def set_data_app_secret(
     payload: SecretValueBody,
     user: dict = Depends(get_current_user),
 ):
-    """Set or rotate ONE secret, leaving the others untouched — owner or Admin.
+    """Set or rotate ONE secret, leaving the others untouched — owner, Admin or collaborator.
 
     The value is write-only: no endpoint ever returns it. A running app keeps
     the previous value until it is redeployed (``redeploy_required``).
@@ -130,7 +130,7 @@ def set_data_app_secret(
 
 @router.delete("/{slug}/secrets/{name}", response_model=DataAppSecretUnsetOut)
 def unset_data_app_secret(slug: str, name: str, user: dict = Depends(get_current_user)):
-    """Remove ONE secret — owner or Admin. A running app keeps it until redeployed."""
+    """Remove ONE secret — owner, Admin or collaborator. A running app keeps it until redeployed."""
     row = _authorised_row(slug, user)
     holder = require_op_lease(slug)
     try:

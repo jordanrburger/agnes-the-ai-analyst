@@ -1,4 +1,5 @@
-import { Button, TextInput } from '@keboola/design'
+import { TextInput } from '@keboola/design'
+import { IconButton } from '../../patterns/IconButton'
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -8,6 +9,7 @@ import { toast } from '../../patterns/toast'
 import { ConfirmAction, type OverflowMenuItem } from '../../patterns'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { dataAppDetailApi } from './api'
+import { CollaboratorsEditor } from './collaborators'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS } from './keys'
 import type { DataAppDetail } from './types'
 
@@ -81,11 +83,11 @@ export function useDataAppHeaderActions(
   if (!app) return undefined
 
   const secondaryAction = app.reachable ? (
-    <Button asChild variant="secondary">
+    <IconButton asChild variant="secondary" label="Open the app in a new tab">
       <a href={app.url} target="_blank" rel="noopener noreferrer">
         Open ↗
       </a>
-    </Button>
+    </IconButton>
   ) : undefined
   const copyLinkItem: OverflowMenuItem = {
     label: 'Copy link',
@@ -98,36 +100,48 @@ export function useDataAppHeaderActions(
 
   if (!canManage) return { secondaryAction, menu: [copyLinkItem], dialog: null }
 
+  const canOwn = app.my_role === undefined || app.my_role === 'owner' || app.my_role === 'admin'
   const shareItem: OverflowMenuItem = { label: 'Share…', onSelect: () => setSharing(true) }
-  const shareDialog = sharing ? (
-    <ShareDialog
-      api={api}
-      request={{ resourceType: 'data_app', resourceId: app.slug, title: app.name }}
-      onClose={() => setSharing(false)}
-      onDeclinesSeen={() => undefined}
-      onSaved={() => {
-        setSharing(false)
-        void invalidate()
-        for (const queryKey of SHARING_QUERY_KEYS(slug)) {
-          void queryClient.invalidateQueries({ queryKey })
-        }
-      }}
-    />
-  ) : null
-  const openShare = () => setSharing(true)
+  const shareDialog =
+    sharing && canOwn ? (
+      <ShareDialog
+        api={api}
+        request={{ resourceType: 'data_app', resourceId: app.slug, title: app.name }}
+        onClose={() => setSharing(false)}
+        onDeclinesSeen={() => undefined}
+        extra={app.is_draft ? undefined : <CollaboratorsEditor api={api} slug={app.slug} />}
+        onSaved={() => {
+          setSharing(false)
+          void invalidate()
+          for (const queryKey of SHARING_QUERY_KEYS(slug)) {
+            void queryClient.invalidateQueries({ queryKey })
+          }
+        }}
+      />
+    ) : null
+  const openShare = canOwn ? () => setSharing(true) : undefined
   if (app.kind !== 'hosted') {
-    return { secondaryAction, openShare, menu: [shareItem, copyLinkItem], dialog: shareDialog }
+    return {
+      secondaryAction,
+      openShare,
+      menu: canOwn ? [shareItem, copyLinkItem] : [copyLinkItem],
+      dialog: shareDialog,
+    }
   }
 
   const primaryAction = (
-    <Button
-      type="button"
+    <IconButton
       variant="primary"
       disabled={deploy.isPending}
+      label={
+        app.state === 'running'
+          ? 'Deploy the latest code again'
+          : 'Deploy the latest code and start the app'
+      }
       onClick={() => deploy.mutate(app.is_draft === true)}
     >
       {deploy.isPending ? 'Working…' : app.state === 'running' ? 'Redeploy' : 'Deploy'}
-    </Button>
+    </IconButton>
   )
   const dialog = (
     <>
@@ -171,12 +185,14 @@ export function useDataAppHeaderActions(
     secondaryAction,
     openShare,
     menu: [
-      shareItem,
+      ...(canOwn ? [shareItem] : []),
       copyLinkItem,
       ...(app.state === 'stopped'
         ? []
         : [{ label: 'Stop app', danger: true, onSelect: () => setConfirmingStop(true) }]),
-      { label: 'Delete app', danger: true, onSelect: () => setConfirmingDelete(true) },
+      ...(canOwn || app.is_draft
+        ? [{ label: 'Delete app', danger: true, onSelect: () => setConfirmingDelete(true) }]
+        : []),
     ],
     dialog,
   }

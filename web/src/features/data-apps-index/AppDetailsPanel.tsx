@@ -21,7 +21,7 @@ import { dataAppDetailApi } from '../data-app-detail/api'
 import type { DataAppDeployment, DataAppDetail } from '../data-app-detail/types'
 import { AppThumb } from './appArt'
 import { STATE_TONE, stateLabel } from './columns'
-import type { DataAppRow } from './types'
+import { opensOf, type DataAppRow } from './types'
 
 const ICON = 16
 
@@ -133,6 +133,7 @@ export function AppDetailsPanel({
   })
   const app = detail.data
   const access = accessOf(app)
+  const opens = row ? opensOf(row) : null
 
   const activity: ActivityItem[] = []
   if (hosted) {
@@ -240,6 +241,11 @@ export function AppDetailsPanel({
             <Property label="Owner">{row.kind === 'linked' ? 'Keboola' : row.owner_email}</Property>
             {hosted && (
               <Property label="Data and files">{dataAndFiles(row, files.data?.count)}</Property>
+            )}
+            {opens && (
+              <Property label="Opens">
+                {opens.total} · {opens.people} {opens.people === 1 ? 'person' : 'people'}
+              </Property>
             )}
             <Property label="Edited">
               <Timestamp value={row.updated_at} />

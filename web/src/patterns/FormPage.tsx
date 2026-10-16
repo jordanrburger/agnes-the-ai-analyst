@@ -42,6 +42,7 @@ interface FieldBase {
   name: string
   label: string
   help?: ComputedNode
+  tooltip?: ReactNode
   visibleWhen?: (values: FormValues) => boolean
 }
 
@@ -103,6 +104,7 @@ export interface FieldAction {
 export interface SelectOption {
   value: string
   label: string
+  hint?: ReactNode
 }
 
 export type SecretState = 'set' | 'unset' | 'pinned'
@@ -566,6 +568,7 @@ function FieldControl({
             return (
               <field.SelectField
                 label={spec.label}
+                tooltip={spec.tooltip}
                 help={help}
                 required={spec.required}
                 items={spec.options}

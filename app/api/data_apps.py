@@ -75,7 +75,7 @@ from app.auth.access import (
     require_admin,
     require_resource_access,
 )
-from app.auth.data_app_viewer import can_view_data_app, derive_viewer_secret
+from app.auth.data_app_viewer import can_edit_data_app, can_view_data_app, data_app_role, derive_viewer_secret
 from app.auth.dependencies import (
     _get_db,
     get_current_user,
@@ -91,7 +91,7 @@ from app.resource_types import ResourceType
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
-from src.data_apps import files, runtime_settings, secret_blob, sizes
+from src.data_apps import files, runtime_settings, secret_blob, sizes, usage
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
 from src.data_apps.description import MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, effective_description
 from src.data_apps.external_url import is_safe_operator_link_url
@@ -679,6 +679,17 @@ def _purge_app_deployments(app_id: str) -> None:
         logger.warning("_purge_app_deployments: delete failed for app %s: %s", app_id, exc)
 
 
+def _purge_app_collaborators(app_id: str) -> None:
+    from src.repositories import RequiresPostgresBackend, data_app_collaborators_repo
+
+    try:
+        data_app_collaborators_repo().delete_for_app(app_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("_purge_app_collaborators: delete failed for app %s: %s", app_id, exc)
+
+
 def _last_deployment_summary(app_id: str, *, viewer: bool) -> dict | None:
     from src.repositories import RequiresPostgresBackend, data_app_deployments_repo
 
@@ -777,6 +788,38 @@ def _require_owner_or_admin(user: dict, row: dict) -> None:
     if user["id"] == row["owner_user_id"] or is_user_admin(user["id"]):
         return
     raise HTTPException(status_code=403, detail="forbidden")
+
+
+def _can_edit(user: dict, row: dict) -> bool:
+    return can_edit_data_app(user["id"], row)
+
+
+def _require_app_editor(user: dict, row: dict) -> None:
+    if not _can_edit(user, row):
+        raise HTTPException(status_code=403, detail="forbidden")
+
+
+def _my_role(user: dict, row: dict) -> str:
+    return data_app_role(user["id"], row)
+
+
+def _collaborating_app_ids(user: dict) -> set[str]:
+    from src.repositories import RequiresPostgresBackend, data_app_collaborators_repo, user_group_members_repo
+
+    try:
+        return data_app_collaborators_repo().app_ids_for_user(
+            user["id"], user_group_members_repo().list_groups_for_user(user["id"])
+        )
+    except RequiresPostgresBackend:
+        return set()
+
+
+def _role_from_parts(user_id: str, row: dict, is_admin: bool, collaborates: bool) -> str:
+    if user_id == row["owner_user_id"]:
+        return "owner"
+    if is_admin:
+        return "admin"
+    return "collaborator" if collaborates else "viewer"
 
 
 def _get_row_or_404(slug: str, *, allow_hidden: bool = False) -> dict:
@@ -896,6 +939,7 @@ def _serialize(row: dict, cfg: dict | None = None, *, include_env: bool = False)
     # grant on it (issue #2554, M3). Resolve an ID's contents analyst-side
     # (`agnes stack add data_package <id>` already answers `403 no_grant`).
     out["data_package_ids"] = declared_package_ids_of(row)
+    out["usage_tracking"] = usage.tracking_enabled(row)
     out["size"], out["resources"] = _size_fields(row) if kind == "hosted" else (None, None)
     out["parent_slug"] = None
     if row.get("is_draft") and row.get("parent_app_id"):
@@ -1405,7 +1449,9 @@ def credential_due(row: dict) -> bool:
 _GIT_CREDENTIAL_TTL = timedelta(hours=24)
 
 
-def mint_git_token(row: dict, *, parent_token_id: str | None = None) -> tuple[str, str]:
+def mint_git_token(
+    row: dict, *, parent_token_id: str | None = None, for_user: dict | None = None
+) -> tuple[str, str]:
     """Mint the raw `data-app-git:<slug>` PAT that `_mint_git_credential`
     embeds, and return ``(token_id, jwt)``.
 
@@ -1429,7 +1475,7 @@ def mint_git_token(row: dict, *, parent_token_id: str | None = None) -> tuple[st
     any mint driven by an interactive session JWT, which has no
     ``personal_access_tokens`` row to bind to.
     """
-    owner = users_repo().get_by_id(row["owner_user_id"])
+    owner = for_user or users_repo().get_by_id(row["owner_user_id"])
     if not owner:
         raise OwnerNotFoundError(row["owner_user_id"])
     slug = row["slug"]
@@ -1458,7 +1504,13 @@ def mint_git_token(row: dict, *, parent_token_id: str | None = None) -> tuple[st
     return token_id, jwt_token
 
 
-def _require_owner_can_author(row: dict) -> None:
+def _collaborator_subject(row: dict, user: dict | None) -> dict | None:
+    if user is None or user["id"] == row["owner_user_id"] or is_user_admin(user["id"]):
+        return None
+    return user
+
+
+def _require_owner_can_author(row: dict, for_user: dict | None = None) -> None:
     """Refuse to hand out a push credential for an app whose OWNER may not
     author.
 
@@ -1470,6 +1522,8 @@ def _require_owner_can_author(row: dict) -> None:
     authoring — ``data_apps_git`` keeps ``upload-pack`` open to the owner for
     exactly that reason.
     """
+    if for_user is not None:
+        return
     owner = users_repo().get_by_id(row["owner_user_id"])
     if owner is None:
         raise OwnerNotFoundError(row["owner_user_id"])
@@ -1484,7 +1538,7 @@ def _git_base_url() -> str:
     return base
 
 
-def _mint_git_credential(row: dict, *, parent_token_id: str | None = None) -> str:
+def _mint_git_credential(row: dict, *, parent_token_id: str | None = None, for_user: dict | None = None) -> str:
     """Mint a PAT scoped `data-app-git:<slug>` for this app's owner and
     return a clone URL with it embedded as `agnes:<jwt>@` basic-auth.
 
@@ -1510,19 +1564,20 @@ def _mint_git_credential(row: dict, *, parent_token_id: str | None = None) -> st
     `AGNES_INTERNAL_URL` unconditionally — that one is used *inside* the
     container's config.json, which only ever runs in-cluster.
     """
-    _require_owner_can_author(row)
-    _token_id, jwt_token = mint_git_token(row, parent_token_id=parent_token_id)
+    _require_owner_can_author(row, for_user)
+    _token_id, jwt_token = mint_git_token(row, parent_token_id=parent_token_id, for_user=for_user)
     return _clone_url_with_credential(_git_base_url(), jwt_token, row["slug"])
 
 
-def _git_url_for_caller(row: dict, request: Request) -> str:
+def _git_url_for_caller(row: dict, request: Request, user: dict | None = None) -> str:
+    for_user = _collaborator_subject(row, user)
     if is_chat_session_credential(request):
-        _require_owner_can_author(row)
+        _require_owner_can_author(row, for_user)
         return f"$AGNES_SERVER_BASE/data-apps.git/{row['slug']}"
     if is_mcp_connector_credential(request):
-        _require_owner_can_author(row)
+        _require_owner_can_author(row, for_user)
         return f"{_git_base_url()}/data-apps.git/{row['slug']}"
-    return _mint_git_credential(row, parent_token_id=revocable_credential_id(request))
+    return _mint_git_credential(row, parent_token_id=revocable_credential_id(request), for_user=for_user)
 
 
 def _clone_url_with_credential(base: str, jwt_token: str, slug: str) -> str:
@@ -1976,6 +2031,7 @@ class PatchDataAppRequest(BaseModel):
     size: str | None = None
     env: dict[str, str] | None = None
     unset_env: list[str] | None = None
+    usage_tracking: bool | None = None
 
     @field_validator("data_package_ids")
     @classmethod
@@ -2041,6 +2097,7 @@ class DataAppSerialized(BaseModel):
     last_deploy_at: datetime | None = None
     data_identity: Literal["owner", "viewer"]
     data_package_ids: list[str] = []
+    usage_tracking: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None
     kind: Literal["hosted", "linked"]
@@ -2057,6 +2114,10 @@ class DataAppOut(DataAppSerialized):
 
     owner_email: str
     cover_url: str | None = None
+    opens_total: int | None = None
+    opens_unique: int | None = None
+    my_role: Literal["owner", "admin", "collaborator", "viewer"]
+    can_edit: bool
 
 
 class DataAppDraftOut(BaseModel):
@@ -2179,6 +2240,8 @@ async def list_data_apps(
     # the `state='linked_hidden'` filter below only when filtering to linked;
     # the default list already omits them since callers key off visible state.
     repo = data_apps_repo()
+    caller_is_admin = is_user_admin(user["id"])
+    collaborating_ids = _collaborating_app_ids(user)
     if kind == "linked":
         # Filter in SQL, not post-fetch: linked rows are created per upstream
         # app by the ingest reconciler, so their count is data-driven and can
@@ -2194,7 +2257,8 @@ async def list_data_apps(
     for r in rows:
         if r.get("state") == "linked_hidden":
             continue  # soft-deleted linked app — not shown
-        if not _can_view(user, r):
+        collaborates = r["id"] in collaborating_ids
+        if not (collaborates or _can_view(user, r)):
             continue
         serialized = _serialize(r, cfg)
         if kind is not None and serialized["kind"] != kind:
@@ -2203,6 +2267,8 @@ async def list_data_apps(
         # branch and as a belt-and-braces check on the SQL-filtered rows).
         if source is not None and not str(r.get("source_ref") or "").startswith(f"{source}:"):
             continue
+        serialized["my_role"] = _role_from_parts(user["id"], r, caller_is_admin, collaborates)
+        serialized["can_edit"] = serialized["my_role"] != "viewer"
         visible.append((serialized, r["owner_user_id"]))
     owner_emails = users_repo().get_by_ids(list({owner_id for _, owner_id in visible}))
     for serialized, owner_id in visible:
@@ -2212,6 +2278,7 @@ async def list_data_apps(
     covers = _cover_paths([a["id"] for a in result if a["kind"] == "hosted"])
     for app in result:
         app["cover_url"] = _cover_url(app["slug"], covers.get(app["id"]), cfg)
+    usage.attach_totals(result, user["id"], caller_is_admin)
     return result
 
 
@@ -2350,11 +2417,12 @@ async def patch_data_app(
     """
     _feature_gate()
     row = _get_row_or_404(slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     if (
         payload.description is None
         and payload.data_identity is None
         and payload.data_package_ids is None
+        and payload.usage_tracking is None
         and not _runtime_settings_requested(payload)
     ):
         raise HTTPException(status_code=400, detail="nothing_to_update")
@@ -2434,6 +2502,11 @@ async def patch_data_app(
             if not use_pg():
                 raise RequiresPostgresBackend("data_app.data_package_ids")
             _validated_data_package_ids(payload.data_package_ids)
+
+        if payload.usage_tracking is not None:
+            _reject_linked(row)
+            if not use_pg():
+                raise RequiresPostgresBackend("data_app.usage_tracking")
 
         confirmed_risks: dict[str, Any] = {}
         if payload.data_identity is not None or payload.data_package_ids is not None:
@@ -2557,6 +2630,15 @@ async def patch_data_app(
         if payload.description is not None:
             repo.set_description_override(slug, payload.description)
             _audit(conn, user["id"], "data_app.set_description", f"data_app:{slug}", {})
+
+        if payload.usage_tracking is not None and payload.usage_tracking != usage.tracking_enabled(row):
+            repo.set_usage_tracking(slug, payload.usage_tracking)
+            log_safe(
+                user_id=user["id"],
+                action="data_app.usage_tracking",
+                resource=f"data_app:{slug}",
+                params={"enabled": payload.usage_tracking},
+            )
 
         if runtime_updates:
             new_size = runtime_updates.pop("size", None)
@@ -2761,7 +2843,9 @@ def app_detail_payload(slug: str, user: dict, conn) -> dict | None:
     if not _can_view(user, row):
         return None
     out = _serialize(row)
-    if not row.get("is_draft") and (user["id"] == row["owner_user_id"] or is_user_admin(user["id"])):
+    out["my_role"] = _my_role(user, row)
+    out["can_edit"] = out["my_role"] != "viewer"
+    if not row.get("is_draft") and out["can_edit"]:
         out["drafts"] = [
             {
                 "id": d["id"],
@@ -2795,15 +2879,15 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     row = _get_row_or_404(slug)
     if not _can_view(user, row):
         raise HTTPException(status_code=403, detail="forbidden")
-    out = _serialize(row, include_env=user["id"] == row["owner_user_id"] or is_user_admin(user["id"]))
+    out = _serialize(row, include_env=_can_edit(user, row))
+    out["my_role"] = _my_role(user, row)
+    out["can_edit"] = out["my_role"] != "viewer"
     owner = users_repo().get_by_id(row["owner_user_id"])
     out["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
     out["visibility"] = visibility_for(ResourceType.DATA_APP.value, slug)
     if out["kind"] == "hosted":
         out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
-    out["last_deployment"] = _last_deployment_summary(
-        row["id"], viewer=not (user["id"] == row["owner_user_id"] or is_user_admin(user["id"]))
-    )
+    out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])
     # Drafts are hidden from the list endpoint (`include_drafts=False`);
     # this is where they surface instead — inlined on their PROD parent's
     # detail response. Empty for a draft's own detail (drafts don't have
@@ -2811,7 +2895,7 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     # the draft-mutating endpoints (owner/Admin only, not any grantee that
     # merely passed `_can_view`) — a read grant on the parent app is not
     # meant to expose in-progress draft branch/state/URL metadata.
-    if not row.get("is_draft") and (user["id"] == row["owner_user_id"] or is_user_admin(user["id"])):
+    if not row.get("is_draft") and out["can_edit"]:
         out["drafts"] = [
             {
                 "id": d["id"],
@@ -2840,7 +2924,7 @@ async def deploy_data_app(
 ):
     _feature_gate()
     row = _get_row_or_404(slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
@@ -3117,12 +3201,12 @@ async def mint_git_credential(
     """
     _feature_gate()
     row = _get_row_or_404(slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
     try:
-        url = await run_in_threadpool(_git_url_for_caller, row, request)
+        url = await run_in_threadpool(_git_url_for_caller, row, request, user)
     except OwnerNotFoundError:
         raise HTTPException(status_code=500, detail="owner_not_found")
     _audit(conn, user["id"], "data_app.git_credential", f"data_app:{slug}", {})
@@ -3219,7 +3303,7 @@ async def create_draft(
     """
     _feature_gate()
     parent = _get_row_or_404(slug)
-    _require_owner_or_admin(user, parent)
+    _require_app_editor(user, parent)
     _reject_linked(parent)
     if parent.get("is_draft"):
         raise HTTPException(status_code=400, detail="parent_is_draft")
@@ -3231,7 +3315,7 @@ async def create_draft(
     # keeps its documented 500 `owner_not_found` — moving the check earlier
     # must not change WHICH error a caller sees, only when.
     try:
-        await run_in_threadpool(_require_owner_can_author, parent)
+        await run_in_threadpool(_require_owner_can_author, parent, _collaborator_subject(parent, user))
     except OwnerNotFoundError:
         raise HTTPException(status_code=500, detail="owner_not_found")
     draft_slug = _draft_slug(slug, payload.branch)
@@ -3272,7 +3356,7 @@ async def create_draft(
         # own credential, exactly as `mint_git_credential` does it: this route
         # hands back the same 24-hour token and must not be the one surface
         # that forgets the binding.
-        git_url = await run_in_threadpool(_git_url_for_caller, parent, request)
+        git_url = await run_in_threadpool(_git_url_for_caller, parent, request, user)
     except OwnerNotFoundError:
         # Same rollback contract as the two failure paths above — a failed
         # create-draft call must never leave the row or the branch behind,
@@ -3370,7 +3454,7 @@ async def delete_draft(
     """
     _feature_gate()
     parent = _get_row_or_404(slug)
-    _require_owner_or_admin(user, parent)
+    _require_app_editor(user, parent)
 
     repo = data_apps_repo()
     draft = repo.get_by_slug(draft_slug)
@@ -3390,7 +3474,7 @@ async def stop_data_app(
 ):
     _feature_gate()
     row = _get_row_or_404(slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
@@ -3474,6 +3558,7 @@ async def delete_data_app(
     # loop rather than data loss (Devin Review on #1116).
     if row.get("repo_mode") == "linked":
         repo.delete(row["id"])
+        await run_in_threadpool(_purge_app_collaborators, row["id"])
         _audit(
             conn,
             user["id"],
@@ -3505,6 +3590,7 @@ async def delete_data_app(
 
         files_outcome = await run_in_threadpool(_purge_app_files, row["id"])
         await run_in_threadpool(_purge_app_deployments, row["id"])
+        await run_in_threadpool(_purge_app_collaborators, row["id"])
 
         _audit(
             conn,
@@ -3532,7 +3618,7 @@ async def set_data_app_secrets(
 ):
     _feature_gate()
     row = _get_row_or_404(slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
@@ -3566,7 +3652,7 @@ async def set_data_app_secrets(
 async def get_data_app_logs(slug: str, tail: int = 200, user: dict = Depends(get_current_user)):
     _feature_gate()
     row = _get_row_or_404(slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)

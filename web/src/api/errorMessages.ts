@@ -146,6 +146,8 @@ const MESSAGES: Record<string, Message> = {
   rollback_sha_unavailable:
     'The code of that deployment is no longer in the app repository, so it cannot be restored. Pick another deployment.',
   approve_target_already_final: 'That deployment is already approved.',
+  unapprove_target_not_approved: 'That deployment is not approved, so there is nothing to revoke.',
+  invalid_note: 'Keep the note to 500 characters or fewer.',
   approve_target_not_succeeded: 'Only a deployment that succeeded can be approved.',
   external_repo_sha_unsupported:
     'An app from an external repository always deploys its latest commit, so it cannot be rolled back.',
@@ -192,6 +194,12 @@ const MESSAGES: Record<string, Message> = {
   group_not_shareable: 'You cannot share with that group. Pick another one.',
   unknown_user: 'No one with that email exists on this instance. Check the address.',
   invalid_level: 'Pick a valid access level.',
+  collaborator_needs_confirmation:
+    "This app runs with its owner's data access, so a collaborator could read and show anything the owner can reach. Retry and confirm when asked.",
+  owner_cannot_collaborate: 'The owner already has full control of the app.',
+  unknown_group: 'No group with that name exists.',
+  group_not_allowed: 'That group is too broad to hold edit rights. Pick a specific group.',
+  draft_has_no_collaborators: 'Collaborators are set on the app itself, not on a draft.',
   forbidden: 'You do not have permission to do that. Ask the owner of the app or an admin.',
 }
 

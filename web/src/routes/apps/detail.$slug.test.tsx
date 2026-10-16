@@ -101,7 +101,7 @@ function mount(overrides: Record<string, Handler> = {}, userId = 'user_1') {
 }
 
 describe('DataAppDetailPage', () => {
-  it('shows a hosted app owner, state, sharing badge, deployed SHA and data packages', async () => {
+  it('shows a hosted app owner, state, sharing badge and data packages', async () => {
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     mount()
     await screen.findByText('My App')
@@ -117,8 +117,8 @@ describe('DataAppDetailPage', () => {
     expect(band).toHaveTextContent('1')
     expect(band).toHaveTextContent(/Deployed\S/)
     expect(band).not.toHaveTextContent('Description')
-    expect(screen.getByText('abcdef012345')).toBeInTheDocument()
-    expect(screen.getByText('my-app')).toBeInTheDocument()
+    expect(band).not.toHaveTextContent('Deployed SHA')
+    expect(band).not.toHaveTextContent('Slug')
     expect(screen.queryByText('Actions')).not.toBeInTheDocument()
     const aside = screen.getByText('Who sees what').closest('section, div[id]') as HTMLElement
     expect(aside).toHaveTextContent('Who can open it')
@@ -150,13 +150,12 @@ describe('DataAppDetailPage', () => {
     expect(document.querySelector('.page-header__subtitle')).toBeNull()
   })
 
-  it('shows a linked app as Keboola-sourced with no deployed SHA row', async () => {
+  it('shows a linked app as Keboola-sourced', async () => {
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(LINKED_APP))
     mount({}, 'system')
     await screen.findByText('My App')
     expect(screen.getByText('Keboola')).toBeInTheDocument()
     expect(screen.getByText('Linked')).toBeInTheDocument()
-    expect(screen.queryByText('Deployed SHA')).not.toBeInTheDocument()
   })
 
   it('shows the state_detail error as a warning note', async () => {

@@ -1418,6 +1418,30 @@ def data_app_logs(slug: str, tail: int = 200) -> dict:
         raise ValueError(_mcp_error(f"data_app_logs({slug})", exc)) from exc
 
 
+@tool(read_only=True)
+def data_app_usage(slug: str, days: int = 30) -> dict:
+    """Show how often a hosted data app was opened and by whom - owner/Admin only.
+
+    Usage is recorded only while the app's ``usage_tracking`` setting is on
+    (``data_app_set_settings``); an app with tracking off reports zeros. An open
+    is one signed-in person loading the app's page, counted at most once per
+    person per 15 minutes.
+
+    Args:
+        slug: The app's slug.
+        days: Number of days to report, 1-365 (default 30).
+
+    Returns ``{slug, usage_tracking, days, summary: {opens, unique_viewers,
+    last_opened_at}, daily: [{day, opens, unique_viewers}], viewers: [{name,
+    email, opens, last_opened_at}]}``. Mirrors ``GET /api/data-apps/{slug}/usage``
+    and ``agnes app usage``.
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/usage", days=days)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_usage({slug})", exc)) from exc
+
+
 @tool(read_only=False, idempotent=True)
 def data_app_set_description(slug: str, description: str) -> dict:
     """Set the admin description override on a managed (linked) data app.
@@ -1538,6 +1562,79 @@ def data_app_share(
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_share({slug})", exc)) from exc
     return _share_state_dict(state, available)
+
+
+@tool(read_only=True, title="List Data App Collaborators")
+def data_app_collaborators(slug: str) -> dict:
+    """List the people and groups who can change a data app besides its owner.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"collaborators": [{"type": "user"|"group", "id", "email", "name", "role", "granted_by",
+    "granted_at"}]}``. Owner, Admin or a collaborator may read it. Mirrors
+    ``GET /api/data-apps/{slug}/collaborators`` and ``agnes app collaborators ls``.
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/collaborators")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_collaborators({slug})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_collaborator_add(
+    slug: str,
+    users: list[str] | None = None,
+    groups: list[str] | None = None,
+    confirm_owner_data_access: bool = False,
+) -> dict:
+    """Let people or groups change a data app too — app owner or Admin only.
+
+    A collaborator can deploy, edit settings, secrets, files and tables, but never delete the app,
+    change who it is shared with or manage collaborators.
+
+    Args:
+        slug: The app's slug.
+        users: Email addresses of active people.
+        groups: Group names or ids (system groups are refused).
+        confirm_owner_data_access: Required while the app runs with its owner's data access
+            (``data_identity='owner'``): a collaborator's code then reads whatever the owner can and shows
+            it to the app's viewers. Without it the call raises ``collaborator_needs_confirmation`` and
+            nothing changes. Never set this without asking the user first.
+
+    Returns the same shape as ``data_app_collaborators``. Mirrors
+    ``PUT /api/data-apps/{slug}/collaborators`` and ``agnes app collaborators add``.
+    """
+    from src.data_apps.collaborator_refs import with_added
+
+    path = f"/api/data-apps/{_app_segment(slug, 'slug')}/collaborators"
+    try:
+        principals = with_added(api_get_json(path)["collaborators"], users, groups)
+        return api_put_json(path, {"principals": principals, "confirm_owner_data_access": confirm_owner_data_access})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_collaborator_add({slug})", exc)) from exc
+
+
+@tool(read_only=False, destructive=True, idempotent=True)
+def data_app_collaborator_remove(slug: str, users: list[str] | None = None, groups: list[str] | None = None) -> dict:
+    """Stop letting people or groups change a data app — app owner or Admin only.
+
+    Args:
+        slug: The app's slug.
+        users: Email addresses (or ids) from ``data_app_collaborators``.
+        groups: Group names or ids from ``data_app_collaborators``.
+
+    Returns the same shape as ``data_app_collaborators``. Mirrors
+    ``PUT /api/data-apps/{slug}/collaborators`` and ``agnes app collaborators rm``.
+    """
+    from src.data_apps.collaborator_refs import without
+
+    path = f"/api/data-apps/{_app_segment(slug, 'slug')}/collaborators"
+    try:
+        principals = without(api_get_json(path)["collaborators"], users, groups)
+        return api_put_json(path, {"principals": principals})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_collaborator_remove({slug})", exc)) from exc
 
 
 @tool(read_only=False, idempotent=True)
@@ -1827,6 +1924,7 @@ def data_app_set_settings(
     size: Literal["xsmall", "small", "medium", "large"] | None = None,
     env: dict[str, str] | None = None,
     unset_env: list[str] | None = None,
+    usage_tracking: bool | None = None,
 ) -> dict:
     """Change a hosted app's NON-SECRET runtime settings after creation - owner/Admin only.
 
@@ -1847,6 +1945,8 @@ def data_app_set_settings(
         size:           Size class: ``xsmall``, ``small``, ``medium`` or ``large`` (Admin only).
         env:            ``{NAME: value}`` to set; names starting ``AGNES_`` are reserved.
         unset_env:      Names to remove.
+        usage_tracking: ``True`` records who opens the app and how often (off by default,
+                        read with ``data_app_usage``); ``False`` stops recording.
 
     Returns the updated app dict plus ``redeploy_required`` and
     ``redeploy_required_fields``. Mirrors ``PATCH /api/data-apps/{slug}`` and
@@ -1860,6 +1960,7 @@ def data_app_set_settings(
             "size": size,
             "env": env,
             "unset_env": unset_env,
+            "usage_tracking": usage_tracking,
         }.items()
         if value is not None
     }
@@ -2038,19 +2139,21 @@ def data_app_deployment_rollback(slug: str, deployment_id: str, confirm_sha: str
 
 
 @tool(read_only=False, idempotent=True)
-def data_app_deployment_approve(slug: str, deployment_id: str) -> dict:
+def data_app_deployment_approve(slug: str, deployment_id: str, note: str | None = None) -> dict:
     """Approve a hosted app's succeeded deployment for production - owner/Admin only.
 
-    A deployment starts in ``approval_state: "draft"``; approving it sets
-    it to ``"final"``, which is what makes it an eligible target for
-    ``data_app_deployment_rollback`` (a draft one is refused with
-    ``rollback_target_not_approved``). Refused when the deployment never
-    succeeded (``approve_target_not_succeeded``) or is already approved
-    (``approve_target_already_final``).
+    A deployment starts in ``approval_state: "draft"`` (shown as "Not
+    approved"); approving it sets it to ``"final"`` ("Approved"), which is
+    what makes it an eligible target for ``data_app_deployment_rollback``
+    (a draft one is refused with ``rollback_target_not_approved``). Refused
+    when the deployment never succeeded (``approve_target_not_succeeded``)
+    or is already approved (``approve_target_already_final``).
 
     Args:
         slug:          The app's slug.
         deployment_id: The deployment id from ``data_app_deployments_list``.
+        note:          Optional note to store on the deployment while
+                       approving it (max 500 characters).
 
     Returns the deployment record with its updated ``approval_state``.
     Mirrors ``POST /api/data-apps/{slug}/deployments/{id}/approve`` and
@@ -2059,10 +2162,64 @@ def data_app_deployment_approve(slug: str, deployment_id: str) -> dict:
     try:
         return api_post_json(
             f"/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}/approve",
-            {},
+            {"note": note} if note is not None else {},
         )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_deployment_approve({slug}, {deployment_id})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_deployment_unapprove(slug: str, deployment_id: str) -> dict:
+    """Revoke the approval of a hosted app's deployment - owner/Admin only.
+
+    Sets ``approval_state`` back to ``"draft"`` ("Not approved"), so the
+    deployment is no longer an eligible ``data_app_deployment_rollback``
+    target; it can be approved again later. The running version is
+    untouched and the deployment's note is kept. Refused when it is not
+    approved (``unapprove_target_not_approved``).
+
+    Args:
+        slug:          The app's slug.
+        deployment_id: The deployment id from ``data_app_deployments_list``.
+
+    Returns the deployment record with its updated ``approval_state``.
+    Mirrors ``POST /api/data-apps/{slug}/deployments/{id}/unapprove`` and
+    ``agnes app deployments unapprove``.
+    """
+    try:
+        return api_post_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}/unapprove",
+            {},
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_deployment_unapprove({slug}, {deployment_id})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_deployment_note(slug: str, deployment_id: str, note: str) -> dict:
+    """Set or clear the note on one deployment of a hosted app - owner/Admin only.
+
+    Use it to leave a reminder on a deployment-history row, for example
+    that a version is bad and must not be rolled back to. The note is free
+    text, at most 500 characters; an empty string clears it. Refused above
+    the limit (``invalid_note``).
+
+    Args:
+        slug:          The app's slug.
+        deployment_id: The deployment id from ``data_app_deployments_list``.
+        note:          The note text; ``""`` removes it.
+
+    Returns the deployment record with its updated ``note``. Mirrors
+    ``PATCH /api/data-apps/{slug}/deployments/{id}`` and
+    ``agnes app deployments note``.
+    """
+    try:
+        return api_patch_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}",
+            {"note": note},
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_deployment_note({slug}, {deployment_id})", exc)) from exc
 
 
 #: App states the proxy already serves, i.e. the ones a preview iframe can be

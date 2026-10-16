@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { IconButton } from './IconButton'
 import { ChevronsDownUp, ChevronsUpDown } from '@keboola/design/icons'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from '../api/errors'
@@ -180,28 +180,24 @@ export function DetailPage<T>({
           <div className="detail-page__main">
             {!single && sectionsBar && foldable.length > 1 && (
               <div role="group" aria-label="All sections" style={SECTIONS_BAR_STYLE}>
-                <Button
-                  type="button"
+                <IconButton
                   variant="invisible"
                   size="icon"
-                  aria-label="Expand all"
-                  title="Expand all"
+                  label="Expand all"
                   style={SECTIONS_BUTTON_STYLE}
                   onClick={() => setAll(true)}
                 >
                   <ChevronsUpDown aria-hidden size={15} />
-                </Button>
-                <Button
-                  type="button"
+                </IconButton>
+                <IconButton
                   variant="invisible"
                   size="icon"
-                  aria-label="Collapse all"
-                  title="Collapse all"
+                  label="Collapse all"
                   style={SECTIONS_BUTTON_STYLE}
                   onClick={() => setAll(false)}
                 >
                   <ChevronsDownUp aria-hidden size={15} />
-                </Button>
+                </IconButton>
               </div>
             )}
             {(single ? asideSections : mainSections).map((s) => (

@@ -17310,6 +17310,35 @@ export interface paths {
         patch: operations["patch_data_app_api_data_apps__slug__patch"];
         trace?: never;
     };
+    "/api/data-apps/{slug}/collaborators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Data App Collaborators
+         * @description The people and groups who can change this app (owner, Admin or a collaborator may read).
+         */
+        get: operations["list_data_app_collaborators_api_data_apps__slug__collaborators_get"];
+        /**
+         * Set Data App Collaborators
+         * @description Replace the app's collaborators with the listed users and groups — owner or Admin only.
+         *
+         *     A collaborator can change the app (deploy, settings, secrets, files, tables) but never delete it,
+         *     change who it is shared with, or manage collaborators. On an app whose data identity is ``owner`` its
+         *     code runs with the owner's data access, so adding a collaborator needs ``confirm_owner_data_access``
+         *     (409 ``collaborator_needs_confirmation`` otherwise).
+         */
+        put: operations["set_data_app_collaborators_api_data_apps__slug__collaborators_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/deploy": {
         parameters: {
             query?: never;
@@ -17358,7 +17387,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** Set Data App Deployment Note */
+        patch: operations["set_data_app_deployment_note_api_data_apps__slug__deployments__deployment_id__patch"];
         trace?: never;
     };
     "/api/data-apps/{slug}/deployments/{deployment_id}/approve": {
@@ -17389,6 +17419,23 @@ export interface paths {
         put?: never;
         /** Rollback Data App Deployment */
         post: operations["rollback_data_app_deployment_api_data_apps__slug__deployments__deployment_id__rollback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/deployments/{deployment_id}/unapprove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unapprove Data App Deployment */
+        post: operations["unapprove_data_app_deployment_api_data_apps__slug__deployments__deployment_id__unapprove_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17646,7 +17693,7 @@ export interface paths {
         };
         /**
          * List Data App Secrets
-         * @description Names of the secrets stored for an app, never their values — owner or Admin.
+         * @description Names of the secrets stored for an app, never their values — owner, Admin or collaborator.
          */
         get: operations["list_data_app_secrets_api_data_apps__slug__secrets_get"];
         /** Set Data App Secrets */
@@ -17668,7 +17715,7 @@ export interface paths {
         get?: never;
         /**
          * Set Data App Secret
-         * @description Set or rotate ONE secret, leaving the others untouched — owner or Admin.
+         * @description Set or rotate ONE secret, leaving the others untouched — owner, Admin or collaborator.
          *
          *     The value is write-only: no endpoint ever returns it. A running app keeps
          *     the previous value until it is redeployed (``redeploy_required``).
@@ -17677,7 +17724,7 @@ export interface paths {
         post?: never;
         /**
          * Unset Data App Secret
-         * @description Remove ONE secret — owner or Admin. A running app keeps it until redeployed.
+         * @description Remove ONE secret — owner, Admin or collaborator. A running app keeps it until redeployed.
          */
         delete: operations["unset_data_app_secret_api_data_apps__slug__secrets__name__delete"];
         options?: never;
@@ -17749,6 +17796,30 @@ export interface paths {
         put?: never;
         /** Append Data App Table Rows */
         post: operations["append_data_app_table_rows_api_data_apps__slug__tables__table__rows_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data App Usage
+         * @description Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.
+         *
+         *     Owner, collaborator or Admin only. Recorded only while ``usage_tracking`` is on; an app
+         *     with tracking off answers zeros. An open is one signed-in person loading
+         *     the app's page, counted at most once per person per 15 minutes.
+         */
+        get: operations["get_data_app_usage_api_data_apps__slug__usage_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -36902,6 +36973,41 @@ export interface components {
             /** Version */
             version?: number | null;
         };
+        /** CollaboratorOut */
+        CollaboratorOut: {
+            /** Email */
+            email?: string | null;
+            /** Granted At */
+            granted_at?: string | null;
+            /** Granted By */
+            granted_by: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /** Role */
+            role: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "user" | "group";
+        };
+        /** CollaboratorPrincipal */
+        CollaboratorPrincipal: {
+            /** Id */
+            id: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "user" | "group";
+        };
+        /** CollaboratorsOut */
+        CollaboratorsOut: {
+            /** Collaborators */
+            collaborators: components["schemas"]["CollaboratorOut"][];
+        };
         /** CollectionFileListOut */
         CollectionFileListOut: {
             /** Files */
@@ -38548,6 +38654,11 @@ export interface components {
             log_tail: string;
             /** Mode */
             mode: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
             /** Ref */
             ref: string;
             /** Rollback Of */
@@ -38575,6 +38686,11 @@ export interface components {
             id: string;
             /** Mode */
             mode: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
             /** Ref */
             ref: string;
             /** Rollback Of */
@@ -38604,6 +38720,8 @@ export interface components {
          *     detail page resolved both itself; this is the first JSON caller).
          */
         DataAppDetailOut: {
+            /** Can Edit */
+            can_edit: boolean;
             /** Cover Url */
             cover_url?: string | null;
             /** Cpu Limit */
@@ -38656,8 +38774,17 @@ export interface components {
             managed: boolean;
             /** Mem Limit */
             mem_limit?: string | null;
+            /**
+             * My Role
+             * @enum {string}
+             */
+            my_role: "owner" | "admin" | "collaborator" | "viewer";
             /** Name */
             name: string;
+            /** Opens Total */
+            opens_total?: number | null;
+            /** Opens Unique */
+            opens_unique?: number | null;
             /** Owner Email */
             owner_email: string;
             /** Owner User Id */
@@ -38695,6 +38822,11 @@ export interface components {
             updated_at?: string | null;
             /** Url */
             url: string;
+            /**
+             * Usage Tracking
+             * @default false
+             */
+            usage_tracking: boolean;
             /**
              * Visibility
              * @enum {string}
@@ -38816,6 +38948,8 @@ export interface components {
          *     resolved the same lookup itself; this is the first JSON caller).
          */
         DataAppOut: {
+            /** Can Edit */
+            can_edit: boolean;
             /** Cover Url */
             cover_url?: string | null;
             /** Cpu Limit */
@@ -38865,8 +38999,17 @@ export interface components {
             managed: boolean;
             /** Mem Limit */
             mem_limit?: string | null;
+            /**
+             * My Role
+             * @enum {string}
+             */
+            my_role: "owner" | "admin" | "collaborator" | "viewer";
             /** Name */
             name: string;
+            /** Opens Total */
+            opens_total?: number | null;
+            /** Opens Unique */
+            opens_unique?: number | null;
             /** Owner Email */
             owner_email: string;
             /** Owner User Id */
@@ -38904,6 +39047,11 @@ export interface components {
             updated_at?: string | null;
             /** Url */
             url: string;
+            /**
+             * Usage Tracking
+             * @default false
+             */
+            usage_tracking: boolean;
         };
         /**
          * DataAppPatchOut
@@ -39004,6 +39152,11 @@ export interface components {
             updated_at?: string | null;
             /** Url */
             url: string;
+            /**
+             * Usage Tracking
+             * @default false
+             */
+            usage_tracking: boolean;
         };
         /**
          * DataAppResources
@@ -39055,6 +39208,51 @@ export interface components {
              * @enum {string}
              */
             state: "created" | "stopped";
+        };
+        /** DataAppUsageDay */
+        DataAppUsageDay: {
+            /** Day */
+            day: string;
+            /** Opens */
+            opens: number;
+            /** Unique Viewers */
+            unique_viewers: number;
+        };
+        /** DataAppUsageOut */
+        DataAppUsageOut: {
+            /** Daily */
+            daily: components["schemas"]["DataAppUsageDay"][];
+            /** Days */
+            days: number;
+            /** Slug */
+            slug: string;
+            summary: components["schemas"]["DataAppUsageSummary"];
+            /** Usage Tracking */
+            usage_tracking: boolean;
+            /** Viewers */
+            viewers: components["schemas"]["DataAppUsageViewer"][];
+        };
+        /** DataAppUsageSummary */
+        DataAppUsageSummary: {
+            /** Last Opened At */
+            last_opened_at?: string | null;
+            /** Opens */
+            opens: number;
+            /** Unique Viewers */
+            unique_viewers: number;
+        };
+        /** DataAppUsageViewer */
+        DataAppUsageViewer: {
+            /** Email */
+            email?: string | null;
+            /** Last Opened At */
+            last_opened_at?: string | null;
+            /** Name */
+            name: string;
+            /** Opens */
+            opens: number;
+            /** User Id */
+            user_id: string;
         };
         /** DataPackageDetail */
         DataPackageDetail: {
@@ -39672,6 +39870,16 @@ export interface components {
             schedule?: string | null;
             /** Source */
             source: string;
+        };
+        /** DeploymentApproveRequest */
+        DeploymentApproveRequest: {
+            /** Note */
+            note?: string | null;
+        };
+        /** DeploymentNoteRequest */
+        DeploymentNoteRequest: {
+            /** Note */
+            note: string;
         };
         /** DesignSystemCreate */
         DesignSystemCreate: {
@@ -47531,6 +47739,8 @@ export interface components {
             sleep_mode?: string | null;
             /** Unset Env */
             unset_env?: string[] | null;
+            /** Usage Tracking */
+            usage_tracking?: boolean | null;
         };
         /** PendingRestart */
         PendingRestart: {
@@ -52027,6 +52237,16 @@ export interface components {
              * @default 0
              */
             tool_errors: number;
+        };
+        /** SetCollaboratorsRequest */
+        SetCollaboratorsRequest: {
+            /**
+             * Confirm Owner Data Access
+             * @default false
+             */
+            confirm_owner_data_access: boolean;
+            /** Principals */
+            principals?: components["schemas"]["CollaboratorPrincipal"][];
         };
         /** SetCredentialBody */
         SetCredentialBody: {
@@ -90267,6 +90487,104 @@ export interface operations {
             };
         };
     };
+    list_data_app_collaborators_api_data_apps__slug__collaborators_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollaboratorsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_data_app_collaborators_api_data_apps__slug__collaborators_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCollaboratorsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollaboratorsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     deploy_data_app_api_data_apps__slug__deploy_post: {
         parameters: {
             query?: never;
@@ -90424,6 +90742,58 @@ export interface operations {
             };
         };
     };
+    set_data_app_deployment_note_api_data_apps__slug__deployments__deployment_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeploymentNoteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppDeploymentOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     approve_data_app_deployment_api_data_apps__slug__deployments__deployment_id__approve_post: {
         parameters: {
             query?: never;
@@ -90436,7 +90806,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DeploymentApproveRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -90493,6 +90867,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataAppDeployOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unapprove_data_app_deployment_api_data_apps__slug__deployments__deployment_id__unapprove_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppDeploymentOut"];
                 };
             };
             /** @description Not authenticated */
@@ -91412,6 +91834,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_app_usage_api_data_apps__slug__usage_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppUsageOut"];
                 };
             };
             /** @description Not authenticated */

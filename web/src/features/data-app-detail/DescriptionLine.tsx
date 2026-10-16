@@ -1,4 +1,5 @@
-import { Button, ButtonInline } from '@keboola/design'
+import { ButtonInline } from '@keboola/design'
+import { IconButton } from '../../patterns/IconButton'
 import { Pencil } from '@keboola/design/icons'
 import type { DataAppDetail } from './types'
 
@@ -20,16 +21,9 @@ export function DescriptionLine({
         </ButtonInline>
       )}
       {app.effective_description && (
-        <Button
-          type="button"
-          variant="invisible"
-          size="icon"
-          aria-label="Edit description"
-          title="Edit description"
-          onClick={onEdit}
-        >
+        <IconButton variant="invisible" size="icon" label="Edit description" onClick={onEdit}>
           <Pencil aria-hidden size={14} />
-        </Button>
+        </IconButton>
       )}
     </span>
   )

@@ -18812,6 +18812,111 @@
         "title": "CodeReviewRerun",
         "type": "object"
       },
+      "CollaboratorOut": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "granted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted At"
+          },
+          "granted_by": {
+            "title": "Granted By",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "user",
+              "group"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "role",
+          "granted_by"
+        ],
+        "title": "CollaboratorOut",
+        "type": "object"
+      },
+      "CollaboratorPrincipal": {
+        "properties": {
+          "id": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "user",
+              "group"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "title": "CollaboratorPrincipal",
+        "type": "object"
+      },
+      "CollaboratorsOut": {
+        "properties": {
+          "collaborators": {
+            "items": {
+              "$ref": "#/components/schemas/CollaboratorOut"
+            },
+            "title": "Collaborators",
+            "type": "array"
+          }
+        },
+        "required": [
+          "collaborators"
+        ],
+        "title": "CollaboratorsOut",
+        "type": "object"
+      },
       "CollectionFileListOut": {
         "properties": {
           "files": {
@@ -23491,6 +23596,11 @@
             "title": "Mode",
             "type": "string"
           },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
           "ref": {
             "title": "Ref",
             "type": "string"
@@ -23578,6 +23688,11 @@
             "title": "Mode",
             "type": "string"
           },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
           "ref": {
             "title": "Ref",
             "type": "string"
@@ -23659,6 +23774,10 @@
       "DataAppDetailOut": {
         "description": "Body of `GET /api/data-apps/{slug}` \u2014 adds the owner/Admin-only\ninlined drafts list and the resource's sharing visibility (the Jinja\ndetail page resolved both itself; this is the first JSON caller).",
         "properties": {
+          "can_edit": {
+            "title": "Can Edit",
+            "type": "boolean"
+          },
           "cover_url": {
             "anyOf": [
               {
@@ -23876,9 +23995,41 @@
             ],
             "title": "Mem Limit"
           },
+          "my_role": {
+            "enum": [
+              "owner",
+              "admin",
+              "collaborator",
+              "viewer"
+            ],
+            "title": "My Role",
+            "type": "string"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "opens_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opens Total"
+          },
+          "opens_unique": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opens Unique"
           },
           "owner_email": {
             "title": "Owner Email",
@@ -24033,6 +24184,11 @@
             "title": "Url",
             "type": "string"
           },
+          "usage_tracking": {
+            "default": false,
+            "title": "Usage Tracking",
+            "type": "boolean"
+          },
           "visibility": {
             "enum": [
               "private",
@@ -24058,6 +24214,8 @@
           "reachable",
           "state_label",
           "owner_email",
+          "my_role",
+          "can_edit",
           "visibility"
         ],
         "title": "DataAppDetailOut",
@@ -24373,6 +24531,10 @@
       "DataAppOut": {
         "description": "Body of one row in `GET /api/data-apps` \u2014 adds the owner's email the\nroute resolves alongside `_serialize()` (the Jinja `/apps` list page\nresolved the same lookup itself; this is the first JSON caller).",
         "properties": {
+          "can_edit": {
+            "title": "Can Edit",
+            "type": "boolean"
+          },
           "cover_url": {
             "anyOf": [
               {
@@ -24566,9 +24728,41 @@
             ],
             "title": "Mem Limit"
           },
+          "my_role": {
+            "enum": [
+              "owner",
+              "admin",
+              "collaborator",
+              "viewer"
+            ],
+            "title": "My Role",
+            "type": "string"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "opens_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opens Total"
+          },
+          "opens_unique": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opens Unique"
           },
           "owner_email": {
             "title": "Owner Email",
@@ -24722,6 +24916,11 @@
           "url": {
             "title": "Url",
             "type": "string"
+          },
+          "usage_tracking": {
+            "default": false,
+            "title": "Usage Tracking",
+            "type": "boolean"
           }
         },
         "required": [
@@ -24738,7 +24937,9 @@
           "effective_description",
           "reachable",
           "state_label",
-          "owner_email"
+          "owner_email",
+          "my_role",
+          "can_edit"
         ],
         "title": "DataAppOut",
         "type": "object"
@@ -25117,6 +25318,11 @@
           "url": {
             "title": "Url",
             "type": "string"
+          },
+          "usage_tracking": {
+            "default": false,
+            "title": "Usage Tracking",
+            "type": "boolean"
           }
         },
         "required": [
@@ -25264,6 +25470,148 @@
           "state"
         ],
         "title": "DataAppStopOut",
+        "type": "object"
+      },
+      "DataAppUsageDay": {
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "unique_viewers": {
+            "title": "Unique Viewers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "opens",
+          "unique_viewers"
+        ],
+        "title": "DataAppUsageDay",
+        "type": "object"
+      },
+      "DataAppUsageOut": {
+        "properties": {
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppUsageDay"
+            },
+            "title": "Daily",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/DataAppUsageSummary"
+          },
+          "usage_tracking": {
+            "title": "Usage Tracking",
+            "type": "boolean"
+          },
+          "viewers": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppUsageViewer"
+            },
+            "title": "Viewers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slug",
+          "usage_tracking",
+          "days",
+          "summary",
+          "daily",
+          "viewers"
+        ],
+        "title": "DataAppUsageOut",
+        "type": "object"
+      },
+      "DataAppUsageSummary": {
+        "properties": {
+          "last_opened_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Opened At"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "unique_viewers": {
+            "title": "Unique Viewers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "opens",
+          "unique_viewers"
+        ],
+        "title": "DataAppUsageSummary",
+        "type": "object"
+      },
+      "DataAppUsageViewer": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "last_opened_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Opened At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "opens"
+        ],
+        "title": "DataAppUsageViewer",
         "type": "object"
       },
       "DataPackageDetail": {
@@ -27028,6 +27376,36 @@
           "source"
         ],
         "title": "DeployScriptRequest",
+        "type": "object"
+      },
+      "DeploymentApproveRequest": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "DeploymentApproveRequest",
+        "type": "object"
+      },
+      "DeploymentNoteRequest": {
+        "properties": {
+          "note": {
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "title": "DeploymentNoteRequest",
         "type": "object"
       },
       "DesignSystemCreate": {
@@ -50031,6 +50409,17 @@
               }
             ],
             "title": "Unset Env"
+          },
+          "usage_tracking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Tracking"
           }
         },
         "title": "PatchDataAppRequest",
@@ -63171,6 +63560,25 @@
           "t"
         ],
         "title": "SessionTrendPoint",
+        "type": "object"
+      },
+      "SetCollaboratorsRequest": {
+        "properties": {
+          "confirm_owner_data_access": {
+            "default": false,
+            "title": "Confirm Owner Data Access",
+            "type": "boolean"
+          },
+          "principals": {
+            "items": {
+              "$ref": "#/components/schemas/CollaboratorPrincipal"
+            },
+            "maxItems": 200,
+            "title": "Principals",
+            "type": "array"
+          }
+        },
+        "title": "SetCollaboratorsRequest",
         "type": "object"
       },
       "SetCredentialBody": {
@@ -127766,6 +128174,144 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/collaborators": {
+      "get": {
+        "description": "The people and groups who can change this app (owner, Admin or a collaborator may read).",
+        "operationId": "list_data_app_collaborators_api_data_apps__slug__collaborators_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaboratorsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Data App Collaborators",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "put": {
+        "description": "Replace the app's collaborators with the listed users and groups \u2014 owner or Admin only.\n\nA collaborator can change the app (deploy, settings, secrets, files, tables) but never delete it,\nchange who it is shared with, or manage collaborators. On an app whose data identity is ``owner`` its\ncode runs with the owner's data access, so adding a collaborator needs ``confirm_owner_data_access``\n(409 ``collaborator_needs_confirmation`` otherwise).",
+        "operationId": "set_data_app_collaborators_api_data_apps__slug__collaborators_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCollaboratorsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaboratorsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Data App Collaborators",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/deploy": {
       "post": {
         "operationId": "deploy_data_app_api_data_apps__slug__deploy_post",
@@ -127997,6 +128543,87 @@
         "tags": [
           "data-apps"
         ]
+      },
+      "patch": {
+        "operationId": "set_data_app_deployment_note_api_data_apps__slug__deployments__deployment_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeploymentNoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppDeploymentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Data App Deployment Note",
+        "tags": [
+          "data-apps"
+        ]
       }
     },
     "/api/data-apps/{slug}/deployments/{deployment_id}/approve": {
@@ -128038,6 +128665,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DeploymentApproveRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -128140,6 +128784,79 @@
           }
         },
         "summary": "Rollback Data App Deployment",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/deployments/{deployment_id}/unapprove": {
+      "post": {
+        "operationId": "unapprove_data_app_deployment_api_data_apps__slug__deployments__deployment_id__unapprove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppDeploymentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unapprove Data App Deployment",
         "tags": [
           "data-apps"
         ]
@@ -128770,7 +129487,7 @@
     },
     "/api/data-apps/{slug}/secrets": {
       "get": {
-        "description": "Names of the secrets stored for an app, never their values \u2014 owner or Admin.",
+        "description": "Names of the secrets stored for an app, never their values \u2014 owner, Admin or collaborator.",
         "operationId": "list_data_app_secrets_api_data_apps__slug__secrets_get",
         "parameters": [
           {
@@ -128905,7 +129622,7 @@
     },
     "/api/data-apps/{slug}/secrets/{name}": {
       "delete": {
-        "description": "Remove ONE secret \u2014 owner or Admin. A running app keeps it until redeployed.",
+        "description": "Remove ONE secret \u2014 owner, Admin or collaborator. A running app keeps it until redeployed.",
         "operationId": "unset_data_app_secret_api_data_apps__slug__secrets__name__delete",
         "parameters": [
           {
@@ -128977,7 +129694,7 @@
         ]
       },
       "put": {
-        "description": "Set or rotate ONE secret, leaving the others untouched \u2014 owner or Admin.\n\nThe value is write-only: no endpoint ever returns it. A running app keeps\nthe previous value until it is redeployed (``redeploy_required``).",
+        "description": "Set or rotate ONE secret, leaving the others untouched \u2014 owner, Admin or collaborator.\n\nThe value is write-only: no endpoint ever returns it. A running app keeps\nthe previous value until it is redeployed (``redeploy_required``).",
         "operationId": "set_data_app_secret_api_data_apps__slug__secrets__name__put",
         "parameters": [
           {
@@ -129475,6 +130192,83 @@
           }
         },
         "summary": "Append Data App Table Rows",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/usage": {
+      "get": {
+        "description": "Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.\n\nOwner, collaborator or Admin only. Recorded only while ``usage_tracking`` is on; an app\nwith tracking off answers zeros. An open is one signed-in person loading\nthe app's page, counted at most once per person per 15 minutes.",
+        "operationId": "get_data_app_usage_api_data_apps__slug__usage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppUsageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data App Usage",
         "tags": [
           "data-apps"
         ]

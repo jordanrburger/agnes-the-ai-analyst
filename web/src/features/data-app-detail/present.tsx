@@ -44,21 +44,15 @@ export function appFacts(app: DataAppDetail): PageHeaderFact[] {
       value: <Timestamp value={app.last_deploy_at} />,
     })
   }
-  facts.push({ label: 'Slug', value: <code>{app.slug}</code> })
-  if (app.kind !== 'linked') {
-    facts.push({
-      label: 'Deployed SHA',
-      value: <code>{(app.deployed_sha || '—').slice(0, 12)}</code>,
-    })
-  }
   facts.push({
     label: 'URL',
+    wide: true,
     value: app.reachable ? (
-      <a href={app.url} target="_blank" rel="noopener noreferrer">
+      <a href={app.url} target="_blank" rel="noopener noreferrer" title={app.url}>
         {app.url} ↗
       </a>
     ) : (
-      <code>{app.url}</code>
+      <code title={app.url}>{app.url}</code>
     ),
   })
   return facts

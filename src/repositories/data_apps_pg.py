@@ -481,6 +481,14 @@ class DataAppsPgRepository:
             )
             return (result.rowcount or 0) > 0
 
+    def set_usage_tracking(self, slug: str, enabled: bool) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("UPDATE data_apps SET usage_tracking = :v, updated_at = now() WHERE slug = :slug"),
+                {"v": bool(enabled), "slug": slug},
+            )
+            return (result.rowcount or 0) > 0
+
     def set_data_identity(self, slug: str, value: str) -> bool:
         """Set ``data_identity`` (``'owner'`` | ``'viewer'``) on a row —
         Postgres-only column (revision 0113); the DuckDB sibling raises

@@ -71,6 +71,7 @@ class DataApp(Base):
     # on — never an enforcement boundary, see module docstring.
     data_package_ids: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"), nullable=False)
     size: Mapped[str | None] = mapped_column(String, nullable=True)
+    usage_tracking: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     # Neither the DuckDB DDL nor the alembic migration marks these NOT NULL
     # (both rely on the default) — mirror that exactly so autogenerate
     # doesn't see a constraint the applied migration never creates.

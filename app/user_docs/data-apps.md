@@ -72,8 +72,10 @@ Decide how the app **reads data** before you share it widely:
 
 | Mode | What viewers see |
 |---|---|
-| **Owner** (default) | Data fetched with *your* access. Sharing the app publishes whatever it shows, even to people who could not query that data themselves. |
-| **Viewer** | Each person sees only what they are allowed to see — and never more than you. Available on instances that support it. |
+| **Owner (you)** (default) | The app reads data as you, the owner. Everyone who opens the app sees what you are allowed to see, even people who could not query that data themselves. Choose this when the app shows the same numbers to everybody. |
+| **Viewer (each person)** | The app reads data as each person who opens it. Everyone sees only what they are allowed to see, and row-level rules apply to them personally. Choose this for personal or team reports. People without access to the data see less, or nothing. Available on instances that support it. |
+
+On the app's page the **Data identity** field has an (i) icon with the same explanation, and {{ brand }} warns you when you pick Owner for an app that is shared with anyone but you: everyone who can open this app sees what you can see.
 
 If an app shows data not everyone should see, switch it to **Viewer** before
 you share it with a broad group. For the same reason, {{ brand }} may ask
@@ -102,6 +104,32 @@ exactly the rows the person viewing it may read, so publish Viewer apps only
 from authors you trust. An admin viewing {{ brand }} as someone else cannot
 open such an app's data in that person's name.
 
+## Working together on an app
+
+An app has one owner. The owner can also name **collaborators**, people or
+groups who may change the app too. Open the app's **Share** dialog and use the
+**Can edit** section: add a person by email or pick a group. Sharing to **Can
+open** only lets people use the app; **Can edit** lets them build it.
+
+| | Owner | Admin | Collaborator | Viewer |
+|---|---|---|---|---|
+| Open and use the app | yes | yes | yes | yes |
+| Deploy, stop, roll back, read logs | yes | yes | yes | no |
+| Settings, variables, secrets, files, tables | yes | yes | yes | no |
+| Delete the app | yes | yes | no | no |
+| Change who can open it | yes | yes | no | no |
+| Add or remove collaborators | yes | yes | no | no |
+
+A collaborator's name does not replace the owner's: the app still belongs to
+its owner, who is shown as the owner. Apps you collaborate on appear under
+**My work**.
+
+If the app runs as its owner (see *Sharing an app* above), a
+collaborator's code can read everything the owner can and show it to the app's
+viewers. {{ brand }} therefore asks the owner to confirm before adding a
+collaborator to such an app. Switch the app to viewer identity first if you
+do not want that. Removing a collaborator takes effect immediately.
+
 ## Managing an app from its page
 
 Everything above can also be done from the app's own page, so
@@ -116,8 +144,9 @@ a set of tabs next to the app's state:
   a value. Add or replace one (the value field hides what you type and is cleared
   after saving) or delete one. A secret reaches the app after its next deploy.
 - **Deployments** lists every deploy, newest first, with its outcome and who
-  started it. Open one to read its log and the deploy check's findings, or
-  choose **Roll back to this version** on an earlier production deployment.
+  started it. Open one (**Details**) to read a summary, the deploy check's
+  findings and its log, add a note, approve it or revoke its approval, or
+  choose **Roll back** on an earlier approved production deployment.
 - **Data** lists the app's own tables with their columns, row count and size,
   and gives you the query to read one from your terminal. Declaring and adding
   rows stays with the app.
@@ -138,9 +167,10 @@ linked app (below) has no tabs because nothing runs here.
 A form or survey app can save what people submit into its own tables.
 Rows are only ever added, never changed or deleted, and every row is
 stamped with when it was submitted and by whom. The app's owner (and
-admins) can then query the collected rows like any other table — in chat,
+collaborators and admins) can then query the collected rows like any other table — in chat,
 or with `agnes query`. Ask {{ brand }} to set this up when you build the app
 ("save each response to a table").
+Find the tables your apps collect in the Library, or with `agnes catalog`.
 
 A table cannot be deleted while it is a member of a data package: the delete
 is refused and names the packages you can see. Ask a package manager to remove
@@ -179,8 +209,13 @@ Every time an app is deployed, {{ brand }} keeps a record: which version
 (commit) went out, who started it, whether it worked, and the last lines of the
 app's log from that moment, so you can see why a deploy failed without the app
 running. A deploy that was refused or failed is recorded too. Only the app's
-owner and admins see this history. A succeeded deployment starts as a draft
-version; approve it to make it eligible for rollback. If a new version
+owner and admins see this history. Every succeeded deployment starts as
+**Not approved**; only an **Approved** version can be rolled back to. To keep
+anyone from rolling back to a bad version, simply do not approve it, or add a
+**note** to it (up to 500 characters, for example "first version, do not roll
+back"); a note stays on its row and is shown in the table and in the details.
+Approved a version by mistake? Choose **Revoke approval**; you can approve it
+again later. If a new version
 misbehaves, roll back to an earlier approved version; the app is redeployed on
 that code and the rollback is recorded as a deployment of its own. A version
 can only be rolled back to while its commit still exists in the app's
@@ -222,6 +257,31 @@ agnes app deploy <slug>                         # apply env and secret changes
 
 The chat assistant can change plain settings and remove a secret for you, but it
 never sets a secret's value: you type that yourself.
+
+## Seeing how often an app is used
+
+An app's owner, its collaborators and admins can switch on **Usage tracking** for a hosted app,
+from the Usage section of the app's page or with `agnes app set <slug>
+--usage-tracking`. It is off until you turn it on, and it needs the Postgres
+backend. While it is on, {{ brand }} counts an **open** each time a signed-in
+person loads one of the app's pages, at most once per person per 15 minutes.
+Images, scripts, background requests and the "starting" page of a sleeping app
+are not opens, and the app itself is not told anything.
+
+The Usage section shows the number of opens, how many different people opened
+the app, when it was last opened, a day-by-day count and who opened it. Only
+the owner, collaborators and admins see these numbers, and the same two numbers appear on the
+app in the Apps list. {{ brand }} keeps one counter per app, day and person, not
+a log of every visit, and deletes the counters with the app. Turning tracking
+off stops counting and keeps what was already counted. Tell the people who use
+your app that opens are recorded under their name while it is on.
+
+```bash
+agnes app set <slug> --usage-tracking      # start counting (--no-usage-tracking stops)
+agnes app usage <slug> --days 14           # opens, unique viewers, per day and per person
+```
+
+The chat assistant can switch tracking on or off and read the numbers for you.
 
 ## Sleeping and waking
 
@@ -284,6 +344,9 @@ agnes app deploy <slug> --wait                  # ...and wait until the app is s
 agnes app logs <slug>
 agnes app deployments ls <slug>                 # deploy history, newest first
 agnes app deployments show <slug> <id> --log    # what the app logged for that deploy
+agnes app deployments approve <slug> <id>       # allow rolling back to it
+agnes app deployments unapprove <slug> <id>     # revoke that approval
+agnes app deployments note <slug> <id> "do not roll back to this"   # --clear removes it
 agnes app deployments rollback <slug> <id>      # redeploy that deployment's version
 agnes app stop <slug>
 agnes app readiness <slug>                      # is the container up?
@@ -294,7 +357,8 @@ agnes app link <slug> "Sales BI report" --url https://bi.example.com/report
 agnes app tables list <slug>                    # the app's own tables
 agnes app files ls <slug>                       # the files the app stores
 agnes app files put <slug> logo.png --as brand/logo.png
-agnes app files rm <slug> brand/logo.png        # owner or admin only
+agnes app files rm <slug> brand/logo.png        # owner, collaborator or admin
+agnes app collaborators add <slug> --user ana@example.com   # owner or admin only (--confirm-owner-data-access in owner mode)
 ```
 
 `agnes app deploy` reports what actually happened. **running** means the app

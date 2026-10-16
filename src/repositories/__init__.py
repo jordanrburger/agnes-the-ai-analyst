@@ -267,6 +267,8 @@ __all__ = [
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_deployments_repo",
+    "data_app_usage_repo",
+    "data_app_collaborators_repo",
     "data_app_files_repo",
     "data_app_tables_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
@@ -1034,6 +1036,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "data_app_deployments": {
         PG: ("src.repositories.data_app_deployments_pg", "DataAppDeploymentsPgRepository"),
+    },
+    "data_app_usage": {
+        PG: ("src.repositories.data_app_usage_pg", "DataAppUsagePgRepository"),
+    },
+    "data_app_collaborators": {
+        PG: ("src.repositories.data_app_collaborators_pg", "DataAppCollaboratorsPgRepository"),
     },
     # Artifacts — the artifact row, its versions, above-read grants,
     # quota counters and the blob-deletion outbox
@@ -1924,6 +1932,14 @@ def data_app_files_repo() -> Any:
 
 def data_app_deployments_repo() -> Any:
     return _build("data_app_deployments")
+
+
+def data_app_usage_repo() -> Any:
+    return _build("data_app_usage")
+
+
+def data_app_collaborators_repo() -> Any:
+    return _build("data_app_collaborators")
 
 
 # Artifacts (port of the KBC Artifact Hub, issue #2502) — POSTGRES-ONLY.

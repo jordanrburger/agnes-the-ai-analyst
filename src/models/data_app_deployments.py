@@ -29,6 +29,7 @@ class DataAppDeployment(Base):
     finished_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     state: Mapped[str] = mapped_column(sa.String, nullable=False, server_default="deploying")
     approval_state: Mapped[str] = mapped_column(sa.String, nullable=False, server_default="draft")
+    note: Mapped[str] = mapped_column(sa.Text, nullable=False, server_default="")
     error: Mapped[str] = mapped_column(sa.String, nullable=False, server_default="")
     deploy_check: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     log_tail: Mapped[str] = mapped_column(sa.Text, nullable=False, server_default="")

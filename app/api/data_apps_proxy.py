@@ -81,7 +81,7 @@ from app.auth.session_binding import request_chat_session_id
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
-from src.data_apps import files, files_service, files_store
+from src.data_apps import files, files_service, files_store, usage
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
 from src.repositories import data_apps_repo
 from src.source_access.refusals import SourceAccessRefusal
@@ -346,9 +346,7 @@ async def _run_wake_fn(fn, row: dict, slug: str, holder: str) -> None:
 
     def _call() -> None:
         try:
-            with recorded_deployment(
-                row, sha=row.get("deployed_sha") or "", trigger="wake-redeploy", triggered_by=""
-            ):
+            with recorded_deployment(row, sha=row.get("deployed_sha") or "", trigger="wake-redeploy", triggered_by=""):
                 fn(row)
         finally:
             release_op_lease(slug, holder)
@@ -816,6 +814,14 @@ async def _serve_app_file(request: Request, row: dict, file_path: str) -> Respon
     return StreamingResponse(_stream_object(stream), headers=headers)
 
 
+def _record_open_if_tracked(request: Request, row: dict, user: dict, via_preview: bool, response: Response) -> None:
+    if via_preview or row.get("is_draft") or response.status_code >= 400:
+        return
+    if not usage.tracking_enabled(row) or not usage.is_document_navigation(request.method, request.headers):
+        return
+    asyncio.get_running_loop().run_in_executor(None, usage.record_open, row, user["id"])
+
+
 @router.get("/apps/{slug}")
 async def proxy_redirect_trailing_slash(slug: str, request: Request):
     qs = f"?{request.url.query}" if request.url.query else ""
@@ -926,7 +932,9 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             build_viewer_headers, row, user, viewer_via(user, via_preview), request_chat_session_id(request, user)
         )
         try:
-            return await _proxy(request, slug, path, viewer_headers)
+            response = await _proxy(request, slug, path, viewer_headers)
+            _record_open_if_tracked(request, row, user, via_preview, response)
+            return response
         except (httpx.ConnectError, httpx.ConnectTimeout):
             # A refused connection is not proof the app is broken, and this
             # is a latch: nothing clears `error` except a redeploy, because

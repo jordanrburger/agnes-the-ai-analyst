@@ -218,6 +218,9 @@ def test_data_apps_sharing_tools_are_foundation_tools():
     for name in (
         "data_app_share_get",
         "data_app_share",
+        "data_app_collaborators",
+        "data_app_collaborator_add",
+        "data_app_collaborator_remove",
         "data_app_set_data_identity",
         "data_app_set_data_package_ids",
     ):
@@ -304,9 +307,13 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_deploy",
         "data_app_git_credential",
         "data_app_logs",
+        "data_app_usage",
         "data_app_set_description",
         "data_app_share_get",
         "data_app_share",
+        "data_app_collaborators",
+        "data_app_collaborator_add",
+        "data_app_collaborator_remove",
         "data_app_set_data_identity",
         "data_app_set_data_package_ids",
         # App-owned tables (data-apps write-back path, task C).
@@ -327,6 +334,8 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_deployment_get",
         "data_app_deployment_rollback",
         "data_app_deployment_approve",
+        "data_app_deployment_note",
+        "data_app_deployment_unapprove",
         "agnes_data_app_preview",
         "agnes_data_app_refresh",
         "agnes_data_app_close",

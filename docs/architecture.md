@@ -1100,7 +1100,7 @@ be brought under `tables_max_parts_per_table` even after that fails the
 append with `429 too_fragmented` rather than growing without bound between
 nightly sweeps.
 
-**Access:** only the app's owner and an Admin can read a table's declaration,
+**Access:** only the app's owner, its collaborators and an Admin can read a table's declaration,
 stats, or rows (`GET`/`PUT`/`POST rows`) — a `resource_grants` DATA_APP grant
 that lets someone open the app does **not** also let them read what other
 people submitted to it. Wider sharing goes through the normal path: an admin
