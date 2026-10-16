@@ -458,6 +458,13 @@
     if (type === "hidden" || type === "submit" || type === "button" || type === "reset" || type === "image") { return false; }
     if (type === "checkbox" || type === "radio") { return el.checked !== el.defaultChecked; }
     if (el.tagName === "SELECT") {
+      if (!el.multiple) {
+        var initial = 0;
+        for (var j = 0; j < el.options.length; j++) {
+          if (el.options[j].defaultSelected) { initial = j; break; }
+        }
+        return el.options.length > 0 && el.selectedIndex !== initial;
+      }
       for (var i = 0; i < el.options.length; i++) {
         if (el.options[i].selected !== el.options[i].defaultSelected) { return true; }
       }
