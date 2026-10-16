@@ -264,7 +264,7 @@
   gap: 6px;
   padding: 14px 16px;
   border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-btn);
+  border-radius: var(--ds-radius-card);
   background: var(--ds-surface);
 }
 
@@ -323,7 +323,7 @@
 .prose-view__diagram-scroll {
   overflow-x: auto;
   border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-btn);
+  border-radius: var(--ds-radius-card);
   background: var(--ds-surface);
   padding: 12px;
 }

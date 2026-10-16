@@ -380,6 +380,34 @@ describe('ProseView — typed blocks', () => {
     expect(screen.getByRole('heading', { name: 'Overview' })).toHaveAttribute('id', 'overview-1')
   })
 
+  it('links every same-named heading across blocks to its own heading', () => {
+    render(
+      <ProseView<Doc>
+        query={{ data: { title: 'Features', markdown: '' }, isPending: false, isError: false }}
+        header={(doc) => ({ title: doc.title })}
+        blocks={() => [
+          { kind: 'prose', source: 'Intro\r\n---\r\n\r\nText.' },
+          { kind: 'prose', source: '> Intro\n> ---\n\nQuoted.' },
+          { kind: 'prose', source: '## Intro\n\nMore.' },
+          { kind: 'prose', source: 'Plain\n- item\n---\n\nAfter.' },
+        ]}
+        toc
+        loading={<p>Loading</p>}
+        notFound={<p>Missing</p>}
+      />,
+    )
+    const toc = screen.getByRole('navigation', { name: 'On this page' })
+    const links = within(toc).getAllByRole('link', { name: 'Intro' })
+    expect(links).toHaveLength(3)
+    const targets = links.map((link) =>
+      document.getElementById(link.getAttribute('href')!.slice(1)),
+    )
+    expect(new Set(targets).size).toBe(3)
+    targets.forEach((target) => expect(target).toHaveTextContent('Intro'))
+    expect(screen.queryByRole('heading', { name: /Plain/ })).toBeNull()
+    expect(within(toc).queryByRole('link', { name: /Plain/ })).toBeNull()
+  })
+
   it('renders capability cards, the divider band and a lazy framed screenshot', () => {
     blocksView()
     expect(screen.getByText('Requires a data source')).toBeInTheDocument()
