@@ -335,6 +335,21 @@ subsequent images without a restart. Disabled images stay pending; reprocess
 them after turning it on to make their text searchable. Image transcription
 uses the same provider selection as scanned-PDF OCR.
 
+When a reader opens a report that shows each reader their own data, its
+queries run in parallel on the server under two limits in
+[Server config](/admin/server-config), both applied from the next refresh
+without a restart. **Parallel live-data queries per reader**
+(`artifacts.limits.viewer_query_concurrency_per_reader`, default 4) caps one
+reader across everything they have open, and always leaves them one of their
+concurrent query slots. **Parallel live-data queries in total**
+(`artifacts.limits.viewer_query_concurrency_total`, default 8) caps all
+readers together on one server process. A query that finds no free slot
+waits up to the live-data query timeout, then shows the server as busy and
+keeps its last numbers. Higher limits load reports faster but use more
+memory and CPU, so raise the total together with the server's size, and
+lower it if the server slows down or runs out of memory when many people
+open reports at once.
+
 The **Restart processes** card on the same page restarts the scheduler,
 the worker, the API or the gateway without host access. Use it after a
 change that needs a restart, or to free a job queue that a stuck job is

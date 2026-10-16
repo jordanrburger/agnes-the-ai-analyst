@@ -1971,14 +1971,13 @@ def _aware_iso(value: Any) -> datetime | None:
 #: failure at that moment nothing to carry forward.
 _VIEWER_CACHE_CADENCES = 2
 
+
 def _viewer_query_concurrency() -> tuple[int, int]:
-    from app.instance_config import artifacts_limits, get_value
+    from app.api.v2_quota import _build_quota_tracker
+    from app.instance_config import artifacts_limits
 
     limits = artifacts_limits()
-    try:
-        scan_slots = int(get_value("api", "scan", "max_concurrent_per_user", default=5) or 5)
-    except (TypeError, ValueError):
-        scan_slots = 5
+    scan_slots = _build_quota_tracker().max_concurrent_per_user
     per_reader = max(1, min(int(limits["viewer_query_concurrency_per_reader"]), scan_slots - 1))
     return per_reader, max(1, int(limits["viewer_query_concurrency_total"]))
 
@@ -1989,6 +1988,9 @@ class _ViewerQueryBusy(Exception):
             f"the server was already running its {total} live-data queries for readers for {wait_s}s, "
             "so this query did not run; refresh the report again in a moment"
         )
+
+
+_VIEWER_SLOT_RECHECK_S = 1.0
 
 
 class _ViewerQuerySlots:
@@ -2006,9 +2008,13 @@ class _ViewerQuerySlots:
             current["total"] = total
             return self._held.get(viewer_id, 0) < per_reader and self._total < total
 
+        deadline = time.monotonic() + wait_s
         with self._changed:
-            if not self._changed.wait_for(free, timeout=wait_s):
-                raise _ViewerQueryBusy(current["total"], wait_s)
+            while not free():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise _ViewerQueryBusy(current["total"], wait_s)
+                self._changed.wait(min(remaining, _VIEWER_SLOT_RECHECK_S))
             self._held[viewer_id] = self._held.get(viewer_id, 0) + 1
             self._total += 1
         try:

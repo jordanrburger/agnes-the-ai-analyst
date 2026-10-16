@@ -924,8 +924,13 @@ declares a higher `max_rows` return more:
 **Parallel per-reader refresh.** A per-reader (`viewer` mode) refresh runs
 its queries in parallel, under two caps. `viewer_query_concurrency_per_reader`
 bounds one reader across everything they refresh at once (two reports open
-side by side share it), and never exceeds one fewer than
-`api.scan.max_concurrent_per_user`, so a reader's own scans keep a slot.
+side by side share it), and never exceeds one fewer than the per-user
+concurrent-scan limit the running process enforces
+(`api.scan.max_concurrent_per_user`, read when the process starts), so a
+reader's own scans keep a slot. With that limit at 1 there is no slot to
+spare: a refresh then runs one query at a time and uses the reader's only
+slot. A query waiting for a slot re-checks both caps at least once a second,
+so a raised cap lets it run without waiting for another query to finish.
 `viewer_query_concurrency_total` bounds every reader together in one server
 process, so ten readers opening a 16-query report run at most that many
 queries, not 40. A query that finds no free slot waits; if none frees up

@@ -3630,12 +3630,17 @@ def artifacts_object_store_credential_source() -> str:
     return _ARTIFACTS_STORE_KEYLESS_SOURCES.get(backend, "not_configured")
 
 
+def _set_or_default(raw: dict, key: str, default: Any) -> Any:
+    value = raw.get(key)
+    return default if value is None else value
+
+
 def artifacts_limits() -> dict:
     raw = dict(_artifacts_section("limits", default={}) or {})
-    out: dict = {k: int(raw.get(k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
+    out: dict = {k: int(_set_or_default(raw, k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
     ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
     out["design_systems"] = {
-        k: (list(ds_raw.get(k, d)) if isinstance(d, list) else int(ds_raw.get(k, d)))
+        k: (list if isinstance(d, list) else int)(_set_or_default(ds_raw, k, d))
         for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()
     }
     return out

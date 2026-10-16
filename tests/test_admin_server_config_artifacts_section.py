@@ -508,13 +508,25 @@ def test_every_editable_artifacts_key_reaches_the_form():
     assert _ARTIFACTS_EDITABLE_TOP_KEYS <= {path[0] for path in _PARTIAL_SECTION_LEAVES["artifacts"]}
 
 
-def test_saved_viewer_query_concurrency_is_read_by_the_next_refresh(seeded_app):
+def test_saved_viewer_query_concurrency_is_read_by_the_next_refresh(seeded_app, monkeypatch):
     from src.artifacts.live_data import _viewer_query_concurrency
 
     assert _viewer_query_concurrency() == (4, 8)
     r = _post(seeded_app, {"limits": {"viewer_query_concurrency_per_reader": 2, "viewer_query_concurrency_total": 64}})
     assert r.status_code == 200, r.text
     assert _viewer_query_concurrency() == (2, 64)
+    r = _post(seeded_app, {"limits": {"viewer_query_concurrency_total": None}})
+    assert r.status_code == 200, r.text
+    assert _viewer_query_concurrency() == (2, 8)
+    from app import instance_config
+
+    monkeypatch.setattr(
+        instance_config,
+        "_instance_config",
+        {"artifacts": {"limits": {"viewer_query_concurrency_total": None, "max_rows_per_query": None}}},
+    )
+    assert _viewer_query_concurrency() == (4, 8)
+    assert instance_config.artifacts_limits()["max_rows_per_query"] == 5000
 
 
 def test_a_saved_form_response_cap_is_used_by_the_next_call_without_a_restart(seeded_app):

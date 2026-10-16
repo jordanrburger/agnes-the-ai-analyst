@@ -862,15 +862,50 @@ def test_the_server_wide_query_cap_holds_across_readers_refreshing_at_once(svc, 
 
 
 def test_a_changed_server_wide_query_cap_applies_to_the_next_refresh(svc, repos, live, runner, monkeypatch):
-    limits = _viewer_query_limits(
-        monkeypatch, viewer_query_concurrency_per_reader=4, viewer_query_concurrency_total=2
-    )
+    limits = _viewer_query_limits(monkeypatch, viewer_query_concurrency_per_reader=4, viewer_query_concurrency_total=2)
     queries = [{"name": f"q{i}", "sql": f"SELECT {i} AS n FROM orders"} for i in range(4)]
     before = [(_artifact(svc, repos, mode="viewer", queries=queries), reader) for reader in READERS[:2]]
     assert _peak_while_blocked(live, runner, monkeypatch, before, 2)[0] == 2
     limits["viewer_query_concurrency_total"] = 5
     after = [(_artifact(svc, repos, mode="viewer", queries=queries), reader) for reader in READERS[:2]]
     assert _peak_while_blocked(live, runner, monkeypatch, after, 5)[0] == 5
+
+
+def test_a_raised_server_wide_cap_lets_a_waiting_query_run(svc, repos, live, runner, monkeypatch):
+    import threading
+
+    from tests._wait import wait_until
+
+    limits = _viewer_query_limits(monkeypatch, viewer_query_concurrency_per_reader=4, viewer_query_concurrency_total=1)
+    holding = _artifact(svc, repos, mode="viewer", queries=[{"name": "q0", "sql": "SELECT 0 AS n FROM orders"}])
+    waiting = _artifact(svc, repos, mode="viewer", queries=[{"name": "q1", "sql": "SELECT 1 AS n FROM orders"}])
+    started = {sql: threading.Event() for sql in ("SELECT 0", "SELECT 1")}
+    proceed = threading.Event()
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        started[sql[:8]].set()
+        if sql.startswith("SELECT 0"):
+            assert proceed.wait(30)
+        return plain_run(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", run)
+    outs: list[dict] = []
+    threads = [
+        threading.Thread(target=lambda: outs.append(live.refresh_viewer(holding, viewer=READERS[1])), daemon=True),
+        threading.Thread(target=lambda: outs.append(live.refresh_viewer(waiting, viewer=VIEWER)), daemon=True),
+    ]
+    threads[0].start()
+    assert started["SELECT 0"].wait(30)
+    threads[1].start()
+    wait_until(lambda: _waiting_for_a_query_slot() == 1, timeout=30)
+    limits["viewer_query_concurrency_total"] = 2
+    ran_while_held = started["SELECT 1"].wait(30)
+    proceed.set()
+    for thread in threads:
+        thread.join(60)
+    assert ran_while_held
+    assert sorted(out["results"][name]["rows"] for out in outs for name in out["results"]) == [[[1]], [[1]]]
 
 
 def test_a_viewer_query_that_gets_no_slot_in_time_fails_alone(svc, repos, live, runner, limits, monkeypatch):
