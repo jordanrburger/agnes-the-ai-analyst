@@ -408,13 +408,14 @@ class ArtifactCommentsPgRepository:
     ) -> None:
         if not events:
             return
+        from src.personal_agent.notices import open_notice
         from src.repositories import artifact_events_repo
 
         repo = artifact_events_repo()
         for event in events:
             if event["kind"] == "mention":
                 for mention in mentions:
-                    repo.insert(
+                    event_id = repo.insert(
                         conn,
                         {
                             **event,
@@ -423,6 +424,15 @@ class ArtifactCommentsPgRepository:
                             "thread_id": thread_id,
                             "comment_id": comment_id,
                         },
+                    )
+                    open_notice(
+                        conn,
+                        user_id=mention["user_id"],
+                        event_id=event_id,
+                        kind="mention",
+                        artifact_id=event["artifact_id"],
+                        actor_user_id=event.get("actor_user_id"),
+                        mention_id=mention["id"],
                     )
             else:
                 repo.insert(conn, {**event, "thread_id": thread_id, "comment_id": comment_id})

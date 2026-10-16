@@ -350,6 +350,16 @@ something matters to you. Most changes need no message. It never edits an
 artifact and never changes its own instructions because a comment or a
 document says so.
 
+**Mentions and shares reach you once.** When someone mentions you or shares an
+artifact with you while your agent is on, you get one notice in {{ brand }}
+about it: your agent's message, or, when it has not written to you about it
+within about five minutes, the usual mention or share notice. You never get the
+usual notice twice; a message from your agent that is also about other changes
+can mention it again. The
+email arrives as before. If your agent is paused or its allowance for the month
+is used up at that moment, you get the usual notice and the agent leaves that
+mention or share alone, also after it resumes.
+
 To tell it what matters to you, chat with it and ask: "tell me when the pricing
 artifact changes". It proposes the rule and you see the exact wording. The rule
 only takes effect when you confirm it yourself, outside the chat: run

@@ -480,6 +480,23 @@ class PersonalAgentBatchesPgRepository:
             )
         return bool(result.rowcount)
 
+    def claim_destination_on(
+        self, conn: Connection, outbox_id: str, destination: str, from_state: str, to_state: str
+    ) -> bool:
+        column = {"inbox": "inbox_state", "slack": "slack_state", "telegram": "telegram_state"}[destination]
+        result = conn.execute(
+            sa.text(f"UPDATE personal_agent_outbox SET {column} = :to WHERE id = :id AND {column} = :from"),
+            {"id": outbox_id, "to": to_state, "from": from_state},
+        )
+        return bool(result.rowcount)
+
+    def set_destination_on(self, conn: Connection, outbox_id: str, destination: str, state: str) -> None:
+        column = {"inbox": "inbox_state", "slack": "slack_state", "telegram": "telegram_state"}[destination]
+        conn.execute(
+            sa.text(f"UPDATE personal_agent_outbox SET {column} = :state WHERE id = :id"),
+            {"id": outbox_id, "state": state},
+        )
+
     def set_destination(self, outbox_id: str, destination: str, state: str) -> None:
         column = {"inbox": "inbox_state", "slack": "slack_state", "telegram": "telegram_state"}[destination]
         with self._engine.begin() as conn:

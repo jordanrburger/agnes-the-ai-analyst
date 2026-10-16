@@ -289,6 +289,7 @@ __all__ = [
     "personal_agent_spend_repo",
     "personal_agent_rules_repo",
     "personal_agent_digests_repo",
+    "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "report_action_runs_repo",
     # Session facets (0122_session_facets) — Postgres-only
@@ -1113,6 +1114,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "personal_agent_digests": {
         PG: ("src.repositories.personal_agent_digests_pg", "PersonalAgentDigestsPgRepository"),
+    },
+    "personal_agent_notices": {
+        PG: ("src.repositories.personal_agent_notices_pg", "PersonalAgentNoticesPgRepository"),
     },
     "report_action_runs": {
         PG: ("src.repositories.report_action_runs_pg", "ReportActionRunsPgRepository"),
@@ -2027,6 +2031,10 @@ def personal_agent_rules_repo() -> Any:
 
 def personal_agent_digests_repo() -> Any:
     return _build("personal_agent_digests")
+
+
+def personal_agent_notices_repo() -> Any:
+    return _build("personal_agent_notices")
 
 
 def personal_agent_spend_repo() -> Any:

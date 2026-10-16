@@ -377,17 +377,18 @@ def test_inbox_write_failure_keeps_delivery_pending_and_retry_is_idempotent(worl
     outbox = rows(pg_engine, "SELECT * FROM personal_agent_outbox")[0]
 
     repo_type = type(notifications_inbox_repo())
-    real_add = repo_type.add
+    real_add = repo_type.add_on
 
-    def broken(self, **kwargs):
+    def broken(self, conn, **kwargs):
         raise RuntimeError("database unavailable")
 
-    monkeypatch.setattr(repo_type, "add", broken)
+    monkeypatch.setattr(repo_type, "add_on", broken)
     assert delivery.deliver(outbox["id"]) == {"deferred": "inbox_unavailable"}
     assert rows(pg_engine, "SELECT inbox_state FROM personal_agent_outbox")[0]["inbox_state"] == "pending"
+    assert rows(pg_engine, "SELECT state FROM personal_agent_notices")[0]["state"] == "open"
     assert live == []
 
-    monkeypatch.setattr(repo_type, "add", real_add)
+    monkeypatch.setattr(repo_type, "add_on", real_add)
     assert delivery.deliver(outbox["id"]) == {"delivered": outbox["id"]}
     assert len(live) == 1
     assert len(rows(pg_engine, "SELECT * FROM notifications WHERE kind = 'personal_agent_message'")) == 1
@@ -580,3 +581,191 @@ def test_provisioning_backstop_filters_the_audience_before_its_limit(world, pg_e
     )
 
     assert missing == ["pw-zlate"]
+
+
+def _notices(pg_engine, kinds=("artifact_mention", "artifact_share", "personal_agent_message")):
+    return [
+        n["kind"]
+        for n in rows(pg_engine, "SELECT kind FROM notifications WHERE user_id = :u ORDER BY created_at", u=PERSON)
+        if n["kind"] in kinds
+    ]
+
+
+def _quiet(monkeypatch):
+    from app import notifications
+
+    live = []
+    monkeypatch.setattr(notifications, "publish_notification", lambda user, payload, **kw: live.append(payload))
+    monkeypatch.setattr("src.artifacts.share_notify.send_user_chat", lambda user_id, text_, **kw: "not_linked")
+    return live
+
+
+def _mention(world, pg_engine, artifact):
+    from app.worker.kinds_artifact_mentions import run_mention_delivery
+    from src.repositories import artifact_events_repo
+    from tests.db_pg._personal_agent_wake_util import OWNER
+
+    world.create_comment(actor={"id": OWNER}, artifact_id=artifact["id"], body="@pw-person look", mentions=[PERSON])
+    mention_id = rows(pg_engine, "SELECT id FROM artifact_comment_mentions")[0]["id"]
+    run_mention_delivery({"mention_id": mention_id})
+    artifact_events_repo().assign_positions()
+    return rows(pg_engine, "SELECT event_id, position FROM artifact_events WHERE kind = 'mention'")[0]
+
+
+def _share(artifact, level="read"):
+    from app.api.sharing import add_artifact_user_grant
+    from src.repositories import artifact_events_repo
+    from tests.db_pg._personal_agent_wake_util import OWNER
+
+    diff = add_artifact_user_grant(artifact["id"], PERSON, level, actor={"id": OWNER, "email": "o@example.com"})
+    artifact_events_repo().assign_positions()
+    return diff
+
+
+def test_mention_to_an_active_agent_reaches_the_inbox_once(world, pg_engine, monkeypatch):
+    from src.personal_agent.batches import sweep
+    from src.personal_agent.delivery import deliver
+
+    _quiet(monkeypatch)
+    pub = make_artifact(world)
+    event = _mention(world, pg_engine, pub)
+    assert _notices(pg_engine) == []
+
+    batch = claim_batch()
+    install_client(
+        monkeypatch,
+        [
+            reply(tool("message_owner", "t1", artifact_id=pub["id"], event_ids=[event["event_id"]], text="Mentioned")),
+            reply(text("done")),
+        ],
+    )
+    run(batch)
+    outbox = rows(pg_engine, "SELECT id FROM personal_agent_outbox")[0]
+    assert deliver(outbox["id"]) == {"delivered": outbox["id"]}
+    sweep(datetime.now(UTC) + timedelta(hours=1))
+
+    assert _notices(pg_engine) == ["personal_agent_message"]
+    assert rows(pg_engine, "SELECT state FROM personal_agent_notices")[0]["state"] == "agent"
+
+
+def test_mention_while_the_agent_is_paused_gets_only_the_standard_notice(world, pg_engine, monkeypatch):
+    from src.repositories import personal_agents_repo
+
+    _quiet(monkeypatch)
+    pub = make_artifact(world)
+    personal_agents_repo().set_state(PERSON, "paused", "user")
+    event = _mention(world, pg_engine, pub)
+    personal_agents_repo().set_state(PERSON, "active")
+
+    batch = claim_batch()
+
+    assert rows(pg_engine, "SELECT * FROM personal_agent_notices") == []
+    assert batch is None or event["position"] not in batch["event_positions"]
+    assert _notices(pg_engine) == ["artifact_mention"]
+
+
+def test_share_falls_back_to_the_standard_notice_when_no_wake_messaged(world, pg_engine, monkeypatch):
+    from src.artifacts.share_notify import notify_new_grantees
+    from src.personal_agent.batches import sweep
+
+    live = _quiet(monkeypatch)
+    pub = make_artifact(world)
+    diff = _share(pub)
+    notify_new_grantees(pub, diff, sharer={"id": "pw-owner", "name": "Owner"})
+    assert _notices(pg_engine) == []
+
+    sweep(datetime.now(UTC) + timedelta(minutes=10))
+    sweep(datetime.now(UTC) + timedelta(minutes=20))
+
+    share_position = rows(
+        pg_engine, "SELECT position FROM artifact_events WHERE event_id = :e", e=diff.share_events[PERSON]
+    )[0]["position"]
+    assert _notices(pg_engine) == ["artifact_share"]
+    assert [p["kind"] for p in live if p.get("kind") == "artifact_share"] == ["artifact_share"]
+    assert rows(pg_engine, "SELECT state FROM personal_agent_notices")[0]["state"] == "fallback"
+    assert all(
+        share_position not in b["event_positions"] for b in rows(pg_engine, "SELECT * FROM personal_agent_batches")
+    )
+
+
+def test_agent_delivery_racing_the_fallback_leaves_one_notice(world, pg_engine, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.personal_agent.delivery import deliver
+    from src.personal_agent.notices import run_fallback
+
+    _quiet(monkeypatch)
+    pub = make_artifact(world)
+    diff = _share(pub)
+    batch = claim_batch()
+    install_client(
+        monkeypatch,
+        [
+            reply(
+                tool(
+                    "message_owner",
+                    "t1",
+                    artifact_id=pub["id"],
+                    event_ids=[diff.share_events[PERSON]],
+                    text="Shared with you",
+                )
+            ),
+            reply(text("done")),
+        ],
+    )
+    run(batch)
+    outbox = rows(pg_engine, "SELECT id FROM personal_agent_outbox")[0]
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE personal_agent_notices SET due_at = now() - interval '1 minute'"))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        delivered = pool.submit(deliver, outbox["id"])
+        fell_back = pool.submit(run_fallback, datetime.now(UTC))
+        results = (delivered.result(), fell_back.result())
+
+    state = rows(pg_engine, "SELECT state FROM personal_agent_notices")[0]["state"]
+    assert len(_notices(pg_engine)) == 1
+    assert state == ("agent" if _notices(pg_engine) == ["personal_agent_message"] else "fallback")
+    assert results[1] == int(state == "fallback")
+
+
+def test_fallback_announces_a_share_lowered_before_it_at_the_current_level(world, pg_engine, monkeypatch):
+    from src.personal_agent.batches import sweep
+    from src.repositories import artifacts_repo
+    from tests.db_pg._personal_agent_wake_util import OWNER
+
+    _quiet(monkeypatch)
+    pub = make_artifact(world)
+    _share(pub, level="manage")
+    with pg_engine.begin() as conn:
+        artifacts_repo().replace_user_grants(conn, pub["id"], {PERSON: "read"}, actor_id=OWNER)
+
+    sweep(datetime.now(UTC) + timedelta(minutes=10))
+
+    assert _notices(pg_engine) == ["artifact_share"]
+    assert rows(pg_engine, "SELECT state FROM personal_agent_notices")[0]["state"] == "fallback"
+
+
+def test_unknown_mention_notice_makes_the_mention_job_retry_without_sending(world, pg_engine, monkeypatch):
+    import sqlalchemy as sa
+
+    from app.worker.kinds_artifact_mentions import run_mention_delivery
+    from tests.db_pg._personal_agent_wake_util import OWNER
+
+    _quiet(monkeypatch)
+    pub = make_artifact(world)
+    world.create_comment(actor={"id": OWNER}, artifact_id=pub["id"], body="@pw-person look", mentions=[PERSON])
+    mention_id = rows(pg_engine, "SELECT id FROM artifact_comment_mentions")[0]["id"]
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE personal_agent_notices RENAME TO personal_agent_notices_away"))
+    try:
+        with pytest.raises(RuntimeError):
+            run_mention_delivery({"mention_id": mention_id})
+    finally:
+        with pg_engine.begin() as conn:
+            conn.execute(sa.text("ALTER TABLE personal_agent_notices_away RENAME TO personal_agent_notices"))
+    assert _notices(pg_engine) == []
+
+    run_mention_delivery({"mention_id": mention_id})
+    assert _notices(pg_engine) == []
+    assert rows(pg_engine, "SELECT delivered_at FROM artifact_comment_mentions")[0]["delivered_at"] is not None
