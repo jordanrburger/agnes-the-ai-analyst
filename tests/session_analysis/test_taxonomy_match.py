@@ -109,3 +109,25 @@ def test_a_warm_refit_carries_nodes_creates_new_ones_and_never_retires():
     assert match.updates["c"].status == "dormant"
     assert match.updates["c"].absent_cold_refits == 1
     assert _kinds(match) == [("created", "new-1", None), ("dormant", "b", None)]
+
+
+def test_a_node_from_another_embedding_space_is_never_matched():
+    old_space = TopicNode("a", "active", _at(0), comparable=False)
+
+    match = match_fit([FitCluster(1, _at(0), "same direction")], [old_space], fit_mode="cold", policy=POLICY,
+                      new_node_id=_ids())
+
+    assert match.links[1].match_kind == "new"
+    assert match.updates["a"].status == "dormant"
+    dormant = [e for e in match.events if e.node_id == "a"]
+    assert [(e.kind, e.after["reason"]) for e in dormant] == [("dormant", "embedding_changed")]
+
+
+def test_a_warm_refit_merging_a_node_into_a_carried_cluster_names_the_survivor():
+    nodes = [TopicNode("a", "active", _at(0)), TopicNode("b", "active", _at(12))]
+
+    match = match_fit([FitCluster(1, _at(6), carried_node_id="a")], nodes, fit_mode="warm", policy=POLICY,
+                      new_node_id=_ids())
+
+    assert match.links[1].node_id == "a"
+    assert _kinds(match) == [("merged", "b", "a")]

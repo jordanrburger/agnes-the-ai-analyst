@@ -31,6 +31,7 @@ class TopicNode:
     status: str
     centroid: list[float] | None
     absent_cold_refits: int = 0
+    comparable: bool = True
 
 
 @dataclass(frozen=True)
@@ -86,37 +87,38 @@ def match_fit(
 ) -> TaxonomyMatch:
     cold = fit_mode == "cold"
     candidates = [n for n in nodes if n.status in ("active", "dormant") and n.centroid is not None]
+    matchable = [n for n in candidates if n.comparable]
     by_id = {n.id: n for n in candidates}
     result = TaxonomyMatch()
     matched_nodes: dict[str, FitCluster] = {}
+    threshold = policy.match_threshold
 
     if not cold:
+        matchable_ids = {n.id for n in matchable}
         for cluster in clusters:
-            node = by_id.get(cluster.carried_node_id or "")
-            if node is None or node.id in matched_nodes:
+            node_id = cluster.carried_node_id or ""
+            if node_id not in matchable_ids or node_id in matched_nodes:
                 continue
-            cosine = cosine_matrix([cluster.centroid], [node.centroid])[0][0] if node.centroid else None
-            result.links[cluster.topic_id] = ClusterLink(node.id, "warm", cosine)
-            matched_nodes[node.id] = cluster
+            cosine = cosine_matrix([cluster.centroid], [by_id[node_id].centroid or []])[0][0]
+            result.links[cluster.topic_id] = ClusterLink(node_id, "warm", cosine)
+            matched_nodes[node_id] = cluster
 
     open_clusters = [c for c in clusters if c.topic_id not in result.links]
-    open_nodes = [n for n in candidates if n.id not in matched_nodes]
+    open_nodes = [n for n in matchable if n.id not in matched_nodes]
     similarity = cosine_matrix([c.centroid for c in open_clusters], [n.centroid or [] for n in open_nodes])
-    threshold = policy.match_threshold
     weights = [[s if s >= threshold else 0.0 for s in row] for row in similarity]
     pairs = [(i, j) for i, j in max_weight_assignment(weights) if weights[i][j] > 0.0]
 
-    node_for_cluster: dict[int, str] = {}
+    paired_clusters: set[int] = set()
     for i, j in pairs:
         cluster, node = open_clusters[i], open_nodes[j]
         result.links[cluster.topic_id] = ClusterLink(node.id, "matched", similarity[i][j])
         matched_nodes[node.id] = cluster
-        node_for_cluster[i] = node.id
+        paired_clusters.add(i)
 
     for node_id, cluster in matched_nodes.items():
-        node = by_id[node_id]
         result.updates[node_id] = NodeUpdate(status="active", absent_cold_refits=0, centroid=cluster.centroid)
-        if node.status == "dormant":
+        if by_id[node_id].status == "dormant":
             result.events.append(
                 TaxonomyEventDraft(
                     "reactivated",
@@ -127,7 +129,7 @@ def match_fit(
             )
 
     for i, cluster in enumerate(open_clusters):
-        if i in node_for_cluster:
+        if i in paired_clusters:
             continue
         node_id = new_node_id()
         result.new_nodes.append(NewTopicNode(node_id, cluster.topic_id, cluster.name, cluster.centroid))
@@ -146,12 +148,14 @@ def match_fit(
                 )
             )
 
-    for j, node in enumerate(open_nodes):
-        if node.id in matched_nodes:
-            continue
+    unmatched = [n for n in candidates if n.id not in matched_nodes]
+    comparable_unmatched = [n for n in unmatched if n.comparable]
+    to_clusters = cosine_matrix([n.centroid or [] for n in comparable_unmatched], [c.centroid for c in clusters])
+    best_cluster = {n.id: _best_index(row, threshold) for n, row in zip(comparable_unmatched, to_clusters)}
+    cosine_to = {n.id: row for n, row in zip(comparable_unmatched, to_clusters)}
+
+    for node in unmatched:
         absent = node.absent_cold_refits + 1 if cold else node.absent_cold_refits
-        column = [row[j] for row in similarity]
-        best = _best_index(column, threshold)
         if cold and absent >= policy.retire_after_cold_refits:
             result.updates[node.id] = NodeUpdate(status="retired", absent_cold_refits=absent)
             result.events.append(
@@ -166,24 +170,27 @@ def match_fit(
         result.updates[node.id] = NodeUpdate(status="dormant", absent_cold_refits=absent)
         if node.status != "active":
             continue
-        if best is not None and best in node_for_cluster:
+        best = best_cluster.get(node.id)
+        survivor = result.links.get(clusters[best].topic_id) if best is not None else None
+        if best is not None and survivor is not None and survivor.match_kind != "new":
             result.events.append(
                 TaxonomyEventDraft(
                     "merged",
                     node.id,
-                    related_node_id=node_for_cluster[best],
+                    related_node_id=survivor.node_id,
                     before={"status": "active"},
                     after={
                         "status": "dormant",
-                        "topic_id": open_clusters[best].topic_id,
-                        "cosine": similarity[best][j],
+                        "topic_id": clusters[best].topic_id,
+                        "cosine": cosine_to[node.id][best],
                     },
                 )
             )
         else:
-            result.events.append(
-                TaxonomyEventDraft("dormant", node.id, before={"status": "active"}, after={"status": "dormant"})
-            )
+            after: dict[str, Any] = {"status": "dormant"}
+            if not node.comparable:
+                after["reason"] = "embedding_changed"
+            result.events.append(TaxonomyEventDraft("dormant", node.id, before={"status": "active"}, after=after))
     return result
 
 

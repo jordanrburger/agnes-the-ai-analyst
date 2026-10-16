@@ -9,7 +9,7 @@ from sqlalchemy import Connection, Engine, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
-from src.models.session_topics import SessionTopic
+from src.models.session_topics import SessionTopic, SessionTopicRun
 from src.session_analysis.taxonomy import FitCluster, MatchPolicy, TaxonomyMatch, TopicNode, match_fit
 
 PLACEMENTS = ("placed", "unplaced", "probe")
@@ -20,24 +20,26 @@ def apply_fit_match(
     *,
     run_id: str,
     fit_mode: str,
-    previous_run_id: str | None,
+    seed_run_id: str | None,
+    embedding: tuple[str | None, int | None],
     topics: list[dict[str, Any]],
     policy: MatchPolicy,
     now: datetime,
 ) -> TaxonomyMatch:
     n = SessionTaxonomyNode
+    r = SessionTopicRun
     node_rows = conn.execute(
-        select(n.id, n.status, n.centroid, n.absent_cold_refits).where(
-            n.level == "topic", n.status.in_(("active", "dormant"))
-        )
+        select(n.id, n.status, n.centroid, n.absent_cold_refits, r.embedding_model, r.embedding_version)
+        .select_from(n.__table__.outerjoin(r.__table__, r.id == n.last_run_id))
+        .where(n.level == "topic", n.status.in_(("active", "dormant")))
     ).all()
     carried: dict[int, str] = {}
-    if previous_run_id is not None and fit_mode == "warm":
+    if seed_run_id is not None and fit_mode == "warm":
         carried = {
             row.topic_id: row.node_id
             for row in conn.execute(
                 select(SessionTopic.topic_id, SessionTopic.node_id).where(
-                    SessionTopic.run_id == previous_run_id, SessionTopic.node_id.is_not(None)
+                    SessionTopic.run_id == seed_run_id, SessionTopic.node_id.is_not(None)
                 )
             )
         }
@@ -52,8 +54,14 @@ def apply_fit_match(
         if not t.get("is_misc")
     ]
     nodes = [
-        TopicNode(id=r.id, status=r.status, centroid=r.centroid, absent_cold_refits=r.absent_cold_refits)
-        for r in node_rows
+        TopicNode(
+            id=row.id,
+            status=row.status,
+            centroid=row.centroid,
+            absent_cold_refits=row.absent_cold_refits,
+            comparable=(row.embedding_model, row.embedding_version) == embedding,
+        )
+        for row in node_rows
     ]
     match = match_fit(clusters, nodes, fit_mode=fit_mode, policy=policy)
 

@@ -115,6 +115,7 @@ class SessionTopicsPgRepository:
         mean_distance: float,
         completed_at: datetime,
         match_policy: MatchPolicy | None = None,
+        seed_run_id: str | None = None,
     ) -> None:
         """See the class docstring for the one-transaction contract.
 
@@ -166,6 +167,7 @@ class SessionTopicsPgRepository:
                     mean_distance=mean_distance,
                     completed_at=completed_at,
                     match_policy=match_policy or MatchPolicy(),
+                    seed_run_id=seed_run_id,
                 )
                 return
             except Exception as exc:
@@ -185,13 +187,19 @@ class SessionTopicsPgRepository:
         mean_distance: float,
         completed_at: datetime,
         match_policy: MatchPolicy,
+        seed_run_id: str | None,
     ) -> None:
         """One SERIALIZABLE attempt at :meth:`complete_run` — split out so
         the retry loop there can re-run exactly this (idempotent: a failed
         attempt's writes never commit, so retrying from scratch is safe)."""
         with self._engine.connect().execution_options(isolation_level="SERIALIZABLE") as conn, conn.begin():
             this_run = conn.execute(
-                select(SessionTopicRun.created_at, SessionTopicRun.fit_mode).where(SessionTopicRun.id == run_id)
+                select(
+                    SessionTopicRun.created_at,
+                    SessionTopicRun.fit_mode,
+                    SessionTopicRun.embedding_model,
+                    SessionTopicRun.embedding_version,
+                ).where(SessionTopicRun.id == run_id)
             ).one()
             this_created_at = this_run.created_at
             # MAX, not an arbitrary row: if more than one run is ever active
@@ -217,17 +225,12 @@ class SessionTopicsPgRepository:
                     )
                 )
                 return
-            previous_run_id = conn.execute(
-                select(SessionTopicRun.id)
-                .where(SessionTopicRun.status == "active")
-                .order_by(SessionTopicRun.completed_at.desc())
-                .limit(1)
-            ).scalar()
             match = apply_fit_match(
                 conn,
                 run_id=run_id,
                 fit_mode=this_run.fit_mode,
-                previous_run_id=previous_run_id,
+                seed_run_id=seed_run_id,
+                embedding=(this_run.embedding_model, this_run.embedding_version),
                 topics=topics,
                 policy=match_policy,
                 now=completed_at,
