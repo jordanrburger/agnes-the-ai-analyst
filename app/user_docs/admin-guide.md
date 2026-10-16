@@ -49,9 +49,9 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Instance settings](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual. Removing a SharePoint connection also removes its document permission data and deletes the collections that no other SharePoint connection uses |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Instance settings](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual. Removing a SharePoint connection also removes its document permission data and the collection grants the permission sync created. Its collections that hold documents stay in the Library: under the Collection read model the groups you granted them to keep reading them, under the Document read model only admins do. Delete them in the Library when you no longer need them. Its empty collections are deleted. A collection another SharePoint connection still uses is left as it is |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
-| CSV and other files | No connector; people upload files through the [Library](/library) |
+| CSV and other files | No connector. Upload the file in the [Library](/library) (**+ Add**, **Upload a file**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
 
 Each source card on [Data sources](/admin/data-sources) shows the source's
 sync status. The **Sync** cell links to the run log. Credentials for data
@@ -525,9 +525,10 @@ person's right to read a SharePoint document is based on. It has two values.
   a credential with full access, who reads everything; an admin's credential
   limited to the data stack is checked like anyone else's. Documents that did
   not come from SharePoint, such as uploads, stay visible to their usual
-  readers. In this release permissions are re-read only when an admin starts
-  a walk, so the data turns stale after `max_age_hours`; keep `collection`
-  until the release that refreshes permissions continuously.
+  readers. Once a library's first walk has completed, {{ brand }} keeps its
+  permissions and everyone's memberships current in the background (see
+  *How changes arrive* and *How membership changes arrive* under
+  [SharePoint document permissions](#sharepoint-document-permissions)).
 
 **Content built from SharePoint documents follows the documents.** In
 `document` mode {{ brand }} remembers which SharePoint documents each piece of
@@ -578,10 +579,11 @@ documents came from SharePoint. A background job works this out for every
 document, including documents that were moved to another collection and the
 files inside an archive. The first save starts that job and is refused with
 `sharepoint_origin_classification_pending` while it still has documents
-to go through; save again a few minutes later. When the origin of a
-document cannot be proven, it is treated as coming from SharePoint: a file
-uploaded without a source id into a collection that used to be a SharePoint
-scope is also hidden in `document` mode. It is also refused on an
+to go through; save again a few minutes later. A document counts as coming
+from SharePoint when it was read from SharePoint, sits in a collection that is
+a scope of any SharePoint connection, has no source and sits in a collection
+that holds documents read from SharePoint, or is a file inside such a
+document. Any other document keeps its usual readers. The save is also refused on an
 instance that does not run on Postgres. Switching back to `collection` is
 never refused, and saving other settings while `document` is already on is
 never refused.
@@ -596,7 +598,12 @@ within about 5 minutes:
   anything that changed just before, so nothing is missed;
 - the connection's notification subscriptions are deleted and created again
   with permission changes included; a notification that arrives in those
-  seconds is picked up by the 5-minute check;
+  seconds is picked up by the 5-minute check. A connection that has no
+  subscriptions yet gets none from the switch: create its webhook secret
+  (`agnes admin sharepoint webhook-secret rotate <connection-id>`) and then its
+  subscriptions (`POST /api/admin/sharepoint/connections/<connection-id>/subscriptions/ensure`)
+  before or right after the switch, or its permission changes
+  arrive only through the 5-minute check;
 - the connection's webhook secret moves into the vault; rotating it
   afterwards no longer shows the new value.
 
@@ -641,10 +648,16 @@ it stopped.
 **Membership snapshots.** After the first walk, {{ brand }} keeps a
 **Membership Snapshot** of every person who has signed in with their
 Microsoft account through the SSO sign-in: their Entra groups, the Microsoft
-365 groups they own, whether their account is enabled, and the members of
-each SharePoint site group. A new person gets a snapshot within about 15
-minutes of their first sign-in, and each snapshot is renewed every
-`sharepoint.access.refresh_interval_hours`. If a refresh fails, even when
+365 groups they own and whether their account is enabled. It also keeps the
+members of each SharePoint site group. A new person gets a snapshot within
+about 15 minutes of their first sign-in. Each person's snapshot is renewed
+once it is older than `sharepoint.access.refresh_interval_hours`, and site
+group members are read again every 15 minutes. In the `document` read model, a
+library with change notifications also refreshes the site groups of its site
+when a notification arrives, at most once per site every 30 seconds, so adding
+a person to a SharePoint site group or removing one takes effect within about
+two minutes instead of at the next scheduled refresh.
+If a refresh fails, even when
 Microsoft cannot be reached at all, the last complete snapshot is kept and the
 failure is shown as `last_attempt_failed` under site groups and membership
 snapshots.
@@ -694,8 +707,7 @@ It also counts:
 minutes it reads the library's permission changes and applies them to the
 ACL Sets and ACL Bindings, and re-reads the permissions of every ACL Set
 older than `sharepoint.access.refresh_interval_hours`, which catches what no
-change list reports. Membership snapshots are renewed on the same interval,
-which catches a change in a Microsoft 365 or Entra group's members. A read
+change list reports. A read
 that failed is tried again after 10 minutes, so content hidden during a
 Microsoft outage returns within about 15 minutes of the outage ending. Every
 `sharepoint.access.reconcile_interval_hours` each library is also
@@ -744,6 +756,19 @@ backstop, so a lost notification, or a notification subscription that has
 lapsed, delays a change by about 5 minutes instead of losing it. What the
 switch starts is described under
 [SharePoint read model](#sharepoint-read-model).
+
+**How membership changes arrive.** Microsoft sends no notification when
+someone joins or leaves an Entra or Microsoft 365 group, so such a change
+reaches {{ brand }} only when that person's snapshot is renewed: after at most
+`refresh_interval_hours` plus about 15 minutes, which is about 2 hours 15
+minutes at the default settings, and about half of that on average. A grant
+and a removal take the same time. A change of a SharePoint site group's
+members arrives within about two minutes when the library has change
+notifications, and within about 15 minutes otherwise.
+`agnes admin sharepoint access membership-refresh <connection-id>` re-reads
+all site groups at once, but renews only the snapshots that are already due,
+so it does not speed up a group change in Entra. To cut someone's access at
+once, deactivate them in {{ brand }} (`agnes admin deactivate <email>`).
 
 **When Microsoft forgets the position.** If Microsoft answers that
 {{ brand }}'s place in a library's change list is gone (for example after a

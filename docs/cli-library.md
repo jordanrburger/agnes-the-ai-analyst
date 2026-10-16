@@ -143,8 +143,9 @@ agnes library upload <path> [--as NAME] [--json]
 The CLI leg of the web's Library "+ Add → Upload a file" modal — distinct
 from the chat composer's "Attach a file" (`agnes chat upload`), which puts a
 file into one conversation's workspace instead of your own searchable
-Library. Uploads `path` as your own artifact (visible in Library →
-Artifacts to your agents). No new endpoint: composes `POST /api/collections`
+Library. Uploads `path` as a file in your Library, where your agents can
+search it and a CSV or Excel file also becomes a table. No new endpoint:
+composes `POST /api/collections`
 + `POST /api/collections/{id}/files` (the same calls `agnes collections
 create`/`upload` already exercise) and reads the resulting row back through
 `agnes library show`, so `--json` prints the exact `{row, detail, access}`

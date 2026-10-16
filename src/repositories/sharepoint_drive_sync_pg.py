@@ -17,6 +17,7 @@ from src.sharepoint_access.store_types import Stream
 _SYNC_COLUMNS = (
     "connection_id",
     "drive_id",
+    "site_id",
     "delta_status",
     "delta_synced_at",
     "requested_gen",

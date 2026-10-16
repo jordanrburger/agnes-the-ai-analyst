@@ -439,13 +439,12 @@ def library_upload(
         False, "--json", help="Emit the {row, detail, access} envelope `agnes library show` emits"
     ),
 ):
-    """Upload a file to your Library — yours alone, and your agents can search it.
+    """Upload a file to your Library. Your agents can search it, and a CSV or Excel file also becomes a table.
 
     This is NOT the chat composer's "Attach a file" (spec §5.10): that puts
-    a file into one conversation's workspace. This stores it as your own
-    artifact, visible in Library -> Artifacts (web's "+ Add -> Upload a
-    file" modal). No new endpoint: it composes the same two calls that
-    modal itself posts to (`POST /api/collections` then `POST
+    a file into one conversation's workspace. This stores it as a file in
+    your Library (the web's + Add, Upload a file). No new endpoint: it
+    composes the same two calls that modal itself posts to (`POST /api/collections` then `POST
     /api/collections/{id}/files`, already exercised by `agnes collections
     create`/`upload`) and reads the resulting row back through `GET
     /api/library/{kind}/{id}` (5.2), so `--json` prints the exact

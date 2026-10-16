@@ -20,6 +20,7 @@ LONG_WORK_SLOT = "sp-access-long-work"
 LONG_WORK_SLOT_TTL_S = 120
 LONG_WORK_RENEW_S = 30.0
 LONG_WORK_RETRY = timedelta(seconds=5)
+SITE_GROUPS_DEBOUNCE = timedelta(seconds=30)
 
 
 def drive_key(kind: str, connection_id: str, drive_id: str) -> str:
@@ -132,6 +133,23 @@ def enqueue_walk(connection_id: str, drive_id: str, *, trigger: str | None = Non
 
     payload = {**_drive_payload(connection_id, drive_id), **({"trigger": trigger} if trigger else {})}
     return _enqueue(WALK_KIND, payload, walk_idempotency_key(connection_id, drive_id))
+
+
+def enqueue_site_groups(connection_id: str, site_id: str, *, now: datetime) -> dict[str, Any] | None:
+    from app.worker.kinds_sharepoint_access import MEMBERSHIP_PART_KIND
+
+    payload = {"connection_id": connection_id, "part": {"kind": "site", "site_id": site_id}}
+    key = f"{MEMBERSHIP_PART_KIND}:{connection_id}:site:{site_id}:webhook"
+    from src.repositories import jobs_repo
+
+    pending = jobs_repo().list_by_idempotency_prefix(key, statuses=["queued"])
+    if pending:
+        return {**pending[0], "deduped": True}
+    run_after = now + SITE_GROUPS_DEBOUNCE
+    job = _enqueue(MEMBERSHIP_PART_KIND, payload, key, run_after)
+    if job is not None and job.get("deduped") and job.get("status") == "running":
+        job = _enqueue(MEMBERSHIP_PART_KIND, payload, f"{key}:again", run_after)
+    return job
 
 
 def enqueue_dispatch() -> dict[str, Any] | None:

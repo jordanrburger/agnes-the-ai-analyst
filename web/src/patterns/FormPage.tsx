@@ -59,7 +59,13 @@ export interface TextLimits {
 export type FileAccept = Record<string, string[]>
 
 export type FormField =
-  | (FieldBase & TextLimits & { kind: 'text'; required?: boolean; placeholder?: string })
+  | (FieldBase &
+      TextLimits & {
+        kind: 'text'
+        required?: boolean
+        placeholder?: string
+        type?: 'email'
+      })
   | (FieldBase & { kind: 'number'; required?: boolean; min?: number; max?: number })
   | (FieldBase &
       TextLimits & {
@@ -493,6 +499,7 @@ function FieldControl({
                 help={help}
                 required={spec.required}
                 placeholder={spec.placeholder}
+                type={spec.type}
                 action={
                   spec.maxLength !== undefined && (
                     <LengthCounter value={field.state.value} max={spec.maxLength} />

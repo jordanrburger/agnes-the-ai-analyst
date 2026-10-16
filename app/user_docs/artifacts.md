@@ -412,6 +412,13 @@ ways they can run:
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
 
+Each query returns at most as many rows as your admin allows per live-data
+query (5,000 unless they changed it). A query can ask for fewer with its own
+`max_rows`; one that names none gets the full allowance, including after an
+admin raises it. Queries published before October 2026 had 5,000 written
+in for them and keep that limit until you publish them again without
+`max_rows`.
+
 Per-reader data is the recommended mode, and a new report uses it unless you
 name an account for shared data that covers everyone the report is shared
 with. A report starts with live data off, so its numbers appear once its

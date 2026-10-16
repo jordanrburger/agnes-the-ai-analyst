@@ -20040,6 +20040,39 @@
         "title": "ConfigureRequest",
         "type": "object"
       },
+      "ConfigureResponse": {
+        "properties": {
+          "connection": {
+            "enum": [
+              "verified",
+              "local"
+            ],
+            "title": "Connection",
+            "type": "string"
+          },
+          "data_source": {
+            "enum": [
+              "keboola",
+              "bigquery",
+              "local"
+            ],
+            "title": "Data Source",
+            "type": "string"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data_source",
+          "connection"
+        ],
+        "title": "ConfigureResponse",
+        "type": "object"
+      },
       "ConfirmBody": {
         "properties": {
           "payload_hash": {
@@ -35604,6 +35637,16 @@
       },
       "GuardrailThresholds": {
         "properties": {
+          "guardrails_enabled": {
+            "default": false,
+            "title": "Guardrails Enabled",
+            "type": "boolean"
+          },
+          "llm_review_ready": {
+            "default": false,
+            "title": "Llm Review Ready",
+            "type": "boolean"
+          },
           "min_body_chars": {
             "title": "Min Body Chars",
             "type": "integer"
@@ -35619,6 +35662,19 @@
           "min_distinct_words": {
             "title": "Min Distinct Words",
             "type": "integer"
+          },
+          "owner_username": {
+            "default": "",
+            "title": "Owner Username",
+            "type": "string"
+          },
+          "title_acronyms": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Title Acronyms",
+            "type": "object"
           }
         },
         "required": [
@@ -86234,7 +86290,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigureResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -150735,7 +150793,7 @@
     },
     "/api/store/guardrails": {
       "get": {
-        "description": "The content guardrail's length and word-count floors a submission must clear.",
+        "description": "The content guardrail's floors a submission must clear, whether the automated AI review\ncan run on this instance, and what the upload form needs to preview the published name.",
         "operationId": "guardrail_thresholds_api_store_guardrails_get",
         "parameters": [
           {
@@ -169817,55 +169875,6 @@
           }
         },
         "summary": "My Stack Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/store/new": {
-      "get": {
-        "operationId": "store_new_store_new_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Store New",
         "tags": [
           "web"
         ]

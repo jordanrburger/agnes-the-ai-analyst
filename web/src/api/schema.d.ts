@@ -24438,7 +24438,8 @@ export interface paths {
         };
         /**
          * Guardrail Thresholds
-         * @description The content guardrail's length and word-count floors a submission must clear.
+         * @description The content guardrail's floors a submission must clear, whether the automated AI review
+         *     can run on this instance, and what the upload form needs to preview the published name.
          */
         get: operations["guardrail_thresholds_api_store_guardrails_get"];
         put?: never;
@@ -31171,23 +31172,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/store/new": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Store New */
-        get: operations["store_new_store_new_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/webhooks/jira": {
         parameters: {
             query?: never;
@@ -37335,6 +37319,24 @@ export interface components {
             /** Keboola Url */
             keboola_url?: string | null;
         };
+        /** ConfigureResponse */
+        ConfigureResponse: {
+            /**
+             * Connection
+             * @enum {string}
+             */
+            connection: "verified" | "local";
+            /**
+             * Data Source
+             * @enum {string}
+             */
+            data_source: "keboola" | "bigquery" | "local";
+            /**
+             * Status
+             * @constant
+             */
+            status: "ok";
+        };
         /** ConfirmBody */
         ConfirmBody: {
             /**
@@ -42719,6 +42721,16 @@ export interface components {
         };
         /** GuardrailThresholds */
         GuardrailThresholds: {
+            /**
+             * Guardrails Enabled
+             * @default false
+             */
+            guardrails_enabled: boolean;
+            /**
+             * Llm Review Ready
+             * @default false
+             */
+            llm_review_ready: boolean;
             /** Min Body Chars */
             min_body_chars: number;
             /** Min Command Description Chars */
@@ -42727,6 +42739,18 @@ export interface components {
             min_description_chars: number;
             /** Min Distinct Words */
             min_distinct_words: number;
+            /**
+             * Owner Username
+             * @default
+             */
+            owner_username: string;
+            /**
+             * Title Acronyms
+             * @default {}
+             */
+            title_acronyms: {
+                [key: string]: string;
+            };
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -61647,7 +61671,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ConfigureResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -118153,37 +118177,6 @@ export interface operations {
         };
     };
     my_stack_page_stack_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    store_new_store_new_get: {
         parameters: {
             query?: never;
             header?: {
