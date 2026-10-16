@@ -1615,6 +1615,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Metric approvals, the Metrics catalog and verified numbers in Artifacts. Off by default.",
         "control": "toggle",
     },
+    "features.agnes_features": {
+        "label": "Agnes features pages",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
+        "control": "toggle",
+    },
     "features.knowledge_digests_enabled": {
         "label": "Show knowledge digests page",
         "area": "knowledge",

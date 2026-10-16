@@ -1530,6 +1530,23 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agnes_features",
+        config_keys=("features", "agnes_features"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agnes features: the product pages that explain what Agnes can do and the "
+            "timeline of what is new, reached from the Help menu, plus their API "
+            "(/api/agnes-features*). Off by default. Off: the pages and the API answer 404 "
+            "and the Help menu keeps pointing at the documentation and the changelog. "
+            "Read on every request."
+        ),
+    ),
+    Switch(
         name="mcp_fast_start_windows",
         config_keys=("features", "mcp_fast_start_windows"),
         env_var="AGNES_MCP_FAST_START_WINDOWS",

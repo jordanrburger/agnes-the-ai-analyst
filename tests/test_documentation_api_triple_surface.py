@@ -3985,6 +3985,24 @@ _EXEMPT: dict[str, str] = {
         "agent task, mirroring the exempt `GET /whats-new` web page it reads "
         "the same parse as"
     ),
+    "/api/agnes-features": (
+        "web-page-only read backing the /features overview: bundled product "
+        "content a person reads, with per-caller availability of each "
+        "capability; not an agent task, so no MCP tool, and no CLI analogue "
+        "(the CLI reads the formal changelog with `agnes changelog`)"
+    ),
+    "/api/agnes-features/news": (
+        "web-page-only read backing the /features/whats-new timeline: the "
+        "reviewed edition of business news a person filters by period and "
+        "theme, a human-awareness surface like `/api/whats-new` but not the "
+        "release changelog, so no `agnes changelog` flag and no MCP tool"
+    ),
+    "/api/agnes-features/{slug}": (
+        "web-page-only read backing /features/<page>: one bundled product "
+        "article as typed blocks for the React renderer; the chat agent "
+        "answers 'how do I...?' from `/documentation`, which these articles "
+        "deliberately do not feed, so no CLI command or MCP tool"
+    ),
     "/api/news": (
         "web-page-only read backing the /news SPA migration (#3132): the "
         "admin-authored announcement a person reads, not an agent task, so "
