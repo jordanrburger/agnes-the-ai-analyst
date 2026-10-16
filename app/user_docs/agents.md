@@ -394,12 +394,13 @@ settings. Everything in a digest is checked against what you can read each time
 you open it: something you lost access to is only counted as no longer
 available. If the agent left alone a change you wanted to hear about, press
 **Report a missed change** next to it, or run `agnes personal-agent missed
-EVENT_ID`; `agnes personal-agent digests` lists them. Set the digest time and
-time zone on the same page (clear a field to go back to the instance default),
-with `agnes artifact follow settings --digest-time 11:00 --timezone
-Europe/Prague` (`default` instead of a value goes back to the instance default),
-or just tell your agent in a chat, for example "send me the digest at 11": it
-changes the setting after you approve the change. Asking what your settings are,
+EVENT_ID`; `agnes personal-agent digests` lists them. Set the digest time on
+the same page and pick the time zone from the list (choose the instance default
+to go back to it), with `agnes artifact follow settings --digest-time 11:00
+--timezone Europe/Prague` (`default` instead of a value goes back to the
+instance default), or just tell your agent in a chat, for example "send me the
+digest at 11 Prague time": it works out the time zone, tells you which one it
+picked and changes the setting after you approve the change. Asking what your settings are,
 such as "what is my digest time?", needs no approval. The same works for following:
 "stop following the Q3 pricing artifact" makes the agent find it, ask which one
 you mean if several match, and unfollow it after you approve; it is not followed
