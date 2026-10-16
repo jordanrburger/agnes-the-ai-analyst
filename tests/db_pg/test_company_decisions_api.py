@@ -12,7 +12,7 @@ def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _enable(monkeypatch) -> None:
+def _enable(monkeypatch, enabled: bool = True) -> None:
     from app import instance_config
     from app.secrets import _state_dir
 
@@ -21,7 +21,7 @@ def _enable(monkeypatch) -> None:
     path = _state_dir() / "instance.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     overlay = (yaml.safe_load(path.read_text()) if path.exists() else None) or {}
-    overlay.setdefault("company_decisions", {})["enabled"] = True
+    overlay.setdefault("company_decisions", {})["enabled"] = enabled
     path.write_text(yaml.safe_dump(overlay))
 
 
@@ -297,3 +297,30 @@ def test_superseding_by_the_decider_replaces_the_old_decision_at_once(env):
     listed = client.get(BASE, headers=_h(tokens["owner"])).json()["items"]
     assert [i["supersedes"] for i in listed] == [{"id": original["id"], "title": "Travel policy"}]
 
+
+def test_bundle_carries_only_active_decisions_in_the_callers_audience(env):
+    client, tokens, finance = env
+    active = _record(client, tokens["owner"], finance).json()
+    _record(client, tokens["owner"], finance, title="Pending policy", decided_by_user_id="head1")
+    retired = _record(client, tokens["owner"], finance, title="Old policy").json()
+    client.post(f"{BASE}/{retired['id']}/retirement", json={"reason": "Gone."}, headers=_h(tokens["owner"]))
+    bundle = client.get(f"{BASE}/bundle", headers=_h(tokens["reader"]))
+    assert bundle.status_code == 200
+    body = bundle.json()
+    assert [d["id"] for d in body["decisions"]] == [active["id"]]
+    entry = body["decisions"][0]
+    assert entry["statement"] == "Economy class for flights under 6 hours."
+    assert entry["domain"] == "Finance"
+    assert entry["decided_by_name"]
+    assert body["index"] == [] and body["unlisted"] == 0
+    assert body["budget_tokens"] > 0
+    outsider = client.get(f"{BASE}/bundle", headers=_h(tokens["outsider"])).json()
+    assert outsider["decisions"] == [] and outsider["index"] == [] and outsider["unlisted"] == 0
+
+
+def test_bundle_is_404_while_the_switch_is_off(env, monkeypatch):
+    client, tokens, _ = env
+    _enable(monkeypatch, enabled=False)
+    refused = client.get(f"{BASE}/bundle", headers=_h(tokens["reader"]))
+    assert refused.status_code == 404
+    assert refused.json()["detail"]["code"] == "feature_disabled"

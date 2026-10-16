@@ -7,11 +7,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.auth.dependencies import get_current_user, require_person_credential
-from src.audit_helpers import client_kind_from_user, log_safe
+from src.audit_helpers import client_kind_from_user, identity_for_audit, log_safe
 from src.company_decisions import service
+from src.company_decisions.delivery import bundle_for
 from src.company_decisions.errors import DecisionError
 from src.company_decisions.rights import holds_person_credential, owned_domain_ids, owns
+from src.company_decisions.usage import record_delivered
+from src.memory_rules import WRITER_PULL
 from src.repositories import memory_domains_repo
+from src.repositories.company_decision_usage_pg import SOURCE_ANALYST
 from src.repositories.company_decisions_pg import ACTIVE
 
 
@@ -125,6 +129,24 @@ class CompanyDecisionOut(BaseModel):
     can_confirm: bool
 
 
+class CompanyDecisionBundleEntry(BaseModel):
+    id: str
+    title: str
+    statement: str
+    domain_id: str | None
+    domain: str | None
+    decided_by_name: str
+    decided_at: str
+    review_overdue: bool
+
+
+class CompanyDecisionBundleOut(BaseModel):
+    decisions: list[CompanyDecisionBundleEntry]
+    index: list[CompanyDecisionRef]
+    unlisted: int
+    budget_tokens: int
+
+
 class DecisionDomainOut(BaseModel):
     id: str
     name: str
@@ -232,6 +254,26 @@ def list_decisions(
         decision_domain_ids=None if domains is None else sorted(d.id for d in domains),
         decision_domains=domains,
     )
+
+
+@router.get("/bundle", response_model=CompanyDecisionBundleOut)
+def get_decision_bundle(user: Any = Depends(get_current_user)) -> CompanyDecisionBundleOut:
+    """The active company decisions delivered to the caller's agents: full entries within the token budget, then an index.
+
+    What `agnes pull` writes to `.claude/rules/km_decisions.md`. Empty while the Postgres app-state backend is not in use.
+    """
+    bundle = bundle_for(user, writer=WRITER_PULL)
+    user_id, _email = identity_for_audit(user)
+    record_delivered(bundle.ids(), user_id=user_id, source=SOURCE_ANALYST)
+    log_safe(
+        user_id=user_id,
+        action="decision.bundle_download",
+        resource="decision:bundle",
+        params={"count_full": len(bundle.decisions), "count_index": len(bundle.index), "unlisted": bundle.unlisted},
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
+    return CompanyDecisionBundleOut(**bundle.payload())
 
 
 @router.get("/{decision_id}", response_model=CompanyDecisionOut)

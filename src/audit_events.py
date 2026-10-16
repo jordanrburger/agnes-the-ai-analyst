@@ -1706,6 +1706,11 @@ CATALOG: dict[str, AuditEvent] = {
     "decision.reaffirm": AuditEvent(
         "decision.reaffirm", "mutation", "A decision owner confirmed a decision still holds."
     ),
+    "decision.bundle_download": AuditEvent(
+        "decision.bundle_download",
+        "read",
+        "Someone's workspace downloaded the company decisions delivered to their agents.",
+    ),
     "decision.browse": AuditEvent(
         "decision.browse", "read", "Someone listed or read company decisions, the binding choices agents follow."
     ),
