@@ -15,25 +15,27 @@ import build as site
 
 ASSETS = NEWS / "assets"
 OUT = NEWS / "out"
+NEWS_JSON = site.FEATURES / "news.json"
+PROVENANCE = NEWS / "provenance.json"
 
 PILLARS = [
-    ("p01", "Chat with Agnes", "Chat, Slack", "p01-ask-agnes"),
-    ("p02", "Company data and access", "Library, data packages", "p02-trusted-data"),
-    ("p03", "Metrics and business definitions", "Definitions", "p03-trusted-numbers"),
-    ("p04", "Company knowledge", "Memory, Collections", "p04-company-knowledge"),
-    ("p05", "Agents that work for you", "Agents", "p05-agents"),
-    ("p06", "Publish and collaborate", "Artifacts", "p06-artifacts"),
-    ("p07", "Data apps", "Apps", "p07-data-apps"),
-    ("p08", "Skills and plugins", "Library, Marketplace, Store", "p08-skills-and-plugins"),
-    ("p09", "Connect your own tools", "MCP connector, CLI, Claude Code, Codex", "p09-your-tools"),
-    ("p10", "Governance, privacy and cost", "Admin, Activity center, Notifications", "p10-governance"),
-    ("p11", "Agents that can pay", "Wallet", "p11-agent-wallet"),
-    ("platform", "Across Agnes", "", "t-technical-deep-dive"),
+    ("p01", "Chat with Agnes", "Chat, Slack", "ask-agnes"),
+    ("p02", "Company data and access", "Library, data packages", "company-data"),
+    ("p03", "Metrics and business definitions", "Definitions", "metrics"),
+    ("p04", "Company knowledge", "Memory, Collections", "company-knowledge"),
+    ("p05", "Agents that work for you", "Agents", "agents"),
+    ("p06", "Publish and collaborate", "Artifacts", "artifacts"),
+    ("p07", "Data apps", "Apps", "data-apps"),
+    ("p08", "Skills and plugins", "Library, Marketplace, Store", "skills-and-plugins"),
+    ("p09", "Connect your own tools", "MCP connector, CLI, Claude Code, Codex", "your-tools"),
+    ("p10", "Governance, privacy and cost", "Admin, Activity center, Notifications", "governance"),
+    ("p11", "Agents that can pay", "Wallet", "agent-wallet"),
+    ("platform", "Across Agnes", "", "technical"),
 ]
 PILLAR_IDS = [p[0] for p in PILLARS]
 PAGE_NAMES = {p[3]: p[1] for p in PILLARS if p[0] != "platform"}
-PAGE_NAMES["p00-front"] = "Agnes overview"
-PAGE_NAMES["t-technical-deep-dive"] = "Technical deep dive"
+PAGE_NAMES["overview"] = "Agnes overview"
+PAGE_NAMES["technical"] = "Technical deep dive"
 
 KINDS = ["new", "improved", "fixed", "changed", "deprecated", "removed"]
 KIND_LABELS = {
@@ -73,11 +75,10 @@ REQUIRED = [
     "title_en",
     "summary_en",
     "link",
-    "source_refs",
     "importance",
 ]
 MAXLEN = {"title_en": 90, "summary_en": 320}
-LINK_RE = re.compile(r"^(p0[0-9]|p1[01])-[a-z0-9-]+(#[a-z-]+)?$|^t-technical-deep-dive(#[a-z0-9-]+)?$")
+LINK_RE = re.compile(r"^/features(/(ask-agnes|company-data|metrics|company-knowledge|agents|artifacts|data-apps|skills-and-plugins|your-tools|governance|agent-wallet|technical))?(#[a-z0-9-]+)?$")
 FEATURE_RE = re.compile(r"^(p0[1-9]|p1[01]|platform)\.[a-z0-9-]+$")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 FORBIDDEN_IN_TEXT = re.compile(r"\b[0-9a-f]{10,40}\b|\b[A-Z]{2,6}-\d+\b")
@@ -120,8 +121,8 @@ def validate(doc: dict) -> list[str]:
             errors.append(f"edition: missing {key}")
     if errors:
         return errors
-    if doc["schema_version"] != 1:
-        errors.append(f"edition: schema_version must be 1, got {doc['schema_version']!r}")
+    if doc["schema_version"] != 2:
+        errors.append(f"edition: schema_version must be 2, got {doc['schema_version']!r}")
     start = parse_date(doc["coverage_start"], "coverage_start", errors)
     end = parse_date(doc["reviewed_through_date"], "reviewed_through_date", errors)
     if start and end and start > end:
@@ -171,9 +172,28 @@ def validate(doc: dict) -> list[str]:
     return errors
 
 
+def validate_provenance(doc: dict, prov: dict) -> list[str]:
+    errors: list[str] = []
+    refs = prov.get("entries", {})
+    ids = {e["id"] for e in doc["entries"]}
+    for missing in sorted(ids - set(refs)):
+        errors.append(f"provenance: no source_refs for entry {missing}")
+    for extra in sorted(set(refs) - ids):
+        errors.append(f"provenance: source_refs for unknown entry {extra}")
+    for entry_id, items in refs.items():
+        if not items:
+            errors.append(f"provenance: {entry_id} has no source_refs")
+        for item in items:
+            if not item.get("file") or not item.get("ref"):
+                errors.append(f"provenance: {entry_id} has a source_ref without file or ref")
+    return errors
+
+
 def resolve_link(link: str, links: dict) -> dict:
-    slug, _, anchor = link.partition("#")
-    return {"url": links.get(slug, ""), "anchor": anchor, "name": PAGE_NAMES.get(slug, slug)}
+    path, _, anchor = link.partition("#")
+    app_slug = path.removeprefix("/features").removeprefix("/") or "overview"
+    artifact_slug = {v: k for k, v in site.APP_SLUGS.items()}[app_slug]
+    return {"url": links.get(artifact_slug, ""), "anchor": anchor, "name": PAGE_NAMES.get(app_slug, app_slug)}
 
 
 def reader_entry(e: dict, links: dict) -> dict:
@@ -332,14 +352,16 @@ def build_md(doc: dict, entries: list[dict]) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Build the What's new in Agnes page from a news edition.")
-    ap.add_argument("--input", default=str(NEWS / "news.json"))
+    ap.add_argument("--input", default=str(NEWS_JSON))
     ap.add_argument("--out", default=str(OUT))
     args = ap.parse_args()
     src = Path(args.input)
     if not src.exists():
-        sys.exit(f"input not found: {src} (pass --input news/sample.json until news.json exists)")
+        sys.exit(f"input not found: {src} (pass --input news/sample.json to preview)")
     doc = json.loads(src.read_text(encoding="utf-8"))
     errors = validate(doc)
+    if src.resolve() == NEWS_JSON.resolve():
+        errors += validate_provenance(doc, json.loads(PROVENANCE.read_text(encoding="utf-8")))
     if errors:
         print(f"{len(errors)} validation error(s) in {src}:", file=sys.stderr)
         for err in errors:

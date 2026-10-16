@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -128,10 +129,30 @@ class ArtifactEventsPgRepository:
         with self._engine.connect() as conn:
             return int(conn.execute(sa.text("SELECT COALESCE(MAX(position), 0) FROM artifact_events")).scalar_one())
 
-    def purge_older_than(self, cutoff: datetime) -> int:
+    def purge_older_than(
+        self,
+        cutoff: datetime,
+        ceiling: datetime,
+        include_groups: Iterable[str] = (),
+        exclude_groups: Iterable[str] = (),
+        include_wins: bool = False,
+    ) -> int:
+        from src.repositories.artifact_follows_pg import audience_clause
+
+        clause, params = audience_clause("pa.user_id", include_groups, exclude_groups, include_wins)
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text("DELETE FROM artifact_events WHERE created_at < :cutoff AND position IS NOT NULL"),
-                {"cutoff": cutoff},
+                sa.text(
+                    "DELETE FROM artifact_events e WHERE e.created_at < :cutoff AND e.position IS NOT NULL "
+                    "AND (e.created_at < :ceiling OR NOT EXISTS ("
+                    "SELECT 1 FROM personal_agents pa JOIN users u ON u.id = pa.user_id "
+                    "WHERE u.active AND e.position > pa.checkpoint_position "
+                    "AND (e.target_user_id = pa.user_id OR EXISTS (SELECT 1 FROM artifact_follows f "
+                    "WHERE f.user_id = pa.user_id AND f.artifact_id = e.artifact_id AND f.state = 'active')) "
+                    "AND (EXISTS (SELECT 1 FROM personal_agent_batches b WHERE b.user_id = pa.user_id "
+                    "AND b.state IN ('claimed', 'running', 'deferred')) "
+                    f"OR pa.state = 'paused' OR NOT ({clause}))))"
+                ),
+                {"cutoff": cutoff, "ceiling": ceiling, **params},
             )
             return int(result.rowcount or 0)

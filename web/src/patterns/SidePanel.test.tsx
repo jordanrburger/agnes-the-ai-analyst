@@ -5,7 +5,7 @@ import {
   RouterProvider,
   createRouter,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -313,5 +313,143 @@ describe('SidePanel inside an inline host', () => {
     expect(screen.getByText('Who wants what')).toBeInTheDocument()
     expect(screen.getByText('Body')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
+  })
+})
+
+function setPhone(phone: boolean) {
+  vi.stubGlobal(
+    'matchMedia',
+    (query: string) =>
+      ({
+        matches: phone,
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }) as unknown as MediaQueryList,
+  )
+}
+
+function Docked({ onOpenChange = () => undefined }: { onOpenChange?: (open: boolean) => void }) {
+  const [tab, setTab] = useState('runs')
+  return (
+    <SidePanel
+      open
+      docked
+      onOpenChange={onOpenChange}
+      title="Close checker"
+      closeLabel="Close agent panel"
+      tabs={{
+        label: 'Agent panel',
+        value: tab,
+        onChange: setTab,
+        items: [
+          { value: 'runs', label: 'Runs', flag: 'Needs your attention' },
+          { value: 'how', label: 'How it works' },
+        ],
+      }}
+    >
+      <p>{`Showing ${tab}`}</p>
+    </SidePanel>
+  )
+}
+
+describe('SidePanel docked', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('sits in place as a named region with its tabs and Close on one header row', async () => {
+    setPhone(false)
+    const onOpenChange = vi.fn()
+    const user = userEvent.setup()
+    render(<Docked onOpenChange={onOpenChange} />)
+    const region = screen.getByRole('region', { name: 'Close checker' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(within(region).getByRole('img', { name: 'Needs your attention' })).toBeInTheDocument()
+    await user.click(within(region).getByRole('radio', { name: 'How it works' }))
+    expect(within(region).getByText('Showing how')).toBeInTheDocument()
+    await user.click(within(region).getByRole('button', { name: 'Close agent panel' }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('renders nothing while closed', () => {
+    setPhone(false)
+    render(
+      <SidePanel open={false} docked onOpenChange={() => undefined} title="Panel">
+        <p>Body</p>
+      </SidePanel>,
+    )
+    expect(screen.queryByRole('region', { name: 'Panel' })).toBeNull()
+  })
+
+  it('falls back to the overlay sheet on a phone, with the same tabs', async () => {
+    setPhone(true)
+    render(<Docked />)
+    const dialog = await screen.findByRole('dialog', { name: 'Close checker' })
+    expect(screen.queryByRole('region', { name: 'Close checker' })).toBeNull()
+    expect(within(dialog).getByRole('radio', { name: /Runs/ })).toBeInTheDocument()
+  })
+
+  it('puts the action bar and Close on the header row above the title block', async () => {
+    setPhone(false)
+    const onOpenChange = vi.fn()
+    render(
+      <SidePanel
+        open
+        docked
+        onOpenChange={onOpenChange}
+        title="Orders"
+        lead={<span data-testid="lead" />}
+        bar={{
+          buttons: <button type="button">Share</button>,
+          fullPage: { href: '/orders/1', label: 'Open full page' },
+        }}
+      >
+        <p>Body</p>
+      </SidePanel>,
+    )
+    const region = screen.getByRole('region', { name: 'Orders' })
+    expect(within(region).getByRole('heading', { name: 'Orders' })).toBeInTheDocument()
+    expect(within(region).getByRole('button', { name: 'Share' })).toBeInTheDocument()
+    expect(within(region).getByRole('link', { name: 'Open full page' })).toHaveAttribute(
+      'href',
+      '/orders/1',
+    )
+    await userEvent.click(within(region).getByRole('button', { name: 'Close' }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('exposes the scrolling body to a feed', () => {
+    setPhone(false)
+    const onBodyScroll = vi.fn()
+    render(
+      <SidePanel
+        open
+        docked
+        onOpenChange={() => undefined}
+        title="Feed"
+        onBodyScroll={onBodyScroll}
+      >
+        <p>Body</p>
+      </SidePanel>,
+    )
+    fireEvent.scroll(screen.getByText('Body').parentElement as HTMLElement)
+    expect(onBodyScroll).toHaveBeenCalled()
+  })
+
+  it('exposes the scrolling body to a feed on a phone', () => {
+    setPhone(true)
+    const onBodyScroll = vi.fn()
+    render(
+      <SidePanel
+        open
+        docked
+        onOpenChange={() => undefined}
+        title="Feed"
+        onBodyScroll={onBodyScroll}
+      >
+        <p>Body</p>
+      </SidePanel>,
+    )
+    fireEvent.scroll(screen.getByText('Body').parentElement as HTMLElement)
+    expect(onBodyScroll).toHaveBeenCalled()
   })
 })

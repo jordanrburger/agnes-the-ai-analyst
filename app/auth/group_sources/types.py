@@ -25,3 +25,13 @@ class UserGone:
 
 
 FetchResult = Groups | Unavailable | UserGone
+
+
+@dataclass(frozen=True)
+class AdminGroupReport:
+    id: str
+    name: str
+    member_count: int | None
+    readable: bool | None
+    login_is_member: bool
+    error_code: str

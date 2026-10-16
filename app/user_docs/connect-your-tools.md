@@ -133,7 +133,7 @@ Google account, connect yours once. See
 
 - **Sign-in refused: redirect not allowed.** Ask an admin to add the client's
   callback to `mcp.oauth_redirect_uri_allowlist` in
-  [Server config](/admin/server-config). This setting replaces the built-in
+  [Instance settings](/admin/server-config). This setting replaces the built-in
   list, so the admin should keep every callback the instance still needs.
   Loopback callbacks are always allowed.
 - **The first question fails right after you sign in.** Wait a few seconds

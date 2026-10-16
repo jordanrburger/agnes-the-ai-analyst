@@ -8,9 +8,21 @@ export interface ExpandableImageProps {
   title?: string
   className?: string
   style?: CSSProperties
+  width?: number
+  height?: number
+  loading?: 'lazy' | 'eager'
 }
 
-export function ExpandableImage({ src, alt, title, className, style }: ExpandableImageProps) {
+export function ExpandableImage({
+  src,
+  alt,
+  title,
+  className,
+  style,
+  width,
+  height,
+  loading,
+}: ExpandableImageProps) {
   const name = alt.trim() || 'image'
   return (
     <Modal>
@@ -20,7 +32,17 @@ export function ExpandableImage({ src, alt, title, className, style }: Expandabl
           className="expandable-image"
           aria-label={'View ' + name + ' at full size'}
         >
-          <img src={src} alt={alt} title={title} className={className} style={style} />
+          <img
+            src={src}
+            alt={alt}
+            title={title}
+            className={className}
+            style={style}
+            width={width}
+            height={height}
+            loading={loading}
+            decoding={loading === 'lazy' ? 'async' : undefined}
+          />
         </button>
       </Modal.Trigger>
       <Modal.Content className="expandable-image__dialog" aria-describedby={undefined}>

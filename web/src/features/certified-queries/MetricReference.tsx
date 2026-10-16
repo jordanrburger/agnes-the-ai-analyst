@@ -1,5 +1,5 @@
-import { Badge, Link } from '@keboola/design'
-import { FactList, Note, Timestamp } from '../../patterns'
+import { Badge } from '@keboola/design'
+import { AppLink, FactList, Note, Timestamp } from '../../patterns'
 import { certifiedQueryPath } from './url'
 
 export interface MetricReferenceBlock {
@@ -35,7 +35,7 @@ export function MetricReference({ reference }: { reference: MetricReferenceBlock
         facts={[
           {
             label: 'Certified query',
-            value: slug ? <Link href={certifiedQueryPath(slug)}>{slug}</Link> : ref,
+            value: slug ? <AppLink href={certifiedQueryPath(slug)}>{slug}</AppLink> : ref,
           },
           {
             label: 'Reference',

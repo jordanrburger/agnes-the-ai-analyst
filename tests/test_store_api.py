@@ -2590,7 +2590,7 @@ class TestMarketplaceBundle:
 class TestWebPages:
     def test_store_upload_page_renders(self, web_client):
         _, cookies = _create_user(web_client, "page2@x.com")
-        r = web_client.get("/store/new", cookies=cookies)
+        r = web_client.get("/_legacy/store/new", cookies=cookies)
         assert r.status_code == 200
         assert "Upload" in r.text
 
@@ -2601,7 +2601,7 @@ class TestWebPages:
         """
         monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: False)
         _, cookies = _create_user(web_client, "page-noreview-off@x.com")
-        r = web_client.get("/store/new", cookies=cookies)
+        r = web_client.get("/_legacy/store/new", cookies=cookies)
         assert r.status_code == 200
         assert "no-llm-review-warning" not in r.text
         assert "Automated review is not available on this instance." not in r.text
@@ -2614,7 +2614,7 @@ class TestWebPages:
         monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
         monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
         _, cookies = _create_user(web_client, "page-noreview-on@x.com")
-        r = web_client.get("/store/new", cookies=cookies)
+        r = web_client.get("/_legacy/store/new", cookies=cookies)
         assert r.status_code == 200
         assert "no-llm-review-warning" in r.text
         assert "Automated review is not available on this instance." in r.text

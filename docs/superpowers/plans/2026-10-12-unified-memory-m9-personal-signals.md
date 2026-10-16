@@ -1579,7 +1579,7 @@ Then run `make update-openapi-snapshot` and `pnpm --dir web check`.
 
 - [ ] **Step 3: Verify without model calls**
 
-Start the app locally with the `local-chat-ui` skill's recipe and the four switches on. Insert an automatic note for your local user through the repository, with `agent_memories_repo().create(..., status="active", captured_signal_id="msig_test", auto_applied_at=datetime.now(UTC))`. Then:
+Start the app locally with the `verify-agnes-app` skill's recipe and the four switches on. Insert an automatic note for your local user through the repository, with `agent_memories_repo().create(..., status="active", captured_signal_id="msig_test", auto_applied_at=datetime.now(UTC))`. Then:
 1. Open a new chat. The notice shows the note, and **Undo** archives it; check both `/me/memories` and the repository.
 2. Insert another note the same way and open `/me/memories`. The row is marked "Added automatically". Insert a third with `status="pending"` and `captured_signal_id` but no `auto_applied_at`, approve it on the page, and check it carries no mark.
 4. Turn memory off in the composer of a new chat: no notice.

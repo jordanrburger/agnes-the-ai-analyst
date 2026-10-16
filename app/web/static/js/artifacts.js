@@ -691,6 +691,117 @@
       }
     });
 
+    const renameBtn = $("pd-rename");
+    if (renameBtn) renameBtn.addEventListener("click", async function () {
+      const current = page.dataset.pubTitle || "";
+      const entered = await window.promptModal({ title: "Rename artifact", defaultValue: current, confirmText: "Rename" });
+      const title = entered === null ? "" : entered.trim();
+      if (!title || title === current) return;
+      const res = await patchJSON(base, { title: title });
+      if (!res.ok) { const msg = await errorMessage(res, "Could not rename the artifact"); await window.alertModal(msg); return; }
+      page.dataset.pubTitle = title;
+      const heading = document.querySelector(".detail-hero h1");
+      if (heading) heading.textContent = title;
+      const stickyTitle = document.querySelector(".pd-stickybar__title");
+      if (stickyTitle) stickyTitle.textContent = title;
+      const suffix = document.title.indexOf(" \u2014 Artifacts \u2014 ");
+      if (suffix !== -1) document.title = title + document.title.slice(suffix);
+      toast("success", "Renamed");
+    });
+
+    const tagsList = $("pd-tags-list");
+    const tagsInput = $("pd-tags-input");
+    if (tagsList && tagsInput) {
+      const tagsErr = $("pd-tags-err");
+      const tagsLive = $("pd-tags-live");
+      const tagsOptions = $("pd-tags-options");
+      let knownTags = [];
+      function announce(text) { if (tagsLive) tagsLive.textContent = text; }
+      function refreshTagOptions() {
+        if (!tagsOptions) return;
+        const on = currentTags();
+        tagsOptions.replaceChildren();
+        knownTags.forEach(function (tag) {
+          if (on.indexOf(tag) !== -1) return;
+          const opt = document.createElement("option");
+          opt.value = tag;
+          tagsOptions.appendChild(opt);
+        });
+      }
+      const MAX_TAG = 40;
+      function normalizeTag(value) { return value.replace(/\s+/g, " ").trim().toLowerCase(); }
+      function validTag(tag) { const n = Array.from(tag).length; return n > 0 && n <= MAX_TAG && !/\p{Cc}/u.test(tag); }
+      function tagHref(tag) { return "/artifacts?tags=" + encodeURIComponent(tag.replace(/\\/g, "\\\\").replace(/,/g, "\\,")); }
+      function currentTags() {
+        return Array.prototype.map.call(tagsList.querySelectorAll("[data-tag]"), function (li) { return li.dataset.tag; });
+      }
+      function renderTags(tags) {
+        tagsList.replaceChildren();
+        tags.forEach(function (tag) {
+          const li = document.createElement("li");
+          li.className = "pd-tags__item";
+          li.dataset.tag = tag;
+          const chip = document.createElement("a");
+          chip.className = "pill";
+          chip.href = tagHref(tag);
+          chip.textContent = tag;
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "pd-tags__remove";
+          remove.setAttribute("data-pd-tag-remove", "");
+          remove.setAttribute("aria-label", "Remove tag " + tag);
+          remove.textContent = "\u00d7";
+          li.appendChild(chip);
+          li.appendChild(remove);
+          tagsList.appendChild(li);
+        });
+        sectionStatus("pd-tags", tags.length + (tags.length === 1 ? " tag" : " tags"));
+        refreshTagOptions();
+      }
+      let tagQueue = Promise.resolve();
+      function changeTags(change) {
+        const run = tagQueue.then(async function () {
+          clearErr(tagsErr);
+          const res = await putJSON(base + "/tags", change);
+          if (!res.ok) { showErr(tagsErr, await errorMessage(res, "Could not save your tags")); return false; }
+          const body = await res.json();
+          renderTags(body.tags || []);
+          return true;
+        });
+        tagQueue = run.catch(function () { return false; });
+        return run;
+      }
+      fetch("/api/artifacts/tags", { credentials: "same-origin" })
+        .then(function (res) { return res.ok ? res.json() : { data: [] }; })
+        .then(function (body) {
+          knownTags = (body.data || []).map(function (t) { return t.tag; });
+          refreshTagOptions();
+        })
+        .catch(function () {});
+      if (window.location.hash === "#pd-tags") window.setTimeout(function () { tagsInput.focus({ preventScroll: true }); }, 350);
+      window.addEventListener("hashchange", function () {
+        if (window.location.hash === "#pd-tags") window.setTimeout(function () { tagsInput.focus({ preventScroll: true }); }, 350);
+      });
+      tagsInput.addEventListener("keydown", async function (e) {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        const tag = normalizeTag(tagsInput.value);
+        if (!tag) return;
+        if (!validTag(tag)) { showErr(tagsErr, "A tag is 1 to " + MAX_TAG + " characters."); return; }
+        if (currentTags().indexOf(tag) !== -1) { tagsInput.value = ""; clearErr(tagsErr); return; }
+        if (await changeTags({ add: [tag] })) { tagsInput.value = ""; announce("Added tag " + tag); }
+      });
+      tagsList.addEventListener("click", function (e) {
+        const btn = e.target.closest("[data-pd-tag-remove]");
+        if (!btn) return;
+        const removed = btn.closest("[data-tag]").dataset.tag;
+        changeTags({ remove: [removed] }).then(function (ok) {
+          if (ok) announce("Removed tag " + removed);
+          tagsInput.focus();
+        });
+      });
+    }
+
     // Rotate link.
     const rotateBtn = $("pd-rotate-link");
     if (rotateBtn) rotateBtn.addEventListener("click", function () {
@@ -952,11 +1063,16 @@
 
       // The header's Share and the card's "Change sharing" jump here; land
       // on the group picker so the next keystroke searches.
+      function focusAccessPicker() {
+        if (!addInput) return;
+        window.setTimeout(function () { addInput.focus({ preventScroll: true }); }, 350);
+      }
       document.querySelectorAll("[data-access-jump]").forEach(function (link) {
-        link.addEventListener("click", function () {
-          if (!addInput) return;
-          window.setTimeout(function () { addInput.focus({ preventScroll: true }); }, 350);
-        });
+        link.addEventListener("click", focusAccessPicker);
+      });
+      if (window.location.hash === "#pd-access") focusAccessPicker();
+      window.addEventListener("hashchange", function () {
+        if (window.location.hash === "#pd-access") focusAccessPicker();
       });
 
       function markDirty() { if (dirtyEl) dirtyEl.hidden = false; }

@@ -57,10 +57,6 @@ MAX_QUERIES = 50
 MAX_SQL_CHARS = 20_000
 MAX_DESCRIPTION_CHARS = 500
 
-#: Per-query row ceiling. The default applies when the author names none;
-#: the hard cap is the most any artifact may ask for regardless of what the
-#: bundle says.
-DEFAULT_MAX_ROWS = 5_000
 HARD_MAX_ROWS = 50_000
 
 #: Refused outright, on top of whatever the query route's own guard catches.
@@ -120,7 +116,7 @@ class Query:
     name: str
     sql: str
     description: str | None
-    max_rows: int
+    max_rows: int | None
     metric: dict[str, Any] | None = None
     pin: dict[str, Any] | None = None
     reader_filters: tuple[str, ...] = ()
@@ -152,13 +148,17 @@ class Query:
             "grain": metric.get("grain"),
         }
 
+    @property
+    def _declared_limit(self) -> dict[str, int]:
+        return {} if self.max_rows is None else {"max_rows": self.max_rows}
+
     def as_dict(self) -> dict[str, Any]:
         if self.certified is not None:
             out_certified: dict[str, Any] = {
                 "name": self.name,
                 "sql": None,
                 "description": self.description,
-                "max_rows": self.max_rows,
+                **self._declared_limit,
                 "certified_query": self.certified_slug,
                 "params": dict(self.certified.get("params") or {}),
             }
@@ -166,12 +166,12 @@ class Query:
                 out_certified["pin"] = dict(self.pin)
             return out_certified
         if self.metric is None:
-            return {"name": self.name, "sql": self.sql, "description": self.description, "max_rows": self.max_rows}
+            return {"name": self.name, "sql": self.sql, "description": self.description, **self._declared_limit}
         out: dict[str, Any] = {
             "name": self.name,
             "sql": None,
             "description": self.description,
-            "max_rows": self.max_rows,
+            **self._declared_limit,
             "metric": self.metric_id,
             **self.request,
         }
@@ -384,7 +384,7 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
         name = item.get("name")
         sql = item.get("sql")
         description = item.get("description")
-        max_rows = item.get("max_rows", DEFAULT_MAX_ROWS)
+        max_rows = item.get("max_rows")
         metric_id = item.get("metric")
         is_metric = metric_id is not None
         certified_slug = item.get("certified_query")
@@ -414,9 +414,13 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
             error = "description must be a string"
         elif error is None and isinstance(description, str) and len(description) > MAX_DESCRIPTION_CHARS:
             error = f"description is longer than {MAX_DESCRIPTION_CHARS} characters"
-        elif error is None and (isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows <= 0):
+        elif (
+            error is None
+            and max_rows is not None
+            and (isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows <= 0)
+        ):
             error = "max_rows must be a positive integer"
-        elif error is None and max_rows > HARD_MAX_ROWS:
+        elif error is None and max_rows is not None and max_rows > HARD_MAX_ROWS:
             error = f"max_rows must not exceed {HARD_MAX_ROWS}"
         if error is not None:
             findings.append({"index": index, "name": name if isinstance(name, str) else None, "error": error})
@@ -429,7 +433,7 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
                     name=name,
                     sql="",
                     description=description,
-                    max_rows=int(max_rows),
+                    max_rows=max_rows,
                     certified={"slug": str(certified_slug), "params": dict(item.get("params") or {})},
                     pin=dict(item["pin"]) if trusted and isinstance(item.get("pin"), dict) else None,
                 )
@@ -441,7 +445,7 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
                     name=name,
                     sql="",
                     description=description,
-                    max_rows=int(max_rows),
+                    max_rows=max_rows,
                     metric={
                         "id": str(metric_id),
                         "dimensions": list(item.get("dimensions") or []),
@@ -456,7 +460,7 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
             )
             continue
         assert isinstance(sql, str)
-        queries.append(Query(name=name, sql=sql.strip(), description=description, max_rows=int(max_rows)))
+        queries.append(Query(name=name, sql=sql.strip(), description=description, max_rows=max_rows))
     if findings and not collect:
         raise InvalidQueries(findings)
     return Manifest(queries=tuple(queries)), findings

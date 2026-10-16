@@ -49,8 +49,8 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual |
-| Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Instance settings](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual. Removing a SharePoint connection also removes its document permission data and the collection grants the permission sync created. Its collections that hold documents stay in the Library: under the Collection read model the groups you granted them to keep reading them, under the Document read model only admins do. Delete them in the Library when you no longer need them. Its empty collections are deleted. A collection another SharePoint connection still uses is left as it is |
+| Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
 Each source card on [Data sources](/admin/data-sources) shows the source's
@@ -225,16 +225,17 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   amber seven days before and red once it has passed, and a sync the host
   rejects says which token to check instead of a bare git error.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
-  tools to people. **+ Connect an MCP server** opens a catalog of popular
-  servers; pick one, connect it, choose which of its tools to turn on and
-  grant it to groups in one pass. A list at the top of the panel shows where
-  you are: **Connect**, **Choose tools**, **Who can use it** and **Done**, or
-  **Connect**, **Client details** and **Sign-in ready** for a service that
-  signs people in through OAuth. A step you skip, such as granting access
-  later, stays unticked on the last screen. A server that is not listed is
-  added by its URL from the catalog's footer. A service that signs each person in through
+  tools to people. **+ Connect an MCP server** opens a builder: describe the
+  server in the conversation on the left and it fills in the configuration on
+  the right, which you can also edit by hand — **Connection**,
+  **Authentication**, **Tools** and **Access**. **Check connection** reads the
+  tools the server offers; read-only tools arrive on, tools that write or are
+  not marked arrive off. Groups you add get the read-only tools you turned on;
+  tools that write stay admin-only until you allow them per tool on the source
+  page. **Register** saves the source and opens its page, or its sign-in page
+  for a service that signs people in through OAuth. A service that signs each person in through
   OAuth needs the instance's public URL first: set `public_url` under
-  **Server** in [Server config](/admin/server-config).
+  **Server** in [Instance settings](/admin/server-config).
   A server added by URL that signs people in through OAuth is registered
   without a connection check, because it answers only to a signed-in account.
   It is shared with **Everyone** as soon as it is registered: everyone sees it
@@ -302,10 +303,18 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   you fix the repository and sync again. The same tab binds an agent's system
   prompt to a file in the repository, so the prompt follows that file on
   every sync.
+- [Submissions](/admin/store/submissions): the skills, plugins and agent
+  templates people upload to the store, with their review state. One search
+  box finds a submission by its name, version or submitter's email; every
+  word you type must match. **Filter** narrows the list by status and type,
+  where you can pick several of each, and by one submitter. The search and
+  filters stay in the page address, so a reload or a shared link keeps them.
+  Open a submission to read its review findings, override a blocked review,
+  rescan it or download its bundle.
 
-## 8. Server configuration
+## 8. Instance settings
 
-[Server config](/admin/server-config) holds the instance's settings: feature
+[Instance settings](/admin/server-config) holds the instance's settings: feature
 switches, limits and sign-in providers. Most changes apply as soon as you
 save. When a change needs a restart, the save confirmation tells you and
 offers a button to restart what needs it, for example **Restart scheduler
@@ -316,15 +325,30 @@ instead of storing an empty one.
 
 The overview's **Chat** line names the model the most recent chat turn ran
 on and warns when that model is not a current one. The model itself is set
-where the chat engine is deployed, not in Server config, so pass the warning
+where the chat engine is deployed, not in Instance settings, so pass the warning
 to whoever runs the server.
 
 To stop uploaded collection images from leaving the instance for text extraction,
 turn off **Transcribe images with AI** (`extraction.image_transcription.enabled`) in
-[Server config](/admin/server-config). It is on by default and changes apply to
+[Instance settings](/admin/server-config). It is on by default and changes apply to
 subsequent images without a restart. Disabled images stay pending; reprocess
 them after turning it on to make their text searchable. Image transcription
 uses the same provider selection as scanned-PDF OCR.
+
+When a reader opens a report that shows each reader their own data, its
+queries run in parallel on the server under two limits in
+[Server config](/admin/server-config), both applied from the next refresh
+without a restart. **Parallel live-data queries per reader**
+(`artifacts.limits.viewer_query_concurrency_per_reader`, default 4) caps one
+reader across everything they have open, and always leaves them one of their
+concurrent query slots. **Parallel live-data queries in total**
+(`artifacts.limits.viewer_query_concurrency_total`, default 8) caps all
+readers together on one server process. A query that finds no free slot
+waits up to the live-data query timeout, then shows the server as busy and
+keeps its last numbers. Higher limits load reports faster but use more
+memory and CPU, so raise the total together with the server's size, and
+lower it if the server slows down or runs out of memory when many people
+open reports at once.
 
 The **Restart processes** card on the same page restarts the scheduler,
 the worker, the API or the gateway without host access. Use it after a
@@ -342,7 +366,7 @@ restarts`.
 
 The Slack bot's secrets (`SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and, for
 Socket Mode, `SLACK_APP_TOKEN`) are saved on the **Slack bot** card in
-[Server config](/admin/server-config) and kept only in the secrets vault;
+[Instance settings](/admin/server-config) and kept only in the secrets vault;
 those three environment variables are not read (`SLACK_TRANSPORT` still is).
 A saved, replaced or removed secret applies without a restart. With Socket
 Mode, a new app or bot token reconnects within seconds and removing either
@@ -436,7 +460,7 @@ its feature is switched on.
 
 This applies only when you have connected SharePoint. The **SharePoint read
 model** setting ("How SharePoint access is decided", `sharepoint.read_model`,
-under Privacy in [Server config](/admin/server-config)) decides what a
+under Privacy in [Instance settings](/admin/server-config)) decides what a
 person's right to read a SharePoint document is based on. It has two values.
 
 - **`collection`** (the default): a SharePoint document is readable by
@@ -475,9 +499,10 @@ person's right to read a SharePoint document is based on. It has two values.
   a credential with full access, who reads everything; an admin's credential
   limited to the data stack is checked like anyone else's. Documents that did
   not come from SharePoint, such as uploads, stay visible to their usual
-  readers. In this release permissions are re-read only when an admin starts
-  a walk, so the data turns stale after `max_age_hours`; keep `collection`
-  until the release that refreshes permissions continuously.
+  readers. Once a library's first walk has completed, {{ brand }} keeps its
+  permissions and everyone's memberships current in the background (see
+  *How changes arrive* and *How membership changes arrive* under
+  [SharePoint document permissions](#sharepoint-document-permissions)).
 
 **Content built from SharePoint documents follows the documents.** In
 `document` mode {{ brand }} remembers which SharePoint documents each piece of
@@ -528,10 +553,11 @@ documents came from SharePoint. A background job works this out for every
 document, including documents that were moved to another collection and the
 files inside an archive. The first save starts that job and is refused with
 `sharepoint_origin_classification_pending` while it still has documents
-to go through; save again a few minutes later. When the origin of a
-document cannot be proven, it is treated as coming from SharePoint: a file
-uploaded without a source id into a collection that used to be a SharePoint
-scope is also hidden in `document` mode. It is also refused on an
+to go through; save again a few minutes later. A document counts as coming
+from SharePoint when it was read from SharePoint, sits in a collection that is
+a scope of any SharePoint connection, has no source and sits in a collection
+that holds documents read from SharePoint, or is a file inside such a
+document. Any other document keeps its usual readers. The save is also refused on an
 instance that does not run on Postgres. Switching back to `collection` is
 never refused, and saving other settings while `document` is already on is
 never refused.
@@ -546,7 +572,12 @@ within about 5 minutes:
   anything that changed just before, so nothing is missed;
 - the connection's notification subscriptions are deleted and created again
   with permission changes included; a notification that arrives in those
-  seconds is picked up by the 5-minute check;
+  seconds is picked up by the 5-minute check. A connection that has no
+  subscriptions yet gets none from the switch: create its webhook secret
+  (`agnes admin sharepoint webhook-secret rotate <connection-id>`) and then its
+  subscriptions (`POST /api/admin/sharepoint/connections/<connection-id>/subscriptions/ensure`)
+  before or right after the switch, or its permission changes
+  arrive only through the 5-minute check;
 - the connection's webhook secret moves into the vault; rotating it
   afterwards no longer shows the new value.
 
@@ -591,10 +622,16 @@ it stopped.
 **Membership snapshots.** After the first walk, {{ brand }} keeps a
 **Membership Snapshot** of every person who has signed in with their
 Microsoft account through the SSO sign-in: their Entra groups, the Microsoft
-365 groups they own, whether their account is enabled, and the members of
-each SharePoint site group. A new person gets a snapshot within about 15
-minutes of their first sign-in, and each snapshot is renewed every
-`sharepoint.access.refresh_interval_hours`. If a refresh fails, even when
+365 groups they own and whether their account is enabled. It also keeps the
+members of each SharePoint site group. A new person gets a snapshot within
+about 15 minutes of their first sign-in. Each person's snapshot is renewed
+once it is older than `sharepoint.access.refresh_interval_hours`, and site
+group members are read again every 15 minutes. In the `document` read model, a
+library with change notifications also refreshes the site groups of its site
+when a notification arrives, at most once per site every 30 seconds, so adding
+a person to a SharePoint site group or removing one takes effect within about
+two minutes instead of at the next scheduled refresh.
+If a refresh fails, even when
 Microsoft cannot be reached at all, the last complete snapshot is kept and the
 failure is shown as `last_attempt_failed` under site groups and membership
 snapshots.
@@ -644,8 +681,7 @@ It also counts:
 minutes it reads the library's permission changes and applies them to the
 ACL Sets and ACL Bindings, and re-reads the permissions of every ACL Set
 older than `sharepoint.access.refresh_interval_hours`, which catches what no
-change list reports. Membership snapshots are renewed on the same interval,
-which catches a change in a Microsoft 365 or Entra group's members. A read
+change list reports. A read
 that failed is tried again after 10 minutes, so content hidden during a
 Microsoft outage returns within about 15 minutes of the outage ending. Every
 `sharepoint.access.reconcile_interval_hours` each library is also
@@ -695,6 +731,19 @@ lapsed, delays a change by about 5 minutes instead of losing it. What the
 switch starts is described under
 [SharePoint read model](#sharepoint-read-model).
 
+**How membership changes arrive.** Microsoft sends no notification when
+someone joins or leaves an Entra or Microsoft 365 group, so such a change
+reaches {{ brand }} only when that person's snapshot is renewed: after at most
+`refresh_interval_hours` plus about 15 minutes, which is about 2 hours 15
+minutes at the default settings, and about half of that on average. A grant
+and a removal take the same time. A change of a SharePoint site group's
+members arrives within about two minutes when the library has change
+notifications, and within about 15 minutes otherwise.
+`agnes admin sharepoint access membership-refresh <connection-id>` re-reads
+all site groups at once, but renews only the snapshots that are already due,
+so it does not speed up a group change in Entra. To cut someone's access at
+once, deactivate them in {{ brand }} (`agnes admin deactivate <email>`).
+
 **When Microsoft forgets the position.** If Microsoft answers that
 {{ brand }}'s place in a library's change list is gone (for example after a
 change to the library's own settings), {{ brand }} re-reads the permissions
@@ -715,7 +764,7 @@ permissions* also shows, per walked library, the change generation
 requested and applied, when permissions and content were last read, the
 time since which a permission read has been failing, and the last reconcile.
 
-**Settings** (under Privacy in [Server config](/admin/server-config)):
+**Settings** (under Privacy in [Instance settings](/admin/server-config)):
 `sharepoint.access.rate_limit_ru_per_minute` (default 1,000) caps how much
 of the tenant's Microsoft Graph budget {{ brand }} uses per minute, and is
 lowered automatically for a while after Microsoft answers "too many
@@ -761,7 +810,7 @@ service account and set the kind to Session telemetry.
 Permanently deleting an account deletes the telemetry sessions it owns.
 Sessions follow the transcript retention window
 (`retention.session_transcripts_days` in
-[Server config](/admin/server-config)), counted from the last data
+[Instance settings](/admin/server-config)), counted from the last data
 received for a session; raw received batches are kept for 7 days.
 
 ### Where telemetry sessions appear
@@ -871,7 +920,7 @@ and `/api/admin/telemetry/identities`.
   [Knowledge and memory](/documentation/corporate-memory).
 - [Issue reports](/admin/issues): problems people reported. If you turn on
   **failure_issues** under session analysis in
-  [Server config](/admin/server-config), {{ brand }} also files a report
+  [Instance settings](/admin/server-config), {{ brand }} also files a report
   when the same tool keeps failing, or the assistant keeps being unable to do
   something, across several people's conversations. Such a report is from
   `system:session-analysis`, links each conversation on

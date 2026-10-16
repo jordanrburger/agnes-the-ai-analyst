@@ -1,7 +1,6 @@
 import type { ApiClient } from '../../../api/client'
 import { SectionCard } from '../../../patterns/SectionCard'
 import type { ServerConfigApi, SettingsResponse } from '../api'
-import { ClassicConnections } from '../model'
 import { aiModules } from './ai'
 import { chatModules } from './chat'
 import { dataSourceModules } from './dataSources'
@@ -35,10 +34,7 @@ export function AreaConnections({
   api: ApiClient
 }) {
   const modules = MODULES.filter((m) => m.area === area)
-  const classic = data.cards.some(
-    (c) => c.area === area && c.group !== 'Not active' && !NATIVE_CARDS.includes(c.card_id),
-  )
-  if (!modules.length && !classic) return null
+  if (!modules.length) return null
   return (
     <SectionCard id="connections" title="Connections" meta="Other services this area uses">
       <ConnectionTestsProvider client={client}>
@@ -48,7 +44,6 @@ export function AreaConnections({
           </div>
         ))}
       </ConnectionTestsProvider>
-      {classic && <ClassicConnections data={data} area={area} skip={NATIVE_CARDS} />}
     </SectionCard>
   )
 }

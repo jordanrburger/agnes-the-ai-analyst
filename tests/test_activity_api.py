@@ -216,7 +216,7 @@ def test_activity_sync_returns_recent(seeded_app, admin_user):
 
 
 def test_admin_activity_page_renders(seeded_app, admin_user):
-    resp = seeded_app["client"].get("/admin/activity", headers=admin_user)
+    resp = seeded_app["client"].get("/_legacy/admin/activity", headers=admin_user)
     assert resp.status_code == 200
     # Page is the unified observability shell. All data loads client-side
     # so we assert only the structural anchors the JS attaches to.
