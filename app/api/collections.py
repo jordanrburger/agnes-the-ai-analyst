@@ -2465,10 +2465,11 @@ async def reingest_file(
     _refuse_reingest_of_policied_file(collection_id, file_id)
 
     from app.roles import Role, role_enabled
+    from src.ingest.runner import mark_reingest_requested
 
     if role_enabled(Role.WORKER):
         _purge_derived_tabular_row_for_file(collection_id, file_id)
-        cf_repo.set_status(file_id, status="pending", detail={"reason": "reingest requested"})
+        mark_reingest_requested(file_id, row.get("processing_detail"))
 
         from src.ingest.runner import ingest_file
 
@@ -2476,12 +2477,12 @@ async def reingest_file(
     else:
         from src.repositories import jobs_repo
 
+        mark_reingest_requested(file_id, row.get("processing_detail"))
         jobs_repo().enqueue(
             "collections-purge",
             payload={"corpus_id": collection_id, "file_id": file_id, "reingest_after_purge": True},
             idempotency_key=f"collections-purge:{collection_id}:{file_id}",
         )
-        cf_repo.set_status(file_id, status="pending", detail={"reason": "reingest requested"})
 
     return {**_file_out(cf_repo.get(file_id))}
 
