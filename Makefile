@@ -82,6 +82,7 @@ update-openapi-snapshot:
 	@echo "Snapshot and SPA API types updated. Review diff and commit BOTH."
 
 update-chat-frames:
+	@command -v pnpm >/dev/null 2>&1 || { echo "pnpm not found: it generates web/src/api/chatFrames.d.ts from the snapshot. Install pnpm (corepack enable)."; exit 1; }
 	$(PYTHON) scripts/generate_chat_frames_schema.py > tests/snapshots/chat_frames.json.tmp
 	mv tests/snapshots/chat_frames.json.tmp tests/snapshots/chat_frames.json
 	pnpm --dir web gen:frames

@@ -1,8 +1,3 @@
-"""Print the chat WebSocket frame protocol as an OpenAPI components document.
-
-Usage: python scripts/generate_chat_frames_schema.py > tests/snapshots/chat_frames.json
-"""
-
 import json
 import os
 import sys

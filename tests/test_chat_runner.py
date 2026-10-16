@@ -10,11 +10,18 @@ import sys
 from pathlib import Path
 
 import pytest
+from pydantic import TypeAdapter
+
+from app.chat.frames import ServerFrame
 
 # Project root as seen from this worktree — needed so the subprocess can
 # import app.chat.runner when the editable install points at a different
 # checkout (e.g. running tests from a git worktree).
 _PROJECT_ROOT = str(Path(__file__).parent.parent)
+
+
+server_frames = TypeAdapter(ServerFrame)
+_MANAGER_ONLY_FRAMES = {"run_progress", "run_end"}
 
 
 def test_runner_emits_ready_then_echoes_with_fake_agent(tmp_path: Path):
@@ -109,6 +116,7 @@ def test_tool_call_budget_emits_confirmation_required(tmp_path: Path):
         for _ in range(20):
             line = await asyncio.wait_for(proc.stdout.readline(), timeout=5)
             frame = json.loads(line)
+            server_frames.validate_python(frame)
             if frame.get("type") == "tool_call":
                 tool_calls_seen += 1
             if frame.get("type") == "confirmation_required":
@@ -233,6 +241,7 @@ def test_per_tool_call_timeout_emits_synthetic_result(tmp_path: Path):
         for _ in range(10):
             line = await asyncio.wait_for(proc.stdout.readline(), timeout=5)
             frame = json.loads(line)
+            server_frames.validate_python(frame)
             if frame.get("type") == "tool_call":
                 saw_call = True
             if frame.get("type") == "tool_result" and frame.get("result", {}).get("timeout"):
@@ -669,6 +678,9 @@ def _run_real_agent_turn(monkeypatch, mod, script, frames_in):
 
     monkeypatch.setattr(mod.ClaudeSDKClient, "__init__", _init)
     asyncio.run(_run())
+    for frame in emitted:
+        if frame["type"] not in _MANAGER_ONLY_FRAMES:
+            server_frames.validate_python(frame)
     return emitted, mod.ClaudeSDKClient.instances[0]
 
 
