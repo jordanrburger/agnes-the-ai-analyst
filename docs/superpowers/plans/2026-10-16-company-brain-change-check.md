@@ -181,6 +181,17 @@ def run_check(request: CheckRequest) -> CheckResult
 
 `status` is one of `verified`, `unverified`, `failed_regression`, `failed_leak` or `inconclusive_judge`.
 
+**Two tiers (spec §4).** `CheckRequest` also carries `tier: str`, either `"proposal"` or `"comparison"`.
+- **`proposal`:**
+  - at most 3 targets × 3 runs per arm;
+  - `nearest_regression(targets, regression_set, k=4)`: the cases sharing a subject, entity or audience with a target, ordered by id, plus one leak probe on a target's audience; 1 candidate run each;
+  - baseline answers come from `BaselineCache(root=Path(".eval-cache"))`, keyed by `(lock_sha256, baseline_fingerprint, case_id, run_index)`. The fingerprint is a sha256 over the eval agent's config, the instance's approved memory item ids and the stack's skill list, read through the API;
+  - one judge, no second-judge sample;
+  - verdict: `score_evaluation(all_results, margin)` exactly as the on-instance runner uses it, plus the leak gate.
+- **`comparison`:** everything described above.
+
+Add one test: a second `proposal` run on the same fingerprint makes zero baseline relay calls (count them on the mock transport). The printed estimate for the mini fixture must be under $1.50 at the lock's model prices.
+
 - [ ] **Step 1: Write the failing tests**
 
 ```python

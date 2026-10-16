@@ -15,7 +15,13 @@ The evaluator answers one question, over and over: **does this change make Agnes
 - **A change is checked before it ships.** A change can be a new memory item, a skill, an agent prompt, or the graph
   itself. Agnes answers a fixed set of held-out questions twice, once without the change and once with it. The change
   passes when its target questions improve and nothing else gets worse.
-- **Tests A and B are two of these checks.**
+- **There are two sizes of check.**
+  - **The everyday check runs on every proposed change, for about $0.50–1.50.** It asks a few target questions plus the
+    few held-out questions nearest the change, and reuses Agnes's earlier "without the change" answers instead of
+    asking them again. That is the same scale as the on-instance memory checks, about $0.50–1.10 each on dev today.
+  - **The big comparisons run only when Jordan approves, for about $30–60 each.** These are Tests A and B, the GBrain
+    comparison and the memory-store bake-off, run on the whole held-out set with every safeguard.
+- **Tests A and B are two of the big comparisons.**
   - Test A: does Agnes beat plain Claude given the same evidence?
   - Test B: does Agnes with the knowledge graph beat the same agent without it?
 - **Nothing is graded by hand.** Answers are checked against the known answers, and a judge model scores the rest. A
@@ -88,9 +94,27 @@ The evaluator answers one question, over and over: **does this change make Agnes
 
 ## 4. The change check
 
-`run_eval check --kind <kind> --candidate <path> [--targets <cases.yaml>] --lock <lock> --max-usd <usd>`, and the same
-call as a function, `scripts.eval.checks.run_check(CheckRequest) -> CheckResult`, so a loop process can call it without
-a shell.
+`run_eval check --tier proposal|comparison --kind <kind> --candidate <path> [--targets <cases.yaml>] --lock <lock>
+--max-usd <usd>`, and the same call as a function, `scripts.eval.checks.run_check(CheckRequest) -> CheckResult`, so a
+loop process can call it without a shell.
+
+### Two tiers
+
+| | `proposal` — every change | `comparison` — on approval |
+|---|---|---|
+| Used for | each memory item, skill or prompt the loop proposes | Tests A and B, GBrain, the bake-off, a change to the pipeline itself |
+| Target cases | at most 3, each 3 runs per arm | the kind's full target set, 3 runs per arm |
+| Regression cases | the 4 regression cases nearest the change (sharing a subject, entity or audience with a target), plus 1 leak probe on the same audience; 1 candidate run each | the whole regression set (about 60, 12 leak probes), 3 runs per arm |
+| Baseline arm | cached: answers keyed by the lock's sha256, a fingerprint of the baseline stack state and the case id, and reused until either changes | always asked |
+| Judging | one judge; literal checks first | one judge plus a second judge on a 20% sample |
+| Verdict | `score_evaluation` exactly as the on-instance memory checks use it, plus the leak gate | the three-part verdict below |
+| Answers per run | about 13 new candidate answers, plus about 13 baseline answers the first time only | about 400 |
+| Cost | about $0.50–1.50 | about $30–60 |
+
+The `proposal` tier mirrors the on-instance memory checks: a few drafted cases plus a few nearest regression cases.
+The on-instance runner caps these at 2 regression checks and 3 nearest items per proposal, so a check costs the
+same order on an instance and offline. For memory items on an instance, the on-instance checks remain the per-proposal
+tier. The offline `proposal` tier is for skills and prompts, which have no on-instance gate.
 
 - **Arms.** Baseline is the bench stack with the synthetic company loaded and the candidate absent. Candidate is the
   same stack with the candidate applied. Each case runs three times per arm, asked through
@@ -98,7 +122,7 @@ a shell.
 - **Scoring per answer.** The literal checks of `CheckExpect` run first: a `must_not_contain` hit fails the answer. Then
   the claim judge (`check_judge`) decides whether the answer states `must_state`. Grounding is met when
   `expected_source` appears in the run's tool results.
-- **Verdict.** Three parts, all of which must hold:
+- **Verdict (`comparison` tier).** Three parts, all of which must hold:
   - **targets improve:** `check_scoring.score_evaluation(target_results, margin=...)` over the target cases (role
     `proposal`) returns `verified`. Its per-case rule is kept: no target case may do worse with the change.
   - **nothing else breaks:** over the regression set, the paired bootstrap of (candidate − baseline) pass rate per case
@@ -185,8 +209,9 @@ Each gets its own short plan after the change check lands.
 | Run | What it does | Estimate |
 |---|---|---|
 | Company build | ingest about 200 documents, extract the graph, build the ontology from the training half | about $15–30, once per lock version |
-| One change check | about 60 regression cases plus targets, 2 arms × 3 runs, judge plus second judge on 20% | about $30–60 |
-| Test A or Test B | one check each | about $30–60 each |
+| One `proposal` check, on every change | up to 3 targets × 3 runs × 2 arms, 5 nearest regression and leak cases, cached baseline, one judge | about $0.50–1.50 |
+| One `comparison` check, on approval | about 60 regression cases plus targets, 2 arms × 3 runs, judge plus second judge on 20% | about $30–60 |
+| Test A or Test B | one `comparison` check each | about $30–60 each |
 
 Every run prints `command · estimated cost · answers` and stops at `--max-usd` with a resume command.
 
@@ -204,6 +229,8 @@ Every run prints `command · estimated cost · answers` and stops at `--max-usd`
 7. `run_check` is importable and returns the same `CheckResult` the CLI prints.
 8. After the cleanup PR, the searches of §8 find nothing.
 9. `--max-usd` stops every run before it exceeds its cap.
+10. A second `proposal` check on an unchanged baseline asks no baseline question again; its printed estimate stays
+    under $1.50.
 
 ## 11. Not in scope
 
