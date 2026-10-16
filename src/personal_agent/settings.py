@@ -71,6 +71,20 @@ def valid_timezone(value: object) -> bool:
     return True
 
 
+def suggest_timezones(value: object, limit: int = 5) -> list[str]:
+    from zoneinfo import available_timezones
+
+    if not isinstance(value, str):
+        return []
+    needle = value.strip().lower().replace(" ", "_")
+    if not needle:
+        return []
+    zones = sorted(available_timezones())
+    exact = [z for z in zones if "/" in z and z.rsplit("/", 1)[1].lower() == needle]
+    partial = [z for z in zones if "/" in z and needle in z.rsplit("/", 1)[1].lower() and z not in exact]
+    return (exact + partial)[:limit]
+
+
 def instance_digest_time() -> str:
     value = setting("default_digest_time")
     return value if valid_digest_time(value) else DEFAULTS["default_digest_time"]
