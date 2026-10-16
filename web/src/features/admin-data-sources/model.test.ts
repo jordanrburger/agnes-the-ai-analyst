@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sourceCardProps, sourcePipeline, sourceStatus } from './model'
+import { searchText, sourceCardProps, sourcePipeline, sourceStatus } from './model'
 import type { DataSource } from './types'
 
 const keboola = (over: Partial<DataSource> = {}): DataSource => ({
@@ -130,5 +130,15 @@ describe('sourceCardProps', () => {
   it('links a derived source to its settings page', () => {
     const s = keboola({ derived: true, settings_href: '/admin/server-config#jira' })
     expect(sourceCardProps(s).href).toBe('/admin/server-config#jira')
+  })
+})
+
+describe('searchText', () => {
+  it('matches a source by name, kind label and subtitle', () => {
+    expect(searchText(keboola({ subtitle: 'eu-central' }))).toEqual([
+      'Sales warehouse',
+      'Keboola',
+      'eu-central',
+    ])
   })
 })

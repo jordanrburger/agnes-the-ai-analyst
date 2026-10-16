@@ -6,17 +6,27 @@ import { IndexPage, Note, SectionTabs } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { adminDataSourcesApi } from '../../features/admin-data-sources/api'
 import { DATA_SOURCE_COLUMNS, dataSourceCard } from '../../features/admin-data-sources/columns'
+import { searchText } from '../../features/admin-data-sources/model'
 import type { DataSource } from '../../features/admin-data-sources/types'
 
 const ADD_HREF = '/admin/data-sources?add=1'
 
+type DataSourcesSearch = { q?: string }
+
+function validateSearch(raw: Record<string, unknown>): DataSourcesSearch {
+  return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
+}
+
 export const Route = createFileRoute('/admin/data-sources')({
+  validateSearch,
   component: AdminDataSourcesRoute,
 })
 
 function AdminDataSourcesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminDataSourcesApi(api), [api])
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
   const overview = useQuery({ queryKey: ['admin-data-sources'], queryFn: client.overview })
 
   useEffect(() => {
@@ -50,12 +60,22 @@ function AdminDataSourcesRoute() {
         isError: overview.isError,
         error: overview.error,
       }}
+      search={{
+        label: 'Search sources',
+        placeholder: 'Search by name or kind',
+        value: search.q ?? '',
+        onChange: (q) =>
+          void navigate({ search: validateSearch({ q }), replace: true, resetScroll: false }),
+        searchText,
+      }}
       body={{
         columns: DATA_SOURCE_COLUMNS,
         rowKey: (s: DataSource) => s.id,
         messages: {
           loading: 'Loading sources…',
-          empty: 'No sources connected yet — Add source opens the connector picker.',
+          empty: search.q
+            ? 'No source matches — try a different search.'
+            : 'No sources connected yet — Add source opens the connector picker.',
           failed: overview.error ? 'Failed to load sources: ' + overview.error.message : undefined,
         },
       }}

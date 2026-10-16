@@ -17,6 +17,10 @@ const NEVER_SYNCED: Record<string, string> = { jira: 'No events yet', local: 'Ne
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
+export function searchText(s: DataSource): string[] {
+  return [s.name, kindLabel(s.source_type), s.subtitle ?? '']
+}
+
 export function kindLabel(sourceType: string): string {
   return KIND[sourceType] ?? sourceType
 }
