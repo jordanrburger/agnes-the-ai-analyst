@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import UTC, datetime
 from typing import Any
 
 from app.chat.sources import RECORD_KINDS
@@ -16,6 +17,12 @@ def declares_records(sources: dict[str, Any]) -> bool:
     return any(claim.get("kind") in RECORD_KINDS for claim in sources.get("claims") or [])
 
 
+def _aware(value: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
 def _claim_id(ref: object) -> str:
     words = str(ref or "").split()
     return words[0].strip("`") if words else ""
@@ -25,30 +32,41 @@ class RecordClaimResolver:
     def __init__(self, reader: Any, chat_id: Any) -> None:
         self._reader = reader
         self._chat_id = str(chat_id) if chat_id else ""
-        self._memory: dict[str, tuple[int, str]] | None = None
+        self._memory: dict[str, list[tuple[datetime | None, int, str]]] | None = None
         self._decisions: dict[str, str | None] = {}
 
-    def memory(self, item_id: str) -> tuple[int, str] | None:
+    def memory(self, item_id: str, *, as_of: Any = None) -> tuple[int, str] | None:
         if not SAFE_ITEM_ID_RE.match(item_id):
             return None
         if self._memory is None:
             self._memory = self._reached_and_visible()
-        return self._memory.get(item_id)
+        cutoff = _aware(as_of)
+        reached = [
+            (revision, title)
+            for seen, revision, title in self._memory.get(item_id, [])
+            if cutoff is None or seen is None or seen <= cutoff
+        ]
+        return max(reached) if reached else None
 
-    def _reached_and_visible(self) -> dict[str, tuple[int, str]]:
+    def _reached_and_visible(self) -> dict[str, list[tuple[datetime | None, int, str]]]:
         from src.corporate_memory.delivery import audience_for, delivery_enabled, select_items
         from src.corporate_memory.usage import CHAT_SOURCE
         from src.repositories import memory_item_usage_repo
 
         if not self._chat_id or not delivery_enabled():
             return {}
-        reached: dict[str, int] = {}
-        for row in memory_item_usage_repo().list_for_thread(CHAT_SOURCE, self._chat_id):
-            reached[row["item_id"]] = max(int(row["revision"]), reached.get(row["item_id"], 0))
-        if not reached:
+        rows = memory_item_usage_repo().list_for_thread(CHAT_SOURCE, self._chat_id)
+        if not rows:
             return {}
         visible = {item["id"]: str(item.get("title") or "") for item in select_items(audience_for(self._reader))}
-        return {item_id: (revision, visible[item_id]) for item_id, revision in reached.items() if item_id in visible}
+        reached: dict[str, list[tuple[datetime | None, int, str]]] = {}
+        for row in rows:
+            item_id = row["item_id"]
+            if item_id in visible:
+                reached.setdefault(item_id, []).append(
+                    (_aware(row.get("first_seen_at")), int(row["revision"]), visible[item_id])
+                )
+        return reached
 
     def decision(self, decision_id: str) -> str | None:
         if not DECISION_ID_RE.match(decision_id):
@@ -65,7 +83,14 @@ class RecordClaimResolver:
         return self._decisions[decision_id]
 
 
-def attach_record_sources(sources: dict[str, Any], reader: Any, chat_id: Any) -> list[tuple[str, int]]:
+def attach_record_sources(
+    sources: dict[str, Any],
+    reader: Any,
+    chat_id: Any,
+    *,
+    as_of: Any = None,
+    resolver: RecordClaimResolver | None = None,
+) -> list[tuple[str, int]]:
     claims = sources.get("claims") or []
     if not declares_records(sources):
         return []
@@ -73,7 +98,7 @@ def attach_record_sources(sources: dict[str, Any], reader: Any, chat_id: Any) ->
     if reader is None:
         sources["claims"] = others
         return []
-    resolver = RecordClaimResolver(reader, chat_id)
+    resolver = resolver or RecordClaimResolver(reader, chat_id)
     kept: list[dict[str, Any]] = []
     cited: list[tuple[str, int]] = []
     seen: set[tuple[str, str]] = set()
@@ -88,7 +113,7 @@ def attach_record_sources(sources: dict[str, Any], reader: Any, chat_id: Any) ->
                 continue
             seen.add((kind, ref))
             if kind == "memory":
-                found = resolver.memory(ref)
+                found = resolver.memory(ref, as_of=as_of)
                 if found is None:
                     continue
                 revision, title = found

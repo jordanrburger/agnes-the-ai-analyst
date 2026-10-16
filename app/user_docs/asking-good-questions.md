@@ -61,7 +61,8 @@ lists:
   see it.
 
 Each source is a chip you can click — a table opens its page, a metric or
-term opens it in Definitions, an artifact opens the published page.
+term opens it in Definitions, an artifact opens the published page. A
+corporate-memory item's chip only names the item; it does not open anything.
 {{ brand }} checks each listed source against
 what it actually ran during that answer: a source that nothing in the answer
 touched is marked with a warning as unverified. An answer that shows a figure

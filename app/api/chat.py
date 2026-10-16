@@ -70,7 +70,7 @@ from app.chat.profile_context import (
     render_profile_context,
 )
 from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, get_profile
-from app.chat.record_sources import attach_record_sources
+from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
 from app.chat.session_status import read_session_status, status_channel
@@ -2676,6 +2676,7 @@ def _message_sources(
     user_text: str | None = None,
     prior_uses: list[Any] | None = None,
     subject_ref: str | None = None,
+    record_resolver: RecordClaimResolver | None = None,
 ) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
@@ -2698,7 +2699,13 @@ def _message_sources(
     ).to_dict()
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user, read_scope_for_request(user))
-    attach_record_sources(sources, user, getattr(m, "session_id", None))
+    attach_record_sources(
+        sources,
+        user,
+        getattr(m, "session_id", None),
+        as_of=getattr(m, "created_at", None),
+        resolver=record_resolver,
+    )
     # The artifacts this answer was built from (#2983) — from the row's own
     # tool record, resolved for THIS reader under the agent read rule; a
     # no-op (no lookup) for a turn that read no artifact. `artifact_cache`
@@ -2784,6 +2791,7 @@ def _message_row(
     user_text: str | None = None,
     prior_uses: list[Any] | None = None,
     subject_ref: str | None = None,
+    record_resolver: RecordClaimResolver | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -2834,6 +2842,7 @@ def _message_row(
                     user_text,
                     prior_uses,
                     subject_ref,
+                    record_resolver,
                 )
             }
             if m.role == "assistant"
@@ -2889,6 +2898,7 @@ def _message_rows(
     prior_tool_calls: list[Any] = list(seed_tool_calls or [])
     prior_tool_results: list[Any] = list(seed_tool_results or [])
     artifact_cache = ArtifactResolver(user)
+    record_resolver = RecordClaimResolver(user, getattr(rows[0], "session_id", None) if rows else None)
     out: list[dict] = []
     prior_uses: list[Any] = list(seed_artifact_uses or [])
     user_text: str | None = None
@@ -2904,6 +2914,7 @@ def _message_rows(
                 user_text,
                 prior_uses,
                 subject_ref,
+                record_resolver,
             )
         )
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
