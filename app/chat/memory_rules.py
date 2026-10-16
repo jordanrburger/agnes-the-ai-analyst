@@ -104,14 +104,23 @@ def render_memory_rule_files(
                 return None
             subject = dict(user)
         bundle = build_agent_bundle(subject, conn, now=now, delivery=delivery)
-        decisions = None
-        if delivery is None:
-            from src.company_decisions.delivery import bundle_for
-
-            decisions = bundle_for(subject, now=now, writer=WRITER_SANDBOX).payload()
+        decisions = None if delivery is not None else _decisions_payload(subject, user_email, now)
         return _rendered(bundle, decisions)
     except Exception:
         logger.exception("corporate memory render failed for %s — session continues without it", user_email)
+        return None
+
+
+def _decisions_payload(subject: Any, user_email: str, now: datetime | None) -> dict | None:
+    try:
+        from app.auth.system_users import is_check_runner
+        from src.company_decisions.delivery import bundle_for
+
+        if is_check_runner(user_email):
+            return None
+        return bundle_for(subject, now=now, writer=WRITER_SANDBOX).payload()
+    except Exception:
+        logger.exception("company decisions render failed for %s — session continues without them", user_email)
         return None
 
 
@@ -250,16 +259,19 @@ def record_session_memory_delivery(session: Any, *, owner: dict | None = None) -
         return 0
 
 
-def record_session_decision_delivery(session: Any, subject: Any) -> int:
+def record_session_decision_delivery(session: Any, subject: Any, owner: dict | None = None) -> int:
     try:
         if session is None or getattr(session, "is_co_session", False):
             return 0
+        from app.auth.system_users import is_check_runner
         from src.company_decisions.delivery import bundle_for
         from src.company_decisions.usage import record_delivered
         from src.repositories import users_repo
         from src.repositories.company_decision_usage_pg import SOURCE_CHAT
 
-        person = users_repo().get_by_email(session.user_email)
+        if is_check_runner(session.user_email):
+            return 0
+        person = owner or users_repo().get_by_email(session.user_email)
         if not person:
             return 0
         ids = bundle_for(
