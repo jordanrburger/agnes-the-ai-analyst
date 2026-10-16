@@ -665,10 +665,6 @@ from app.api.admin_usage_summary import router as admin_usage_summary_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
 from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
-
-# `app.api.agents` is gone — /api/agents was retired into /api/v1/agents
-# (Task C1.2) and the module deleted on main, so only the builder routers
-# survive this merge.
 from app.api.agent_builder import router as agent_builder_router  # builder assistant turns
 from app.api.agent_credentials import router as agent_credentials_router
 from app.api.agent_delegation import router as agent_delegation_router
@@ -2393,7 +2389,12 @@ async def lifespan(app):
                     "ANTHROPIC_API_KEY missing; disabling chat",
                 )
                 app.state.chat_manager = None
-            elif not _chat_kai_agent_ok(app.state.chat_config) or not _chat_harness_ok(app.state.chat_config) or not _chat_docker_rails_url_ok(app.state.chat_config) or not await _chat_docker_sandbox_ok(app.state.chat_config):
+            elif (
+                not _chat_kai_agent_ok(app.state.chat_config)
+                or not _chat_harness_ok(app.state.chat_config)
+                or not _chat_docker_rails_url_ok(app.state.chat_config)
+                or not await _chat_docker_sandbox_ok(app.state.chat_config)
+            ):
                 # Fatal already logged inside the helper.
                 app.state.chat_manager = None
             elif not await _chat_docker_egress_proxy_ok(app.state.chat_config):
@@ -2402,7 +2403,6 @@ async def lifespan(app):
                 # so every cheaper, purely local certainty is settled first.
                 app.state.chat_manager = None
             else:
-
                 from app.chat.manager import ChatManager, agnes_server_url
                 from app.chat.workdir import WorkdirManager
                 from app.version import APP_VERSION as _APP_VERSION_CHAT
@@ -2527,9 +2527,6 @@ async def lifespan(app):
                     marketplace_fingerprint=_marketplace_fingerprint,
                     materialize_memory_rules=_materialize_memory_rules,
                     marketplace_sha_debounce_seconds=app.state.chat_config.marketplace_sha_debounce_seconds,
-                    # The engine provider packs its own workspace tarball; only
-                    # the docker provider mounts the session dir, so only it
-                    # gets the native session context written there.
                     native_session_context=app.state.chat_config.provider == "docker",
                 )
                 if app.state.chat_config.provider == "docker":

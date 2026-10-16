@@ -33,6 +33,7 @@ from app.chat import (
     inbound,
     routing,
     runner,
+    runtime_handoff,
     turn_record,
 )
 from app.chat.action_mode import (
@@ -91,7 +92,6 @@ from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, turn_labels
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, DuplicateClientMessage, SessionState, Surface
-from app.chat import runtime_handoff
 from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
@@ -4875,10 +4875,6 @@ class ChatManager:
                 # _respawn_fresh overwrites sandbox_id via set_sandbox_ref, so
                 # without this the paused microVM is orphaned and leaks until its
                 # absolute TTL (mirror of the _resume_from_row legacy path; Devin
-                # review on #849). A ref the OTHER runtime left behind (the
-                # instance's provider was switched) is handed over instead:
-                # this provider cannot destroy that sandbox, but it can carry
-                # the conversation across (app/chat/runtime_handoff.py).
                 if session is not None:
                     if handoff is not None:
                         await self._handoff_from_foreign_runtime(session, previous=handoff)
@@ -4963,10 +4959,6 @@ class ChatManager:
         except Exception:
             logger.warning("failed to destroy old sandbox %s for %s (continuing)", sandbox_id, session.id)
 
-    # ------------------------------------------------------------------
-    # Cross-runtime handoff (app/chat/runtime_handoff.py)
-    # ------------------------------------------------------------------
-
     def _current_runtime(self) -> str:
         """Which chat runtime this manager's provider is, by capability shape
         (the engine provider owns its credentials; native Docker does not) —
@@ -4999,15 +4991,9 @@ class ChatManager:
         harvested = 0
         if previous == "kai-agent":
             harvested = await self._harvest_from_engine_before_handoff(session)
-            # Durable, so the restore survives a restart between this
-            # handoff and the spawn that performs it (_spawn_runner).
             runtime_handoff.mark(session.id, runtime_handoff.MARK_HANDOFF_FROM_ENGINE)
         else:
             await self._release_foreign_docker_sandbox(session)
-            # The engine's first-turn transcript seed is not queued here: it
-            # is derived lazily from durable facts (engine_history_seed), so a
-            # chat whose docker ref was already reaped, or a restart before
-            # the first message, loses nothing.
         logger.info(
             "runtime handoff: session %s continues on %s (was %s, ref %s, %d file(s) harvested first)",
             session.id,
@@ -5210,9 +5196,6 @@ class ChatManager:
         elif (
             not session.is_co_session
             and not is_action_mode_session(session)
-            # The engine provider renders its persona from the workspace
-            # tarball (app/api/kai.py); native persona and prompt-override
-            # resolution on resume is the docker provider's.
             and getattr(self._provider, "provides_own_credentials", False) is not True
         ):
             agent_row = self._load_agent_row(session.agent_id)
@@ -5233,10 +5216,6 @@ class ChatManager:
             self._repo.clear_sandbox_ref(session.id)
             return await self._spawn_live(session)
         if handoff is not None:
-            # The ref was left by the other chat runtime (provider switch):
-            # never offered to this provider's resume(), which cannot speak
-            # it. Hand the conversation over and spawn fresh here — same id,
-            # persisted history, restored outputs (runtime_handoff).
             await self._handoff_from_foreign_runtime(session, previous=handoff)
             self._repo.clear_sandbox_ref(session.id)
             return await self._spawn_live(session)
@@ -5260,9 +5239,6 @@ class ChatManager:
                 from src.grant_intersection import compute_grant_intersection
 
                 inter = compute_grant_intersection(emails, self._repo._conn)
-                # The docker provider mounts this directory: refresh it in
-                # place BEFORE the container resumes so the resumed runner
-                # sees the current intersection-scoped marketplace.
                 session_dir = self._workdir_mgr.prepare_ephemeral_session_dir(session.id, emails, inter, reuse=True)
                 await asyncio.to_thread(self._workdir_mgr.refresh_session_marketplace, session, session_dir)
         try:
@@ -5280,8 +5256,6 @@ class ChatManager:
             self._repo.clear_sandbox_ref(session.id)
             return None
         if session.is_co_session and not native_workspace:
-            # The engine provider packs its own workspace, so the ephemeral
-            # dir is rebuilt fresh after a successful resume, as on main.
             from src.grant_intersection import compute_grant_intersection
 
             inter = compute_grant_intersection(emails, self._repo._conn)
@@ -5523,8 +5497,6 @@ class ChatManager:
         # them — mirrors _resume_live's legacy branch / _resume_from_row's
         # legacy branch: skipping this leaks a billable microVM forever
         # (clear_sandbox_ref nulls sandbox_paused_at too, so the
-        # paused-TTL reaper can never find it either). A ref the other
-        # runtime left is handed over instead (runtime_handoff).
         handoff = self._foreign_runtime_ref(session)
         if handoff is not None:
             await self._handoff_from_foreign_runtime(session, previous=handoff)
@@ -5759,7 +5731,6 @@ class ChatManager:
         """The bounded restored-conversation excerpt (see ``_build_restore_bundle``)."""
         return self._build_restore_bundle(session)[0]
 
-    #: How many persisted turns the complete transcript may carry.
     _FULL_HISTORY_MAX_MESSAGES = 2000
 
     def _build_restore_bundle(
@@ -5831,9 +5802,6 @@ class ChatManager:
                 truncated = True
             block = f"**{label}:**\n{content}"
             if total + len(block) > self._RESTORE_TOTAL_CHAR_CAP and blocks:
-                # The excerpt is the newest CONTIGUOUS tail: once a turn does
-                # not fit, nothing older is added either, so an answer never
-                # appears without the question it answered.
                 truncated = True
                 excerpt_full = True
                 continue
@@ -5955,13 +5923,6 @@ class ChatManager:
         if getattr(self._provider, "provides_own_credentials", False) is not True and self._outputs_restore_pending(
             session
         ):
-            # First docker spawn of a conversation that came from the engine:
-            # the files Agnes harvested from the engine sandbox are put back
-            # under /work/outputs so the agent and the Files panel see one
-            # tree. Only then — the session dir is sandbox-owned, and the host
-            # writes into it exactly once, under runtime_handoff's no-follow
-            # rules, never on an ordinary spawn. Marked durably first so a
-            # crash mid-restore cannot turn into a restore on every spawn.
             if await asyncio.to_thread(self._restore_harvested_outputs, session, session_dir):
                 runtime_handoff.mark(session.id, runtime_handoff.MARK_OUTPUTS_RESTORED)
                 runtime_handoff.unmark(session.id, runtime_handoff.MARK_HANDOFF_FROM_ENGINE)
@@ -8029,7 +7990,6 @@ class ChatManager:
                     "turn_id": live.turn_id,
                 }
                 if getattr(self._provider, "provides_own_credentials", False) is not True:
-                    from app.instance_config import get_value
 
                     frame["model"] = await asyncio.to_thread(runner_model, live.agent_id)
                 if response_format is not None:
@@ -10828,11 +10788,6 @@ class ChatManager:
         calls it as part of the permanent-delete precondition.
         """
         if getattr(self._provider, "verifies_termination", None) is False:
-            # The engine provider owns its sandbox's lifetime and cannot
-            # verify a termination: the release is the destroy attempt plus
-            # clearing the refs, exactly as before verified termination
-            # existed — a permanent delete is never blocked by an engine that
-            # is unreachable.
             session = await asyncio.to_thread(self._repo.get_session, chat_id)
             if session is None or not getattr(session, "sandbox_id", None):
                 return True
@@ -11140,9 +11095,6 @@ class ChatManager:
                     if live is not None and live._resume_lock.locked():
                         continue
                     if self._foreign_runtime_ref(session) is not None:
-                        # The other runtime's sandbox: this provider cannot
-                        # destroy it, and clearing the ref here would skip the
-                        # handoff the next resume performs. Left alone.
                         continue
                     # #867: guard the whole per-session teardown — a destroy
                     # failure was already tolerated, but a failing

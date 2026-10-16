@@ -501,8 +501,3 @@ def test_a_malformed_proxy_url_refuses_chat_instead_of_aborting_startup(monkeypa
         assert "refusing to spawn ChatManager" in joined, bad
         assert "--profile chat-docker-egress" in joined, bad
         caplog.clear()
-
-
-# ---------------------------------------------------------------------------
-# OpenAI Agents harness is a docker-provider feature
-# ---------------------------------------------------------------------------

@@ -377,11 +377,6 @@ def mint_engine_session_token(user_email: str, session_id: str) -> tuple[str, in
     claims: dict[str, Any] = {
         "sub": user_email,
         "tenant": _tenant_id(),
-        # The engine binds this token to the chat it names (`boundChatId`),
-        # so it carries what the ENGINE calls the chat: the session id when
-        # that is a uuid, its alias for a docker-born `chat_<hex>` id. The
-        # host never reads this claim back — `_require_session_credential`
-        # resolves the ticket row, which stays keyed by the Agnes id.
         "scope_id": engine_chat_key(session_id),
         "downstream_credential": credential,
         # The engine reads this as its `isReadOnly` turn gate; Agnes has
@@ -1739,8 +1734,6 @@ def _uploads_dir_for(session: Any) -> Path | None:
     return user_uploads_dir(user_email)
 
 
-#: Upper bound on the files the host ``outputs/`` walk considers for the
-#: engine workspace: the walk runs on every engine workspace fetch.
 _SESSION_OUTPUTS_MAX_FILES = 2000
 
 
@@ -2331,12 +2324,6 @@ def _build_workspace_archive_once(
     # they win any collision with a template or marketplace member spelled
     # `uploads/...`.
     paths.update({sandbox_uploads.archive_arcname(e): e.path for e in upload_entries})
-    # The host session dir's outputs/ — written by the docker provider's
-    # bind-mounted /work/outputs before this instance switched to the engine
-    # (app/chat/runtime_handoff.py). The engine rebuilds its sandbox from this
-    # archive, so without them a continued conversation would be asked about
-    # a report the agent can no longer see. Packed last and only into what
-    # the budget leaves; newest first, so a tight budget drops the oldest.
     used = _workspace_member_bytes(paths, synthesized)
     paths.update(
         _session_outputs_members(

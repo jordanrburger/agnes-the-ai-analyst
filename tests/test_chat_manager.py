@@ -7965,7 +7965,6 @@ class _EngineShapedProvider(FakeProvider):
         return None
 
     async def resume(self, *, sandbox_id, runner_pid, env):
-        # An engine handle is rebuilt from the ref alone; nothing was paused.
         if self.fail_resume:
             raise RuntimeError(f"engine unreachable for {sandbox_id}")
         handle = FakeHandle()
@@ -8156,7 +8155,7 @@ def test_restore_context_is_accompanied_by_the_full_transcript_when_it_truncates
         async def stage(path, data):
             staged[path] = data if isinstance(data, str) else data.decode()
 
-        monkeypatch_stager = lambda handle: stage  # noqa: E731
+        monkeypatch_stager = lambda handle: stage
         mgr._file_stager = monkeypatch_stager
         await mgr._stage_boot_files(FakeHandle(), mgr._repo.get_session(session.id))
 
@@ -8194,8 +8193,6 @@ def test_handoff_to_the_engine_releases_the_docker_sandbox_and_queues_the_histor
         assert released == [f"agnes-chatsbx-{session.id[:8]}-deadbeef"]
         seed = mgr.engine_history_seed(session.id)
         assert seed and "Region A leads with 350." in seed
-        # Still pending until the engine has actually answered once: a
-        # restart between opening the chat and sending to it loses nothing.
         assert mgr.engine_history_seed(session.id) == seed
         await mgr.kill(session.id, reason="test_done")
 

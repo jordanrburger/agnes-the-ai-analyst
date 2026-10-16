@@ -34,19 +34,11 @@ logger = logging.getLogger(__name__)
 
 Runtime = Literal["kai-agent", "docker"]
 
-#: Sandbox-ref prefixes, one per provider (``app/chat/kai_engine_provider.py``
-#: ``_SANDBOX_ID_PREFIX`` and ``app/chat/docker_provider.py``'s container
-#: name scheme). Mirrored in ``app/api/chat_session_files.py::_files_source``,
-#: which routes the Files panel by the same prefixes.
 ENGINE_REF_PREFIX = "kai-engine:"
 DOCKER_REF_PREFIX = "agnes-chatsbx-"
 
-#: Where restored outputs land inside the host session dir — the docker
-#: sandbox mounts that dir at ``/work``, and the harvest reads ``/work/outputs``.
 OUTPUTS_DIRNAME = "outputs"
 
-#: Namespace for the engine alias of a chat id the engine cannot key directly.
-#: Fixed for ever: the alias must be derivable by every process, every time.
 _ENGINE_KEY_NAMESPACE = uuid.UUID("9f1d2a40-6b7c-4e1a-9d3f-2c5b8e7a1f04")
 
 
@@ -68,10 +60,6 @@ def engine_chat_key(chat_id: str) -> str:
         return str(uuid.uuid5(_ENGINE_KEY_NAMESPACE, str(chat_id)))
 
 
-#: Durable per-chat markers under ``<DATA_DIR>/chat_runtime/<chat id>/``.
-#: The decisions a handoff makes must survive a process restart and a
-#: conversation whose old ref was already reaped, so they are read from
-#: these facts rather than from per-process memory.
 MARK_ENGINE_SEEDED = "engine_seeded"  # the engine has answered this docker-born chat once
 MARK_OUTPUTS_RESTORED = "outputs_restored"  # the docker workspace received the harvested outputs
 MARK_HANDOFF_FROM_ENGINE = "handoff_from_engine"  # a kai→docker handoff happened (restore outputs on spawn)
@@ -132,8 +120,6 @@ def is_engine_born(chat_id: str) -> bool:
         return False
 
 
-#: Upper bound on the staged full-transcript file. Newest turns win when the
-#: bound bites, as in the system-prompt excerpt.
 FULL_HISTORY_MAX_CHARS = 2 * 1024 * 1024
 
 
@@ -197,11 +183,6 @@ def restore_harvested_outputs(
         newest[name] = row
     if not newest:
         return []
-    # The session dir is the sandbox's own /work: everything under it may
-    # have been planted by agent code, including a symlink where the host
-    # is about to write. Nothing below follows one — the outputs dir must
-    # be a real directory (or absent), every destination is opened with
-    # O_NOFOLLOW, and a name that is not a bare file name was dropped above.
     outputs = session_dir / OUTPUTS_DIRNAME
     if outputs.is_symlink() or (outputs.exists() and not outputs.is_dir()):
         logger.warning(

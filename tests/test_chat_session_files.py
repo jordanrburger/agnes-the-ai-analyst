@@ -39,12 +39,6 @@ class _FakeChatRepo:
         # chat_id -> owner email
         self._sessions = sessions
         # chat_id -> sandbox_id override. Chats not listed here default to
-        # an already-has-a-sandbox placeholder whose prefix names NO runtime,
-        # so the files source follows the harness's chat_config (engine tests
-        # keep their engine round trip, host tests their host walk); a test
-        # about per-session routing passes a real ``kai-engine:`` /
-        # ``agnes-chatsbx-`` ref, and the no-sandbox-yet tests an explicit
-        # ``None``.
         self._sandbox_ids = sandbox_ids or {}
 
     def get_session(self, chat_id: str):
@@ -1277,8 +1271,9 @@ def test_native_runtime_state_cannot_be_exposed_through_aliases(client: TestClie
 def test_files_follow_the_existing_sandbox_after_an_instance_runtime_switch(
     data_dir, session_dir, monkeypatch, provider, sandbox_id, expected
 ):
-    from app.api import chat_session_files as files
     from fastapi import Response
+
+    from app.api import chat_session_files as files
 
     output = session_dir / "outputs" / "report.csv"
     output.parent.mkdir()

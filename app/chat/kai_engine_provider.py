@@ -537,9 +537,6 @@ class KaiEngineHandle:
         self.pid = 1  # no host process; a stable placeholder for set_sandbox_ref
         self.sandbox_id = f"{_SANDBOX_ID_PREFIX}{chat_id}"
         self._chat_id = chat_id
-        # What the ENGINE calls this chat: the Agnes id when it is a uuid,
-        # a stable alias otherwise (a conversation born on the docker
-        # provider, continued here after a switch — runtime_handoff).
         from app.chat.runtime_handoff import engine_chat_key
 
         self._engine_key = engine_chat_key(chat_id)
@@ -2238,11 +2235,6 @@ class KaiEngineProvider:
             )
         except ValueError:
             question_timeout = _QUESTION_TIMEOUT_FALLBACK_SECONDS
-        # A `chat_<hex>` id (a conversation born on the docker provider,
-        # continued here after a provider switch) used to make a DEAD handle
-        # because the engine keys chats by uuid. The handle now aliases such
-        # an id for the engine (runtime_handoff.engine_chat_key), so every
-        # existing conversation runs here; nothing is refused on id shape.
         fail_reason: str | None = None
         return KaiEngineHandle(
             chat_id=chat_id,

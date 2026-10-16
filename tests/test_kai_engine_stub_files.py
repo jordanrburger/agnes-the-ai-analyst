@@ -18,11 +18,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
-
-from app.chat.runtime_handoff import engine_chat_key
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+from app.chat.runtime_handoff import engine_chat_key
 
 TEST_USER = {"id": "user_stub_files", "email": "stub-files@test.com", "is_admin": False}
 CHAT_ID = "7f0e6d5c-4b3a-2918-8765-43210fedcba9"
@@ -102,9 +102,6 @@ def _agnes_client(
     monkeypatch.setattr(
         kai,
         "mint_engine_session_token",
-        # Contract-true: the engine binds the token to the chat it names, so
-        # the scope carries what the ENGINE calls the chat (the alias for a
-        # docker-born id) — exactly what app.api.kai.mint_engine_session_token does.
         lambda email, chat_id: (_sign_jwt(_claims(engine_chat_key(chat_id))), int(time.time()) + 3600),
     )
 

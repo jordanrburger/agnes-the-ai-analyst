@@ -6227,11 +6227,6 @@ def test_a_fresh_handle_never_yields_frames_of_a_message_the_previous_handle_sta
     assert not any("old" in json.dumps(f) for f in [*frames, *trailing])
 
 
-# ---------------------------------------------------------------------------
-# A docker-born conversation (chat_<hex> id) continues on the engine
-# ---------------------------------------------------------------------------
-
-
 def test_a_docker_born_conversation_runs_on_the_engine_under_its_alias(tmp_path, monkeypatch):
     """After a provider switch to kai-agent, an existing ``chat_<hex>``
     conversation is not a dead handle: the engine sees it under a stable

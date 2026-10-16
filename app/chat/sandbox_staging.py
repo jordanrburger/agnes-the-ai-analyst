@@ -25,11 +25,6 @@ logger = logging.getLogger(__name__)
 # message.
 SANDBOX_CONTEXT_RESTORE = "/tmp/agnes-context.md"
 
-# The complete persisted transcript, staged beside the excerpt above only
-# when that excerpt had to truncate (a long conversation, or one handed over
-# from the other chat runtime — app/chat/runtime_handoff.py). The excerpt
-# names this path so the agent reads the older turns when they matter
-# instead of silently losing them.
 SANDBOX_CONTEXT_HISTORY = "/tmp/agnes-history.md"
 
 # Directory the runner pip-installs the agnes CLI wheel from at boot
