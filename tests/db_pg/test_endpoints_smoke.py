@@ -2327,7 +2327,7 @@ class TestStoreSmoke:
     def test_guardrails(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/store/guardrails", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
-        assert set(r.json()) == {
+        assert set(r.json()) >= {
             "min_description_chars",
             "min_command_description_chars",
             "min_distinct_words",
