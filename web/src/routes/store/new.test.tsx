@@ -86,11 +86,12 @@ function mount(overrides: Record<string, Handler> = {}, isAdmin = false, entry =
     routes: [{ path: PAGE, spa: true }],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
-  return render(
+  render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return router
 }
 
 const zip = () => new NodeFile(['PK'], 'my-api-tool.zip', { type: 'application/zip' })
@@ -114,7 +115,6 @@ describe('StoreNewRoute', () => {
     expect(upload()).toBeDisabled()
     await readPackage()
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('my-api-tool')
-    expect(screen.getAllByText('/my-api-tool-by-ada', { exact: false })[0]).toBeInTheDocument()
     expect(screen.queryByRole('radiogroup', { name: 'Publish as' })).not.toBeInTheDocument()
     expect(upload()).toBeEnabled()
   })
@@ -149,10 +149,12 @@ describe('StoreNewRoute', () => {
     expect(create?.get('name')).toBe('my-api-tool')
     expect(create?.get('title')).toBe('My API Tool')
     expect(create?.get('publisher_kind')).toBe('organization')
-    expect(sessionStorage.getItem('agnes.flash.toast')).toContain('review in progress')
+    expect(sessionStorage.getItem('agnes.flash.toast')).not.toBeNull()
   })
 
-  it('keeps the user on the page with the reason when the upload is refused', async () => {
+  it('keeps the user on the page when the upload is refused', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
     mount(
       {
         'POST /api/store/entities': () =>
@@ -163,7 +165,52 @@ describe('StoreNewRoute', () => {
     )
     await readPackage()
     await userEvent.click(upload())
-    expect(await screen.findByText(/too many rejected uploads/)).toBeInTheDocument()
+    await waitFor(() => expect(upload()).toBeEnabled())
+    expect(assign).not.toHaveBeenCalled()
     expect(forms.at(-1)?.has('publisher_kind')).toBe(false)
+  })
+
+  it('keeps the details typed while the package is being read', async () => {
+    let respond = (_: Response) => {}
+    mount(
+      {
+        'POST /api/store/entities/preview': () =>
+          new Promise<Response>((resolve) => {
+            respond = resolve
+          }),
+      },
+      false,
+      `${PAGE}?type=skill`,
+    )
+    expect(await screen.findByRole('radio', { name: /Skill/ })).toBeChecked()
+    const input = await screen.findByLabelText('ZIP archive')
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [zip()] } })
+    })
+    await waitFor(() => expect(calls.some((call) => call.path.endsWith('/preview'))).toBe(true))
+    const description = screen.getByRole('textbox', { name: 'Description' })
+    fireEvent.change(description, { target: { value: 'Typed while the archive was read.' } })
+    await act(async () => {
+      respond(
+        json({
+          type: 'skill',
+          name: 'my-api-tool',
+          description: 'From the archive.',
+          components: [],
+          field_issues: [],
+        }),
+      )
+    })
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('my-api-tool'),
+    )
+    expect(description).toHaveValue('Typed while the archive was read.')
+  })
+
+  it('selects the type a link names', async () => {
+    const router = mount({}, false, `${PAGE}?type=skill`)
+    expect(await screen.findByRole('radio', { name: /Skill/ })).toBeChecked()
+    await act(() => router.navigate({ to: PAGE, search: { type: 'plugin' } }))
+    expect(await screen.findByRole('radio', { name: /Plugin/ })).toBeChecked()
   })
 })

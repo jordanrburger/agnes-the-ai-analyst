@@ -13,9 +13,13 @@ export const Route = createFileRoute('/store/new')({
 })
 
 function StoreNewRoute() {
-  const { api, bootstrap } = Route.useRouteContext()
   const search = Route.useSearch()
-  const { shell, primaryAction } = useStoreUpload(api, bootstrap.user.is_admin, search.type)
+  return <StoreNewPage key={search.type ?? ''} type={search.type} />
+}
+
+function StoreNewPage({ type }: { type?: EntityType }) {
+  const { api, bootstrap } = Route.useRouteContext()
+  const { shell, primaryAction } = useStoreUpload(api, bootstrap.user.is_admin, type)
   return (
     <BuilderShell
       {...shell}

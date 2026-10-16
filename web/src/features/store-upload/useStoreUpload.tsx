@@ -27,6 +27,29 @@ import {
 const FLASH_KEY = 'agnes.flash.toast'
 const RECHECK_MS = 600
 const EMPTY_DETAILS: Details = { title: '', name: '', tagline: '', description: '' }
+const EMPTY_LISTING: Listing = {
+  category: '',
+  publisherKind: 'organization',
+  videoUrl: '',
+  photo: null,
+  docs: [],
+}
+
+type Check = { name: string; category: string; description: string }
+
+function sameCheck(a: Check, b: Check) {
+  return a.name === b.name && a.category === b.category && a.description === b.description
+}
+
+function listingEdited(listing: Listing) {
+  return (
+    listing.category !== EMPTY_LISTING.category ||
+    listing.publisherKind !== EMPTY_LISTING.publisherKind ||
+    listing.videoUrl.trim() !== '' ||
+    listing.photo !== null ||
+    listing.docs.length > 0
+  )
+}
 
 function blockedReason(
   type: EntityType | null,
@@ -60,19 +83,15 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
   const [read, setRead] = useState<ReadState>({ kind: 'idle' })
   const [lint, setLint] = useState<LintState>({ kind: 'idle' })
   const [details, setDetails] = useState<Details>(EMPTY_DETAILS)
-  const [titleEdited, setTitleEdited] = useState(false)
-  const [listing, setListing] = useState<Listing>({
-    category: '',
-    publisherKind: 'organization',
-    videoUrl: '',
-    photo: null,
-    docs: [],
-  })
+  const [listing, setListing] = useState<Listing>(EMPTY_LISTING)
   const [submitting, setSubmitting] = useState<'reviewing' | 'uploading' | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [left, setLeft] = useState(false)
   const gen = useRef(0)
-  const checked = useRef({ name: '', category: '', description: '' })
+  const checked = useRef<Check>({ name: '', category: '', description: '' })
+  const latest = useRef<Check>(checked.current)
+  const titleEdited = useRef(false)
+  const touched = useRef({ name: false, description: false })
 
   const owner = guardrails.data?.owner_username ?? ''
 
@@ -94,14 +113,20 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
     checked.current = { name, category: '', description }
     setPkg(result)
     setRead({ kind: 'read' })
-    setDetails((previous) => ({
-      ...previous,
-      name,
-      description,
-      title: titleEdited
-        ? previous.title
-        : (result.title ?? humanizeName(name, guardrails.data?.title_acronyms ?? {})),
-    }))
+    setDetails((previous) => {
+      const next = {
+        ...previous,
+        name: touched.current.name ? previous.name : name,
+        description: touched.current.description ? previous.description : description,
+      }
+      if (titleEdited.current) return next
+      return {
+        ...next,
+        title:
+          (!touched.current.name && result.title) ||
+          humanizeName(next.name.trim(), guardrails.data?.title_acronyms ?? {}),
+      }
+    })
     if (nextType !== 'skill') return
     setLint({ kind: 'running' })
     try {
@@ -119,6 +144,7 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
 
   function chooseFile(next: File | null) {
     gen.current += 1
+    touched.current = { name: false, description: false }
     setFile(next)
     setPkg(null)
     setRead({ kind: 'idle' })
@@ -127,8 +153,10 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
   }
 
   function editDetails(patch: Partial<Details>) {
-    const edited = patch.title === undefined ? titleEdited : patch.title.trim() !== ''
-    setTitleEdited(edited)
+    if (patch.title !== undefined) titleEdited.current = patch.title.trim() !== ''
+    if (patch.name !== undefined) touched.current.name = true
+    if (patch.description !== undefined) touched.current.description = true
+    const edited = titleEdited.current
     setDetails((previous) => {
       const next = { ...previous, ...patch }
       if (edited || patch.name === undefined) return next
@@ -139,7 +167,7 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
     })
   }
 
-  async function recheck(nextFile: File, nextType: EntityType, current: typeof checked.current) {
+  async function recheck(nextFile: File, nextType: EntityType, current: Check) {
     const my = ++gen.current
     checked.current = current
     try {
@@ -149,7 +177,9 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
       })
       if (my === gen.current) setPkg(result)
     } catch (error) {
-      if (my === gen.current) setRead({ kind: 'error', message: uploadError(error) })
+      if (my === gen.current && sameCheck(latest.current, current)) {
+        setRead({ kind: 'error', message: uploadError(error) })
+      }
       return
     }
     if (nextType !== 'skill' || my !== gen.current) return
@@ -162,16 +192,15 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
     }
   }
 
-  const current = {
+  const current: Check = {
     name: details.name.trim(),
     category: listing.category,
     description: details.description,
   }
-  const stale =
-    read.kind === 'read' &&
-    (current.name !== checked.current.name ||
-      current.category !== checked.current.category ||
-      current.description !== checked.current.description)
+  useEffect(() => {
+    latest.current = current
+  })
+  const stale = read.kind === 'read' && !sameCheck(current, checked.current)
   useEffect(() => {
     if (!stale || !file || !type) return
     const timer = setTimeout(() => void recheck(file, type, current), RECHECK_MS)
@@ -281,7 +310,12 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
 
   const shell: BuilderShellContent = {
     config,
-    dirty: !left && (file !== null || Object.values(details).some((value) => value.trim() !== '')),
+    dirty:
+      !left &&
+      (file !== null ||
+        type !== (initialType ?? null) ||
+        listingEdited(listing) ||
+        Object.values(details).some((value) => value.trim() !== '')),
     configLabel: 'Submission',
     configHint: 'the package, how it is named, and where it is listed',
     preview: {
