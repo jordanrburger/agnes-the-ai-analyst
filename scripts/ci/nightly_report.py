@@ -48,7 +48,7 @@ def render(repo: str, run_id: str, sha: str, jobs: list[dict], tests: list[str])
     return "\n".join(lines)
 
 
-def open_issue(repo: str) -> int | None:
+def open_issues(repo: str) -> list[int]:
     listing = json.loads(
         gh(
             "issue",
@@ -63,8 +63,7 @@ def open_issue(repo: str) -> int | None:
             "number,title",
         )
     )
-    numbers = [issue["number"] for issue in listing if issue["title"] == TITLE]
-    return numbers[0] if numbers else None
+    return sorted(issue["number"] for issue in listing if issue["title"] == TITLE)
 
 
 def main() -> int:
@@ -78,20 +77,23 @@ def main() -> int:
     args = parser.parse_args()
 
     jobs = failed_jobs(args.repo, args.run_id, args.own_job)
-    existing = open_issue(args.repo)
+    existing = open_issues(args.repo)
     run_url = f"https://github.com/{args.repo}/actions/runs/{args.run_id}"
 
     if not jobs:
-        if existing is not None:
-            gh("issue", "close", str(existing), "--repo", args.repo, "--comment", f"Green again: {run_url}")
+        for number in existing:
+            gh("issue", "close", str(number), "--repo", args.repo, "--comment", f"Green again: {run_url}")
         print("nightly green")
         return 0
 
     body = render(args.repo, args.run_id, args.sha, jobs, failed_tests(args.junit_dir))
-    if existing is None:
+    if not existing:
         gh("issue", "create", "--repo", args.repo, "--title", TITLE, "--assignee", args.owner, "--body", body)
+        existing = open_issues(args.repo)
     else:
-        gh("issue", "comment", str(existing), "--repo", args.repo, "--body", body)
+        gh("issue", "comment", str(existing[0]), "--repo", args.repo, "--body", body)
+    for duplicate in existing[1:]:
+        gh("issue", "close", str(duplicate), "--repo", args.repo, "--comment", f"Duplicate of #{existing[0]}")
     print(f"nightly red: {len(jobs)} failing jobs")
     return 0
 
