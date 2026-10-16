@@ -6990,37 +6990,6 @@ async def admin_extraction_fleet_page(
     return templates.TemplateResponse(request, "admin_extraction.html", ctx)
 
 
-@router.get("/admin/server-config/classic", response_class=HTMLResponse)
-async def admin_server_config_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Server configuration editor — instance.yaml fields grouped by section.
-
-    Shell-only page. The form is populated client-side from
-    GET /api/admin/server-config (which redacts secrets) and submitted
-    section-by-section to POST /api/admin/server-config. Auth/server
-    sections require an explicit confirmation dialog before save (see
-    ``_DANGER_SECTIONS`` in the API). Saves trigger the "restart required"
-    banner — hot-reload is out of scope for #91.
-    """
-    from urllib.parse import urlsplit
-
-    from app.auth.public_url import public_base_url
-    from services.slack_bot.manifest import render_manifest
-
-    ctx = _build_context(request, user=user)
-    # The Slack and SSO setup help is rendered here, with this instance's
-    # host filled in: the operator docs it comes from do not ship.
-    host = urlsplit(public_base_url(request=request)).netloc
-    # Built exactly as sso_login builds the redirect_uri it sends to Entra
-    # (the request's own host), so a domain alias shows its own callback.
-    ctx["sso_callback_url"] = str(request.url_for("sso_callback"))
-    ctx["slack_manifest_http"] = render_manifest(host, transport="http")
-    ctx["slack_manifest_socket"] = render_manifest(host, transport="socket")
-    return templates.TemplateResponse(request, "admin_server_config.html", ctx)
-
-
 @router.get("/admin/data-sources", response_class=HTMLResponse)
 def admin_data_sources_page(
     request: Request,

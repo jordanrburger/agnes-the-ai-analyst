@@ -12,7 +12,6 @@ import {
   searchIndex,
   setupSteps,
 } from '../../../features/admin-server-config/model'
-import { ClassicPageLink } from '../../../features/admin-server-config/TransferActions'
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
 import { StateView } from '../../../patterns'
 import { SettingsOverview } from '../../../patterns/SettingsOverview'
@@ -55,7 +54,6 @@ function ServerConfigOverviewRoute() {
       }}
       historyHref={HISTORY_HREF}
       search={{ index: searchIndex, synonyms: SYNONYMS, answers }}
-      actions={() => <ClassicPageLink />}
       loading="Loading settings…"
       failed={<StateView state="failed" message="Failed to load settings" />}
     />

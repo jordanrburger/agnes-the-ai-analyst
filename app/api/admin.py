@@ -3209,8 +3209,7 @@ assert not _UNCLASSIFIED_SECTIONS, (
 # forcing the operator to discover them via the JSON-patch textarea or
 # hitting a runtime error first. The smoke fixture below
 # (data_source.bigquery.billing_project) proves the renderer wiring works
-# end-to-end so subagents 2-4 only have to add registry entries — they
-# don't need to touch admin_server_config.html.
+# end-to-end.
 def _flag_default(section: str, key: str, fallback: bool) -> bool:
     """The default the switch registry declares for a flag-backed field.
 
@@ -5795,9 +5794,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": "Favicon href — static path, data: URI, or absolute URL.",
         },
         # Operator-injected HTML/JS blocks rendered into base.html.
-        # `kind: array` renders as a JSON textarea in the admin UI
-        # (per admin_server_config.html:702-708 — arrays fall back to
-        # the JSON path); the hint documents the per-item shape so the
+        # The hint documents the per-item shape so the
         # operator knows what to paste. Resolved by
         # `app/instance_config.py::get_custom_scripts()`.
         "custom_scripts": {
@@ -6678,10 +6675,9 @@ def _strip_redacted_sentinels(value: Any, key_hint: str = "") -> Any:
     Symmetric with `_redact`: the GET handler masks secret-keyed children
     inside nested objects so the form never shows cleartext, and this
     function is the write-side counterpart that ensures the placeholder
-    doesn't make a round-trip back into the overlay. Defense-in-depth
-    alongside the client-side `scrubRedactedSecrets` in
-    `admin_server_config.html` — an API caller (CLI / script) that forgets
-    to scrub still can't corrupt secrets via this endpoint.
+    doesn't make a round-trip back into the overlay, so an API caller
+    (CLI / script) that forgets to scrub can't corrupt secrets via this
+    endpoint.
     """
     if isinstance(value, dict):
         out: dict[str, Any] = {}

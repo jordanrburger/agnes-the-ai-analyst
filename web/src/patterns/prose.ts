@@ -37,10 +37,13 @@ export function headingLabel(raw: string): string {
     .trim()
 }
 
-export function uniqueIds(): (text: string) => string {
-  const taken = new Set<string>()
+export function uniqueIds(
+  reserved: readonly string[] = [],
+): (text: string, explicit?: string) => string {
+  const taken = new Set<string>(reserved)
   const counters = new Map<string, number>()
-  return (text) => {
+  return (text, explicit) => {
+    if (explicit) return explicit
     const base = headingSlug(text)
     let id = base
     let count = counters.get(base) ?? 0
@@ -54,8 +57,11 @@ export function uniqueIds(): (text: string) => string {
   }
 }
 
-export function outlineOf(source: string): ProseHeading[] {
-  const next = uniqueIds()
+export function outlineOf(
+  source: string,
+  next: (text: string, explicit?: string) => string = uniqueIds(),
+  firstId?: string,
+): ProseHeading[] {
   const headings: ProseHeading[] = []
   let fence: string | null = null
   source.split('\n').forEach((line, index) => {
@@ -75,7 +81,7 @@ export function outlineOf(source: string): ProseHeading[] {
     headings.push({
       level: (heading[1] ?? '').length,
       line: index + 1,
-      id: next(raw),
+      id: next(raw, headings.length === 0 ? firstId : undefined),
       text: headingLabel(raw),
     })
   })
