@@ -993,7 +993,7 @@ def run_check(
         project=request.vertex_project,
         region=request.vertex_region,
     )
-    if comparison and not settings.second_judge_model:
+    if comparison and second_judge is None and not settings.second_judge_model:
         raise CheckRefused(f"a comparison check needs second_judge_model in {lock.path.name}")
     if comparison and second_judge is None and settings.second_judge_model:
         second_judge = judge_for(
@@ -1062,7 +1062,12 @@ def run_check(
                 if a.graded is not None:
                     cache.put(lock.sha256, fingerprint, cases[a.case_id], a)
         baseline += fresh
+    ungraded_hits = {(a.case_id, a.run_index) for a in cached if a.graded is None}
     baseline = [grader.grade(a) for a in baseline]
+    if fingerprint:
+        for a in baseline:
+            if (a.case_id, a.run_index) in ungraded_hits and a.graded is not None:
+                cache.put(lock.sha256, fingerprint, cases[a.case_id], a)
     candidate_arm = run_candidate_arm(
         driver,
         kind,

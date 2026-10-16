@@ -17,8 +17,14 @@ BENCH_OWNER = "bench-owner@bench.invalid"
 CANDIDATE_SLUG = "eval-candidate"
 GRAPH_ON_SLUG = "eval-graph-on"
 GRAPH_OFF_SLUG = "eval-graph-off"
+AUDIENCE_PIN = "audience_class_pin"
 CLONED_SETTINGS = (
     "memory_mode",
+    "memory_write_mode",
+    "action_policy",
+    "connections",
+    "role",
+    "tone",
     "tables_mode",
     "plugins_mode",
     "connections_mode",
@@ -42,11 +48,20 @@ def session_token(driver: Driver) -> str:
     return str(response.json()["access_token"])
 
 
-def scope_items(agent: dict[str, Any]) -> list[dict[str, str]]:
-    return sorted(
-        ({"item_type": str(r["item_type"]), "item_id": str(r["item_id"])} for r in agent.get("scope") or []),
+def scope_body(agent: dict[str, Any]) -> dict[str, Any]:
+    rows = [r for r in agent.get("scope") or [] if r.get("item_type") and r.get("item_id")]
+    items = sorted(
+        (
+            {"item_type": str(r["item_type"]), "item_id": str(r["item_id"])}
+            for r in rows
+            if r["item_type"] != AUDIENCE_PIN
+        ),
         key=lambda r: (r["item_type"], r["item_id"]),
     )
+    pins = dict(
+        str(r["item_id"]).split(":", 1) for r in rows if r["item_type"] == AUDIENCE_PIN and ":" in str(r["item_id"])
+    )
+    return {"items": items, "audience_class": dict(sorted(pins.items()))}
 
 
 def configure_clone(
@@ -55,7 +70,7 @@ def configure_clone(
     settings = {k: source[k] for k in CLONED_SETTINGS if source.get(k) is not None}
     graph = {"graph_mode": source.get("graph_mode") or "all"}
     driver.call("PUT", f"/api/v1/agents/{agent_id}", json=settings | graph | overrides)
-    driver.admin.request("PUT", f"/api/v1/agents/{agent_id}/scope", token=token, json={"items": scope_items(source)})
+    driver.admin.request("PUT", f"/api/v1/agents/{agent_id}/scope", token=token, json=scope_body(source))
     share_with_askers(driver, agent_id)
 
 
@@ -82,7 +97,7 @@ def require_eval_agent(driver: Driver, eval_agent: str, *, model: str) -> dict[s
 
 def differences(clone: dict[str, Any], source: dict[str, Any]) -> list[str]:
     changed = [k for k in COMPARED_SETTINGS if clone.get(k) != source.get(k)]
-    if scope_items(clone) != scope_items(source):
+    if scope_body(clone) != scope_body(source):
         changed.append("scope")
     return changed
 
