@@ -2,12 +2,6 @@ import { useAppForm } from '@keboola/design'
 import { useCallback, useRef } from 'react'
 import { useFormValues } from './useFormValues'
 
-/**
- * A DS form that posts natively to a server auth route once its fields validate.
- *
- * - Spread `formProps` on `form.FormBody`; the browser then navigates to the server's answer.
- * - `values` ride along as hidden fields (e.g. `next`).
- */
 export function useNativeForm<TValues extends Record<string, string>>({
   action,
   label,

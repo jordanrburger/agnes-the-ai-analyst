@@ -2,18 +2,16 @@ import { AuthLayout, Card, Separator } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { KeboolaWordmark } from './KeboolaWordmark'
 
-/**
- * The sign-in frame: product pitch on the start side, the sign-in card beside it.
- *
- * - The pitch panel hides below `lg`, so a phone shows only the card.
- */
 export function LoginSplit({ features, children }: { features: ReactNode; children: ReactNode }) {
   return (
     <AuthLayout
       asideSide="start"
       aside={
         <div className="tw:flex tw:flex-1 tw:items-center tw:justify-center tw:bg-primary tw:px-8 tw:py-6 tw:text-white">
-          <div className="tw:max-w-[480px]">{features}</div>
+          <div className="tw:max-w-[480px]">
+            {features}
+            <MadeBy />
+          </div>
         </div>
       }
     >
@@ -24,7 +22,7 @@ export function LoginSplit({ features, children }: { features: ReactNode; childr
   )
 }
 
-export function MadeBy() {
+function MadeBy() {
   return (
     <div className="tw:mt-5 tw:flex tw:items-center tw:gap-2 tw:text-sm">
       <span>Made by</span>

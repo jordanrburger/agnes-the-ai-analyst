@@ -8,7 +8,6 @@ import {
   LoginHeading,
   LoginLogo,
   LoginSplit,
-  MadeBy,
 } from './LoginSplit'
 
 export type LoginProvider = {
@@ -46,7 +45,6 @@ export function LoginPage({
             agent stops guessing and starts answering.
           </FeaturesSubtitle>
           <FeatureCards hidden={hiddenFeatures} />
-          <MadeBy />
         </>
       }
     >
