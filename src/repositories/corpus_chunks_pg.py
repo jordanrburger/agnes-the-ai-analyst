@@ -330,6 +330,7 @@ class CorpusChunksPgRepository:
         readable = scope.readable_chunks("rc")
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
+            scope.tune_search_connection(conn)
             row = conn.execute(sa.text(f"SELECT COUNT(*) FROM {readable.text}"), readable.params).first()
         return int(row[0]) if row else 0
 
@@ -361,6 +362,33 @@ class CorpusChunksPgRepository:
                 {**readable.params, "ids": list(ids)},
             ).all()
         return {r[0]: list(r[1]) for r in rows if r[1] is not None}
+
+    def list_missing_embeddings(self, *, after_id: str | None, limit: int) -> list[dict[str, Any]]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, text FROM corpus_chunks "
+                    "WHERE embedding IS NULL AND text IS NOT NULL AND text <> '' AND id > :after "
+                    "ORDER BY id LIMIT :limit"
+                ),
+                {"after": after_id or "", "limit": limit},
+            ).all()
+        return [{"id": r[0], "text": r[1]} for r in rows]
+
+    def set_missing_embeddings(self, vectors: dict[str, list[float]]) -> int:
+        for embedding in vectors.values():
+            if len(embedding) != _EMBED_DIM:
+                raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(embedding)}")
+        updated = 0
+        with self._engine.begin() as conn:
+            for chunk_id, embedding in vectors.items():
+                result = conn.execute(
+                    sa.text("UPDATE corpus_chunks SET embedding = :embedding WHERE id = :id AND embedding IS NULL"),
+                    {"id": chunk_id, "embedding": list(embedding)},
+                )
+                updated += result.rowcount or 0
+        return updated
 
     def search_candidates(
         self, scope: ReadScope, query: str, *, limit: int, path_prefix: str | None = None
@@ -526,6 +554,7 @@ class CorpusChunksPgRepository:
             **scope_params,
         }
         with self._engine.connect() as conn:
+            scope.tune_search_connection(conn)
             rows = (
                 conn.execute(
                     sa.text(
@@ -537,11 +566,11 @@ class CorpusChunksPgRepository:
                         "), ranked AS ("
                         f"  SELECT id, ts_rank_cd(COALESCE(tsv, to_tsvector('{_FTS_CONFIG}', text)), "
                         f"                        plainto_tsquery('{_FTS_CONFIG}', :query)) AS rank "
-                        "  FROM matched ORDER BY rank DESC LIMIT :limit"
+                        "  FROM matched ORDER BY rank DESC, id LIMIT :limit"
                         ") "
                         f"SELECT {_SELECT_CC_NO_EMBED} FROM ranked "
                         "JOIN corpus_chunks cc ON cc.id = ranked.id "
-                        "ORDER BY ranked.rank DESC"
+                        "ORDER BY ranked.rank DESC, ranked.id"
                     ),
                     params,
                 )
@@ -708,11 +737,11 @@ class CorpusChunksPgRepository:
                     f"                              ({or_query}))) AS rank "
                     "  FROM matched u "
                     f"  {exclude_sql}"
-                    "   GROUP BY u.id ORDER BY rank DESC LIMIT :limit"
+                    "   GROUP BY u.id ORDER BY rank DESC, u.id LIMIT :limit"
                     ") "
                     f"SELECT {_SELECT_CC_NO_EMBED} FROM ranked "
                     "JOIN corpus_chunks cc ON cc.id = ranked.id "
-                    "ORDER BY ranked.rank DESC"
+                    "ORDER BY ranked.rank DESC, ranked.id"
                 ),
                 params,
             )
@@ -784,5 +813,6 @@ class CorpusChunksPgRepository:
             "ORDER BY cc.file_id, cc.ordinal LIMIT :limit"
         )
         with self._engine.connect() as conn:
+            scope.tune_search_connection(conn)
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [dict(r, embedding=None) for r in rows]

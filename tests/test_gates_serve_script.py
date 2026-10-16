@@ -488,7 +488,6 @@ def test_a_server_that_never_becomes_healthy_is_not_left_running(free_port, tmp_
     )
     assert result.returncode != 0, result.stdout
     pid = int(stub_pidfile.read_text().strip())
-    time.sleep(0.5)
     with pytest.raises(OSError):
         os.kill(pid, 0)  # reaped, not orphaned
     assert not (REPO / "web" / "gates" / "output" / f"uvicorn-{free_port}.pid").exists()

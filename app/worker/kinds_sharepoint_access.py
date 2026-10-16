@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.worker.registry import Deferred
+from connectors.sharepoint.access import jobs
+from src.sharepoint_access.readability_cache import publish_invalidation
 from src.sharepoint_access.store_types import LeaseLost
 
 logger = logging.getLogger(__name__)
@@ -35,6 +38,20 @@ class SlotLost(RuntimeError):
     pass
 
 
+def while_connection_exists(handler: Callable[[dict], Any]) -> Callable[[dict], Any]:
+    @functools.wraps(handler)
+    def run(payload: dict) -> Any:
+        from src.repositories import source_connections_repo
+
+        connection_id = str(payload["connection_id"])
+        if source_connections_repo().get(connection_id) is None:
+            logger.info("sharepoint job skipped: connection %s is gone", connection_id)
+            return {"status": "connection_removed", "connection_id": connection_id}
+        return handler(payload)
+
+    return run
+
+
 async def _hold_slot_while(backend: Any, holder: str, work: Coroutine[Any, Any, Any]) -> Any:
     task = asyncio.ensure_future(work)
     while True:
@@ -48,6 +65,7 @@ async def _hold_slot_while(backend: Any, holder: str, work: Coroutine[Any, Any, 
             raise SlotLost(f"walk slot moved away from {holder}")
 
 
+@while_connection_exists
 def run_sp_acl_walk(payload: dict) -> dict | Deferred:
     from app.coordination import coordination
     from connectors.sharepoint.access.walk import run_walk_slice
@@ -75,10 +93,53 @@ def run_sp_acl_walk(payload: dict) -> dict | Deferred:
     if not outcome.done:
         return Deferred(run_after=datetime.now(UTC) + NEXT_SLICE)
     backend.lease_release(WALK_SLOT, holder)
+    publish_invalidation()
     enqueue_membership_refresh(connection_id)
     return {"status": "ok", **outcome.summary}
 
 
+def _has_security_subscription(config: dict) -> bool:
+    return any(isinstance(r, dict) and r.get("security") for r in config.get("webhook_subscriptions") or [])
+
+
+def sync_webhook_plumbing(connection_ids: list[str], *, document_mode: bool) -> None:
+    from connectors.sharepoint.subscriptions import connection_needs_renewal, ensure_subscriptions
+    from connectors.sharepoint.webhook_secret import move_to_vault
+    from src.repositories import source_connections_repo
+
+    for connection_id in connection_ids:
+        try:
+            move_to_vault(connection_id)
+        except Exception:
+            logger.exception("sharepoint webhook secret move to the vault failed for connection %s", connection_id)
+        try:
+            connection = source_connections_repo().get(connection_id)
+            config = (connection or {}).get("config") or {}
+            if (
+                connection
+                and config.get("webhook_subscriptions")
+                and (document_mode or _has_security_subscription(config))
+                and connection_needs_renewal(connection, datetime.now(UTC))
+            ):
+                asyncio.run(ensure_subscriptions(connection))
+        except Exception:
+            logger.exception("sharepoint subscription sync failed for connection %s", connection_id)
+
+
+def enqueue_catchup_extraction(connection_id: str) -> None:
+    from app.api.admin_sharepoint import _extraction_idempotency_key
+    from app.worker.registry import job_max_attempts
+    from src.repositories import jobs_repo
+
+    jobs_repo().enqueue(
+        "corpus-extraction",
+        {"connection_id": connection_id},
+        idempotency_key=_extraction_idempotency_key(connection_id),
+        max_attempts=job_max_attempts("corpus-extraction"),
+    )
+
+
+@while_connection_exists
 def run_sp_membership_refresh(payload: dict) -> dict | Deferred:
     from connectors.sharepoint.access.memberships import connection_sites
 
@@ -98,6 +159,7 @@ def run_sp_membership_refresh(payload: dict) -> dict | Deferred:
     return Deferred(run_after=datetime.now(UTC) + CHAIN_INTERVAL)
 
 
+@while_connection_exists
 def run_sp_membership_part(payload: dict) -> dict:
     from connectors.sharepoint.access.memberships import refresh_part
 
@@ -107,6 +169,8 @@ def run_sp_membership_part(payload: dict) -> dict:
         summary, follow = asyncio.run(refresh_part(connection_id, part))
     except LookupError as exc:
         return {"status": "stopped", "detail": str(exc)}
+    finally:
+        publish_invalidation()
     if follow is not None:
         enqueue_membership_part(connection_id, follow)
     logger.info("sharepoint membership part for connection %s: %s continues=%s", connection_id, summary, bool(follow))
@@ -140,3 +204,120 @@ def enqueue_membership_refresh(connection_id: str, *, once: bool = False) -> dic
         idempotency_key=f"{key}:now" if once else key,
     )
     return result
+
+
+@while_connection_exists
+def run_sp_delta(payload: dict) -> dict | Deferred:
+    try:
+        return _run_sp_delta(str(payload["connection_id"]), str(payload["drive_id"]))
+    finally:
+        publish_invalidation()
+
+
+def _run_sp_delta(connection_id: str, drive_id: str) -> dict | Deferred:
+    from connectors.sharepoint.access.delta_job import run_sp_delta as run
+
+    summary = asyncio.run(run(connection_id, drive_id))
+    if summary.get("continue"):
+        return Deferred(run_after=datetime.now(UTC))
+    if summary.get("follow_ups"):
+        gap_opened = bool(summary.pop("gap_opened", False))
+        summary["changelog"] = _changelog_inline(connection_id, drive_id, summary.pop("gone_cursor", None))
+        enqueue_membership_refresh(connection_id, once=True)
+        status = summary["changelog"].get("status")
+        if status == "fallback" or summary["changelog"].get("known_refresh"):
+            summary["path_phase"] = _path_phase_inline(connection_id, drive_id)
+        if status == "fallback":
+            summary["walk_trigger"] = f"changelog_{summary['changelog'].get('reason')}"
+            jobs.enqueue_walk(connection_id, drive_id, trigger=summary["walk_trigger"])
+        elif gap_opened and status == "ok":
+            _close_gap(connection_id, drive_id)
+    return summary
+
+
+def _close_gap(connection_id: str, drive_id: str) -> None:
+    from src.repositories import sharepoint_drive_sync_repo
+
+    sharepoint_drive_sync_repo().close_acl_gap(connection_id, drive_id)
+
+
+def _changelog_inline(connection_id: str, drive_id: str, cursor: str | None) -> dict:
+    from connectors.sharepoint.access.acl_refresh import run_changelog
+
+    try:
+        return asyncio.run(run_changelog(connection_id, drive_id, cursor=cursor))
+    except Exception as exc:
+        logger.exception("sharepoint change-log read of drive %s failed; falling back", drive_id)
+        return {"status": "fallback", "reason": f"error_{type(exc).__name__}"}
+
+
+def _path_phase_inline(connection_id: str, drive_id: str) -> dict:
+    from connectors.sharepoint.access.acl_refresh import INLINE_PATH_READS, PATH_PRIORITY, run_acl_refresh
+
+    try:
+        stats = asyncio.run(
+            run_acl_refresh(connection_id, drive_id, all_sets=True, phase="path", inline_limit=INLINE_PATH_READS)
+        )
+    except Exception:
+        logger.exception("sharepoint inline permission refresh of drive %s failed; queued as a job", drive_id)
+        stats = {"inline": False}
+    if stats.get("inline"):
+        jobs.enqueue_acl_refresh(connection_id, drive_id, all_sets=True, phase="rest")
+    else:
+        jobs.enqueue_acl_refresh(connection_id, drive_id, all_sets=True, priority=PATH_PRIORITY)
+    return stats
+
+
+@while_connection_exists
+def run_sp_content_delta(payload: dict) -> dict | Deferred:
+    from connectors.sharepoint.content_delta import run_content_delta
+
+    connection_id = str(payload["connection_id"])
+    drive_id = str(payload["drive_id"])
+    result = run_content_delta(
+        connection_id,
+        drive_id,
+        retry_failed=bool(payload.get("retry_failed")),
+        on_activation=lambda: enqueue_catchup_extraction(connection_id),
+    )
+    if result.get("status") == "deferred":
+        return Deferred(run_after=datetime.now(UTC) + timedelta(seconds=int(result["run_after_s"])))
+    if int(result.get("unverified_bindings") or 0) > 0:
+        jobs.enqueue_acl_delta(connection_id, drive_id)
+    return result
+
+
+@while_connection_exists
+def run_sp_acl_refresh(payload: dict) -> dict:
+    from connectors.sharepoint.access.acl_refresh import run_acl_refresh
+
+    try:
+        return asyncio.run(
+            run_acl_refresh(
+                str(payload["connection_id"]),
+                str(payload["drive_id"]),
+                all_sets=bool(payload.get("all")),
+                phase=str(payload.get("phase") or "both"),
+                stage=payload.get("stage"),
+                after=payload.get("after"),
+                priority=int(payload.get("priority") or 0),
+            )
+        )
+    finally:
+        publish_invalidation()
+
+
+@while_connection_exists
+def run_sp_reconcile(payload: dict) -> dict:
+    from connectors.sharepoint.access.reconcile import run_reconcile
+
+    try:
+        return asyncio.run(run_reconcile(str(payload["connection_id"]), str(payload["drive_id"])))
+    finally:
+        publish_invalidation()
+
+
+def run_sp_freshness_dispatch(payload: dict) -> dict:
+    from connectors.sharepoint.access.reconcile import run_dispatch
+
+    return run_dispatch()

@@ -7,6 +7,7 @@ import {
   ProseBlock,
   ProseHtml,
   ProseView,
+  type ProseDocBlock,
   type ProseNav,
   type ServerSanitizedHtml as SanitizedHtml,
 } from './ProseView'
@@ -182,6 +183,80 @@ export const ServerSanitizedHtml: Story = {
   },
 }
 
+function sketch(width: number, height: number) {
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
+    `<rect width="100%" height="100%" fill="#eaf1fa" stroke="#2878c8" stroke-width="6"/></svg>`
+  return 'data:image/svg+xml,' + encodeURIComponent(svg)
+}
+
+const DOC_BLOCKS: ProseDocBlock[] = [
+  {
+    kind: 'prose',
+    id: 'overview',
+    source: '## Overview\n\nWhat this area does, in one paragraph.',
+  },
+  {
+    kind: 'capabilities',
+    id: 'capabilities',
+    title: 'Capabilities',
+    items: [
+      {
+        title: 'Ask questions',
+        text: 'Query governed data in plain language.',
+        requires: 'Requires a connected data source',
+        status: { label: 'Available', tone: 'success' },
+      },
+      {
+        title: 'Publish artifacts',
+        text: 'Share a page at a stable link.',
+        status: { label: 'Not enabled', tone: 'neutral' },
+      },
+      {
+        title: 'Payments',
+        text: 'Let agents pay for tools.',
+        requires: 'Requires admin approval',
+        status: { label: 'Needs setup', tone: 'warn' },
+      },
+    ],
+  },
+  {
+    kind: 'screenshot',
+    src: sketch(1280, 720),
+    alt: 'Dashboard overview',
+    width: 1280,
+    height: 720,
+    caption: 'The dashboard after the first sync.',
+  },
+  { kind: 'divider', label: 'Below: for builders' },
+  {
+    kind: 'diagram',
+    caption: 'How a request flows.',
+    source: 'flowchart LR\n  A[Client] --> B[API] --> C[Worker] --> D[(Postgres)] --> E[Report]',
+  },
+  { kind: 'prose', id: 'internals', source: '## Internals\n\nBuilder-level detail.' },
+]
+
+export const TypedBlocks: Story = {
+  args: {
+    source: undefined,
+    blocks: () => DOC_BLOCKS,
+    toc: true,
+  },
+}
+
 export const ProseHtmlInDetailSection: Story = {
   render: () => <ProseHtml html={NEWS_HTML} />,
+}
+
+export const ProseHtmlInline: Story = {
+  render: () => (
+    <span>
+      Added:{' '}
+      <ProseHtml
+        inline
+        html={'<p>Faster <code>agnes pull</code> on large stacks</p>' as SanitizedHtml}
+      />
+    </span>
+  ),
 }

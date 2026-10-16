@@ -53,6 +53,7 @@ class ResourceType(StrEnum):
     MEMORY_DOMAIN = "memory_domain"
     MEMORY_ITEM = "memory_item"
     MEMORY_DOMAIN_CURATION = "memory_domain_curation"
+    DECISION_DOMAIN = "decision_domain"
     RECIPE = "recipe"
     CHAT = "chat"
     SLACK_CHANNEL = "slack_channel"
@@ -491,6 +492,30 @@ def _memory_domain_curation_blocks() -> list[Block]:
                     "name": f"Curate {r['name']}",
                     "category": "memory_domain_curation",
                     "description": "Decide memory proposals and retire items in this domain.",
+                    "slug": r.get("slug"),
+                }
+                for r in rows
+            ],
+        }
+    ]
+
+
+def _decision_domain_blocks() -> list[Block]:
+    from src.repositories import memory_domains_repo
+
+    rows = memory_domains_repo().list(limit=_GRANT_PROJECTION_LIMIT)
+    if not rows:
+        return []
+    return [
+        {
+            "id": "decision_domain",
+            "name": "Decision rights",
+            "items": [
+                {
+                    "resource_id": r["id"],
+                    "name": f"Decide for {r['name']}",
+                    "category": "decision_domain",
+                    "description": "Record, confirm, supersede and retire company decisions in this domain.",
                     "slug": r.get("slug"),
                 }
                 for r in rows
@@ -990,9 +1015,8 @@ def _collection_blocks(scope: ReadScope | None = None) -> list[Block]:
     except Exception:  # pragma: no cover - a corpus_files read failure
         logger.exception("file-count projection failed; listing collections without counts")
         counts = None
-    if scope is not None and counts is not None and scope.sp_active:
-        totals = corpus_files_repo().count_by_corpus()
-        rows = [r for r in rows if not totals.get(r["id"]) or counts.get(r["id"])]
+    if scope is not None and scope.sp_active:
+        rows = [r for r in rows if scope.can_read_corpus(r["id"])]
     return [
         {
             "id": "collections",
@@ -1310,6 +1334,17 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<memory_domain_id>",
         list_blocks=_memory_domain_curation_blocks,
+    ),
+    ResourceType.DECISION_DOMAIN: ResourceTypeSpec(
+        key=ResourceType.DECISION_DOMAIN,
+        family=ResourceFamily.KNOWLEDGE,
+        display_name="Decision rights",
+        description=(
+            "Who may record, supersede and retire company decisions for a memory domain. Curating a "
+            "domain's knowledge does not grant this. With no grant only admins decide."
+        ),
+        id_format="<memory_domain_id>",
+        list_blocks=_decision_domain_blocks,
     ),
     ResourceType.RECIPE: ResourceTypeSpec(
         key=ResourceType.RECIPE,

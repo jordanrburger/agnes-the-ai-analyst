@@ -1,4 +1,4 @@
-import type { Column } from '../../patterns'
+import { Timestamp, type Column } from '../../patterns'
 import type { StoreSubmissionAdminItem } from './types'
 
 const STATUS_LABEL: Record<string, string> = {
@@ -16,15 +16,6 @@ const STATUS_LABEL: Record<string, string> = {
 
 export function storeDisplayName(name: string): string {
   return name.replace(/__archived__\d+$/, '')
-}
-
-export function fmtTime(t: string | null | undefined): string {
-  if (!t) return ''
-  try {
-    return new Date(t).toLocaleString()
-  } catch {
-    return t
-  }
 }
 
 export function fmtSize(bytes: number | null | undefined): string {
@@ -105,7 +96,11 @@ export function submissionColumns(
     {
       id: 'when',
       header: sortHeader('When', 'created_at'),
-      cell: (s) => <span className="ts">{fmtTime(s.created_at)}</span>,
+      cell: (s) => (
+        <span className="ts">
+          <Timestamp value={s.created_at} />
+        </span>
+      ),
     },
     {
       id: 'submitter',

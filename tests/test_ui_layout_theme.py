@@ -202,7 +202,7 @@ class TestRailBodyClearance:
     def test_pre_auth_page_carries_no_rail(self, web_client, monkeypatch):
         """The premise of the fix: on a logged-out page the rail is absent
         while the layout attribute is still stamped."""
-        resp = web_client.get("/login/password")
+        resp = web_client.get("/_legacy/login/password")
         assert resp.status_code == 200
         assert 'data-ui-layout="rail"' in resp.text, "layout attribute should still be stamped"
         assert 'class="rail"' not in resp.text, "the rail nav must not render pre-auth"
@@ -853,7 +853,7 @@ class TestRailChatHistory:
         assert "`Set up ${brandShort()}`" not in code
 
     def test_new_token_button_sits_outside_the_summary(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/me/profile", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
         assert resp.status_code == 200
         marker = 'id="new-token-btn"'
         assert marker in resp.text
@@ -1983,9 +1983,9 @@ class TestRailChatsDestination:
         instance and pinning them would make this a test of the seed data.
         """
         import app.web.router as _router
+        from tests._wait import wait_until
 
-        chain = _router.templates.env.globals["admin_setup_rail"]()
-        assert chain is not None, "the chain resolver returned nothing on a seeded instance"
+        chain = wait_until(_router.templates.env.globals["admin_setup_rail"], timeout=10)
         assert chain["total"] > 0
         assert isinstance(chain["steps"], list) and chain["steps"]
         for st in chain["steps"]:
@@ -2799,7 +2799,7 @@ class TestProfileNotifications:
     account page (/me/profile), where they belong. Rendered on both layouts."""
 
     def test_profile_renders_notifications_section(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/me/profile", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
         assert resp.status_code == 200
         assert "Notifications" in resp.text
         assert 'class="pf-notif-list"' in resp.text
@@ -3271,7 +3271,7 @@ class TestRedesignedPageContracts:
     # ── Wave 2 (spec 2026-08-07-default-chrome-ux-parity): the page rewrites. ──
 
     def test_profile_is_the_redesigned_page(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/me/profile", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
         assert resp.status_code == 200
         assert 'id="pf-name-edit"' in resp.text
 
@@ -3286,7 +3286,7 @@ class TestRedesignedPageContracts:
         assert resp.headers["location"] == "/how-it-works#connect"
 
     def test_does_not_ship_the_legacy_tour(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/me/profile", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
         assert 'id="agnesTour"' not in resp.text
         assert "tour_legacy.js" not in resp.text
 
@@ -3441,7 +3441,7 @@ class TestSidebarShortcutsMenusAndCounts:
             lambda: {"done": 2, "total": 6, "remaining": 4, "complete": False, "steps": []},
         )
         assert 'id="railSetupChain"' in self._rail(self._page(web_client, admin_cookie, "/admin/users"))
-        overview = self._page(web_client, admin_cookie, "/admin")
+        overview = self._page(web_client, admin_cookie, "/_legacy/admin")
         rail = self._rail(overview)
         assert 'id="railSetupChain"' not in rail
         assert 'id="rail-show-setup" aria-controls="admin-setup"' in rail

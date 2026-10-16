@@ -288,7 +288,7 @@ def test_documentation_api_stays_its_own_page(seeded_app, two_pages):
     """`/documentation/{slug}` is registered after `/documentation/api`."""
     resp = seeded_app["client"].get("/documentation/api", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
-    assert 'id="agnes-spa"' not in resp.text
+    assert '"route":"/documentation/api"' in resp.text
 
 
 @pytest.mark.parametrize("path", ["/documentation", "/documentation/getting-started"])
@@ -328,6 +328,18 @@ def test_rest_list_search_and_get(seeded_app, two_pages):
 
     missing = client.get("/api/documentation/apps", headers=headers)
     assert missing.status_code == 404 and "GET /api/documentation" in missing.json()["detail"]
+
+
+def test_rest_api_reference(seeded_app, two_pages, monkeypatch):
+    client, headers = seeded_app["client"], _auth(seeded_app["analyst_token"])
+    page = client.get("/api/documentation/api-reference", headers=headers)
+    assert page.status_code == 200
+    body = page.json()
+    assert body["slug"] == "api-reference" and body["markdown"].startswith("#") and body["headings"]
+    assert "api-reference" not in [p["slug"] for p in client.get("/api/documentation", headers=headers).json()["pages"]]
+
+    monkeypatch.setattr(Path, "read_text", lambda *a, **k: (_ for _ in ()).throw(OSError()))
+    assert client.get("/api/documentation/api-reference", headers=headers).status_code == 404
 
 
 def test_rest_requires_auth(seeded_app, two_pages):

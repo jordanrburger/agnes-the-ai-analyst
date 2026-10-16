@@ -206,10 +206,10 @@ def test_param_route_requires_entity(tmp_path: Path) -> None:
         parse_spa_routes(json.loads(p.read_text()))
 
 
-def test_param_route_allows_one_parameter_only(tmp_path: Path) -> None:
+def test_param_route_with_several_parameters_needs_a_multi_parameter_entity(tmp_path: Path) -> None:
     p = tmp_path / "routes.json"
     p.write_text(json.dumps({"routes": [{"path": "/a/{x}/b/{y}", "spa": True, "entity": "data_package"}]}))
-    with pytest.raises(ValueError, match="one path parameter"):
+    with pytest.raises(ValueError, match="several path parameters"):
         parse_spa_routes(json.loads(p.read_text()))
 
 
@@ -1083,15 +1083,15 @@ class TestFlippedPackageDetailOnTheRealApp:
         assert r.status_code == 404
         assert _bootstrap(r) is None
 
-    def test_new_still_serves_the_builder(self, seeded_app) -> None:
+    def test_new_serves_the_shell(self, seeded_app) -> None:
         r = self._get(seeded_app, "/admin/data-packages/new")
         assert r.status_code == 200
-        assert _bootstrap(r) is None
+        assert _bootstrap(r) is not None
 
-    def test_edit_still_serves_jinja(self, seeded_app) -> None:
+    def test_edit_serves_the_shell(self, seeded_app) -> None:
         r = self._get(seeded_app, f"/admin/data-packages/{_real_package()}/edit")
         assert r.status_code == 200
-        assert _bootstrap(r) is None
+        assert _bootstrap(r) is not None
 
     def test_the_bootstrap_tells_the_client_new_is_not_a_package(self, seeded_app) -> None:
         """The client router matches the template too. Without the server's literal
@@ -1421,7 +1421,7 @@ def _public_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClien
 def test_public_route_serves_the_bare_shell_without_a_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setitem(spa.REDIRECTS, "probe", lambda _user: None)
+    monkeypatch.setitem(spa.REDIRECTS, "probe", lambda _request, _user: None)
     monkeypatch.setattr(spa, "get_instance_support", lambda: 'Mail <a href="mailto:a@example.com">us</a>')
     r = _public_client(tmp_path, monkeypatch).get("/public")
     assert r.status_code == 200
@@ -1430,7 +1430,7 @@ def test_public_route_serves_the_bare_shell_without_a_session(
 
 
 def test_public_route_follows_its_redirect_when_configured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(spa.REDIRECTS, "probe", lambda _user: "https://example.com/policy")
+    monkeypatch.setitem(spa.REDIRECTS, "probe", lambda _request, _user: "https://example.com/policy")
     r = _public_client(tmp_path, monkeypatch).get("/public", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == "https://example.com/policy"
 

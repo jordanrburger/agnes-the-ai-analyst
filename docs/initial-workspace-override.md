@@ -72,8 +72,9 @@ Experience menu; `/admin/initial-workspace` redirects there):
    - **Repository URL (HTTPS)** — required, must be `https://`.
    - **Branch** — optional; leave blank to track the remote's default
      branch.
-   - **Auto-sync schedule** — optional nightly cadence (see below); leave
-     blank for manual-only sync.
+   - **Auto-sync schedule** — Daily at a time, Custom, or Disabled (see
+     below). Left untouched, the repository syncs on the default schedule;
+     choose **Disabled** for manual-only sync.
    - **GitHub PAT** — required only for private repos. Stored server-side
      through the same helper as marketplace PATs — vaulted in
      `system_secrets` when `AGNES_VAULT_KEY` is set, otherwise
@@ -111,10 +112,16 @@ to the latest commit on the configured branch.
 
 Set **`sync_schedule`** (UI field or `instance.yaml`) to also auto-sync
 nightly. Grammar matches the rest of the scheduler (`src/scheduler.py`):
-`daily HH:MM` (UTC), `every Nm`/`every Nh`, or `cron <5-field>`. The
-default when set via the UI is `daily 03:30` (offset from the marketplaces
-job at 03:00 so the two nightly git-clone bursts don't stack). An env
-override `SCHEDULER_INITIAL_WORKSPACE_SCHEDULE` takes precedence.
+`daily HH:MM` (UTC), `every Nm`/`every Nh`, or `cron <5-field>`. A
+repository with no `sync_schedule` (absent or `null`) syncs on the default,
+`daily 03:30` (offset from the marketplaces job at 03:00 so the two nightly
+git-clone bursts don't stack); `sync_schedule: ""` disables auto-sync. An env
+override `SCHEDULER_INITIAL_WORKSPACE_SCHEDULE` takes precedence over both and
+becomes the default the admin page shows and the dialog starts on. While that
+override is set, the scheduler syncs on it even when the admin page shows
+**Disabled** or another schedule: the page shows the stored value, not the
+effective one. To stop auto-sync on such an instance, remove the env variable
+and restart the scheduler.
 
 When configured, every nightly run clones/fast-forwards the repo, drops the
 connector-manifest cache, re-runs the render dry-run, probes prompt
@@ -480,8 +487,9 @@ How it decides what to touch (a 3-way diff):
 |--------------------------------------------------------|----------------------------------------------------------|
 | File in template, **not** on disk                      | **created**                                              |
 | On disk, identical to the new template                 | no-op                                                    |
+| **Template did not change the file** (new template matches baseline) | **kept** as it is on disk, analyst edits included, no backup |
 | On disk, **unchanged by the analyst** (matches baseline)| **updated** in place, no backup                          |
-| On disk, **changed by the analyst** (differs from baseline) | original copied to `<name>.bak.<timestamp>`, then **updated** |
+| On disk, **changed by the analyst** and changed by the template | original copied to `<name>.bak.<timestamp>`, then **updated** |
 | On disk, **not in the template**                       | **preserved** (left untouched)                           |
 
 The "baseline" is the exact template zip Agnes last installed. It is
@@ -494,7 +502,12 @@ successful update, so the comparison always reflects "what the analyst
 started from". Workspaces initialised by an older CLI (or moved to a new
 path) have no baseline; the first `agnes update-workspace` then
 conservatively backs up *every* changed file and establishes the baseline
-going forward.
+going forward. A new template commit therefore only touches the files it
+actually changed: a file the analyst maintains (a project list seeded with
+one example row, say) survives every later update until the template itself
+edits that file. `agnes init --force` is the exception: it is the explicit
+reset, so a file you edited is backed up and replaced with the template copy
+even when the template did not change it.
 
 `agnes update-workspace` reads the server URL + PAT from the analyst's
 saved config (like `agnes pull`) and **does not re-pull parquets**. On an

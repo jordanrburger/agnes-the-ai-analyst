@@ -409,10 +409,11 @@ def test_patch_revert_returns_an_active_note_to_pending(owner_client, env):
     assert resp.json()["activated_at"] is None
 
 
-def test_patch_revert_of_a_pending_note_is_a_conflict(owner_client, env):
+@pytest.mark.parametrize("action", ["revert", "undo"])
+def test_patch_revert_of_a_pending_note_is_a_conflict(owner_client, env, action):
     memory_id = _create_memory(env["agent_id"], status="pending")
 
-    resp = _patch(owner_client, env, memory_id, {"action": "revert"})
+    resp = _patch(owner_client, env, memory_id, {"action": action})
 
     assert resp.status_code == 409
     assert resp.json()["detail"]["code"] == "memory_not_active"
@@ -425,6 +426,19 @@ def test_a_revert_is_audited(owner_client, env):
     assert _patch(owner_client, env, memory_id, {"action": "revert"}).status_code == 200
 
     rows, _ = audit_repo().query(action="agent.memory.revert", limit=50)
+    assert any(r["resource"] == f"agent:{memory_id}" for r in rows)
+
+
+def test_patch_undo_removes_an_active_note_and_is_audited(owner_client, env):
+    from src.repositories import audit_repo
+
+    memory_id = _create_memory(env["agent_id"], status="active")
+
+    resp = _patch(owner_client, env, memory_id, {"action": "undo"})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "archived"
+    rows, _ = audit_repo().query(action="agent.memory.undo", limit=50)
     assert any(r["resource"] == f"agent:{memory_id}" for r in rows)
 
 
@@ -645,6 +659,7 @@ def test_patch_suggest_is_refused_for_a_chat_session_credential(env):
         pytest.param({"action": "approve"}, id="approve"),
         pytest.param({"action": "edit", "content": "new"}, id="edit"),
         pytest.param({"action": "revert"}, id="revert"),
+        pytest.param({"action": "undo"}, id="undo"),
         pytest.param({"action": "suggest"}, id="suggest"),
     ],
 )

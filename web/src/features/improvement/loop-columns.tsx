@@ -1,6 +1,5 @@
-import type { Column, QueryLike, ViewTab } from '../../patterns'
-import { formatDay } from './format'
-import type { CostRow, JudgementRow, Stage, TopicImpact } from './types'
+import { Timestamp, type Column, type QueryLike, type ViewTab } from '../../patterns'
+import type { CaptureHealth, CostRow, JudgementRow, Stage, TopicImpact } from './types'
 
 export const WINDOWS = [7, 14, 30] as const
 
@@ -57,7 +56,7 @@ export const STAGE_COLUMNS: Column<Stage>[] = [
   {
     id: 'finished',
     header: 'Last finished',
-    cell: (row) => formatDay(row.recent.find((r) => r.finished_at)?.finished_at),
+    cell: (row) => <Timestamp value={row.recent.find((r) => r.finished_at)?.finished_at} />,
   },
   { id: 'queued', header: 'Queued', cell: (row) => row.counts.queued ?? 0 },
   { id: 'running', header: 'Running', cell: (row) => row.counts.running ?? 0 },
@@ -69,6 +68,16 @@ export const COST_COLUMNS: Column<CostRow>[] = [
   { id: 'calls', header: 'Calls', cell: (row) => row.calls },
   { id: 'cost', header: 'Cost', cell: (row) => money(row.cost_usd) },
 ]
+
+export function captureCounts(captures: CaptureHealth): Count[] {
+  return [
+    { name: 'found in conversations', count: captures.refs },
+    { name: 'stored', count: captures.stored },
+    { name: 'waiting for a retry', count: captures.pending },
+    { name: 'abandoned after failures', count: captures.abandoned },
+    ...counts(captures.dropped).map((row) => ({ name: `dropped: ${row.name}`, count: row.count })),
+  ]
+}
 
 export const COUNT_COLUMNS: Column<Count>[] = [
   { id: 'name', header: 'Kind', cell: (row) => row.name },

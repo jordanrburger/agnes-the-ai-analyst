@@ -24,10 +24,12 @@ aggregate query, not an inconsistency anyone can observe.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -227,6 +229,46 @@ def resolve_setup_rail(*, force: bool = False) -> dict | None:
             logger.exception("setup rail: chain resolution failed")
             _setup_rail_value, _setup_rail_at = None, time.monotonic()
             return None
+
+
+_setup_rail_refreshing = threading.Lock()
+
+
+def _refresh_setup_rail() -> None:
+    try:
+        resolve_setup_rail(force=True)
+    finally:
+        _setup_rail_refreshing.release()
+
+
+def setup_rail_without_waiting() -> dict | None:
+    value, at = _setup_rail_value, _setup_rail_at
+    stale = at == 0.0 or time.monotonic() - at >= _SETUP_RAIL_TTL_SECONDS
+    if stale and _setup_rail_refreshing.acquire(blocking=False):
+        try:
+            threading.Thread(target=_refresh_setup_rail, name="setup-rail-refresh", daemon=True).start()
+        except BaseException:
+            _setup_rail_refreshing.release()
+            raise
+    return value
+
+
+@contextlib.contextmanager
+def setup_rail_refresh_barred(timeout_s: float) -> Iterator[bool]:
+    held = _setup_rail_refreshing.acquire(blocking=False)
+    if not held:
+        logger.info("setup rail: waiting up to %.1fs for the background refresh before closing the database", timeout_s)
+        held = _setup_rail_refreshing.acquire(timeout=max(timeout_s, 0.0))
+        if not held:
+            logger.warning(
+                "setup rail: the background refresh is still running after %.1fs; the database stays open",
+                timeout_s,
+            )
+    try:
+        yield held
+    finally:
+        if held:
+            _setup_rail_refreshing.release()
 
 
 def invalidate_cache() -> None:

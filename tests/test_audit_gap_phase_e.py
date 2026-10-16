@@ -279,16 +279,6 @@ class TestDataAccessCheckAudit:
 # ---------------------------------------------------------------------------
 
 class TestQueryLocalAudit:
-    def _setup_local_table(self, seeded_app, mock_extract_factory, table_id="qlocal_tbl"):
-        c = seeded_app["client"]
-        admin_hdrs = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
-        _register_table(c, admin_hdrs, table_id)
-        mock_extract_factory("keboola", [{"name": table_id, "data": [{"n": "1"}, {"n": "2"}]}])
-        # Rebuild analytics DB so master view is visible
-        resp = c.post("/api/sync/trigger", headers=admin_hdrs)
-        # sync may fail if orchestrator is not available, ignore
-        return table_id
-
     def test_query_local_writes_audit_log(self, seeded_app, admin_user, mock_extract_factory, monkeypatch):
         """POST /api/query on a local table must write query.local audit row."""
         # Monkeypatch get_analytics_db_readonly to return a fresh in-memory DuckDB

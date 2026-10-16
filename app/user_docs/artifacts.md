@@ -314,6 +314,9 @@ form answer, so the author reads it with the other comments. Someone who is
 not signed in yet is asked to sign in, and then presses the form's send
 button again.
 
+The form's send button can be an ordinary submit button. Only pressing the
+button sends the answers: pressing Enter in a field of the form sends nothing.
+
 If the same person answers twice, their latest answer is the current one and
 the earlier ones stay as history. The form does not show a previous answer
 back. To keep answers private, turn off **Comments are visible to everyone who
@@ -324,7 +327,8 @@ all. Ask your assistant to build the form and to summarise the answers.
 
 Type `@` in a comment or reply on the review page and pick a name to
 **mention** that person. They get an email and a notice in {{ brand }} with a
-link to your comment. You can only mention people who can read that comment:
+link to your comment; if they have a personal artifact agent, that notice can
+come from their agent instead (see [Agents](/documentation/agents)). You can only mention people who can read that comment:
 if comments are visible to everyone who can open the artifact, that is
 everyone with access; otherwise only Editors and the person who started the
 thread. The suggestions list offers an {{ brand }} administrator only when they have access of their own (owner, shared with them or one of their groups, and for a private thread, at Editor level); an administrator you type in by hand is still accepted. To bring in someone else, share the artifact with them first.
@@ -419,6 +423,11 @@ run is queued as soon as the queries and settings are valid. A new version
 with unchanged queries keeps its numbers; with changed queries the numbers are
 computed again on the next open (per reader) or queued when you publish
 (shared).
+
+The author sets how often the data may be refreshed. Until the next refresh
+is allowed, *Refresh data* in the document menu stays greyed out and says, in
+your local time, when it becomes available again; it turns back on by itself
+at that time.
 
 **Verified numbers.** A query can name an approved metric instead of
 carrying SQL of its own. {{ brand }} then writes the SQL from the metric's
@@ -628,9 +637,14 @@ artifact is a card that opens with a small preview of how it looks now, or
 in this browser. A preview loads once its card comes on screen and is let go
 when it scrolls away, so a long grid stays quick. It is read
 only: live data and the reader menu load only when you open the artifact
-itself. Select a card to see its details, as with a row. Each card has a checkbox
+itself. Select a card or a row, anywhere outside its checkbox and buttons,
+to open the artifact in a new tab; its **…** menu has **Show details** for
+the details beside the list. A trashed artifact cannot be opened, so its card
+or row shows the details instead. Each card has a checkbox
 in the corner of its preview, shown on hover and on every card once you have
-ticked one, for the same actions on several artifacts as in the list. When an artifact has an uploaded or extracted
+ticked one, for the same actions on several artifacts as in the list. Once
+you have ticked one, selecting another card or row ticks or unticks it
+instead of opening it. When an artifact has an uploaded or extracted
 [cover image](#cover-image-and-link-previews), the card shows it instead of the live preview. A card shows a plain
 placeholder when there is nothing to preview, for example in the trash.
 
@@ -682,7 +696,8 @@ watch the eye sits on a filled background; select it again to stop.
 
 ### Details beside the list
 
-Select a row to see its details beside the list without leaving it. At the
+Select **Show details** in a row's or card's **…** menu to see its details
+beside the list without leaving it. At the
 top sit **Share** (if you can share it), then icons that open the artifact in
 a new tab, watch it, and under **⋯** copy its link or move it to the trash.
 The expand icon opens its full details page, which is also where its settings
@@ -797,6 +812,32 @@ copies any of the four. In the command line the Knowledge map is
 
 ## Following and presenting
 
+- {{ brand }} can **follow** artifacts for you, once your administrator has
+  switched the personal artifact agent on for you (it can be limited to some
+  groups). You follow an artifact by creating
+  or publishing it, commenting or replying on it, being mentioned in it or
+  having it shared with you; just opening one follows it for 14 days. In your
+  first follow {{ brand }} also looks back 30 days at what you already took
+  part in. A follow is private to you and different from a watch: it decides
+  which changes concern you, a watch decides where updates are delivered.
+  Unfollow an artifact and nothing you do on it follows it again until you
+  follow it by hand. Turn automatic following off for yourself with
+  `agnes artifact follow settings --auto-follow off`; read what you follow with
+  `agnes artifact follow list` and the changes with `agnes artifact events`.
+- Once you follow something, {{ brand }} gives you a **personal agent** (see
+  [Agents](/documentation/agents)). It reads the changes on what you follow and
+  sends you a message in {{ brand }} only when one matters to you; an
+  important one also reaches Slack or Telegram if you have linked them. A
+  mention or a share reaches you once: through your agent's message, or the
+  usual notice when the agent has not written about it within about five
+  minutes. It can
+  read only what you can read and can never change an artifact. Pause it with
+  `agnes artifact follow settings --pause` and resume with `--resume`; its
+  settings also show when it paused itself because this month's allowance for
+  it was used up. See what it did with `agnes personal-agent runs`.
+  Once a day it also sends a digest of what it parked and how many changes it
+  left alone; read it, and report a change it should have told you about, at
+  [Your artifact agent](/me/personal-agent).
 - **Watch** an artifact someone shared with you — the *Watch* toggle on its
   row at [Artifacts](/artifacts) — to be told about new versions and
   comments. Manage what you watch and where the updates go at

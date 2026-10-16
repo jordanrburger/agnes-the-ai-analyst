@@ -18,6 +18,7 @@ from typing import Any, Optional
 
 import duckdb
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from app.api.activity import _audit_read
 from app.auth.access import require_admin
@@ -30,6 +31,42 @@ from src.repositories import (
 )
 
 router = APIRouter(prefix="/api/admin/observability", tags=["observability"])
+
+
+class FacetValueCount(BaseModel):
+    value: Optional[str] = None
+    count: int
+
+
+class FacetUserCount(BaseModel):
+    id: str
+    label: str
+    count: int
+
+
+class ObservabilityFacetsResponse(BaseModel):
+    window_minutes: int
+    users: list[FacetUserCount]
+    actions: list[FacetValueCount]
+    results: list[FacetValueCount]
+    result_classes: list[FacetValueCount]
+    resources: list[FacetValueCount]
+    resource_prefixes: list[FacetValueCount]
+    sources: list[FacetValueCount]
+
+
+class ObservabilityKpisResponse(BaseModel):
+    window_minutes: int
+    events_total: int
+    active_users: int
+    errors: int
+    error_rate: float
+    p95_duration_ms: Optional[int] = None
+    duration_coverage: float
+
+
+class ObservabilityViewsResponse(BaseModel):
+    views: list[dict[str, Any]]
 
 
 # ---------------------------------------------------------------------------
@@ -47,7 +84,7 @@ def _window_since(since_minutes: int) -> datetime:
     return datetime.now(timezone.utc) - timedelta(minutes=since_minutes)
 
 
-@router.get("/facets")
+@router.get("/facets", response_model=ObservabilityFacetsResponse)
 def facets(
     since_minutes: int = Query(default=1440, ge=1, le=43200),
     user_id: Optional[str] = None,
@@ -144,7 +181,7 @@ def facets(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/kpis")
+@router.get("/kpis", response_model=ObservabilityKpisResponse)
 def kpis(
     since_minutes: int = Query(default=1440, ge=1, le=43200),
     user_id: Optional[str] = None,
@@ -223,7 +260,7 @@ def kpis(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/views")
+@router.get("/views", response_model=ObservabilityViewsResponse)
 def list_views(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

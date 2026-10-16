@@ -348,6 +348,19 @@ def _grant_table_access(web_session: httpx.Client, group_id: str, table_id: str)
 def start_test_server(base_dir: Path) -> Iterator[_ServerHandle]:
     data_dir = base_dir / "agnes-data"
     data_dir.mkdir(parents=True, exist_ok=True)
+    data_dir_before = os.environ.get("DATA_DIR")
+    try:
+        with _started_server(base_dir, data_dir) as handle:
+            yield handle
+    finally:
+        if data_dir_before is None:
+            os.environ.pop("DATA_DIR", None)
+        else:
+            os.environ["DATA_DIR"] = data_dir_before
+
+
+@contextlib.contextmanager
+def _started_server(base_dir: Path, data_dir: Path) -> Iterator[_ServerHandle]:
     seeded = _seed_db(data_dir)
 
     port = _find_free_port()
@@ -510,12 +523,3 @@ def init_zero_grants_workspace(base_dir: Path, server: _ServerHandle, pat: str) 
         f"--- stderr ---\n{result.stderr}"
     )
     return workspace
-
-
-@pytest.fixture
-def zero_grants_workspace(
-    tmp_path: Path,
-    fastapi_test_server: _ServerHandle,
-    test_pat_no_grants: str,
-) -> Path:
-    return init_zero_grants_workspace(tmp_path, fastapi_test_server, test_pat_no_grants)

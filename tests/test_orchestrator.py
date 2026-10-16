@@ -102,24 +102,6 @@ class TestSyncOrchestrator:
         finally:
             conn.close()
 
-    def test_rebuild_multiple_sources(self, setup_env):
-        from src.orchestrator import SyncOrchestrator
-
-        _create_mock_extract(
-            setup_env["extracts_dir"],
-            "keboola",
-            [{"name": "orders", "data": [{"id": "1"}]}],
-        )
-        _create_mock_extract(
-            setup_env["extracts_dir"],
-            "jira",
-            [{"name": "issues", "data": [{"key": "PROJ-1"}]}],
-        )
-        orch = SyncOrchestrator(analytics_db_path=setup_env["analytics_db"])
-        result = orch.rebuild()
-        assert "keboola" in result
-        assert "jira" in result
-
     def test_rebuild_skips_missing_extract_db(self, setup_env):
         from src.orchestrator import SyncOrchestrator
 
@@ -134,18 +116,6 @@ class TestSyncOrchestrator:
         result = orch.rebuild()
         assert "broken" not in result
         assert "keboola" in result
-
-    def test_rebuild_source_single(self, setup_env):
-        from src.orchestrator import SyncOrchestrator
-
-        _create_mock_extract(
-            setup_env["extracts_dir"],
-            "jira",
-            [{"name": "issues", "data": [{"key": "PROJ-1"}]}],
-        )
-        orch = SyncOrchestrator(analytics_db_path=setup_env["analytics_db"])
-        tables = orch.rebuild_source("jira")
-        assert "issues" in tables
 
     def test_rebuild_source_nonexistent(self, setup_env):
         from src.orchestrator import SyncOrchestrator

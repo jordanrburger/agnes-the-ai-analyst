@@ -30,7 +30,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -39,6 +38,8 @@ import pytest
 # Reused fixtures and helpers from the main suite. Bound by assignment
 # (pytest registers any fixture found in a module's globals).
 import test_artifacts_e2e as _base
+
+from tests._wait import wait_until
 
 _COMPOSE_FILE = _base._COMPOSE_FILE
 _create_artifact = _base._create_artifact
@@ -246,7 +247,10 @@ def test_b_events_reach_the_collector(artifacts_e2e, api, page, static_artifact)
     _goto_through_sign_in_gate(page, _reader_url(reader_base, art["share_id"]))
     assert page.url.endswith(f"/p/{art['share_id']}"), page.url
 
-    resp = api.post(f"/api/artifacts/{art['id']}/versions", json={"markdown": "# Telemetry\n\nVersion two.", "base_version": art.get("head_version") or 1})
+    resp = api.post(
+        f"/api/artifacts/{art['id']}/versions",
+        json={"markdown": "# Telemetry\n\nVersion two.", "base_version": art.get("head_version") or 1},
+    )
     assert resp.status_code in (200, 201), resp.text
     resp = api.post(f"/api/artifacts/{art['id']}/comments", json={"body": "SECRET-COMMENT-TEXT please check"})
     assert resp.status_code in (200, 201), resp.text
@@ -401,14 +405,7 @@ def test_d_expiry_reminder_reaches_the_webhook(api, configured):
 
     # The webhook POST rides the `artifact-webhook-deliver` job, which the
     # app's in-process worker picks up.
-    deadline = time.monotonic() + 60
-    hooks: list[dict] = []
-    while time.monotonic() < deadline:
-        hooks = _sink_requests("/hook")
-        if hooks:
-            break
-        time.sleep(1)
-    assert hooks, "no expiry webhook delivered within 60 s"
+    hooks = wait_until(lambda: _sink_requests("/hook"), timeout=60, interval=1)
     body = hooks[0]["body"]
     assert body["kinds"] == ["expiry.expiring"]
     assert body["expiry_revision"] >= 1
@@ -416,11 +413,11 @@ def test_d_expiry_reminder_reaches_the_webhook(api, configured):
     assert hooks[0]["headers"].get("x-agnes-signature", "").startswith("sha256=")
 
     # A second run sends nothing more: once per expiry revision.
-    _in_app(
+    again = _in_app(
         "import json\nfrom app.worker.kinds_artifact_expiry import run_expiry_reminders\n"
         "print(json.dumps(run_expiry_reminders({}), default=str))"
     )
-    time.sleep(5)
+    assert (again["status"], again["claimed"], again["delivered"]) == ("ok", 0, 0), again
     assert len(_sink_requests("/hook")) == 1
 
     _flush_all()

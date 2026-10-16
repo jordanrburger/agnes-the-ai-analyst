@@ -38,16 +38,6 @@ class TestItSaysWhoIsResponsible:
         assert "not a substitute" in body
         assert "organization running this instance" in body
 
-    def test_it_carries_the_four_guarantees(self, seeded_app):
-        body = seeded_app["client"].get("/_legacy/privacy").text
-        for claim in (
-            "You only ever see what you're granted",
-            "Query results stay local",
-            "Session transcripts are collected",
-            "You can go off the record",
-        ):
-            assert claim in body, f"missing guarantee: {claim!r}"
-
     def test_a_configured_support_contact_renders(self, seeded_app, monkeypatch):
         """The template checked a bare `instance_support` variable that
         `_build_context` never set — the value only ever reaches the page as

@@ -135,7 +135,7 @@ def update_workspace(
 
     if dry_run:
         if nothing_to_do:
-            typer.echo("Workspace already matches the latest template — nothing to do.")
+            typer.echo("Nothing to apply from the latest template; files you edited that the template did not change are kept.")
         else:
             typer.echo("Dry run — no changes written.\n")
             _print_plan(plan)
@@ -146,7 +146,7 @@ def update_workspace(
         raise typer.Exit(1)
 
     if nothing_to_do:
-        typer.echo("Workspace already matches the latest template.")
+        typer.echo("Nothing to apply from the latest template; files you edited that the template did not change are kept.")
     else:
         result = apply_update(
             workspace,

@@ -2325,7 +2325,7 @@ class PreviewIntrospectRequest(BaseModel):
         return _validate_auth_method(v) if v is not None else None
 
 
-@router.post("/mcp-sources/preview-introspect")
+@router.post("/mcp-sources/preview-introspect", response_model=MCPSourceIntrospection)
 async def preview_introspect_mcp_source(
     payload: PreviewIntrospectRequest,
     user: dict = Depends(require_admin),

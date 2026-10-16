@@ -9,12 +9,20 @@ import {
   Skeleton,
   TooltipProvider,
 } from '@keboola/design'
-import { ConfirmAction, FactList, StateView, type Fact } from '../../patterns'
-import { fmtTime, issueRef, statusBadge, type IssueViewer } from './columns'
+import {
+  ConfirmAction,
+  ExpandableImage,
+  FactList,
+  StateView,
+  Timestamp,
+  formatTimestamp,
+  type Fact,
+} from '../../patterns'
+import { issueRef, statusBadge, type IssueViewer } from './columns'
 import type { IssueComment, IssueCommentUpload, IssueDetail } from './types'
 import type { CommentComposer, PendingFile } from './useCommentComposer'
 import { IssueMarkdown } from './IssueMarkdown'
-import { REMOVED_NOTE, useRemovedAttachmentComponents } from './removedAttachments'
+import { REMOVED_NOTE, useAttachmentPlaceholders } from './attachmentPlaceholders'
 import {
   CHIP,
   CHIP_ERROR,
@@ -64,9 +72,10 @@ export function issueDetailTitle(detail: IssueDetail | undefined): string {
 
 export function issueDetailSubtitle(detail: IssueDetail | undefined): string | undefined {
   if (!detail) return undefined
-  const parts = ['Reported ' + fmtTime(detail.created_at)]
+  const parts = ['Reported ' + formatTimestamp(detail.created_at)]
   if (detail.source_surface) parts.push(detail.source_surface)
-  if (detail.last_activity_at) parts.push('last activity ' + fmtTime(detail.last_activity_at))
+  if (detail.last_activity_at)
+    parts.push('last activity ' + formatTimestamp(detail.last_activity_at))
   const prefix = detail.external_key ? '#' + detail.number + ' · ' : ''
   return prefix + parts.join(' · ')
 }
@@ -115,7 +124,12 @@ function contextFacts(detail: IssueDetail): Fact[] {
   if (detail.resolved_at) {
     facts.push({
       label: 'Resolved',
-      value: [detail.resolved_by, fmtTime(detail.resolved_at)].filter(Boolean).join(' · '),
+      value: (
+        <>
+          {detail.resolved_by ? detail.resolved_by + ' · ' : ''}
+          <Timestamp value={detail.resolved_at} />
+        </>
+      ),
     })
   }
   return facts
@@ -162,7 +176,7 @@ function UploadItem({
   if (upload.removed) return <RemovedFile name={upload.filename} />
   const href = uploadUrl(issueId, upload.id)
   const file = isInlineImage(upload.media_type) ? (
-    <img src={href} alt={upload.filename} style={UPLOAD_IMG} />
+    <ExpandableImage src={href} alt={upload.filename} style={UPLOAD_IMG} />
   ) : (
     <Link href={href} download={upload.filename} style={UPLOAD_LINK}>
       {upload.filename}
@@ -194,10 +208,11 @@ function CommentItem({
   onAskDelete: (upload: IssueCommentUpload) => void
 }) {
   const uploads = comment.uploads ?? []
-  const components = useRemovedAttachmentComponents(
-    comment.issue_id,
-    comment.removed_attachments ?? [],
-  )
+  const components = useAttachmentPlaceholders(comment.issue_id, {
+    removed: comment.removed_attachments,
+    unavailable: comment.unavailable_attachments,
+    pending: comment.pending_attachments,
+  })
 
   const facet = commentFacet(comment.author_kind)
 
@@ -206,7 +221,7 @@ function CommentItem({
       <div className="tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
         <span style={COMMENT_AUTHOR}>{authorName(comment)}</span>
         <Badge variant="pill">{facet.label}</Badge>
-        <span>{fmtTime(comment.created_at)}</span>
+        <Timestamp value={comment.created_at} />
       </div>
       {comment.body ? (
         <div style={COMMENT_BODY}>
@@ -247,10 +262,10 @@ function PendingChip({
       style={entry.state === 'error' ? CHIP_ERROR : CHIP}
     >
       {entry.previewUrl && (
-        <img
+        <ExpandableImage
           src={entry.previewUrl}
           alt={entry.file.name}
-          className="tw:self-start tw:rounded"
+          className="tw:rounded"
           style={{ maxHeight: 128, maxWidth: '100%' }}
         />
       )}
@@ -412,10 +427,10 @@ export function IssueDetailSheetBody({
         {detail.screenshot_path && (
           <section className="tw:flex tw:flex-col tw:gap-2">
             <h3 className="tw:text-sm tw:font-semibold">Screenshot</h3>
-            <img
+            <ExpandableImage
               src={'/api/issues/' + encodeURIComponent(detail.id) + '/screenshot'}
               alt={'Screenshot attached to ' + issueRef(detail)}
-              className="tw:self-start tw:max-w-full tw:rounded"
+              className="tw:max-w-full tw:rounded"
             />
           </section>
         )}

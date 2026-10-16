@@ -89,7 +89,7 @@ A query over {{ brand }}'s own usage tables (sessions, telemetry, audit) returns
 
 ## Bringing a SharePoint folder up to date
 
-A collection fed by SharePoint is kept in sync in the background. When you have just added, changed or deleted files in a SharePoint folder and need {{ brand }} to know now, you can reindex that one folder yourself. You do not need to be an admin: reading the collection is enough.
+A collection fed by SharePoint is kept in sync in the background. When you have just added, changed or deleted files in a SharePoint folder and need {{ brand }} to know now, you can reindex that one folder yourself. You do not need to be an admin: reading the collection is enough. When your admin has switched SharePoint to the Document read model, you must also be able to open the folder itself in SharePoint; being able to open one file in it is not enough.
 
 1. Open the collection in the [Library](/library).
 2. Show only the folder: type the folder's path into the collection's search box, for example `Projects/Aurora`, and search.
@@ -107,6 +107,8 @@ What to know:
 - The button appears for a folder the collection already shows. For a brand-new folder with nothing in {{ brand }} yet, paste a link to it instead: in SharePoint, copy the folder's address from the browser or use **Copy link**, paste it into the collection's search box and search. The page shows that folder with the **Reindex folder** button. A link to a folder outside this collection, or to a file, is refused.
 - A big folder takes longer. Above about 5,000 files the page asks you to confirm when you click **Reindex folder**, saying it may take several minutes, and above about 50,000 that it may take hours; reindexing a subfolder is faster.
 - New files are searchable as soon as the reindex finishes. Facts in the knowledge graph and changes to who may see a file follow with the regular background processing.
+- Under the Document read model, new and changed files wait for a permission check before anyone finds them, usually a few minutes. The status says **Waiting for a permission check** instead of reloading the page. Afterwards each person finds only the files they may open in SharePoint.
+- Under the Document read model, the counts in the status and in the notice include only files you may read, also when you joined someone else's reindex, and the status and the notice name no folder or file. A folder you cannot open gets the same answer as a folder that does not exist.
 - Collections whose file paths are hidden (anonymised sources) do not offer this button.
 - A folder that the collection gets only through a whole SharePoint site, rather than through a library or a folder chosen by the admin, does not offer this button yet.
 

@@ -1,6 +1,5 @@
 import { Badge, Tooltip } from '@keboola/design'
-import { AppLink, type Column, type OverflowMenuItem } from '../../patterns'
-import { relativeTime } from './filter'
+import { AppLink, Timestamp, type Column, type OverflowMenuItem } from '../../patterns'
 import type { ChatRow } from './types'
 
 export function ChatPills({ row }: { row: ChatRow }) {
@@ -40,12 +39,7 @@ export function AgentCell({ row }: { row: ChatRow }) {
 }
 
 export function WhenCell({ iso, now }: { iso: string; now: Date }) {
-  if (!iso) return <span>—</span>
-  return (
-    <time dateTime={iso} title={`${iso.slice(0, 16).replace('T', ' ')} UTC`}>
-      {relativeTime(iso, now)}
-    </time>
-  )
+  return <Timestamp value={iso} now={now} />
 }
 
 export function chatColumns(now: Date): Column<ChatRow>[] {

@@ -379,7 +379,7 @@ describe('ArtifactsFiltersPage', () => {
     )
   })
 
-  it('clicking a row opens its details beside the list, where you can rename and tag it', async () => {
+  it("Show details opens an artifact's details beside the list, where you can rename and tag it", async () => {
     const user = userEvent.setup()
     const patches: unknown[] = []
     const tagCalls: unknown[] = []
@@ -405,7 +405,8 @@ describe('ArtifactsFiltersPage', () => {
       },
     })
     await screen.findByText('Board pack')
-    await user.click(screen.getByText('Board pack summary'))
+    await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Show details' }))
     await waitFor(() => expect(history.location.search).toContain('sel=d9'))
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
     expect(within(drawer).getByRole('heading', { level: 2 })).toHaveTextContent('Board pack')
@@ -1093,14 +1094,30 @@ describe('ArtifactsFiltersPage', () => {
     expect(document.querySelectorAll('[data-preview="unavailable"]')).toHaveLength(1)
   })
 
-  it('ticks cards in the grid for bulk actions without opening the details', async () => {
+  it('opens the artifact from a click anywhere on its grid card, and toggles the selection instead while selecting', async () => {
     window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const user = userEvent.setup()
     const { history } = mount()
     await screen.findByText('Rough notes')
-    await user.click(screen.getByRole('checkbox', { name: 'Select Rough notes' }))
+    await user.click(screen.getByText('Rough notes summary'))
+    expect(open).toHaveBeenCalledWith(
+      'https://artifacts.example.com/p/d1',
+      '_blank',
+      'noopener,noreferrer',
+    )
+    const title = screen.getByRole('link', { name: 'Rough notes' })
+    const checkbox = screen.getByRole('checkbox', { name: 'Select Rough notes' })
+    await user.click(checkbox)
     expect(await screen.findByRole('region', { name: 'Selected artifacts' })).toBeInTheDocument()
+    await user.click(screen.getByText('Rough notes summary'))
+    expect(checkbox).not.toBeChecked()
+    await user.click(screen.getByRole('checkbox', { name: 'Select Pricing sketch' }))
+    await user.click(title)
+    expect(checkbox).toBeChecked()
+    expect(open).toHaveBeenCalledTimes(1)
     expect(history.location.search).not.toContain('sel=')
+    open.mockRestore()
   })
 
   it('lists content systems in their own tab, document types before writing styles', async () => {

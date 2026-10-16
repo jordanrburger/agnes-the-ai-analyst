@@ -261,7 +261,10 @@ def test_revoke_sessions_on_unknown_user_does_not_raise(users_repo):
     """No matching row is a legitimate no-op on both backends (e.g. a stale
     cookie for an already-deleted user posting the logout form)."""
     repo, _, _ = users_repo
+    _make_user(repo)
     repo.revoke_sessions("no-such-user")
+    assert repo.get_by_id("no-such-user") is None
+    assert repo.get_by_id("user-1").get("session_revoked_before") is None
 
 
 def test_delete_removes_user(users_repo):
@@ -1089,7 +1092,7 @@ def test_set_and_read_artifact_audience(users_repo):
 
 
 def test_an_empty_audience_is_not_the_same_as_none(users_repo):
-    """"Serves no group" is a real, narrower value than "may not back an
+    """ "Serves no group" is a real, narrower value than "may not back an
     artifact"; the audience check reads the two differently."""
     repo, _, backend = users_repo
     if backend != "pg":

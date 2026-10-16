@@ -12,8 +12,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -38,15 +36,10 @@ def _make_duckdb_repo(tmp_path):
     return TableRegistryRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine):
-    from alembic.config import Config
+def _make_pg_repo(pg_engine_at_head):
     from src.repositories.table_registry_pg import TableRegistryPgRepository
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    return TableRegistryPgRepository(pg_engine)
+    return TableRegistryPgRepository(pg_engine_at_head)
 
 
 def test_access_policy_columns_duckdb(tmp_path):
@@ -100,12 +93,12 @@ def test_access_policy_columns_duckdb(tmp_path):
         conn.close()
 
 
-def test_access_policy_columns_pg(pg_engine):
-    repo = _make_pg_repo(pg_engine)
+def test_access_policy_columns_pg(pg_engine_at_head):
+    repo = _make_pg_repo(pg_engine_at_head)
 
     import sqlalchemy as sa
 
-    inspector = sa.inspect(pg_engine)
+    inspector = sa.inspect(pg_engine_at_head)
     cols = {c["name"] for c in inspector.get_columns("table_registry")}
     for col in _COLUMNS:
         assert col in cols, f"Postgres table_registry missing {col}"

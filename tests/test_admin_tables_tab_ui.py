@@ -27,8 +27,7 @@ def _auth(token):
 
 def test_admin_tables_register_dropdown_lists_connectors(seeded_app):
     """The `+ Register new table ▾` dropdown lists the connectors that
-    have a register flow (BigQuery + Keboola). Jira is webhook-only —
-    appears as a docs link, not a register trigger."""
+    have a register flow (BigQuery + Keboola)."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
     r = c.get("/admin/tables", headers=_auth(token))
@@ -36,8 +35,6 @@ def test_admin_tables_register_dropdown_lists_connectors(seeded_app):
     # The two register entry points are present (in the dropdown).
     assert "openRegisterModal('bigquery')" in html
     assert "openRegisterModal('keboola')" in html
-    # Jira's read-only nature is communicated via a docs link.
-    assert "docs/connectors/jira.md" in html
 
 
 def test_admin_tables_toolbar_holds_no_package_verbs(seeded_app):
@@ -122,7 +119,6 @@ def test_databricks_only_instance_keeps_the_full_register_menu_reachable(seeded_
         # …and the items it reveals are still all there.
         assert "openRegisterModal('bigquery')" in html
         assert "openRegisterModal('keboola')" in html
-        assert "docs/connectors/jira.md" in html
     finally:
         reset_cache()
 

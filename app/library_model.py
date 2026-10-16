@@ -28,6 +28,7 @@ from app.cursor import decode_key_cursor, encode_key_cursor
 from app.web import vocabulary
 from app.web.admin_nav import IMPROVEMENT_PATH
 from src.corporate_memory.curation import memory_review_reachable
+from src.sharepoint_access import turn_marks
 
 logger = logging.getLogger(__name__)
 
@@ -1631,6 +1632,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             logger.warning("/library: entity facets failed: %s", e)
     try:
         for col in _all_cols:
+            if not _facts_scope.can_read_corpus(col["id"]):
+                continue
             owned = col.get("created_by") == uid
             granted = col["id"] in granted_to_me
             # Admin god-mode (see the handler docstring): a caller who is
@@ -1657,6 +1660,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 files = _single_files.get(col["id"], [])[:1]
                 if files:
                     f0 = files[0]
+                    turn_marks.note_files([f0.get("id")])
                     first_file = {
                         "filename": f0.get("filename"),
                         "file_type": f0.get("file_type"),

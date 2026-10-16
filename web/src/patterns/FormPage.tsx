@@ -10,7 +10,6 @@ import {
   type FileUploadRejection,
   type FileUploadRejectionCode,
 } from '@keboola/design'
-import { useBlocker } from '@tanstack/react-router'
 import type { LANGUAGE_MODE } from '@keboola/design/editors'
 import {
   lazy,
@@ -18,6 +17,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -25,6 +25,7 @@ import {
 import { ApiError } from '../api/errors'
 import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
+import { LeaveGuard } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton, SkeletonBlock } from './PageSkeleton'
@@ -91,7 +92,7 @@ export type FormField =
       compareLabel?: string
       tools?: CodeTool[]
     })
-  | (FieldBase & { kind: 'readonly'; value: ComputedNode })
+  | (FieldBase & { kind: 'readonly'; value: ComputedNode; autoComplete?: 'username' })
 
 export interface FieldAction {
   label: string
@@ -126,12 +127,24 @@ export interface FormSection {
   intro?: ReactNode
   fields: FormField[]
   values: FormValues
+  revision?: string
   submitLabel?: string
   submitDisabled?: boolean
   submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm)
   test?: SectionTest
   onSubmit: (values: FormValues) => Promise<unknown>
 }
+
+export interface FormBodySection {
+  id: string
+  title: string
+  description?: ReactNode
+  badges?: ReactNode
+  intro?: ReactNode
+  body: (onDirtyChange: (dirty: boolean) => void) => ReactNode
+}
+
+export type FormPageSection = FormSection | FormBodySection
 
 export interface SubmitConfirm {
   title: string
@@ -162,11 +175,12 @@ export interface FormPageProps<T> {
   query: QueryLike<T>
   header: (data: T) => PageHeaderProps
   notes?: (data: T) => ReactNode
-  sections: (data: T) => FormSection[]
+  sections: (data: T) => FormPageSection[]
   danger?: (data: T) => DangerAction[]
   tabs?: FormPageTabs<T>
   loading: ReactNode
   failed?: ReactNode
+  width?: 'narrow'
   children?: ReactNode
 }
 
@@ -178,15 +192,22 @@ function ReadonlyRow({
   label,
   value,
   help,
+  name,
+  autoComplete,
 }: {
   label: string
   value: ReactNode
   help?: ReactNode
+  name?: string
+  autoComplete?: 'username'
 }) {
   return (
     <div className="form-page__readonly" role="group" aria-label={label}>
       <span className="form-page__readonly-label">{label}</span>
       <div className="form-page__readonly-value">{value}</div>
+      {autoComplete && typeof value === 'string' && (
+        <input type="text" hidden readOnly name={name} value={value} autoComplete={autoComplete} />
+      )}
       {help && <p className="form-page__readonly-help">{help}</p>}
     </div>
   )
@@ -434,7 +455,15 @@ function FieldControl({
 }) {
   const help = resolve(spec.help, values)
   if (spec.kind === 'readonly') {
-    return <ReadonlyRow label={spec.label} value={resolve(spec.value, values)} help={help} />
+    return (
+      <ReadonlyRow
+        label={spec.label}
+        value={resolve(spec.value, values)}
+        help={help}
+        name={spec.name}
+        autoComplete={spec.autoComplete}
+      />
+    )
   }
   if (spec.kind === 'secret' && spec.state === 'pinned') {
     return <ReadonlyRow label={spec.label} value={spec.pinned ?? 'Set on the server'} help={help} />
@@ -608,6 +637,24 @@ function useSectionForm(section: FormSection) {
 
 type SectionForm = ReturnType<typeof useSectionForm>
 
+function RevisionSync({
+  form,
+  section,
+  dirty,
+}: {
+  form: SectionForm
+  section: FormSection
+  dirty: boolean
+}) {
+  const synced = useRef(section.revision)
+  useEffect(() => {
+    if (dirty || synced.current === section.revision) return
+    synced.current = section.revision
+    form.reset(initialValues(section))
+  }, [form, section, dirty])
+  return null
+}
+
 function DirtyReporter({
   id,
   dirty,
@@ -731,7 +778,12 @@ function SectionForm({
     <>
       {section.intro && <div className="form-page__intro">{section.intro}</div>}
       <form.Subscribe selector={(state) => !state.isDefaultValue}>
-        {(dirty) => <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />}
+        {(dirty) => (
+          <>
+            <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />
+            <RevisionSync form={form} section={section} dirty={dirty} />
+          </>
+        )}
       </form.Subscribe>
       <form.AppForm>
         <form.FormBody id={formId} aria-label={section.title} onSubmitCapture={askFirst}>
@@ -777,11 +829,43 @@ function SectionForm({
   )
 }
 
+function SectionBody({
+  section,
+  onDirtyChange,
+}: {
+  section: FormBodySection
+  onDirtyChange: (id: string, dirty: boolean) => void
+}) {
+  const { id } = section
+  const report = useCallback((dirty: boolean) => onDirtyChange(id, dirty), [id, onDirtyChange])
+  useEffect(() => () => onDirtyChange(id, false), [id, onDirtyChange])
+  return (
+    <>
+      {section.intro && <div className="form-page__intro">{section.intro}</div>}
+      {section.body(report)}
+    </>
+  )
+}
+
+function SectionContent({
+  section,
+  onDirtyChange,
+}: {
+  section: FormPageSection
+  onDirtyChange: (id: string, dirty: boolean) => void
+}) {
+  return 'body' in section ? (
+    <SectionBody section={section} onDirtyChange={onDirtyChange} />
+  ) : (
+    <SectionForm section={section} onDirtyChange={onDirtyChange} />
+  )
+}
+
 function Section({
   section,
   onDirtyChange,
 }: {
-  section: FormSection
+  section: FormPageSection
   onDirtyChange: (id: string, dirty: boolean) => void
 }) {
   return (
@@ -791,7 +875,7 @@ function Section({
       badges={section.badges}
       meta={section.description}
     >
-      <SectionForm section={section} onDirtyChange={onDirtyChange} />
+      <SectionContent section={section} onDirtyChange={onDirtyChange} />
     </SectionCard>
   )
 }
@@ -854,44 +938,6 @@ function DangerZone({
   )
 }
 
-type GuardedLocation = { pathname: string; search: object }
-
-function withoutParam(search: object, param: string): string {
-  return JSON.stringify(
-    Object.entries(search)
-      .filter(([key]) => key !== param)
-      .sort(([a], [b]) => a.localeCompare(b)),
-  )
-}
-
-function onlyTabChanged(current: GuardedLocation, next: GuardedLocation, tabParam?: string) {
-  if (!tabParam) return false
-  return (
-    current.pathname === next.pathname &&
-    withoutParam(current.search, tabParam) === withoutParam(next.search, tabParam)
-  )
-}
-
-function LeaveGuard({ dirty, tabParam }: { dirty: boolean; tabParam?: string }) {
-  const blocker = useBlocker({
-    shouldBlockFn: ({ current, next }) => dirty && !onlyTabChanged(current, next, tabParam),
-    enableBeforeUnload: () => dirty,
-    withResolver: true,
-  })
-  const blocked = blocker.status === 'blocked'
-  return (
-    <ConfirmAction
-      open={blocked}
-      title="Leave with unsaved changes?"
-      body="Changes you have not saved will be lost."
-      confirmLabel="Leave"
-      busy={false}
-      onCancel={() => blocked && blocker.reset()}
-      onConfirm={() => blocked && blocker.proceed()}
-    />
-  )
-}
-
 function useDirtySections() {
   const [dirtySections, setDirtySections] = useState<ReadonlySet<string>>(() => new Set())
   const onDirtyChange = useCallback((id: string, dirty: boolean) => {
@@ -907,8 +953,9 @@ function useDirtySections() {
 }
 
 export interface FormSections {
-  body: (section: FormSection, recordKey: string) => ReactNode
+  body: (section: FormPageSection, recordKey: string) => ReactNode
   guard: ReactNode
+  dirty: boolean
   onDirtyChange: (id: string, dirty: boolean) => void
 }
 
@@ -916,13 +963,14 @@ export function useFormSections(): FormSections {
   const { dirty, onDirtyChange } = useDirtySections()
   return {
     body: (section, recordKey) => (
-      <SectionForm
+      <SectionContent
         key={`${recordKey}:${section.id}`}
         section={section}
         onDirtyChange={onDirtyChange}
       />
     ),
     guard: <LeaveGuard dirty={dirty} />,
+    dirty,
     onDirtyChange,
   }
 }
@@ -936,6 +984,7 @@ export function FormPage<T>({
   tabs,
   loading,
   failed,
+  width,
   children,
 }: FormPageProps<T>) {
   const { dirty, onDirtyChange } = useDirtySections()
@@ -967,7 +1016,7 @@ export function FormPage<T>({
   )
   return (
     <>
-      <div className="form-page">
+      <div className={width ? `form-page form-page--${width}` : 'form-page'}>
         <PageHeader {...header(data)} />
         {notes?.(data)}
         {tabs ? (

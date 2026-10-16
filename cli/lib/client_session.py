@@ -17,6 +17,23 @@ def is_session_id(value: str) -> bool:
     return bool(_SESSION_ID.fullmatch(value))
 
 
+def claude_code_session_id() -> str | None:
+    value = os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
+    return value if value and is_session_id(value) else None
+
+
+def search_session_params() -> dict[str, str]:
+    session_id = claude_code_session_id()
+    if not session_id:
+        return {}
+    from cli.lib.private_list import is_private
+
+    workspace = workspace_for_session_lookup()
+    if workspace is None or is_private(workspace, session_id):
+        return {}
+    return {"client_session_id": session_id}
+
+
 def current_client_session(workspace: Path | None) -> tuple[str, str] | None:
     for client, name in _ENV:
         value = os.environ.get(name, "").strip()

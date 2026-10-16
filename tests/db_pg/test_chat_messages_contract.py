@@ -21,7 +21,6 @@ from pathlib import Path
 import pytest
 
 from app.chat.types import Surface
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -78,21 +77,15 @@ class _PgChatFacade:
         return self._messages.turn_has_message(session_id, turn_id, message_id)
 
 
-def _make_pg_repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    return _PgChatFacade(pg_engine)
+def _make_pg_repo(pg_engine_at_head):
+    return _PgChatFacade(pg_engine_at_head)
 
 
 @pytest.fixture(params=["duckdb", "pg"])
 def repo(request, tmp_path):
     if request.param == "duckdb":
         return _make_duckdb_repo(tmp_path)
-    return _make_pg_repo(request.getfixturevalue("pg_engine"))
+    return _make_pg_repo(request.getfixturevalue("pg_engine_at_head"))
 
 
 def test_list_for_sessions_groups_by_session_ordered_oldest_first(repo):

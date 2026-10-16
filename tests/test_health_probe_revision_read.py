@@ -25,17 +25,23 @@ tests/db_pg/test_startup_revision_check.py.
 from __future__ import annotations
 
 import logging
+import threading
 
 import pytest
 import sqlalchemy as sa
+
+from tests._wait import wait_until
 
 
 class _FakeResult:
     def __init__(self, value: object) -> None:
         self._value = value
 
-    def scalar_one_or_none(self) -> object:
-        return self._value
+    def scalars(self) -> _FakeResult:
+        return self
+
+    def all(self) -> list[object]:
+        return [] if self._value is None else [self._value]
 
 
 class _FakeConn:
@@ -54,7 +60,7 @@ class _FakeConn:
             raise self._exc
         return _FakeResult(self._value)
 
-    def __enter__(self) -> "_FakeConn":
+    def __enter__(self) -> _FakeConn:
         return self
 
     def __exit__(self, *_a: object) -> bool:
@@ -88,29 +94,30 @@ def _operational_error() -> sa.exc.OperationalError:
 
 def test_pg_revisions_returns_stamped_revision(monkeypatch):
     """The stamped revision comes straight from the `alembic_version` SELECT."""
-    import src.db_pg as db_pg
+    from src import db_pg
 
     monkeypatch.setattr(db_pg, "get_engine", lambda: _FakeEngine("deadbeefcafe"))
-    current, head, db_ahead = db_pg._pg_revisions()
+    revisions = db_pg._pg_revisions()
 
-    assert current == "deadbeefcafe"
-    assert head, "head should resolve from the shipped migration scripts"
-    # Unknown revision (not in this image's scripts) → DB is ahead.
-    assert db_ahead is True
+    assert revisions.current == frozenset({"deadbeefcafe"})
+    assert revisions.heads, "heads should resolve from the shipped migration scripts"
+    assert revisions.db_ahead is True
+    assert revisions.at_head is False
 
 
 def test_pg_revisions_missing_table_reads_as_none(monkeypatch):
     """A never-stamped DB (no `alembic_version` table → SQLSTATE 42P01) reads as
     None, matching `get_current_revision()`'s old contract — not a crash."""
-    import src.db_pg as db_pg
+    from src import db_pg
 
     engine = _FakeEngine(None, exc=_programming_error("42P01"))
     monkeypatch.setattr(db_pg, "get_engine", lambda: engine)
-    current, head, db_ahead = db_pg._pg_revisions()
+    revisions = db_pg._pg_revisions()
 
-    assert current is None
-    assert head
-    assert db_ahead is False
+    assert revisions.current == frozenset()
+    assert revisions.heads
+    assert revisions.db_ahead is False
+    assert revisions.at_head is False
 
 
 def test_pg_revisions_permission_error_propagates(monkeypatch):
@@ -118,7 +125,7 @@ def test_pg_revisions_permission_error_propagates(monkeypatch):
     InsufficientPrivilege — same Python class) must NOT be swallowed to None;
     otherwise a permission failure reads as a masked "never stamped" (false
     schema drift) and gets pinned in the 30s health cache."""
-    import src.db_pg as db_pg
+    from src import db_pg
 
     engine = _FakeEngine(None, exc=_programming_error("42501"))
     monkeypatch.setattr(db_pg, "get_engine", lambda: engine)
@@ -129,7 +136,7 @@ def test_pg_revisions_permission_error_propagates(monkeypatch):
 def test_pg_revisions_transient_error_propagates(monkeypatch):
     """A transient DB error (not a ProgrammingError) must NOT be swallowed to
     None — that would mask a broken DB as "never stamped"."""
-    import src.db_pg as db_pg
+    from src import db_pg
 
     engine = _FakeEngine(None, exc=_operational_error())
     monkeypatch.setattr(db_pg, "get_engine", lambda: engine)
@@ -140,7 +147,7 @@ def test_pg_revisions_transient_error_propagates(monkeypatch):
 def test_pg_revisions_emits_no_alembic_migration_log_noise(monkeypatch, caplog):
     """The revision read must not spew `alembic.runtime.migration` INFO on every
     health probe."""
-    import src.db_pg as db_pg
+    from src import db_pg
 
     monkeypatch.setattr(db_pg, "get_engine", lambda: _FakeEngine("deadbeefcafe"))
     with caplog.at_level(logging.INFO):
@@ -151,8 +158,9 @@ def test_pg_revisions_emits_no_alembic_migration_log_noise(monkeypatch, caplog):
 
 
 def test_pg_revisions_builds_script_directory_once(monkeypatch):
-    import src.db_pg as db_pg
     from alembic.script import ScriptDirectory
+
+    from src import db_pg
 
     builds = []
     original = ScriptDirectory.from_config
@@ -181,22 +189,37 @@ def test_pg_revisions_builds_script_directory_once(monkeypatch):
     assert len(reads) == 3
 
 
-def test_concurrent_cold_calls_build_script_directory_once(monkeypatch):
-    import threading
-    import time
+class _AttemptCountingLock:
+    def __init__(self, lock) -> None:
+        self._lock = lock
+        self._count_lock = threading.Lock()
+        self.attempts = 0
 
-    import src.db_pg as db_pg
+    def __enter__(self):
+        with self._count_lock:
+            self.attempts += 1
+        return self._lock.__enter__()
+
+    def __exit__(self, *exc):
+        return self._lock.__exit__(*exc)
+
+
+def test_concurrent_cold_calls_build_script_directory_once(monkeypatch):
     from alembic.script import ScriptDirectory
+
+    from src import db_pg
 
     builds = []
     original = ScriptDirectory.from_config
+    lock = _AttemptCountingLock(db_pg._SCRIPT_DIRECTORY_LOCK)
 
     def slow_counting(*args, **kwargs):
         builds.append(1)
-        time.sleep(0.05)
+        wait_until(lambda: lock.attempts >= 6 or len(builds) > 1)
         return original(*args, **kwargs)
 
     db_pg._build_script_directory.cache_clear()
+    monkeypatch.setattr(db_pg, "_SCRIPT_DIRECTORY_LOCK", lock)
     monkeypatch.setattr(ScriptDirectory, "from_config", staticmethod(slow_counting))
     start = threading.Barrier(6)
     results = []
@@ -215,4 +238,5 @@ def test_concurrent_cold_calls_build_script_directory_once(monkeypatch):
         db_pg._build_script_directory.cache_clear()
 
     assert len(builds) == 1
+    assert len(results) == 6
     assert len({id(r) for r in results}) == 1

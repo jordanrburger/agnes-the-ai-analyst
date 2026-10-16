@@ -93,7 +93,7 @@ def signals_list(
     typer.echo(f"Totals: {counts or 'none'}")
 
 
-_PROPOSAL_TARGETS = ("memory", "semantic_model")
+_PROPOSAL_TARGETS = ("memory", "semantic_model", "source_gap")
 _PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 
 
@@ -121,7 +121,7 @@ def proposals_list(
     status: Optional[str] = typer.Option(None, "--status", help="drafted, evaluating, unverified, verified, rejected or applied"),
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
-    target: Optional[str] = typer.Option(None, "--target", help="memory or semantic_model"),
+    target: Optional[str] = typer.Option(None, "--target", help="memory, semantic_model or source_gap"),
     action: str | None = typer.Option(None, "--action", help="create, update, retire or resolve_conflict"),
 ):
     """List memory proposals."""
@@ -249,6 +249,33 @@ def proposals_retarget(
     if resp.status_code != 201:
         _fail(resp, "retarget memory proposal")
     typer.echo(f"{proposal_id}: retargeted -> {resp.json()['id']}")
+
+
+@proposals_app.command("promote")
+def proposals_promote(
+    proposal_id: str,
+    to: str = typer.Option("memory", "--to", help="memory or semantic_model"),
+    statement: str | None = typer.Option(None, "--statement", help="Memory: replaces the gap's rule statement"),
+    domain: list[str] = typer.Option([], "--domain", help="Memory: domain id; repeat for several"),
+    address: str | None = typer.Option(None, "--address", help="Semantic layer: the address to annotate"),
+    op: str | None = typer.Option(None, "--op", help="Semantic layer: append_caveat or replace_text"),
+    text: str | None = typer.Option(None, "--text", help="Semantic layer: the proposed text"),
+):
+    """Promote a source gap into a memory proposal in Review, or a semantic-layer proposal."""
+    if to not in ("memory", "semantic_model"):
+        typer.echo(f"Unknown target {to!r} — expected memory or semantic_model", err=True)
+        raise typer.Exit(2)
+    body: dict = {"to": to}
+    if statement:
+        body["statement"] = statement
+    if domain:
+        body["domain_ids"] = list(domain)
+    if to == "semantic_model":
+        body.update({"address": address, "op": op, "new_text": text})
+    resp = api_post(f"/api/memory/proposals/{proposal_id}/promotion", json=body)
+    if resp.status_code != 200:
+        _fail(resp, "promote source gap")
+    typer.echo(f"{proposal_id}: promoted -> {resp.json()['id']}")
 
 
 @items_app.command("list")
@@ -481,6 +508,13 @@ def memory_pipeline(
     typer.echo("embeddings: on" if embeddings["available"] else f"embeddings: {embeddings['fallback']} fallback")
     for kind, count in sorted(body["signals"]["by_kind"].items()):
         typer.echo(f"signals {kind}: {count}")
+    captures = body["captures"]
+    typer.echo(
+        f"signal references: found={captures['refs']}  stored={captures['stored']}  "
+        f"pending={captures['pending']}  abandoned={captures['abandoned']}"
+    )
+    for reason, count in sorted(captures["dropped"].items()):
+        typer.echo(f"dropped {reason}: {count}")
     for row in body["judgement"]:
         typer.echo(
             f"judged {row['signal_kind']}: as-is={row['approved_as_is']}  edited={row['approved_edited']}  "

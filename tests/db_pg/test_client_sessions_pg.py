@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import importlib
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta, timezone
 
@@ -10,6 +9,7 @@ import pytest
 import sqlalchemy as sa
 
 from src.session_telemetry.events import make_event
+from tests._wait import wait_until
 
 T0 = datetime(2026, 10, 3, 8, 0, tzinfo=UTC)
 
@@ -419,13 +419,25 @@ def test_registry_resolves_the_repository(pg_engine_with_schema, monkeypatch):
 def test_a_session_straddling_a_month_rollover_does_not_deadlock(repo, monkeypatch):
     real_upsert = repo._upsert_event
     holder_locked = threading.Event()
+    roller_done = threading.Event()
     pause = threading.local()
+
+    def roller_waits_on_a_lock() -> bool:
+        with repo._engine.connect() as probe:
+            return bool(
+                probe.execute(
+                    sa.text(
+                        "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
+                        " WHERE NOT l.granted AND a.datname = current_database()"
+                    )
+                ).scalar_one()
+            )
 
     def slow_upsert(conn, row, source):
         if getattr(pause, "on", False):
             pause.on = False
             holder_locked.set()
-            time.sleep(0.5)
+            wait_until(lambda: roller_done.is_set() or roller_waits_on_a_lock(), timeout=10)
         return real_upsert(conn, row, source)
 
     monkeypatch.setattr(repo, "_upsert_event", slow_upsert)
@@ -437,9 +449,11 @@ def test_a_session_straddling_a_month_rollover_does_not_deadlock(repo, monkeypat
     def roller(sid, at):
         holder_locked.wait(5)
         repo.append([make_event("claude_code", sid, "p:3", "prompt", at)], source="telemetry", received_at=at)
+        roller_done.set()
 
     for year in (2031, 2032, 2033):
         holder_locked.clear()
+        roller_done.clear()
         sid = f"straddle-{year}"
         before = datetime(year, 1, 31, 23, 59, tzinfo=UTC)
         after = datetime(year, 2, 1, 0, 1, tzinfo=UTC)
@@ -918,6 +932,7 @@ def test_owners_by_legacy_key_and_identity(repo):
             "client": "claude_code",
             "owner_user_id": "u-1",
             "owner_source": "client",
+            "os_type": None,
         }
     }
     assert identity_of("client", "u-1") == "claimed"

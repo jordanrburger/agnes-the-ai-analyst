@@ -311,32 +311,34 @@ export const TAB_LABELS: Record<LayerTab, string> = {
   all_glossary: 'All glossary',
 }
 
-export function NothingFound({
+export interface OtherTab {
+  tab: LayerTab
+  count: number
+}
+
+export function nothingFoundMessage(others: OtherTab[]): string {
+  if (others.length === 0) return 'Nothing matches that search.'
+  return `Nothing here matches — but ${others
+    .map((o) => `${o.count} in ${TAB_LABELS[o.tab]}`)
+    .join(' and ')}.`
+}
+
+export function JumpButtons({
   others,
   onJump,
 }: {
-  others: { tab: LayerTab; count: number }[]
+  others: OtherTab[]
   onJump: (tab: LayerTab) => void
 }) {
-  if (others.length === 0)
-    return <StateView state="nothing_found" message="Nothing matches that search." />
-  return (
-    <StateView
-      state="nothing_found"
-      message={`Nothing here matches — but ${others
-        .map((o) => `${o.count} in ${TAB_LABELS[o.tab]}`)
-        .join(' and ')}.`}
-      action={others.map((o) => (
-        <Button
-          key={o.tab}
-          type="button"
-          variant="secondary"
-          size="small"
-          onClick={() => onJump(o.tab)}
-        >
-          Show {TAB_LABELS[o.tab]}
-        </Button>
-      ))}
-    />
-  )
+  return others.map((o) => (
+    <Button
+      key={o.tab}
+      type="button"
+      variant="secondary"
+      size="small"
+      onClick={() => onJump(o.tab)}
+    >
+      Show {TAB_LABELS[o.tab]}
+    </Button>
+  ))
 }

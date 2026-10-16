@@ -7,6 +7,7 @@ import {
   type ChartSeries,
 } from '@keboola/design/charts'
 import type { ReactNode } from 'react'
+import { AppLink } from './AppLink'
 import { StateView } from './StateView'
 import './patterns.css'
 
@@ -16,6 +17,8 @@ export interface KpiTile {
   footnote?: ReactNode
   trend?: { direction: 'up' | 'down' | 'flat'; text: ReactNode }
   spark?: { data: ChartDatum[]; xKey: string; dataKey: string; name: string }
+  href?: string
+  current?: boolean
 }
 
 export interface KpiTilesProps {
@@ -28,31 +31,44 @@ export function KpiTiles({ label, tiles, columns }: KpiTilesProps) {
   if (tiles.length === 0) return null
   const perRow = columns ?? (Math.min(Math.max(tiles.length, 2), 4) as 2 | 3 | 4)
   return (
-    <StatCardGrid role="group" aria-label={label} columns={perRow}>
-      {tiles.map((tile) => (
-        <StatCard key={tile.label}>
-          <StatCard.Label className="kpi-tile__label">{tile.label}</StatCard.Label>
-          <StatCard.Value>{tile.value}</StatCard.Value>
-          {tile.trend ? (
-            <StatCard.Trend direction={tile.trend.direction}>{tile.trend.text}</StatCard.Trend>
-          ) : null}
-          {tile.footnote ? <StatCard.Footnote>{tile.footnote}</StatCard.Footnote> : null}
-          {tile.spark ? (
-            <div className="kpi-spark" aria-hidden="true" inert>
-              <AreaChart
-                data={tile.spark.data}
-                xKey={tile.spark.xKey}
-                series={[{ dataKey: tile.spark.dataKey, name: tile.spark.name, color: 1 }]}
-                height={72}
-                showGrid={false}
-                showYAxis={false}
-                showLegend={false}
-                showTooltip={false}
-              />
-            </div>
-          ) : null}
-        </StatCard>
-      ))}
+    <StatCardGrid className="kpi-tiles" role="group" aria-label={label} columns={perRow}>
+      {tiles.map((tile) => {
+        const card = (
+          <StatCard key={tile.label}>
+            <StatCard.Label className="kpi-tile__label">{tile.label}</StatCard.Label>
+            <StatCard.Value>{tile.value}</StatCard.Value>
+            {tile.trend ? (
+              <StatCard.Trend direction={tile.trend.direction}>{tile.trend.text}</StatCard.Trend>
+            ) : null}
+            {tile.footnote ? <StatCard.Footnote>{tile.footnote}</StatCard.Footnote> : null}
+            {tile.spark ? (
+              <div className="kpi-spark" aria-hidden="true" inert>
+                <AreaChart
+                  data={tile.spark.data}
+                  xKey={tile.spark.xKey}
+                  series={[{ dataKey: tile.spark.dataKey, name: tile.spark.name, color: 1 }]}
+                  height={72}
+                  showGrid={false}
+                  showYAxis={false}
+                  showLegend={false}
+                  showTooltip={false}
+                />
+              </div>
+            ) : null}
+          </StatCard>
+        )
+        if (tile.href === undefined) return card
+        return (
+          <AppLink
+            key={tile.label}
+            href={tile.href}
+            className="kpi-tile-link"
+            aria-current={tile.current ? 'true' : undefined}
+          >
+            {card}
+          </AppLink>
+        )
+      })}
     </StatCardGrid>
   )
 }

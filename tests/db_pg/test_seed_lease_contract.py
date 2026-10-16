@@ -5,9 +5,22 @@ Uses the repo's existing PG test fixture (``pg_engine`` from
 """
 
 import threading
-import time
+
+import sqlalchemy as sa
 
 from src.db_pg import seed_lease
+from tests._wait import wait_until
+
+
+def _waiters_on(engine, key: int) -> int:
+    with engine.connect() as conn:
+        return conn.execute(
+            sa.text(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+                "AND ((classid::bigint << 32) | objid::bigint) = :key"
+            ),
+            {"key": key},
+        ).scalar_one()
 
 
 def test_seed_lease_serializes(pg_engine, monkeypatch):
@@ -21,15 +34,17 @@ def test_seed_lease_serializes(pg_engine, monkeypatch):
     db_pg.dispose()
 
     order: list[str] = []
+    held = threading.Event()
 
     def hold():
         with seed_lease():
             order.append("first-in")
-            time.sleep(0.5)
+            held.set()
+            wait_until(lambda: _waiters_on(pg_engine, db_pg._SEED_LEASE_ID) == 1, timeout=10)
             order.append("first-out")
 
     def contend():
-        time.sleep(0.1)
+        assert held.wait(10)
         with seed_lease():
             order.append("second-in")
 
@@ -37,8 +52,8 @@ def test_seed_lease_serializes(pg_engine, monkeypatch):
         t1, t2 = threading.Thread(target=hold), threading.Thread(target=contend)
         t1.start()
         t2.start()
-        t1.join()
-        t2.join()
+        t1.join(30)
+        t2.join(30)
     finally:
         db_pg.dispose()
 
@@ -46,6 +61,12 @@ def test_seed_lease_serializes(pg_engine, monkeypatch):
 
 
 def test_seed_lease_noop_on_duckdb(monkeypatch):
+    def no_engine():
+        raise AssertionError("the DuckDB lease reached Postgres")
+
     monkeypatch.setattr("src.db_pg._lease_use_pg", lambda: False)
+    monkeypatch.setattr("src.db_pg.get_engine", no_engine)
+    entered: list[str] = []
     with seed_lease():
-        pass  # must not require a PG connection
+        entered.append("in")
+    assert entered == ["in"]

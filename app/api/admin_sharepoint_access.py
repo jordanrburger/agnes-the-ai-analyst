@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -22,17 +22,48 @@ router = APIRouter(
 )
 
 
+_FRESHNESS_FIELDS = (
+    "requested_gen",
+    "completed_gen",
+    "content_completed_gen",
+    "acl_read_at",
+    "content_synced_at",
+    "content_read_at",
+    "acl_gap_since",
+    "reconciled_at",
+)
+
+
+class FullPermissionRefresh(BaseModel):
+    finished_at: datetime
+    path_sets: int
+    path_seconds: float
+    permission_reads: int
+    ancestor_folders: int
+
+
 class AccessDriveStatus(BaseModel):
     drive_id: str
     site_id: str
     web_url: str
     delta_status: str
     delta_synced_at: datetime | None
+    walk_state: Literal["never", "running", "failed", "ok"]
     walk_started_at: datetime | None
     walk_finished_at: datetime | None
     walk_error: str | None
     walk_stats: dict[str, Any] | None
     binding_version: int
+    requested_gen: int | None
+    completed_gen: int | None
+    content_completed_gen: int | None
+    acl_read_at: datetime | None
+    content_synced_at: datetime | None
+    content_read_at: datetime | None
+    acl_gap_since: datetime | None
+    reconciled_at: datetime | None
+    managed: bool
+    last_full_refresh: FullPermissionRefresh | None
     fresh: bool
     acl_sets: dict[str, int]
     bindings: dict[str, int]
@@ -66,17 +97,31 @@ class AccessReadiness(BaseModel):
     drives_walked: bool
     drives_fresh: bool
     unbound_sharepoint_files: int
+    files_not_ready: int
+
+
+class AccessNotWalkedScope(BaseModel):
+    kind: str
+    id: str
+
+
+class AccessSubscription(BaseModel):
+    drive_id: str
+    expires_at: str | None
+    security: bool
 
 
 class ConnectionAccessStatus(BaseModel):
     connection_id: str
     max_age_hours: int
     drives: list[AccessDriveStatus]
+    subscriptions: list[AccessSubscription]
     entries: AccessEntryCounts
     site_groups: dict[str, int]
     sites: list[AccessSitePolicy]
     membership_snapshots: dict[str, int]
     unbound_sharepoint_files: AccessUnboundFiles
+    not_walked_scopes: list[AccessNotWalkedScope]
     readiness: AccessReadiness
 
 
@@ -94,6 +139,21 @@ class PermissionWalkStarted(BaseModel):
 class MembershipRefreshStarted(BaseModel):
     job_id: str | None
     deduped: bool
+
+
+class PermissionRefreshJob(BaseModel):
+    drive_id: str
+    job_id: str | None
+    deduped: bool
+
+
+class PermissionRefreshStarted(BaseModel):
+    jobs: list[PermissionRefreshJob]
+
+
+class WebhookSecretStatus(BaseModel):
+    has_secret: bool
+    in_vault: bool
 
 
 class ConsentCheckResult(BaseModel):
@@ -118,9 +178,11 @@ def connection_access_status(connection_id: str, _user: dict = Depends(require_a
     """Document-permission status of one SharePoint connection: per drive the permission walk, ACL Sets
     by status, file bindings, ignored permission entries, redeemed organization links, site groups,
     membership snapshots, and readiness for the `document` read model."""
-    from connectors.sharepoint.drive_paths import connection_collection_ids
+    from connectors.sharepoint.access.jobs import last_full_refresh
+    from connectors.sharepoint.drive_paths import connection_collection_ids, scope_drives_and_sites
     from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
-    from src.repositories import sharepoint_acl_repo, sharepoint_memberships_repo
+    from connectors.sharepoint.subscriptions import subscription_state
+    from src.repositories import sharepoint_acl_repo, sharepoint_drive_sync_repo, sharepoint_memberships_repo
     from src.sharepoint_access.origin import classification_pending
     from src.sharepoint_access.settings import access_settings
 
@@ -132,35 +194,53 @@ def connection_access_status(connection_id: str, _user: dict = Depends(require_a
     members = sharepoint_memberships_repo()
     acl_counts = acl.acl_counts(connection_id)
     bindings = acl.binding_counts(connection_id)
+    managed = {m["drive_id"]: m for m in sharepoint_drive_sync_repo().managed_drives(connection_id)}
     drives = [
         {
             **d,
-            "fresh": d["delta_status"] == "ok" and _fresh(d["delta_synced_at"], max_age),
+            **{k: managed.get(d["drive_id"], {}).get(k) for k in _FRESHNESS_FIELDS},
+            "managed": d["drive_id"] in managed,
+            "last_full_refresh": last_full_refresh(connection_id, d["drive_id"]) if d["drive_id"] in managed else None,
+            "fresh": _fresh(d["delta_synced_at"], max_age),
             "acl_sets": acl_counts.get(d["drive_id"], {}),
             "bindings": bindings.get(d["drive_id"], {"verified": 0, "unverified": 0}),
         }
         for d in acl.drive_status(connection_id)
     ]
+    scope_drives, scope_sites = scope_drives_and_sites(config)
+    not_walked = [
+        {"kind": "drive", "id": drive_id}
+        for drive_id in scope_drives
+        if drive_id not in {d["drive_id"] for d in drives}
+    ] + [{"kind": "site", "id": site_id} for site_id in scope_sites if site_id not in {d["site_id"] for d in drives}]
     try:
         tenant_id = resolve_sharepoint_settings(row).tenant_id
     except SharePointSettingsError:
         tenant_id = str(config.get("tenant_id") or "")
-    files = acl.unbound_sharepoint_files(connection_collection_ids(config))
+    collections = connection_collection_ids(config)
+    files = acl.unbound_sharepoint_files(collections)
+    not_ready = acl.files_not_ready(collections, datetime.now(UTC) - max_age)
     pending = classification_pending()
     return {
         "connection_id": connection_id,
         "max_age_hours": settings.max_age_hours,
         "drives": drives,
+        "subscriptions": [
+            {"drive_id": r["drive_id"], "expires_at": r["expires_at"], "security": bool(r.get("security"))}
+            for r in subscription_state(row)
+        ],
         "entries": acl.exclusion_counts(connection_id),
         "site_groups": members.site_group_status(connection_id),
         "sites": members.site_policies(connection_id),
         "membership_snapshots": members.snapshot_counts(tenant_id, datetime.now(UTC) - max_age) if tenant_id else {},
         "unbound_sharepoint_files": files,
+        "not_walked_scopes": not_walked,
         "readiness": {
             "origin_classification_pending": pending,
-            "drives_walked": bool(drives) and all(d["delta_status"] == "ok" for d in drives),
+            "drives_walked": bool(drives) and not not_walked and all(d["delta_synced_at"] is not None for d in drives),
             "drives_fresh": bool(drives) and all(d["fresh"] for d in drives),
             "unbound_sharepoint_files": files["unbound"],
+            "files_not_ready": not_ready,
         },
     }
 
@@ -202,6 +282,59 @@ def refresh_memberships_now(connection_id: str, user: dict = Depends(require_adm
         params={},
     )
     return {"job_id": job["id"] if job else None, "deduped": bool(job and job.get("deduped"))}
+
+
+@router.post(
+    "/connections/{connection_id}/access/acl-refresh", status_code=202, response_model=PermissionRefreshStarted
+)
+def refresh_permissions_now(connection_id: str, user: dict = Depends(require_admin)) -> dict[str, Any]:
+    """Re-read the permissions of every ACL Set of every managed drive of the connection now (one
+    `sp-acl-refresh` job per drive, all sets, not only the ones due). A drive already queued is reported
+    as deduped."""
+    from connectors.sharepoint.access.jobs import enqueue_acl_refresh
+    from src.repositories import sharepoint_drive_sync_repo
+
+    _sharepoint_connection_or_404(connection_id)
+    drives = [d["drive_id"] for d in sharepoint_drive_sync_repo().managed_drives(connection_id)]
+    jobs = []
+    for drive_id in drives:
+        job = enqueue_acl_refresh(connection_id, drive_id, all_sets=True)
+        jobs.append(
+            {"drive_id": drive_id, "job_id": job["id"] if job else None, "deduped": bool(job and job.get("deduped"))}
+        )
+    log_safe(
+        user_id=user["id"],
+        action="sharepoint.acl_refresh_requested",
+        resource=f"connection:{connection_id}",
+        params={"drives": drives},
+    )
+    return {"jobs": jobs}
+
+
+@router.get("/connections/{connection_id}/webhook/secret", response_model=WebhookSecretStatus)
+def webhook_secret_status(connection_id: str, _user: dict = Depends(require_admin)) -> dict[str, Any]:
+    """Whether a Graph change-notification secret is set for the connection and whether it lives in the
+    vault. The value is never returned."""
+    from connectors.sharepoint.webhook_secret import secret_status
+
+    _sharepoint_connection_or_404(connection_id)
+    return secret_status(connection_id)
+
+
+@router.delete("/connections/{connection_id}/webhook/secret", status_code=204)
+def remove_webhook_secret(connection_id: str, user: dict = Depends(require_admin)) -> Response:
+    """Delete the connection's Graph change-notification secret (vault row and any legacy config copy).
+    Notifications are dropped until a new secret is rotated in and the subscriptions are ensured again."""
+    from connectors.sharepoint.webhook_secret import delete_webhook_secret
+
+    _sharepoint_connection_or_404(connection_id)
+    delete_webhook_secret(connection_id)
+    log_safe(
+        user_id=user["id"],
+        action="sharepoint_connection.webhook_secret_delete",
+        resource=f"source_connection:{connection_id}",
+    )
+    return Response(status_code=204)
 
 
 async def _probe(name: str, call: Any) -> dict[str, Any]:

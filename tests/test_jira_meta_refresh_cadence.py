@@ -17,6 +17,7 @@ returns early without one), and a failure in it must not cost us the rebuild.
 """
 
 import ast
+import logging
 from pathlib import Path
 
 import pytest
@@ -282,7 +283,9 @@ class TestConsistencyCheckAnnouncesItsWrites:
 
         assert enqueued == ["jira-refresh", "jira-refresh-followup"]
 
-    def test_an_unreachable_queue_does_not_raise(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_an_unreachable_queue_does_not_raise(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
         """It runs from a systemd timer and as a plain script, and its writes are already durable."""
         from connectors.jira.scripts.consistency_check import Config, JiraConsistencyChecker
 
@@ -302,19 +305,21 @@ class TestConsistencyCheckAnnouncesItsWrites:
             )
         )
 
-        checker._enqueue_jira_refresh()  # must not raise
+        with caplog.at_level(logging.WARNING, logger="connectors.jira.scripts.consistency_check"):
+            checker._enqueue_jira_refresh()
+        assert "Could not enqueue jira-refresh after the consistency check: no queue here" in caplog.text
 
-    def test_run_check_actually_calls_it(self) -> None:
-        """A helper nothing invokes is decoration."""
-        source = (
-            Path(__file__).resolve().parent.parent / "connectors" / "jira" / "scripts" / "consistency_check.py"
-        ).read_text()
-        tree = ast.parse(source)
-        run_check = next(
-            n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "run_check"
-        )
-        called = {
-            getattr(n.func, "attr", None) for n in ast.walk(run_check) if isinstance(n, ast.Call)
-        }
+    @pytest.mark.parametrize(("dry_run", "expected"), [(False, ["jira-refresh"]), (True, [])])
+    def test_run_check_announces_only_what_a_fix_wrote(
+        self, monkeypatch: pytest.MonkeyPatch, dry_run: bool, expected: list
+    ) -> None:
+        checker, enqueued = self._checker(monkeypatch)
+        monkeypatch.setattr(checker, "fetch_jira_keys", lambda max_age_days: {"PROJ-1"})
+        monkeypatch.setattr(checker, "scan_json_keys", lambda: set())
+        monkeypatch.setattr(checker, "scan_parquet_keys", lambda: (set(), []))
+        monkeypatch.setattr(checker, "backfill_issues", lambda keys: (list(keys), []))
+        monkeypatch.setattr(checker, "transform_issues", lambda keys: (list(keys), []))
 
-        assert "_enqueue_jira_refresh" in called
+        checker.run_check(dry_run=dry_run)
+
+        assert enqueued == expected

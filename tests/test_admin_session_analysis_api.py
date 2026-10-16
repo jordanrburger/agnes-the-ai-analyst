@@ -101,7 +101,7 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
         .get(
             "/api/admin/session-analysis/facets"
             "?source=chat&category=data-analysis&succeeded=false"
-            "&sentiment=frustrated&failure_type=tool_error&flag=any&days=7",
+            "&sentiment=frustrated&failure_type=tool_error&flag=any&days=7&agent_id=agent-sales",
             headers=_auth(seeded_app["admin_token"]),
         )
         .json()
@@ -121,6 +121,7 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
         # Unset here: the sessions browser sets it to deep-link ONE
         # conversation's facets, and nothing else passes it.
         "thread_id": None,
+        "agent_id": "agent-sales",
     }
     # `days` becomes a concrete window at the route, so every route sharing
     # `_since` agrees on it rather than each computing its own.
@@ -262,7 +263,17 @@ class _FakeRepo:
             "succeeded": 1,
             "technical_failures": 1,
             "behavioral_failures": 0,
-            "by_category": [{"task_category": "data-analysis", "total": 2, "succeeded": 1}],
+            "probes": 0,
+            "by_category": [
+                {
+                    "task_category": "data-analysis",
+                    "total": 2,
+                    "succeeded": 1,
+                    "tokens": 0,
+                    "cost": 0.0,
+                    "tool_errors": 0,
+                }
+            ],
             "by_failure_type": [{"failure_type": "tool_error", "total": 1}],
             "by_sentiment": [{"user_sentiment": "neutral", "total": 2}],
             "by_source": [{"source": "chat", "total": 2, "succeeded": 1}],
@@ -287,6 +298,7 @@ class _FakeRepo:
         since=None,
         flag=None,
         thread_id=None,
+        agent_id=None,
     ):
         self.last_list = {
             "source": source,
@@ -299,6 +311,7 @@ class _FakeRepo:
             "since": since,
             "flag": flag,
             "thread_id": thread_id,
+            "agent_id": agent_id,
         }
         return []
 
@@ -313,6 +326,7 @@ class _FakeRepo:
         since=None,
         flag=None,
         thread_id=None,
+        agent_id=None,
     ):
         return 7
 
@@ -589,6 +603,41 @@ def test_status_has_no_cadence_label_when_disabled(seeded_app, monkeypatch):
     body = c.get("/api/admin/session-analysis/status", headers=_auth(seeded_app["admin_token"])).json()
     assert body["interval_minutes"] is None
     assert body["interval_label"] is None
+    assert body["clustering"]["available"] is False
+    assert body["clustering"]["reason"]
+
+
+def test_status_reports_a_job_failed_on_a_model_the_provider_does_not_serve(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+    from connectors.llm.exceptions import LLMModelNotFoundError
+    from src.repositories import jobs_repo
+    from src.session_analysis.extract import FacetExtractionError, provider_refusal
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    c = seeded_app["client"]
+
+    def _status():
+        return c.get("/api/admin/session-analysis/status", headers=_auth(seeded_app["admin_token"])).json()
+
+    try:
+        raise FacetExtractionError("facet extraction failed") from LLMModelNotFoundError(
+            "model 'claude-haiku-5.5' not available for this provider/deployment: Error code: 404"
+        )
+    except FacetExtractionError as exc:
+        refused = provider_refusal(exc, "claude-haiku-5.5")
+    job = jobs_repo().enqueue("session-facets", {}, max_attempts=1)
+    claimed = jobs_repo().claim_next(kinds=["session-facets"], worker_id="w1", lease_seconds=60)
+    jobs_repo().fail(job["id"], "w1", claimed["lease_token"], str(refused))
+
+    failure = _status()["last_failure"]
+    assert (failure["corpus"], failure["kind"], failure["model"]) == ("chat", "model_not_found", "claude-haiku-5.5")
+    assert failure["at"]
+
+    healthy = jobs_repo().enqueue("session-facets", {})
+    claimed = jobs_repo().claim_next(kinds=["session-facets"], worker_id="w1", lease_seconds=60)
+    jobs_repo().complete(healthy["id"], "w1", claimed["lease_token"], result={})
+    assert _status()["last_failure"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -933,7 +982,6 @@ def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch)
             user_acknowledgment=False,
             follow_up_question=False,
             task_completed=True,
-            estimated_satisfaction=3,
             user_sentiment="neutral",
             task_success_confidence=0.9,
             explicit_feedback="",
@@ -961,6 +1009,13 @@ def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch)
     assert upserted[0]["thread_id"] == "th-1"
     assert resp.json()["row"]["thread_id"] == "th-1"
     assert received_knowledge_signals == [False]
+
+    repo.upsert = lambda row: False
+    refused = seeded_app["client"].post(
+        "/api/admin/session-analysis/facets/analyst/th-1/reextract",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert refused.status_code == 409
 
 
 def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seeded_app, monkeypatch):
@@ -995,7 +1050,6 @@ def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seede
             user_acknowledgment=False,
             follow_up_question=False,
             task_completed=True,
-            estimated_satisfaction=3,
             user_sentiment="neutral",
             task_success_confidence=0.9,
             explicit_feedback="",

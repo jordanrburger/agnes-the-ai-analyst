@@ -74,6 +74,7 @@ class _GraphRecorder:
 
     def __init__(self, *, create_status=201, patch_status=200, delete_status=204, fail_drives=()):
         self.creates: list[dict] = []
+        self.create_prefer: list[str | None] = []
         self.patches: list[tuple[str, dict]] = []
         self.deletes: list[str] = []
         self.create_status = create_status
@@ -91,6 +92,7 @@ class _GraphRecorder:
 
             body = json.loads(request.content)
             self.creates.append(body)
+            self.create_prefer.append(request.headers.get("Prefer"))
             drive = body["resource"].split("/")[2]
             if drive in self.fail_drives or self.create_status != 201:
                 return httpx.Response(

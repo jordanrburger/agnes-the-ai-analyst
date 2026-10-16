@@ -62,6 +62,14 @@ class SessionTopicsPgRepository:
             row = conn.execute(stmt).mappings().first()
         return dict(row) if row else None
 
+    def last_cold_completed_at(self) -> datetime | None:
+        stmt = sa.select(sa.func.max(SessionTopicRun.completed_at)).where(
+            SessionTopicRun.status.in_(("active", "superseded")),
+            SessionTopicRun.fit_mode == "cold",
+        )
+        with self._engine.connect() as conn:
+            return conn.execute(stmt).scalar()
+
     def start_run(
         self,
         run_id: str,
@@ -71,6 +79,7 @@ class SessionTopicsPgRepository:
         n_init: int,
         embedding_model: str,
         embedding_version: int,
+        fit_mode: str = "cold",
     ) -> None:
         with self._engine.begin() as conn:
             conn.execute(
@@ -78,7 +87,8 @@ class SessionTopicsPgRepository:
                     id=run_id,
                     created_at=created_at,
                     status="running",
-                    algorithm="minibatch-kmeans",
+                    algorithm="kmeans",
+                    fit_mode=fit_mode,
                     random_seed=random_seed,
                     n_init=n_init,
                     embedding_model=embedding_model,

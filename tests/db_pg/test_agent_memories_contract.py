@@ -7,8 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -22,15 +20,8 @@ def _make_duckdb_repo(tmp_path):
     return AgentMemoriesRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -42,13 +33,14 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         r, conn = _make_duckdb_repo(tmp_path)
         yield r
         conn.close()
     else:
-        r, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        r, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield r
 
 
@@ -129,6 +121,16 @@ def test_revert_is_noop_if_not_active(repo):
     repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="old", source_session_id="c1")
     repo.revert("m1")
     assert repo.get("m1")["status"] == "pending"
+
+
+def test_undo_archives_an_active_note_and_refuses_any_other(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c1", status="active")
+    repo.create(id="m2", agent_id="a1", owner_user_id="u1", content="y", source_session_id="c1")
+    assert repo.undo("m1") is True
+    assert repo.undo("m2") is False
+    assert repo.get("m1")["status"] == "archived"
+    assert repo.get("m2")["status"] == "pending"
+    assert repo.list_active("a1") == []
 
 
 def test_approve_is_noop_if_not_pending(repo):
@@ -462,9 +464,10 @@ def test_pg_an_approval_that_waited_for_the_lock_is_stamped_after_the_wait(repo)
     if not hasattr(repo, "_engine"):
         pytest.skip("PG side only")
     import threading
-    import time
 
     import sqlalchemy as sa
+
+    from tests._wait import wait_until
 
     repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
     repo.create(id="new", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
@@ -475,16 +478,17 @@ def test_pg_an_approval_that_waited_for_the_lock_is_stamped_after_the_wait(repo)
         )
         worker = threading.Thread(target=repo.approve, args=("new",))
         worker.start()
-        deadline = time.monotonic() + 10
-        waiting = 0
-        while waiting == 0 and time.monotonic() < deadline:
+
+        def queued() -> int:
             with repo._engine.connect() as probe:
-                waiting = probe.execute(
-                    sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+                return probe.execute(
+                    sa.text(
+                        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+                        "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+                    )
                 ).scalar()
-            if waiting == 0:
-                time.sleep(0.05)
-        assert waiting == 1, "approve never queued on the agent's memory lock"
+
+        wait_until(lambda: queued() == 1, timeout=10)
         released_at = datetime.now(UTC)
     worker.join(timeout=10)
     assert repo.get("new")["activated_at"] >= released_at

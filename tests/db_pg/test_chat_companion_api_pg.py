@@ -11,19 +11,8 @@ READER = {"id": "pgreader1", "email": "pg-reader@test.com", "is_admin": False}
 
 
 @pytest.fixture
-def engine(pg_engine):
-    from pathlib import Path
-
-    from alembic.config import Config
-
-    from tests.db_pg._schema_replay import migrate_to_head
-
-    root = Path(__file__).resolve().parents[2]
-    cfg = Config(str(root / "alembic.ini"))
-    cfg.set_main_option("script_location", str(root / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    return pg_engine
+def engine(pg_engine_at_head):
+    return pg_engine_at_head
 
 
 @pytest.fixture
