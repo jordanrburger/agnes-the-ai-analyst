@@ -120,7 +120,7 @@ def test_only_rows_from_the_current_notebook_are_reported(tmp_path: Path) -> Non
         dataset="locomo",
         item_id="conv-x",
         sessions=(),
-        questions=(Question("q1", "What did Ana adopt?", "a cat", "single-hop", "today"),),
+        questions=(Question("q2", "What did Ana adopt?", "a cat", "single-hop", "today"),),
         owner="Ana",
         partner="Ben",
     )
@@ -244,41 +244,69 @@ def test_a_failed_strict_judge_keeps_the_j_verdict() -> None:
 
 
 def test_a_workspace_usage_limit_stops_the_run_instead_of_scoring_errored_rows(tmp_path: Path, monkeypatch) -> None:
-    from connectors.llm.exceptions import LLMQuotaExhaustedError
+    import anthropic
+    import httpx
+
     from scripts.bench_memory import run
     from scripts.bench_memory.refusal import ProviderRefused
 
-    class Provider:
-        calls = 0
+    usage_limit = {
+        "type": "error",
+        "error": {
+            "type": "invalid_request_error",
+            "message": "You have reached your specified workspace API usage limits. "
+            "You will regain access on 2026-11-01 at 00:00 UTC.",
+        },
+    }
+    outcomes = iter(["ok", "ok", "limit", "ok"])
+    requests: list[str] = []
 
-        def extract_json(self, prompt: str, **kwargs: object) -> dict:
-            Provider.calls += 1
-            if Provider.calls > 2:
-                raise LLMQuotaExhaustedError(
-                    "provider budget exhausted: Error code: 400 - {'type': 'error', 'error': {'type': "
-                    "'invalid_request_error', 'message': 'You have reached your specified workspace API usage "
-                    "limits. You will regain access on 2026-11-01 at 00:00 UTC.'}}"
-                )
-            return {"answer": "a cat", "verdict": "yes"}
+    def provider(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        if next(outcomes, "limit") == "limit":
+            return httpx.Response(400, json=usage_limit)
+        text = json.dumps({"answer": "a cat", "verdict": "yes"})
+        return httpx.Response(
+            200,
+            json={
+                "id": f"msg_{len(requests)}",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-test",
+                "content": [{"type": "text", "text": text}],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            },
+        )
 
-    monkeypatch.setattr(run, "_extractor", lambda model: Provider())
+    real_client = anthropic.Anthropic
+    monkeypatch.setattr(
+        anthropic,
+        "Anthropic",
+        lambda api_key: real_client(
+            api_key=api_key, max_retries=0, http_client=httpx.Client(transport=httpx.MockTransport(provider))
+        ),
+    )
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
     questions = tuple(
         Question(f"q{i}", "What did Ana adopt?", "a cat", "single-session-user", "2023/05/20") for i in range(6)
     )
+    items = [Item(dataset="longmemeval", item_id="lme-1", sessions=(), questions=questions)]
     settings = _settings(tmp_path)
 
     with pytest.raises(ProviderRefused, match="usage limits"):
-        run.answer(settings, [Item(dataset="longmemeval", item_id="lme-1", sessions=(), questions=questions)], "a0")
+        run.answer(settings, items, "a0")
     answers = run.read_jsonl(settings.run_dir / "a0" / "answers.jsonl")
     assert [r["question_id"] for r in answers] == ["q0", "q1"]
     assert not any(r["error"] for r in answers)
-    assert Provider.calls < len(questions)
+    assert len(requests) == 3
 
-    with pytest.raises(ProviderRefused):
+    with pytest.raises(ProviderRefused, match="usage limits"):
         run.judge(settings, "a0")
-    assert run.read_jsonl(settings.run_dir / "a0" / "judged.jsonl") == []
+    assert [r["question_id"] for r in run.read_jsonl(settings.run_dir / "a0" / "judged.jsonl")] == ["q0"]
 
-    unanswered = _row("q2", "single-hop", False) | {"error": "timed out", "response": ""}
-    score = report._score([_row("q1", "single-hop", True), unanswered | {"j": run._unanswered(unanswered)}])
-    assert score["j"] is None
-    assert report._cell(score) == "incomplete (1 of 2 errored)"
+    headline = report.build(settings, items, None)["arms"]["a0"]["longmemeval"]["headline"]
+    assert headline["j"] is None
+    assert report._cell(headline) == "incomplete (5 of 6 errored)"
