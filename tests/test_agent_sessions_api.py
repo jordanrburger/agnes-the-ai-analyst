@@ -34,42 +34,6 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_retired_runtime_message_refuses_and_releases_turn_lease(env, monkeypatch, tmp_path):
-    from app.chat.config import ChatConfig
-    from app.chat.manager import ChatManager
-    from app.chat.workdir import WorkdirManager
-    from app.coordination.factory import coordination
-    from src.repositories import chat_session_repo
-    from tests.chat_fakes import FakeProvider
-
-    session_id = _create_session(env, monkeypatch)
-    repo = chat_session_repo()
-    repo.set_sandbox_ref(session_id, sandbox_id=f"kai-engine:{session_id}", runner_pid=1)
-    before = repo.get_session(session_id)
-    workdir = WorkdirManager(
-        data_dir=tmp_path / "data",
-        repo=repo,
-        bundled_template_dir=tmp_path / "bundled",
-        server_url="https://example.invalid",
-        agnes_version="test",
-        get_marketplace_sha=lambda: None,
-        get_template_status=lambda: None,
-    )
-    manager = ChatManager(provider=FakeProvider(), workdir_mgr=workdir, repo=repo, config=ChatConfig(enabled=True))
-    _patch_manager(monkeypatch, manager)
-    result = env["client"].post(
-        f"/api/v1/sessions/{session_id}/messages",
-        json={"input": "continue"},
-        headers=_auth(env["owner_token"]),
-    )
-    assert result.status_code == 409
-    assert result.json()["detail"]["code"] == "session_runtime_migration_required"
-    from app.api.agent_sessions import _TURN_LOCK_PREFIX
-
-    assert coordination().lease_owner(f"{_TURN_LOCK_PREFIX}{session_id}") is None
-    assert repo.get_session(session_id) == before
-
-
 class FakeManager:
     """Fakes the attach/stream/cancel/kill seam; delegates session creation
     to the REAL chat_session_repo() so require_session_principal's DB-backed

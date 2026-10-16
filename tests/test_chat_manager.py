@@ -4076,12 +4076,6 @@ def _paused_expired_session(mgr):
     return session
 
 
-
-
-
-
-
-
 def test_paused_sweep_skips_when_lease_held_elsewhere(tmp_path):
     """If another replica holds the paused-sandbox-sweep lease, this
     replica's _reap_once must NOT destroy/clear the sandbox this tick —
@@ -7882,7 +7876,6 @@ def test_continue_attachment_delivery_frame_queues_its_own_tracked_turn(manager:
     asyncio.run(_run())
 
 
-
 def test_continue_attachment_delivery_frame_is_not_broadcast_to_sinks(manager: ChatManager):
     async def _run():
         from tests.chat_fakes import FakeWS
@@ -7901,7 +7894,6 @@ def test_continue_attachment_delivery_frame_is_not_broadcast_to_sinks(manager: C
         await pump_task
 
     asyncio.run(_run())
-
 
 
 def test_continue_attachment_delivery_frame_stops_at_the_sender_budget(tmp_path):
@@ -7939,7 +7931,6 @@ def test_continue_attachment_delivery_frame_stops_at_the_sender_budget(tmp_path)
         await pump_task
 
     asyncio.run(_run())
-
 
 
 def test_engine_continuation_obeys_message_limit(manager: ChatManager, monkeypatch):
@@ -8086,5 +8077,91 @@ def test_release_allocated_sandbox_refuses_when_an_unverifiable_destroy_raises(t
 
         assert await mgr.release_allocated_sandbox(session.id) is False
         assert mgr._repo.get_session(session.id).sandbox_id == ref
+
+    asyncio.run(run())
+
+
+def test_resume_from_row_hands_an_engine_conversation_over_to_the_native_runtime(tmp_path, monkeypatch):
+    """A session whose ref names the OTHER runtime is never resumed through
+    the current provider (it cannot speak that ref). The handoff harvests
+    what the old engine sandbox still exposes, spawns fresh on the current
+    runtime, restores the harvested outputs into the new workspace and
+    records the new ref — same chat id, history intact."""
+
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+        provider = mgr._provider
+        session = await mgr.create_session(user_email="handoff@example.test", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=session.id, role="assistant", content="answered on the engine")
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
+        provider.resume = AsyncMock(side_effect=AssertionError("a foreign ref must not be resumed"))
+        harvested: list[str] = []
+
+        async def fake_harvest(sess):
+            harvested.append(sess.id)
+            return 2
+
+        monkeypatch.setattr(mgr, "_harvest_from_engine_before_handoff", fake_harvest)
+        restored: list[tuple[str, Path]] = []
+        monkeypatch.setattr(
+            mgr, "_restore_harvested_outputs", lambda sess, session_dir: restored.append((sess.id, session_dir))
+        )
+
+        live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
+        assert live is not None
+        assert harvested == [session.id]
+        assert restored and restored[0][0] == session.id and restored[0][1] == live.session_dir
+        assert len(provider.spawned) == 1
+        assert mgr._repo.get_session(session.id).sandbox_id == provider.spawned[0].sandbox_id
+        assert mgr._repo.list_messages(session.id)[0].content == "answered on the engine"
+        await mgr.kill(session.id, reason="test_done")
+
+    asyncio.run(run())
+
+
+def test_engine_handoff_continues_when_the_old_engine_is_unreachable(tmp_path, monkeypatch):
+    """No engine URL / secret, or an engine that no longer answers: the
+    harvest is skipped, the conversation still continues on the current
+    runtime from its persisted transcript and already-harvested files."""
+
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+        session = await mgr.create_session(user_email="handoff@example.test", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
+        monkeypatch.setenv("KAI_HOST_JWT_SECRET", "")
+
+        live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
+        assert live is not None
+        assert mgr._repo.get_session(session.id).sandbox_id == live.handle.sandbox_id
+        await mgr.kill(session.id, reason="test_done")
+
+    asyncio.run(run())
+
+
+def test_restore_context_is_accompanied_by_the_full_transcript_when_it_truncates(tmp_path):
+    """The system-prompt excerpt stays bounded; a conversation longer than
+    the excerpt also gets its complete transcript staged as a file the agent
+    can read, so a handoff never silently drops the older turns."""
+
+    async def run():
+        from app.chat.sandbox_staging import SANDBOX_CONTEXT_HISTORY, SANDBOX_CONTEXT_RESTORE
+
+        mgr = _make_pause_manager(tmp_path)
+        session = await mgr.create_session(user_email="long@example.test", surface=Surface.WEB)
+        for i in range(12):
+            mgr._repo.append_message(session_id=session.id, role="user", content=f"q{i} " + "x" * 3000)
+            mgr._repo.append_message(session_id=session.id, role="assistant", content=f"a{i} " + "y" * 3000)
+        staged: dict[str, str] = {}
+
+        async def stage(path, data):
+            staged[path] = data if isinstance(data, str) else data.decode()
+
+        monkeypatch_stager = lambda handle: stage  # noqa: E731
+        mgr._file_stager = monkeypatch_stager
+        await mgr._stage_boot_files(FakeHandle(), mgr._repo.get_session(session.id))
+
+        assert SANDBOX_CONTEXT_RESTORE in staged and SANDBOX_CONTEXT_HISTORY in staged
+        assert SANDBOX_CONTEXT_HISTORY in staged[SANDBOX_CONTEXT_RESTORE]
+        assert "q0 " in staged[SANDBOX_CONTEXT_HISTORY] and "q0 " not in staged[SANDBOX_CONTEXT_RESTORE]
 
     asyncio.run(run())

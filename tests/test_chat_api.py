@@ -120,32 +120,24 @@ def test_create_web_session(api_client: TestClient, logged_in_user):
     assert data["ws_ticket"]
 
 
-def test_retired_runtime_history_remains_readable_but_continuation_refuses(api_client):
-    from starlette.websockets import WebSocketDisconnect
-
+def test_an_engine_runtime_conversation_continues_after_a_provider_switch(api_client):
+    """A conversation whose sandbox ref was left by the kai-agent engine is
+    an ordinary conversation to a docker-provider instance: its history reads,
+    and preparing it is accepted — the manager hands it over on spawn
+    (app/chat/runtime_handoff.py) instead of refusing it."""
     created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     chat_id = created["id"]
     repo = api_client.app.state.chat_repo
-    old_ref = f"kai-engine:{chat_id}"
-    repo.set_sandbox_ref(chat_id, sandbox_id=old_ref, runner_pid=1)
+    repo.set_sandbox_ref(chat_id, sandbox_id=f"kai-engine:{chat_id}", runner_pid=1)
     repo.append_message(session_id=chat_id, role="assistant", content="Saved historical answer")
-    before = repo.get_session(chat_id)
+
     history = api_client.get(f"/api/chat/sessions/{chat_id}/messages")
     assert history.status_code == 200
     assert "Saved historical answer" in history.text
     prepared = api_client.post(f"/api/chat/sessions/{chat_id}/prepare")
-    assert prepared.status_code == 409
-    assert prepared.json()["detail"]["error"] == "session_runtime_migration_required"
-    ticket = api_client.post(f"/api/chat/sessions/{chat_id}/ticket")
-    assert ticket.status_code == 201
-    with api_client.websocket_connect(ticket.json()["ws_url"]) as ws:
-        frame = ws.receive_json()
-        assert frame["type"] == "error"
-        assert frame["kind"] == "session_runtime_migration_required"
-        with pytest.raises(WebSocketDisconnect) as exc:
-            ws.receive_json()
-        assert exc.value.code == 4409
-    assert repo.get_session(chat_id) == before
+    assert prepared.status_code == 202
+    assert repo.get_session(chat_id).archived is False
+    assert repo.list_messages(chat_id)[0].content == "Saved historical answer"
 
 
 def test_list_sessions(api_client: TestClient, logged_in_user):

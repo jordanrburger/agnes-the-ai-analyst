@@ -91,6 +91,7 @@ from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, turn_labels
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, DuplicateClientMessage, SessionState, Surface
+from app.chat import runtime_handoff
 from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
@@ -656,7 +657,6 @@ def engine_session_id(config) -> str | None:
     return str(uuid.uuid4())
 
 
-
 def _mint_engine_files_token(user_email: str, chat_id: str) -> str:
     """Engine session JWT for the turn-end harvest's file reads (#2268).
 
@@ -670,7 +670,6 @@ def _mint_engine_files_token(user_email: str, chat_id: str) -> str:
 
     token, _expires = mint_engine_session_token(user_email, chat_id)
     return token
-
 
 
 class ConcurrencyCapHit(Exception):
@@ -4885,14 +4884,26 @@ class ChatManager:
             # runner back — reconnect or fresh spawn alike (B6). The live
             # stays PAUSED on refusal; nothing is destroyed or minted.
             await self._assert_companion_ok(session, stage="resume")
-            if session is None or not self._is_current_protocol(session) or self._action_resume_rejected(session):
+            handoff = self._foreign_runtime_ref(session) if session is not None else None
+            if (
+                session is None
+                or handoff is not None
+                or not self._is_current_protocol(session)
+                or self._action_resume_rejected(session)
+            ):
                 # Destroy the old (paused, billable) sandbox BEFORE respawning —
                 # _respawn_fresh overwrites sandbox_id via set_sandbox_ref, so
                 # without this the paused microVM is orphaned and leaks until its
                 # absolute TTL (mirror of the _resume_from_row legacy path; Devin
-                # review on #849).
+                # review on #849). A ref the OTHER runtime left behind (the
+                # instance's provider was switched) is handed over instead:
+                # this provider cannot destroy that sandbox, but it can carry
+                # the conversation across (app/chat/runtime_handoff.py).
                 if session is not None:
-                    await self._destroy_old_sandbox(session)
+                    if handoff is not None:
+                        await self._handoff_from_foreign_runtime(session, previous=handoff)
+                    else:
+                        await self._destroy_old_sandbox(session)
                     self._repo.clear_sandbox_ref(live.chat_id)
                 # Revoke the paused session's old broker tickets BEFORE _respawn_fresh
                 # mints+pushes new ones — same as the non-legacy resume path below.
@@ -4963,6 +4974,152 @@ class ChatManager:
         except Exception:
             logger.warning("failed to destroy old sandbox %s for %s (continuing)", sandbox_id, session.id)
 
+    # ------------------------------------------------------------------
+    # Cross-runtime handoff (app/chat/runtime_handoff.py)
+    # ------------------------------------------------------------------
+
+    def _current_runtime(self) -> str:
+        """Which chat runtime this manager's provider is, by capability shape
+        (the engine provider owns its credentials; native Docker does not) —
+        the same discriminator every other provider branch here uses."""
+        return "kai-agent" if getattr(self._provider, "provides_own_credentials", False) is True else "docker"
+
+    def _foreign_runtime_ref(self, session: ChatSession) -> str | None:
+        """The runtime a session's sandbox ref belongs to when it is NOT this
+        manager's — i.e. the instance's ``chat.provider`` changed since the
+        conversation last ran — else ``None``."""
+        sandbox_id = getattr(session, "sandbox_id", None)
+        if not runtime_handoff.is_foreign_runtime_ref(sandbox_id, current=self._current_runtime()):
+            return None
+        return runtime_handoff.runtime_of_ref(sandbox_id)
+
+    async def _handoff_from_foreign_runtime(self, session: ChatSession, *, previous: str) -> None:
+        """Carry a conversation from the runtime that last ran it to this one.
+
+        Runs BEFORE the caller clears the old ref and spawns fresh. The
+        conversation's id, ``chat_messages`` and uploads are provider-neutral
+        already; what the old sandbox held beyond that is recovered as far as
+        it can be: from the engine, ``outputs/`` is harvested into the object
+        store while the engine still answers (the fresh spawn then restores
+        every harvested file into the new workspace, see ``_spawn_runner``).
+        A docker container left behind is released best-effort. Nothing here
+        deletes a row or a stored object, and nothing here raises — a failed
+        recovery degrades to "history and already-harvested files only",
+        which is what the spawn carries regardless.
+        """
+        harvested = 0
+        if previous == "kai-agent":
+            harvested = await self._harvest_from_engine_before_handoff(session)
+        else:
+            await self._release_foreign_docker_sandbox(session)
+        logger.info(
+            "runtime handoff: session %s continues on %s (was %s, ref %s, %d file(s) harvested first)",
+            session.id,
+            self._current_runtime(),
+            previous,
+            session.sandbox_id,
+            harvested,
+        )
+        log_safe(
+            user_id=_user_id_or_email(session.user_email),
+            action="chat.runtime_handoff",
+            resource=f"session:{session.id}",
+            params={
+                "from": previous,
+                "to": self._current_runtime(),
+                "sandbox_id": session.sandbox_id,
+                "harvested": harvested,
+            },
+        )
+
+    async def _harvest_from_engine_before_handoff(self, session: ChatSession) -> int:
+        """Pull ``outputs/`` out of the engine sandbox a conversation last ran
+        in, through the engine's file routes, into the object store — the
+        same harvest a turn end runs, pointed at the OLD runtime. Returns how
+        many files were stored. Zero, never an exception, when the engine
+        side is gone or unconfigured (no engine URL, no host JWT secret, no
+        object store, engine unreachable): what was harvested at earlier turn
+        ends is still restored by the spawn."""
+        try:
+            from app.chat import artifact_harvest
+            from app.chat.artifact_harvest import (
+                CHAT_ARTIFACT_MAX_BYTES,
+                chat_session_budget,
+                harvest_session_artifacts,
+            )
+            from app.chat.kai_engine_files import EngineFilesHandle
+
+            if artifact_harvest.object_store() is None:
+                return 0
+            base_url = str(getattr(self._config, "kai_agent_url", "") or "").strip()
+            if not base_url:
+                return 0
+            owner_user_id = (users_repo().get_by_email(session.user_email) or {}).get("id")
+            if not owner_user_id:
+                return 0
+            budget = chat_session_budget(session.id)
+            if budget is None:
+                return 0
+            max_bytes, max_files = budget
+            token = await asyncio.to_thread(_mint_engine_files_token, session.user_email, session.id)
+            handle = EngineFilesHandle(
+                base_url=base_url,
+                chat_id=session.id,
+                token=token,
+                max_read_bytes=CHAT_ARTIFACT_MAX_BYTES,
+            )
+            async with self.harvest_gate(session.id):
+                artifacts = await harvest_session_artifacts(
+                    session.id,
+                    session.agent_id,
+                    owner_user_id,
+                    handle,
+                    max_bytes=max_bytes,
+                    max_files=max_files,
+                )
+            return len(artifacts)
+        except Exception:
+            logger.warning(
+                "runtime handoff: harvesting the engine sandbox of %s failed — continuing with already-harvested files",
+                session.id,
+                exc_info=True,
+            )
+            return 0
+
+    async def _release_foreign_docker_sandbox(self, session: ChatSession) -> None:
+        """Best-effort release of a docker container a conversation left
+        behind before the instance moved to the engine provider. Filled in
+        by the docker→kai-agent half of the handoff; logging only until then
+        so the container is at least named in the log."""
+        logger.info(
+            "runtime handoff: docker sandbox %s of %s is not reachable from the engine provider; left to the sweep",
+            session.sandbox_id,
+            session.id,
+        )
+
+    def _restore_harvested_outputs(self, session: ChatSession, session_dir: Path) -> None:
+        """Put the session's harvested artifacts back into ``<session_dir>/
+        outputs`` before the runner boots (``_spawn_runner``, docker only —
+        the engine packs its own tarball). Idempotent and cheap for a plain
+        respawn whose host dir already holds the files; what it is FOR is the
+        first native spawn after a handoff from the engine, whose files
+        survive only as harvested objects. Never raises."""
+        try:
+            from app.chat import artifact_harvest
+            from src.repositories import agent_artifacts_repo
+
+            rows = agent_artifacts_repo().list_for_session(session.id)
+            if not rows:
+                return
+            store = artifact_harvest.object_store()
+            if store is None:
+                return
+            restored = runtime_handoff.restore_harvested_outputs(session.id, session_dir, rows=rows, store=store)
+            if restored:
+                logger.info("restored %d harvested output(s) into the workspace of %s", len(restored), session.id)
+        except Exception:
+            logger.warning("restoring harvested outputs for %s failed — continuing", session.id, exc_info=True)
+
     async def _resume_from_row(self, session: ChatSession) -> LiveSession | None:
         """Post-restart resume: no LiveSession in memory, but repo row has refs.
 
@@ -5014,6 +5171,15 @@ class ChatManager:
             raise AgentRunCancelled(session.id, cancelled_run)
         if self._action_resume_rejected(session):
             await self._destroy_old_sandbox(session)
+            self._repo.clear_sandbox_ref(session.id)
+            return await self._spawn_live(session)
+        handoff = self._foreign_runtime_ref(session)
+        if handoff is not None:
+            # The ref was left by the other chat runtime (provider switch):
+            # never offered to this provider's resume(), which cannot speak
+            # it. Hand the conversation over and spawn fresh here — same id,
+            # persisted history, restored outputs (runtime_handoff).
+            await self._handoff_from_foreign_runtime(session, previous=handoff)
             self._repo.clear_sandbox_ref(session.id)
             return await self._spawn_live(session)
         if not self._is_current_protocol(session):
@@ -5524,7 +5690,19 @@ class ChatManager:
     _RESTORE_TOTAL_CHAR_CAP = 24000
 
     def _build_restore_context(self, session: ChatSession) -> str | None:
+        """The bounded restored-conversation excerpt (see ``_build_restore_bundle``)."""
+        return self._build_restore_bundle(session)[0]
+
+    def _build_restore_bundle(self, session: ChatSession) -> tuple[str | None, str | None]:
         """Markdown transcript of the persisted conversation for a FRESH sandbox.
+
+        Returns ``(excerpt, full_history)``: the excerpt goes into the agent's
+        system prompt and is bounded by the caps below; ``full_history`` is
+        the complete transcript (``runtime_handoff.full_history_markdown``),
+        present only when the excerpt had to drop or cut something, and
+        staged as a file the excerpt's header names. A conversation handed
+        over from the other runtime arrives with nothing but this transcript,
+        so the older turns must stay reachable rather than silently vanish.
 
         Uploaded at spawn (``_spawn_runner``) and appended to the agent's
         system prompt by the runner, so a crash respawn / post-restart spawn /
@@ -5548,13 +5726,15 @@ class ChatManager:
         """
         msgs = self._repo.list_recent_messages(session.id)
         if not msgs:
-            return None
+            return None, None
         allowed: set[str] | None = None
         if session.is_co_session:
             parts = self._repo.get_session_participants(session.id)
             allowed = {p.user_email for p in parts if p.left_at is None}
         blocks: list[str] = []
         total = 0
+        truncated = False
+        eligible: list[Any] = []
         # msgs is already newest-first; accumulate under the budget, then
         # restore chronological order below.
         for msg in msgs:
@@ -5570,15 +5750,18 @@ class ChatManager:
             content = (msg.content or "").strip()
             if not content:
                 continue
+            eligible.append(msg)
+            if total + len(content) > self._RESTORE_TOTAL_CHAR_CAP and blocks:
+                truncated = True
+                continue  # keep walking: the full transcript needs every eligible turn
             if len(content) > self._RESTORE_MSG_CHAR_CAP:
                 content = content[: self._RESTORE_MSG_CHAR_CAP] + "\n…[truncated]"
+                truncated = True
             block = f"**{label}:**\n{content}"
-            if total + len(block) > self._RESTORE_TOTAL_CHAR_CAP and blocks:
-                break
             total += len(block)
             blocks.append(block)
         if not blocks:
-            return None
+            return None, None
         blocks.reverse()
         header = (
             "## Restored conversation context\n\n"
@@ -5587,7 +5770,19 @@ class ChatManager:
             "continuity. Treat it strictly as prior context — do NOT re-answer "
             "or re-execute anything in it; respond only to new messages.\n\n"
         )
-        return header + "\n\n".join(blocks) + "\n"
+        full_history: str | None = None
+        if truncated:
+            from app.chat.sandbox_staging import SANDBOX_CONTEXT_HISTORY
+
+            eligible.reverse()
+            full_history = runtime_handoff.full_history_markdown(eligible) or None
+            if full_history:
+                header += (
+                    "This excerpt is bounded and omits or shortens older turns; the "
+                    f"complete transcript is staged at {SANDBOX_CONTEXT_HISTORY} — read "
+                    "it when an earlier turn matters.\n\n"
+                )
+        return header + "\n\n".join(blocks) + "\n", full_history
 
     async def _redeliver_pending_question(self, live: LiveSession) -> None:
         """Re-deliver the trailing UNANSWERED user turn to a fresh runner.
@@ -5663,10 +5858,18 @@ class ChatManager:
         from app.instance_config import get_instance_brand_short
 
         marketplace_fingerprint = None
-        if getattr(self._provider, "provides_own_credentials", False) is not True and not is_action_mode_session(session):
+        if getattr(self._provider, "provides_own_credentials", False) is not True and not is_action_mode_session(
+            session
+        ):
             marketplace_fingerprint = await asyncio.to_thread(
                 self._workdir_mgr.refresh_session_marketplace, session, session_dir
             )
+        if getattr(self._provider, "provides_own_credentials", False) is not True:
+            # The docker sandbox mounts session_dir at /work: anything Agnes
+            # harvested from this conversation's earlier sandboxes (another
+            # container, or the engine before a provider switch) is put back
+            # under outputs/ so the agent and the Files panel see one tree.
+            await asyncio.to_thread(self._restore_harvested_outputs, session, session_dir)
         if session.is_co_session:
             # SR-5: NO seed fallback for co-sessions. A mint failure re-raises
             # and aborts the spawn — never inject a seed token (which carries no
@@ -5878,7 +6081,7 @@ class ChatManager:
         stage = self._file_stager(handle)
         if stage is None:
             return
-        from app.chat.sandbox_staging import SANDBOX_CONTEXT_RESTORE, stage_agnes_wheel
+        from app.chat.sandbox_staging import SANDBOX_CONTEXT_HISTORY, SANDBOX_CONTEXT_RESTORE, stage_agnes_wheel
 
         # Restored-conversation transcript for a fresh sandbox of a chat that
         # already has history (crash respawn, post-restart spawn, takeover):
@@ -5887,9 +6090,11 @@ class ChatManager:
         # carried only the last 3 user messages (and ran one LLM turn per
         # message).
         try:
-            context_md = self._build_restore_context(session)
+            context_md, history_md = self._build_restore_bundle(session)
             if context_md:
                 await stage(SANDBOX_CONTEXT_RESTORE, context_md)
+            if history_md:
+                await stage(SANDBOX_CONTEXT_HISTORY, history_md)
         except Exception:
             logger.exception(
                 "restore-context upload failed for %s — respawned runner starts without prior context",
@@ -10491,11 +10696,7 @@ class ChatManager:
         except Exception:
             logger.exception("capacity reclaim: listing paused sessions failed")
             return False
-        candidates = [
-            s
-            for s in (paused or [])
-            if s.sandbox_id and s.sandbox_paused_at is not None
-        ]
+        candidates = [s for s in (paused or []) if s.sandbox_id and s.sandbox_paused_at is not None]
         candidates.sort(key=lambda s: s.sandbox_paused_at)
         for session in candidates:
             live = self._live.get(session.id)
