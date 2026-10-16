@@ -9,15 +9,12 @@ function validateSearch(raw: Record<string, unknown>): { type?: EntityType } {
 
 export const Route = createFileRoute('/store/new')({
   validateSearch,
-  component: StoreNewRoute,
+  remountDeps: ({ search }) => search.type ?? '',
+  component: StoreNewPage,
 })
 
-function StoreNewRoute() {
-  const search = Route.useSearch()
-  return <StoreNewPage key={search.type ?? ''} type={search.type} />
-}
-
-function StoreNewPage({ type }: { type?: EntityType }) {
+function StoreNewPage() {
+  const { type } = Route.useSearch()
   const { api, bootstrap } = Route.useRouteContext()
   const { shell, primaryAction } = useStoreUpload(api, bootstrap.user.is_admin, type)
   return (

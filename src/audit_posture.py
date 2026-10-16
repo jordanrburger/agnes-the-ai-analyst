@@ -2050,6 +2050,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/tables": "exempt:ui_support",
     "GET /_legacy/admin/data-sources": "exempt:ui_support",
     "GET /_legacy/admin/activity": "exempt:ui_support",
+    "GET /_legacy/store/new": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/sessions": "exempt:ui_support",
