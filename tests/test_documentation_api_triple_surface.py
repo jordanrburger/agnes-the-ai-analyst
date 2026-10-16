@@ -1274,6 +1274,11 @@ _EXEMPT: dict[str, str] = {
         "that must stay a human click on the trusted page and never something a token, CLI call or an agent's own "
         "tool call can do, so it has no CLI command or MCP tool by design"
     ),
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}/approval": (
+        "allowing the one external change a running action asks to make is the initiating reader's own click on "
+        "the trusted page, bound to the exact call they were shown; a token, CLI call or an agent's own tool call "
+        "can never approve it, so it has no CLI command or MCP tool by design"
+    ),
     "/api/me/memory/notes/{memory_id}": (
         "taking a note out of use is the person's own curation, reached by `agnes memory notes remove`; no MCP "
         "tool lists, edits or removes memory, as the memory rebuild ruled (an agent never curates its own memory), "

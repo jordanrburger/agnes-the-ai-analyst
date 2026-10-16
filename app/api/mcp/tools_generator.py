@@ -43,6 +43,13 @@ from connectors.mcp.client import (
     call_tool_async,
     exc_summary,
 )
+from src.artifacts.action_dispatch import (
+    DispatchGuard,
+    DispatchRefused,
+    action_recheck,
+    forward_guarded,
+    prepare_guard,
+)
 from src.mcp_tool_shape import passthrough_schema_problem
 from src.mcp_tooling import passthrough_tool_result
 from src.repositories import mcp_sources_repo, tool_registry_repo
@@ -97,6 +104,7 @@ class _AuthorizedCall:
     caller_is_admin: bool
     pii_fields: Optional[List[str]]
     reader_credential_only: bool = False
+    dispatch_guard: Optional[DispatchGuard] = None
 
 
 _IDENTITY_FIELDS = ("source_id", "original_name", "exposed_name", "input_schema")
@@ -210,16 +218,21 @@ def _authorize_call(
         enforce_agent_tool_arguments(fresh, authority, arguments)
     except GrantDenied as exc:
         raise PassthroughRefusal(str(exc)) from exc
+    try:
+        guard = prepare_guard(authority, fresh, live_source, arguments, action_recheck(authority))
+    except DispatchRefused as exc:
+        raise PassthroughRefusal(exc.message) from exc
     pii = fresh.get("pii_fields")
     return _AuthorizedCall(
         source=live_source,
         original_name=fresh["original_name"],
-        arguments=arguments,
+        arguments=guard.arguments if guard is not None else arguments,
         caller_agent_id=forwarded_agent_id,
         forward_user_id=forward_user_id,
         caller_is_admin=authority.is_admin,
         pii_fields=pii if isinstance(pii, list) else None,
         reader_credential_only=authority.action_mode,
+        dispatch_guard=guard,
     )
 
 
@@ -264,14 +277,20 @@ async def _forward_with_gates(
         headers=headers,
     )
     try:
-        result = await call_tool_async(
-            call.source,
-            call.original_name,
-            arguments=call.arguments,
-            caller_user_id=call.forward_user_id,
-            caller_agent_id=call.caller_agent_id,
-            **({"reader_credential_only": True} if call.reader_credential_only else {}),
+        result = await forward_guarded(
+            call.dispatch_guard,
+            lambda before_call: call_tool_async(
+                call.source,
+                call.original_name,
+                arguments=call.arguments,
+                caller_user_id=call.forward_user_id,
+                caller_agent_id=call.caller_agent_id,
+                before_call=before_call,
+                **({"reader_credential_only": True} if call.reader_credential_only else {}),
+            ),
         )
+    except DispatchRefused as exc:
+        raise PassthroughRefusal(exc.message) from exc
     except SourceUrlRefused as exc:
         raise _source_url_refused(exc, call.source) from exc
     except PerUserCredentialUnavailable as exc:

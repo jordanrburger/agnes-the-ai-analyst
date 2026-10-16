@@ -13399,6 +13399,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Action Approval
+         * @description Allow or deny the one change a running action asks to make. `delivered` says the decision reached the
+         *     agent's session, not that the agent applied it: poll the run for `resolved` and the final status.
+         */
+        post: operations["answer_action_approval_api_artifacts__artifact_id__action_runs__run_id__approval_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": {
         parameters: {
             query?: never;
@@ -31860,6 +31881,10 @@ export interface components {
             agent?: {
                 [key: string]: unknown;
             } | null;
+            /** Approval */
+            approval?: {
+                [key: string]: unknown;
+            } | null;
             /** Artifact Id */
             artifact_id: string;
             /** Confirmed At */
@@ -33332,6 +33357,37 @@ export interface components {
             mode: string;
             /** Template Sha */
             template_sha?: string | null;
+        };
+        /** ApprovalAnswerBody */
+        ApprovalAnswerBody: {
+            /**
+             * Approval Id
+             * @description The approval_id the run's pending approval shows.
+             */
+            approval_id: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "allow" | "deny";
+        };
+        /** ApprovalAnswerOut */
+        ApprovalAnswerOut: {
+            /** Approval Id */
+            approval_id: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "allow" | "deny";
+            /** Delivered */
+            delivered: boolean;
+            /** Outcome */
+            outcome?: string | null;
+            /** Resolved */
+            resolved: boolean;
+            /** State */
+            state: string;
         };
         /** ApprovalBlock */
         ApprovalBlock: {
@@ -83023,6 +83079,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActionRun"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_action_approval_api_artifacts__artifact_id__action_runs__run_id__approval_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalAnswerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalAnswerOut"];
                 };
             };
             /** @description Not authenticated */

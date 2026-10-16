@@ -538,10 +538,24 @@ was computed. Nothing runs and nothing is recomputed between the preview and
 the confirmation. **Confirming** (only from a signed-in browser session, never
 with a token or from an agent) starts the pinned agent with that task. One run
 exists per action and reader for per-reader data, or per set of numbers for
-shared data, so a second click returns the same run. Its status is `running`,
-`succeeded`, `failed`, `unknown` (the outcome could not be confirmed, and
-{{ brand }} never retries it on its own), `cancelled` or `expired`; read it with
-`agnes artifact actions <id> --run <run id>`.
+shared data, so a second click returns the same run.
+
+A run may look things up freely, but it can make exactly one change in the
+outside system, and only after you approve it. When the agent is ready to
+change something, the run waits and shows the system, the tool and every
+detail of the change; allowing it lets that one call through, once. A change
+that differs from what you approved, a second change in the same run, or an
+approval you did not answer in time is refused. A change too large to show in
+full is refused rather than shortened. Only the person who started the run can
+approve it, and only from a signed-in browser session.
+
+The status of a run is `running`, `succeeded` (the change was made and the
+system confirmed it), `failed` (nothing was changed, for example because no
+change was approved), `unknown` (a change was sent but the result could not be
+confirmed, and {{ brand }} never retries it on its own, so check the outside
+system), `cancelled` or `expired`. When the system returns a link to what it
+created, such as a Linear issue or a Slack message, the run shows it. Read a run
+with `agnes artifact actions <id> --run <run id>`.
 
 Publishing a new version without `actions` keeps the previous version's
 declarations, also while an administrator has report actions turned off, so

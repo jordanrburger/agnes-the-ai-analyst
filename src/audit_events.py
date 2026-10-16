@@ -3084,6 +3084,12 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A reader opened an action run: its status and, for the reader who confirmed it, the frozen task and numbers.",
     ),
+    "artifact.action.approval": AuditEvent(
+        "artifact.action.approval",
+        "mutation",
+        "A reader allowed or denied the one external change a running report action asked to make; allowing "
+        "authorizes exactly that call once.",
+    ),
     "artifact.action.confirm": AuditEvent(
         "artifact.action.confirm",
         "mutation",
