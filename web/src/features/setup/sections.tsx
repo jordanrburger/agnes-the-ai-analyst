@@ -227,8 +227,12 @@ function headlessSection(setup: SetupInstall): DetailSection {
   }
 }
 
+export function setupScript(setup: SetupInstall): string | null | undefined {
+  return setup.script?.replaceAll('{server_url}', setup.server_url)
+}
+
 export function setupSections(setup: SetupInstall, brand: string): DetailSection[] {
-  const script = setup.script?.replaceAll('{server_url}', setup.server_url)
+  const script = setupScript(setup)
   const quickInstall = script
     ? signedInQuickInstall(setup, brand, script)
     : signedOutQuickInstall(setup, brand)
