@@ -876,7 +876,7 @@ and `/api/admin/telemetry/identities`.
   reason (for example a quote that is not the person's own words), the ones
   waiting for a retry or given up after repeated failures, and those captured
   before each one's outcome was recorded, which together add up to the number
-  found. It also lists the open proposals whose conversation evidence no stored
+  found. It also lists the open memory proposals whose conversation evidence no stored
   signal backs any more; review them before you set the memory approval policy
   to `auto` (`agnes admin memory pipeline`). Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with

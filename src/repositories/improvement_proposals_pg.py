@@ -54,7 +54,8 @@ _JUDGEMENT = sa.text(
 )
 _NORMALIZED = "lower(regexp_replace(trim({}), '\\s+', ' ', 'g'))"
 _UNBACKED_FILTER = (
-    f"p.status IN {_OPEN_SQL} AND EXISTS (SELECT 1 FROM improvement_proposal_evidence e "
+    f"p.target_kind = '{TARGET_KIND_MEMORY}' AND p.status IN {_OPEN_SQL} "
+    "AND EXISTS (SELECT 1 FROM improvement_proposal_evidence e "
     "WHERE e.proposal_id = p.id AND e.evidence_kind = 'signal' AND e.withdrawn_at IS NULL "
     "AND NOT EXISTS (SELECT 1 FROM memory_signals s WHERE s.source = e.source AND s.thread_id = e.thread_id "
     f"AND s.signal_kind = e.signal_kind AND {_NORMALIZED.format('s.statement')} = "

@@ -725,6 +725,13 @@ def test_open_proposals_whose_evidence_lost_its_signal_are_listed_for_review(sto
         action="create", subject="bench", payload=_payload(BENCH), evidence=[_signal_evidence(BENCH)]
     )
     _approve(proposals, action="create", statement=BENCH_V4, evidence=[_signal_evidence(BENCH_V4)])
+    proposals.create(
+        action="create",
+        subject="churn source",
+        payload=_payload("Churn lives in the old CRM."),
+        target_kind="source_gap",
+        evidence=[_signal_evidence("Churn lives in the old CRM.", kind="source_gap")],
+    )
 
     found = proposals.unbacked_evidence(limit=10)
 

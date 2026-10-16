@@ -54795,7 +54795,7 @@ export interface components {
         UnbackedEvidenceOut: {
             /**
              * Count
-             * @description Open proposals with live signal evidence that no stored signal of its conversation backs.
+             * @description Open memory proposals with live signal evidence that no stored signal of its conversation backs.
              */
             count: number;
             /**

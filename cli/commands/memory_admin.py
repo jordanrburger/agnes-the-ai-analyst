@@ -522,7 +522,7 @@ def memory_pipeline(
         f"abandoned: {captures['abandoned_conversations']}"
     )
     unbacked = body["unbacked_evidence"]
-    typer.echo(f"open proposals with evidence no stored signal backs: {unbacked['count']}")
+    typer.echo(f"open memory proposals with evidence no stored signal backs: {unbacked['count']}")
     for proposal in unbacked["proposals"]:
         typer.echo(f"  {proposal['id']}  {proposal['status']:<10}  {proposal['subject']}")
     for row in body["judgement"]:

@@ -376,8 +376,8 @@ only their statement, which version 4 re-extracted, so that transition cannot
 be reconciled after the fact. Before an instance moves to
 `approval_policy: auto`, an admin should look at open proposals whose live
 `signal` evidence no longer matches any stored signal of its conversation.
-*Loop health* lists them under *Open proposals whose evidence no stored signal
-backs* (`unbacked_evidence` on `GET /api/memory/pipeline`), from this query:
+*Loop health* lists them under *Open memory proposals whose evidence no stored
+signal backs* (`unbacked_evidence` on `GET /api/memory/pipeline`), from this query:
 
 ```sql
 SELECT p.id, p.subject, p.status, p.support_distinct_users
@@ -1138,8 +1138,8 @@ never applies `retire`, so a person decides each one.
   whose cause is a Postgres deadlock, a serialization failure or a dropped
   connection (`src/db_transient.py`) leaves the capture pending without
   spending one of its three attempts; any other failure spends one;
-- **Open proposals whose evidence no stored signal backs**
-  (`unbacked_evidence`): the count of open proposals with live `signal`
+- **Open memory proposals whose evidence no stored signal backs**
+  (`unbacked_evidence`): the count of open memory proposals (source gaps never auto-apply, so they are left out) with live `signal`
   evidence that matches no stored signal of its conversation by kind and
   normalized statement, and the oldest hundred of them by id, subject and
   status. This is the review list for evidence the signals prompt 3 → 4

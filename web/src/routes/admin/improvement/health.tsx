@@ -130,13 +130,18 @@ function HealthRoute() {
             }}
           />
           <IndexSection
-            title="Open proposals whose evidence no stored signal backs"
+            title="Open memory proposals whose evidence no stored signal backs"
             meta={
               data && data.unbacked_evidence.count > data.unbacked_evidence.proposals.length
                 ? `oldest ${data.unbacked_evidence.proposals.length} of ${data.unbacked_evidence.count}`
                 : undefined
             }
             query={slice(pipeline, (d) => d.unbacked_evidence.proposals)}
+            nothingFound={
+              data && data.unbacked_evidence.count > data.unbacked_evidence.proposals.length
+                ? `No match among the oldest ${data.unbacked_evidence.proposals.length} listed. ${data.unbacked_evidence.count} proposals need review in all; the rest appear as these are decided.`
+                : undefined
+            }
             search={{
               label: 'Search proposals',
               value: unbackedSearch,

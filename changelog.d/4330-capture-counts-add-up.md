@@ -12,7 +12,7 @@
   retried; any other store failure still counts toward the three attempts.
 
 ### Added
-- **Loop health lists the open proposals whose evidence no stored signal
+- **Loop health lists the open memory proposals whose evidence no stored signal
   backs**, with a count on the page, on `GET /api/memory/pipeline`
   (`unbacked_evidence`) and in `agnes admin memory pipeline`. Review them before
   setting the memory approval policy to `auto`.

@@ -229,7 +229,7 @@ class UnbackedProposalOut(BaseModel):
 
 class UnbackedEvidenceOut(BaseModel):
     count: int = Field(
-        description="Open proposals with live signal evidence that no stored signal of its conversation backs."
+        description="Open memory proposals with live signal evidence that no stored signal of its conversation backs."
     )
     proposals: list[UnbackedProposalOut] = Field(description="The oldest of those proposals, at most 100.")
 
