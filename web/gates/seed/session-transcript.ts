@@ -20,10 +20,13 @@ const LINES = [
 ]
 
 async function isListed(page: Page, accountId: string): Promise<boolean> {
-  const list = await page.request.get('/api/admin/sessions/list?anchor=uploaded&limit=200')
+  const sessionFile = `${accountId}/${FILE}`
+  const list = await page.request.get('/api/admin/sessions/list', {
+    params: { anchor: 'uploaded', since_minutes: 525600, q: sessionFile, limit: 200 },
+  })
   if (!list.ok()) throw new Error(`list sessions: ${list.status()}`)
   const { rows } = (await list.json()) as { rows: { session_file: string | null }[] }
-  return rows.some((row) => row.session_file === `${accountId}/${FILE}`)
+  return rows.some((row) => row.session_file === sessionFile)
 }
 
 export async function ensureSessionTranscript(page: Page): Promise<string> {
