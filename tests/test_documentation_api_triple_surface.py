@@ -1963,6 +1963,13 @@ _EXEMPT: dict[str, str] = {
         "the credential a third-party tenant authenticates with is a "
         "privilege-escalation seam, not a convenience"
     ),
+    "/api/admin/chat/openai-key": (
+        "OpenAI chat key for the native runtime's OpenAI Agents harness: a "
+        "write-only vault slot (presence-only GET, PUT/DELETE) - CLI-reachable "
+        "via `agnes admin openai-key status|set|clear`, deliberately never "
+        "MCP-exposed (vault writes are never MCP-exposed, CONTRIBUTING.md "
+        "'API coverage'); served only while the native_agent_runtime switch is on"
+    ),
     "/api/admin/jira-secrets": (
         "Jira connector secret and setting sources (never a value) - "
         "CLI-reachable via `agnes admin jira-secret status`, deliberately "
@@ -3530,6 +3537,8 @@ _EXEMPT: dict[str, str] = {
     "/api/broker/agnes-api": _BROKER_REASON,
     "/api/broker/agnes-mcp": _BROKER_REASON,
     "/api/broker/agnes-foundation": _BROKER_REASON,
+    "/api/broker/openai/v1/responses": _BROKER_REASON,
+    "/api/broker/openai/v1/chat/completions": _BROKER_REASON,
     "/api/broker/otlp/v1/{signal}": _BROKER_REASON,
     # Embedded kai-agent turn engine host wiring (app/api/kai.py). Both routes
     # are handshake/credential surfaces for the engine, not analyst features:

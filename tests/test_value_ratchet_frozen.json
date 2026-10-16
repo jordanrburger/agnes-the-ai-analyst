@@ -593,7 +593,7 @@
     "tests/test_issue_row_identity.py": 1,
     "tests/test_journey_milestones.py": 4,
     "tests/test_journey_restart.py": 4,
-    "tests/test_kai_engine_provider.py": 3,
+    "tests/test_kai_engine_provider.py": 2,
     "tests/test_kai_host.py": 6,
     "tests/test_keboola_chat_tools.py": 1,
     "tests/test_keboola_edit_modal_access_modes.py": 6,
