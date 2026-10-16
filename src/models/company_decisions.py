@@ -72,13 +72,13 @@ class CompanyDecision(Base):
 class CompanyDecisionUsage(Base):
     __tablename__ = "company_decision_usage"
 
-    source: Mapped[str] = mapped_column(String, primary_key=True)
-    thread_id: Mapped[str] = mapped_column(String, primary_key=True)
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    thread_id: Mapped[str] = mapped_column(String, nullable=False)
     decision_id: Mapped[str] = mapped_column(
-        String, ForeignKey("company_decisions.id", ondelete="CASCADE"), primary_key=True
+        String, ForeignKey("company_decisions.id", ondelete="CASCADE"), nullable=False
     )
-    kind: Mapped[str] = mapped_column(String, primary_key=True)
-    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    user_id: Mapped[str] = mapped_column(String, nullable=False)
     first_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
