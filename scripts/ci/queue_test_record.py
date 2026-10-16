@@ -4,8 +4,7 @@ from pathlib import Path
 
 import pytest
 
-COLLECTED = "collected.txt"
-DONE = "done.txt"
+from scripts.ci.queue_test_files import COLLECTED, DONE
 
 _dir: Path | None = None
 

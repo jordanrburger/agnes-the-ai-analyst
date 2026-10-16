@@ -81,6 +81,10 @@ class QuotaTracker:
         #                     "bytes": int, "estimates": int } }
         self._state: dict[str, dict] = {}
 
+    @property
+    def max_concurrent_per_user(self) -> int:
+        return self._max_concurrent
+
     def _ensure_bucket(self, user: str) -> dict:
         today = _utc_today()
         s = self._state.setdefault(user, {"concurrent": 0, "bucket_day": today, "bytes": 0, "estimates": 0})

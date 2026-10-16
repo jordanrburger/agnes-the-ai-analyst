@@ -53,3 +53,11 @@ handles, routes, commands and required state.
   `/admin/server-config` and read it back from the history.
 - [Web chat](./web-chat.md) — the chat page, its onboarding rail, and a real
   turn against the scripted stub engine.
+- [Data apps](./data-apps.md) — link and create apps, share them, collect
+  rows into an app-owned table; deploying needs the runner and fails locally.
+- [Library](./library.md) — list what your agents can draw on and add or
+  remove a plugin from the CLI and the page.
+- [Access administration](./access-admin.md) — create a person, a group, a
+  membership and a grant, and see them on `/admin/access`.
+- [Issue reporting](./issue-reporting.md) — report a problem from the Help
+  menu or the CLI, then reply and resolve it as an admin.

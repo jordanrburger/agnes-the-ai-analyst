@@ -35,6 +35,7 @@ function PasswordResetRoute() {
     fields: [
       {
         kind: 'text',
+        type: 'email',
         name: 'email',
         label: 'Email Address',
         placeholder: 'your@email.com',
@@ -103,7 +104,7 @@ function PasswordResetRoute() {
       })}
       notes={() =>
         done ? (
-          <Note tone="neutral" heading={done.title} action={LOGIN}>
+          <Note tone="neutral" heading={done.title}>
             {done.message}
           </Note>
         ) : null

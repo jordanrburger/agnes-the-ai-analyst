@@ -198,8 +198,8 @@ who paid.
 
 | Item | Value |
 |---|---|
-| `wallet` switch | Off by default; admin, Server configuration; gates only new spending |
-| `wallet_intent_check` switch | On by default; admin, Server configuration |
+| `wallet` switch | Off by default; admin, Instance settings; gates only new spending |
+| `wallet_intent_check` switch | On by default; admin, Instance settings |
 | Backend | Postgres app-state only |
 | Chain access | A JSON-RPC endpoint for the chosen network |
 | Discovery catalog | Refreshed hourly; `wallet.discovery_url` points it elsewhere |

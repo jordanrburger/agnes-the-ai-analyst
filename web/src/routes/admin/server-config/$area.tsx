@@ -52,7 +52,7 @@ function ServerConfigAreaRoute() {
         const meta = data.areas.find((a) => a.id === area)
         const summary = overview.data?.areas[area]?.summary
         return {
-          eyebrow: 'Server config',
+          eyebrow: 'Instance settings',
           title: meta?.name ?? area,
           subtitle: summary ? `${meta?.about ?? ''} Now: ${summary}.` : meta?.about,
         }

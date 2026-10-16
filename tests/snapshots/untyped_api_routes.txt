@@ -155,7 +155,6 @@ PATCH /api/admin/sharepoint/connections/{connection_id}/scopes/bulk
 PATCH /api/collections/{collection_id}
 POST /api/admin/analytics/migrate
 POST /api/admin/cache-warmup/run
-POST /api/admin/configure
 POST /api/admin/data-packages
 POST /api/admin/data-packages/builder/turn
 POST /api/admin/data-packages/{pkg_id}/restore

@@ -425,7 +425,7 @@ async def mcp_builder_turn(payload: McpTurnRequest, user: dict = Depends(require
                 detail={
                     "kind": "builder_llm_unavailable",
                     "hint": "No AI credential is configured on this instance — "
-                    "fill the connection in by hand, or set one up in server config.",
+                    "fill the connection in by hand, or set one up in Instance settings.",
                 },
             ) from e
         except Exception as e:
