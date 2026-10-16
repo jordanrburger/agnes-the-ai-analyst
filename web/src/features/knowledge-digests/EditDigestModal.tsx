@@ -10,9 +10,8 @@ const FORM_ID = 'edit-digest-form'
 const requiredText = (message: string) => z.string().refine((v) => v.trim() !== '', message)
 const TITLE = requiredText('Title is required')
 const INSTRUCTIONS = requiredText('Instructions are required')
-/** Mirrors the server's slug rule; checked on create only, the slug is immutable after. */
 const SLUG = requiredText('Slug is required').refine(
-  (v) => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(v.trim()),
+  (v) => v.trim() === '' || /^[a-z0-9][a-z0-9_-]{0,63}$/.test(v.trim()),
   'Use lowercase letters, digits, - and _ (start with a letter or digit, at most 64 characters)',
 )
 
@@ -22,7 +21,6 @@ interface Props {
   collections: Collection[]
   saving: boolean
   onClose: () => void
-  /** Rejects with the save error, which the form shows inline. */
   onSave: (values: DigestFormValues) => Promise<unknown>
 }
 

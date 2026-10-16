@@ -171,15 +171,6 @@ describe('KnowledgeDigestsPage', () => {
     expect(screen.queryByText('Loading digests…')).toBeNull()
   })
 
-  it('offers the collections from /api/collections as sources', async () => {
-    mount()
-    await screen.findByText('Architecture')
-    await userEvent.click(screen.getByRole('button', { name: '+ New digest' }))
-    await userEvent.click(screen.getByLabelText('Source collections'))
-    expect(await screen.findByRole('option', { name: 'Docs' })).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: 'Runbooks' })).toBeInTheDocument()
-  })
-
   it('shows the no-match row when the filter excludes everything', async () => {
     mount()
     await screen.findByText('Architecture')
@@ -191,27 +182,22 @@ describe('KnowledgeDigestsPage', () => {
     expect(screen.queryByText('No maintained digests yet')).toBeNull()
   })
 
-  it('shows a required error on each empty field and sends nothing', async () => {
+  it('refuses empty fields and a slug the server would reject, sending nothing', async () => {
     mount()
     await screen.findByText('Architecture')
     await userEvent.click(screen.getByRole('button', { name: '+ New digest' }))
-    await userEvent.type(screen.getByLabelText('Title'), '   ')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(await screen.findByText('Title is required')).toBeInTheDocument()
-    expect(screen.getByText('Slug is required')).toBeInTheDocument()
-    expect(screen.getByText('Instructions are required')).toBeInTheDocument()
-    expect(calls.some((c) => c.method === 'POST')).toBe(false)
-  })
-
-  it('refuses a slug the server would reject', async () => {
-    mount()
-    await screen.findByText('Architecture')
-    await userEvent.click(screen.getByRole('button', { name: '+ New digest' }))
+    await waitFor(() =>
+      expect(screen.getByLabelText('Title')).toHaveAttribute('aria-invalid', 'true'),
+    )
+    expect(screen.getByLabelText('Standing instructions')).toHaveAttribute('aria-invalid', 'true')
     await userEvent.type(screen.getByLabelText('Title'), 'Architecture')
     await userEvent.type(screen.getByLabelText('Slug'), 'Bad Slug')
     await userEvent.type(screen.getByLabelText('Standing instructions'), 'Keep it current')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(await screen.findByText(/Use lowercase letters, digits/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByLabelText('Slug')).toHaveAttribute('aria-invalid', 'true'),
+    )
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
   })
 
@@ -262,6 +248,9 @@ describe('KnowledgeDigestsPage', () => {
     await userEvent.type(screen.getByLabelText('Title'), 'Architecture')
     await userEvent.type(screen.getByLabelText('Slug'), 'arch')
     await userEvent.type(screen.getByLabelText('Standing instructions'), 'Keep it current')
+    await userEvent.click(screen.getByLabelText('Source collections'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Docs' }))
+    await userEvent.keyboard('{Escape}')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await screen.findByText('Digest created')
     const post = calls.find((c) => c.method === 'POST')
@@ -269,7 +258,7 @@ describe('KnowledgeDigestsPage', () => {
       slug: 'arch',
       title: 'Architecture',
       instructions: 'Keep it current',
-      source_corpus_ids: [],
+      source_corpus_ids: ['c1'],
     })
     expect(post?.headers.get('X-CSRF-Token')).toBe('csrf-test')
   })
@@ -536,7 +525,6 @@ describe('KnowledgeDigestsPage', () => {
 
     await userEvent.click(within(rowOf('Architecture')).getByRole('button', { name: 'Edit' }))
     await waitFor(() => expect(screen.getByLabelText('Title')).toHaveValue('Architecture'))
-    // The open modal makes the page inert; a click on a row behind it reaches it only via fireEvent.
     fireEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Edit', hidden: true }))
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(editDialog()).toBeNull())

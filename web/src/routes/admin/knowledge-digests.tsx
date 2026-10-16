@@ -107,7 +107,6 @@ function KnowledgeDigestsRoute() {
       void invalidate()
     },
     meta: { errorShownInline: true },
-    // The open form shows its own save error; a form dismissed meanwhile cannot.
     onError: (e: Error, { claim }: SaveRequest) => {
       if (claim !== openRequest.current) toast('Save failed: ' + e.message, 'error')
     },
