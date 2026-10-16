@@ -747,26 +747,25 @@ def test_fallback_announces_a_share_lowered_before_it_at_the_current_level(world
 
 
 def test_unknown_mention_notice_makes_the_mention_job_retry_without_sending(world, pg_engine, monkeypatch):
+    import sqlalchemy as sa
+
     from app.worker.kinds_artifact_mentions import run_mention_delivery
-    from src.repositories import personal_agent_notices_repo
     from tests.db_pg._personal_agent_wake_util import OWNER
 
     _quiet(monkeypatch)
     pub = make_artifact(world)
     world.create_comment(actor={"id": OWNER}, artifact_id=pub["id"], body="@pw-person look", mentions=[PERSON])
     mention_id = rows(pg_engine, "SELECT id FROM artifact_comment_mentions")[0]["id"]
-    repo_type = type(personal_agent_notices_repo())
-    real = repo_type.exists_for_mention
-
-    def broken(self, user_id, mention_id):
-        raise RuntimeError("database unavailable")
-
-    monkeypatch.setattr(repo_type, "exists_for_mention", broken)
-    with pytest.raises(RuntimeError):
-        run_mention_delivery({"mention_id": mention_id})
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE personal_agent_notices RENAME TO personal_agent_notices_away"))
+    try:
+        with pytest.raises(RuntimeError):
+            run_mention_delivery({"mention_id": mention_id})
+    finally:
+        with pg_engine.begin() as conn:
+            conn.execute(sa.text("ALTER TABLE personal_agent_notices_away RENAME TO personal_agent_notices"))
     assert _notices(pg_engine) == []
 
-    monkeypatch.setattr(repo_type, "exists_for_mention", real)
     run_mention_delivery({"mention_id": mention_id})
     assert _notices(pg_engine) == []
     assert rows(pg_engine, "SELECT delivered_at FROM artifact_comment_mentions")[0]["delivered_at"] is not None
