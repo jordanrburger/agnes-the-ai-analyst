@@ -10,9 +10,10 @@ Follows the pattern established in ``test_ticket_contract.py``.
 
 from __future__ import annotations
 
+import itertools
+import sys
 import threading
-import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,18 @@ def _make_pg_repo(pg_engine_at_head, monkeypatch):
     from src.repositories.jobs_pg import JobsPgRepository
 
     return JobsPgRepository(db_pg.get_engine()), None
+
+
+def _stepping_clock(monkeypatch, repo) -> None:
+    start = datetime.now(UTC) - timedelta(hours=1)
+    ticks = itertools.count(1)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return start + timedelta(seconds=next(ticks))
+
+    monkeypatch.setattr(sys.modules[type(repo).__module__], "datetime", _Clock)
 
 
 @pytest.fixture(params=["duckdb", "pg"])
@@ -462,11 +475,10 @@ def test_claim_next_claims_job_with_past_run_after(repo):
     assert claimed["id"] == job["id"]
 
 
-def test_claim_next_orders_by_priority_then_fifo(repo):
+def test_claim_next_orders_by_priority_then_fifo(repo, monkeypatch):
+    _stepping_clock(monkeypatch, repo)
     low = repo.enqueue("ordered", {}, priority=0)
-    time.sleep(0.02)
     high1 = repo.enqueue("ordered", {}, priority=5)
-    time.sleep(0.02)
     high2 = repo.enqueue("ordered", {}, priority=5)
 
     first = repo.claim_next(kinds=["ordered"], worker_id="w1")
@@ -485,7 +497,6 @@ def test_claim_next_prefers_a_queued_facts_pass_over_a_queued_shard(repo):
     threshold — or the finalizer — enqueues) is never starved behind a
     fresh site's initial K-shard fan-out."""
     shard = repo.enqueue("corpus-extraction-shard", {"connection_id": "conn-1"}, priority=-1)
-    time.sleep(0.02)
     facts = repo.enqueue("sharepoint-facts-extraction", {"connection_id": "conn-1"}, priority=0)
 
     first = repo.claim_next(kinds=["corpus-extraction-shard", "sharepoint-facts-extraction"], worker_id="w1")
@@ -1203,7 +1214,6 @@ def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine_at_head
     all_matching = repo.list(kind="send_email", limit=50)
     ids = {r["id"] for r in all_matching}
     assert {winner["id"], second["id"]} <= ids
-
 
 
 def _raw_update(repo, sql: str, params: dict) -> None:

@@ -91,7 +91,7 @@ _ORGANIZATION_MESSAGE = (
 _OUTCOME_MESSAGES = {
     "active": (
         "Saved. The note is active and applies from the user's next conversation; "
-        "no approval is needed and the user can remove it from their notes page."
+        "no approval is needed, and the user can undo or edit it on the line under your answer."
     ),
     "pending": ("Proposed. The user sees it under your answer and decides; nothing is saved until they approve it."),
 }
@@ -104,9 +104,12 @@ def _write(**kwargs: Any) -> dict[str, Any]:
 
 
 def session_agent_in_scope(session: Any, agent: dict[str, Any] | None, owner_user_id: Any) -> bool:
+    from app.chat.agent_profile import memory_audience_is_public
+
     return bool(
         session is not None
         and not getattr(session, "is_co_session", False)
+        and not memory_audience_is_public(session)
         and not getattr(session, "profile", None)
         and agent
         and agent.get("deleted_at") is None

@@ -160,7 +160,7 @@ class TestPerUserEnforcement:
         from app.api.mcp_policy import enforce_per_user_credential
 
         vault.agent.table[("ag_1", "mcp_source", "src_x")] = "agent-tok"
-        enforce_per_user_credential(_source("per_user"), "u_owner", agent_id="ag_1")
+        assert enforce_per_user_credential(_source("per_user"), "u_owner", agent_id="ag_1") is None
 
     def test_without_an_agent_credential_it_still_fails_closed(self, vault):
         from app.api.mcp_policy import PerUserCredentialMissing, enforce_per_user_credential

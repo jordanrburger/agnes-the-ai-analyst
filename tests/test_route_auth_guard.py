@@ -78,6 +78,7 @@ _EXEMPT: dict[str, str] = {
         "attachment only; audit-logged. See app/api/issues.py::download_linked_upload"
     ),
     "/api/version": "build/version info — public, no secrets (app/api/health.py)",
+    "/api/auth/login-options": "signed-out sign-in page data — offered providers and branding, no secrets (app/api/login_options.py)",
     "/api/sync/status": (
         "public sync-in-flight probe used by the host auto-upgrade cron to avoid "
         "killing a running extractor mid-flight; documented no-auth-by-design in "

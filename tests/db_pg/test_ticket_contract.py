@@ -172,7 +172,9 @@ def test_revoke_session_spares_long_lived_credentials(repo):
 
 
 def test_revoke_session_unknown_session_is_idempotent(repo):
-    repo.revoke_session("never-existed")  # must not raise
+    bystander = repo.mint("chat_bystander", "main")
+    repo.revoke_session("never-existed")
+    assert repo.resolve(bystander) is not None
 
 
 def test_revoke_session_scopes_spares_other_scopes(repo):
@@ -208,4 +210,6 @@ def test_revoke_session_scopes_empty_deletes_nothing(repo):
 
 
 def test_revoke_session_scopes_unknown_is_idempotent(repo):
-    repo.revoke_session_scopes("never-existed", ["main"])  # must not raise
+    bystander = repo.mint("chat_bystander", "main")
+    repo.revoke_session_scopes("never-existed", ["main"])
+    assert repo.resolve(bystander) is not None

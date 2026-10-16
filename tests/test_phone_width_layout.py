@@ -196,7 +196,7 @@ def test_agent_builder_header_and_section_summary_fit_the_phone(open_page, seede
 
 
 def test_login_form_comes_first_and_footer_does_not_cover_it(open_page):
-    page = open_page("/login", PHONE, None)
+    page = open_page("/_legacy/login", PHONE, None)
     page.wait_for_selector(".login-card h2")
 
     assert page.evaluate(_SCROLL_OVERFLOW) <= 0
@@ -218,7 +218,7 @@ def test_login_form_comes_first_and_footer_does_not_cover_it(open_page):
 
 
 def test_login_keeps_the_fixed_footer_on_a_desktop_viewport(open_page):
-    page = open_page("/login", {"width": 1440, "height": 900}, None)
+    page = open_page("/_legacy/login", {"width": 1440, "height": 900}, None)
     page.wait_for_selector(".login-card h2")
 
     assert page.evaluate(_SCROLL_OVERFLOW) <= 0
@@ -515,7 +515,7 @@ def test_top_bar_offset_survives_the_phone_menu_and_clears_on_desktop(open_page,
 
 
 def test_table_header_stays_at_the_top_of_its_table_under_the_phone_bar(open_page, seeded_app):
-    page = open_page("/admin/telemetry", PHONE, seeded_app["admin_token"])
+    page = open_page("/_legacy/admin/telemetry", PHONE, seeded_app["admin_token"])
     page.wait_for_selector(".obs-table thead th")
     page.wait_for_load_state("networkidle")
 

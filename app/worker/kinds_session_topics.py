@@ -37,8 +37,14 @@ from src.repositories import (
     session_topics_repo,
 )
 from src.session_analysis.facet_text import EMBEDDING_VERSION, compose_facet_text, text_sha256
-from src.session_analysis.fit import clustering_available, kmeans_fit, nearest_centroid
-from src.session_analysis.topics import MISC_TOPIC_ID, choose_k, collapse_small_topics, summarize_topics
+from src.session_analysis.fit import clustering_available, kmeans_fit, nearest_centroid, warm_start_centres
+from src.session_analysis.topics import (
+    MISC_TOPIC_ID,
+    carry_topic_ids,
+    choose_k,
+    collapse_small_topics,
+    summarize_topics,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -257,7 +263,7 @@ def run_assign(payload: dict[str, Any]) -> dict[str, Any]:
     # only rows that already HAVE an assignment, and `pending_count` counts
     # only rows with no embedding at all, so neither number would ever show
     # the stall.
-    if run is not None and refit_reason != "embedding_version_changed":
+    if run is not None and refit_reason not in _STALE_SPACE_REASONS:
         assigned = _assign_pending(topics, run)
 
     if refit_reason is not None:
@@ -311,7 +317,7 @@ def _embed_pending(facets: Any, embeddings: Any, cfg: dict[str, Any]) -> int | N
     # `max_embed_per_run` model encodes plus the upsert) even starts.
     for row in list(facets.iter_text_facets()):
         key = (row["source"], row["thread_id"])
-        text = compose_facet_text(row.get("task_label"), row.get("task_summary"))
+        text = None if row.get("is_probe") else compose_facet_text(row.get("task_label"), row.get("task_summary"))
         if text is None:
             if key in states:
                 orphaned.append(key)
@@ -413,15 +419,47 @@ def _refit_reason(run: dict[str, Any] | None, topics: Any, cfg: dict[str, Any]) 
         # The stored centroids are points in the OLD vector space. Assigning
         # against them is meaningless, not merely imprecise.
         return "embedding_version_changed"
+    if _embedding_model_changed(run):
+        return "embedding_model_changed"
     completed = run.get("completed_at")
     if completed is not None:
         age = datetime.now(UTC) - completed
         if age > timedelta(days=cfg["refit_interval_days"]):
             return "run_is_stale"
+    if _cold_refit_due(topics, cfg):
+        return "cold_refit_due"
     drift = topics.drift_for(run["id"])
     if drift["total"] and drift["incremental"] / drift["total"] > cfg["refit_drift_threshold"]:
         return "drift_threshold_exceeded"
     return None
+
+
+_STALE_SPACE_REASONS = frozenset({"embedding_version_changed", "embedding_model_changed"})
+
+
+def _embedding_model_changed(run: dict[str, Any]) -> bool:
+    return run.get("embedding_model") is not None and run["embedding_model"] != embedding_model_name()
+
+
+def _cold_refit_due(topics: Any, cfg: dict[str, Any]) -> bool:
+    last_cold = topics.last_cold_completed_at()
+    return last_cold is None or datetime.now(UTC) - last_cold > timedelta(days=cfg["cold_refit_interval_days"])
+
+
+def _fit_mode(payload: dict[str, Any], run: dict[str, Any] | None, topics: Any, cfg: dict[str, Any]) -> str:
+    if payload.get("mode") == "cold" or run is None:
+        return "cold"
+    if run.get("embedding_version") != EMBEDDING_VERSION or _embedding_model_changed(run):
+        return "cold"
+    if _cold_refit_due(topics, cfg):
+        return "cold"
+    return "warm"
+
+
+def _previous_topics_by_live_size(topics: Any, run_id: str) -> list[dict[str, Any]]:
+    live = {topic_id: sum(by_source.values()) for topic_id, by_source in topics.topic_source_breakdown(run_id).items()}
+    previous = [t for t in topics.topics_for(run_id) if not t["is_misc"]]
+    return sorted(previous, key=lambda t: (-live.get(t["topic_id"], 0), t["topic_id"]))
 
 
 def _enqueue_fit(reason: str) -> None:
@@ -472,14 +510,19 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
     if len(rows) < cfg["min_conversations"]:
         return _skip(f"not enough analysed conversations to cluster ({len(rows)} < {cfg['min_conversations']})")
 
+    active = topics.active_run()
+    previous = _previous_topics_by_live_size(topics, active["id"]) if active is not None else []
+    fit_mode = _fit_mode(payload, active, topics, cfg) if previous else "cold"
+
     run_id = str(uuid.uuid4())
     topics.start_run(
         run_id,
         created_at=now,
         random_seed=cfg["random_seed"],
-        n_init=FIT_N_INIT,
+        n_init=FIT_N_INIT if fit_mode == "cold" else 1,
         embedding_model=embedding_model_name(),
         embedding_version=EMBEDDING_VERSION,
+        fit_mode=fit_mode,
     )
 
     try:
@@ -490,8 +533,17 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
             target_topic_size=cfg["target_topic_size"],
             max_topics=cfg["max_topics"],
         )
-        result = kmeans_fit(vectors, k, seed=cfg["random_seed"], n_init=FIT_N_INIT)
-        topic_ids = collapse_small_topics(result.labels, min_topic_size=cfg["min_topic_size"])
+        if fit_mode == "warm":
+            init = warm_start_centres([t["centroid"] for t in previous], vectors, k)
+            result = kmeans_fit(vectors, k, seed=cfg["random_seed"], init=init)
+            topic_ids = carry_topic_ids(
+                result.labels,
+                [t["topic_id"] for t in previous],
+                min_topic_size=cfg["min_topic_size"],
+            )
+        else:
+            result = kmeans_fit(vectors, k, seed=cfg["random_seed"], n_init=FIT_N_INIT)
+            topic_ids = collapse_small_topics(result.labels, min_topic_size=cfg["min_topic_size"])
         summaries = summarize_topics(topic_ids, result.distances, keys)
 
         labels_by_key = dict(zip(keys, zip(topic_ids, result.distances, strict=True), strict=True))
@@ -558,7 +610,7 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
         topics.fail_run(run_id, error=str(exc), completed_at=datetime.now(UTC))
         raise
 
-    return {"status": "ok", "reason": None, "run_id": run_id, "k": k, "n": len(vectors)}
+    return {"status": "ok", "reason": None, "run_id": run_id, "k": k, "n": len(vectors), "fit_mode": fit_mode}
 
 
 def _centroids_for(

@@ -96,6 +96,8 @@ def test_http_responds_during_queued_sync(seeded_app, monkeypatch):
     """Real trigger, DuckDB queue and worker; only extraction is held."""
     from app.api import health_probes, sync
     from app.worker import kinds, registry, runtime
+    from src.repositories import jobs_repo
+    from tests._wait import wait_until
 
     entered = threading.Event()
     release = threading.Event()
@@ -134,13 +136,10 @@ def test_http_responds_during_queued_sync(seeded_app, monkeypatch):
                 assert duplicate.status_code == 409
                 assert duplicate.json()["detail"]["job_id"] == job_id
                 release.set()
-                async with asyncio.timeout(5):
-                    while True:
-                        state = await client.get(f"/api/jobs/{job_id}", headers=headers)
-                        assert state.status_code == 200
-                        if state.json()["job"]["status"] == "done":
-                            break
-                        await asyncio.sleep(0.02)
+                await asyncio.to_thread(wait_until, lambda: jobs_repo().get(job_id)["status"] == "done")
+                state = await client.get(f"/api/jobs/{job_id}", headers=headers)
+                assert state.status_code == 200
+                assert state.json()["job"]["status"] == "done"
             finally:
                 release.set()
                 worker.cancel()

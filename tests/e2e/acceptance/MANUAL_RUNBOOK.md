@@ -29,9 +29,10 @@
       already loaded.
 - [ ] Confirm all required env vars are set:
       ```bash
-      env | grep -E 'ANTHROPIC_API_KEY|APPS_RUNNER_URL|APPS_RUNNER_TOKEN|JWT_SECRET_KEY|SLACK_BOT_TOKEN|SLACK_SIGNING_SECRET'
+      env | grep -E 'ANTHROPIC_API_KEY|APPS_RUNNER_URL|APPS_RUNNER_TOKEN|JWT_SECRET_KEY'
       ```
-      All 6 should be non-empty.
+      All 4 should be non-empty, and `/admin/server-config` → Slack bot shows
+      `SLACK_BOT_TOKEN` and `SLACK_SIGNING_SECRET` saved.
 - [ ] Visit `/admin/chat` as admin. Page should render an empty sessions table.
       (Verifies Assertion 1 from the admin side.)
 - [ ] In the DB, set the per-user daily-spend cap temporarily low for Sarah:

@@ -7,20 +7,12 @@ fixture that flips one of these back to Postgres always restores it — via
 ``monkeypatch``, which auto-undoes at test teardown — so ambient env is NOT
 the leak (issue #1658).
 
-Two things do NOT reset per test on their own within one pytest-xdist worker
-process, and either can make a DuckDB-expecting test (most commonly a
+One thing does NOT reset per test on its own within one pytest-xdist worker
+process, and it can make a DuckDB-expecting test (most commonly a
 ``*_fails_clean_on_duckdb`` typed-501 assertion) silently resolve onto
 Postgres — or crash 500 — after a ``tests/db_pg/`` test ran earlier in the
 same process:
 
-* ``src.db_state_machine._OVERLAY_PATH`` is computed ONCE, at first import,
-  from whatever ``DATA_DIR`` happened to be set at that moment — never
-  recomputed per test, even though ``e2e_env`` repoints ``DATA_DIR`` for
-  every test via ``monkeypatch``. Nothing DELETES a stale overlay file an
-  earlier test wrote at that frozen path. (The per-test autouse
-  ``_reset_module_caches`` fixture in ``tests/conftest.py`` already clears
-  the PARSED-overlay cache, ``_STATE_CACHE``, every test — that half of the
-  problem is already covered; this module handles the file-path half.)
 * ``importlib.reload(src.repositories)`` — performed unconditionally by
   ``tests/db_pg/conftest.py``'s ``state_backend`` fixture (even on its
   "duckdb" parametrization) and by ``tests/db_pg/_parity_sweep_util.py``'s
@@ -60,12 +52,6 @@ def pin_duckdb_backend(monkeypatch, tmp_path: Path, *, app: Any = None) -> None:
     """
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("AGNES_DB_URL", raising=False)
-    # `_OVERLAY_PATH` is frozen at `src.db_state_machine` import time — point
-    # it at a path that can never exist so a stale `database: {...}`
-    # declaration an earlier test in this worker wrote to the REAL frozen
-    # path cannot be read back. `read_backend_state()` treats a missing
-    # overlay as "no declaration" (BackendState.DUCKDB, declared=False), the
-    # same as a pristine process.
     monkeypatch.setattr("src.db_state_machine._OVERLAY_PATH", tmp_path / "no-such-instance-overlay.yaml")
     if app is not None:
         reregister_requires_pg_handler(app)

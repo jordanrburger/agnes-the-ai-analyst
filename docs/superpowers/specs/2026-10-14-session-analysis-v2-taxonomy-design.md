@@ -510,6 +510,11 @@ and CLI `knowledge_search`, and neither records usage.
   error, rate limit, technical error, context overflow, abrupt termination)
   are platform problems. They never count toward a finding and never become a
   proposal.
+  **Amended 2026-10-14 (Jordan, SA2-17):** recurring `tool_error` and
+  `capability_gap` failures become an evidenced issue for the Agnes team,
+  with the failing conversations attached. They still never become a memory
+  or skill proposal. See `docs/session-analysis.md` → *Recurring failures
+  become issues*.
 - **What a finding's evidence is**, which routes it to a skill or to memory
   (3.6). Procedural evidence goes to `skill`: repeated behavioural failures
   (misunderstanding, incomplete response, quality issue, capability gap)

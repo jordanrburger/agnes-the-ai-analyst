@@ -4,13 +4,13 @@ import pytest
 
 from app.chat.types import Surface
 
+pytestmark = pytest.mark.pg_only
+
 GRAPH_SECTION = "## Knowledge graph — entity and relationship questions"
 
 
 @pytest.fixture
 def graph_on(state_backend, seeded_app_both, monkeypatch):
-    if state_backend != "pg":
-        pytest.skip("agents.graph_mode is Postgres-only")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     return seeded_app_both
 

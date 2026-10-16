@@ -1,5 +1,4 @@
 # tests/test_v2_sample.py
-import importlib
 from unittest.mock import MagicMock
 import pytest
 from fastapi import HTTPException
@@ -35,11 +34,10 @@ def _clear_sample_cache():
 
 
 @pytest.fixture
-def reload_db(tmp_path, monkeypatch):
+def db_at_tmp(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.db as db_module
 
-    importlib.reload(db_module)
     yield db_module
 
 
@@ -84,7 +82,7 @@ def _bq(billing="billing-proj", data="data-proj"):
 
 
 class TestSampleEndpoint:
-    def test_returns_n_rows_for_bq_table(self, reload_db, monkeypatch):
+    def test_returns_n_rows_for_bq_table(self, db_at_tmp, monkeypatch):
         from app.api import v2_sample
 
         monkeypatch.setattr(
@@ -95,7 +93,7 @@ class TestSampleEndpoint:
                 {"event_date": "2026-04-26", "country_code": "SK"},
             ],
         )
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -105,7 +103,7 @@ class TestSampleEndpoint:
         assert data["table_id"] == "bq_view"
         assert len(data["rows"]) == 2
 
-    def test_caps_n_at_100(self, reload_db, monkeypatch):
+    def test_caps_n_at_100(self, db_at_tmp, monkeypatch):
         from app.api import v2_sample
 
         captured = {}
@@ -115,7 +113,7 @@ class TestSampleEndpoint:
             return []
 
         monkeypatch.setattr(v2_sample, "_fetch_bq_sample", fake_fetch)
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -124,7 +122,7 @@ class TestSampleEndpoint:
             conn.close()
         assert captured["n"] == 100
 
-    def test_sample_handles_nan_values_in_rows(self, reload_db, monkeypatch):
+    def test_sample_handles_nan_values_in_rows(self, db_at_tmp, monkeypatch):
         """Regression: rows containing NaN floats from a DuckDB / BigQuery
         scan used to crash the response with `ValueError: Out of range
         float values are not JSON compliant: nan`. The endpoint now
@@ -141,7 +139,7 @@ class TestSampleEndpoint:
                 {"col": float("-inf"), "ok": 3.0},
             ],
         )
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -160,7 +158,7 @@ class TestSampleEndpoint:
 
         _json.dumps(data, allow_nan=False)  # must not raise
 
-    def test_sample_handles_nested_nan_in_arrays(self, reload_db, monkeypatch):
+    def test_sample_handles_nested_nan_in_arrays(self, db_at_tmp, monkeypatch):
         """Sanitizer recurses into nested lists/dicts — array-typed BQ
         cells with NaN inside also serialize cleanly."""
         from app.api import v2_sample
@@ -171,7 +169,7 @@ class TestSampleEndpoint:
             "_fetch_bq_sample",
             lambda *a, **kw: [{"arr": [1.0, float("nan"), 3.0], "nested": {"x": float("inf")}}],
         )
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -184,7 +182,7 @@ class TestSampleEndpoint:
 
         _json.dumps(data, allow_nan=False)
 
-    def test_rbac_check_runs_before_cache(self, reload_db, monkeypatch):
+    def test_rbac_check_runs_before_cache(self, db_at_tmp, monkeypatch):
         """Regression: cache check used to come before RBAC, leaking sample rows
         cached by an authorized user to subsequent unauthorized callers."""
         from app.api import v2_sample
@@ -198,7 +196,7 @@ class TestSampleEndpoint:
             "app.api.v2_sample.can_access_table",
             lambda user, tid, conn: user.get("id") == "admin1",
         )
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             admin = {"id": "admin1", "email": "admin@x.com"}
@@ -209,7 +207,7 @@ class TestSampleEndpoint:
         finally:
             conn.close()
 
-    def test_materialized_bq_table_reads_parquet_not_bq(self, reload_db, monkeypatch):
+    def test_materialized_bq_table_reads_parquet_not_bq(self, db_at_tmp, monkeypatch):
         """Regression: build_sample routed materialized tables (source_type='bigquery',
         query_mode='materialized') to _fetch_bq_sample, which attempted a live BQ
         query for data that lives locally as parquet — causing HTTP 500.
@@ -243,7 +241,7 @@ class TestSampleEndpoint:
         finally:
             c.close()
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             from src.repositories.table_registry import TableRegistryRepository
@@ -282,7 +280,7 @@ class TestBqAccessErrors:
     NOT user input → translates to `bq_upstream_error` (HTTP 502), not 400.
     """
 
-    def test_sample_returns_502_on_bq_forbidden_serviceusage(self, reload_db, bq_access):
+    def test_sample_returns_502_on_bq_forbidden_serviceusage(self, db_at_tmp, bq_access):
         """When the BQ extension raises Forbidden mentioning serviceusage,
         the endpoint must translate to HTTP 502 with a structured body
         whose `error` is `cross_project_forbidden` and whose hint mentions
@@ -294,7 +292,7 @@ class TestBqAccessErrors:
         mock_conn.execute.side_effect = Forbidden("Permission denied: serviceusage.services.use on project foo")
         bq = bq_access(duckdb_conn=mock_conn, billing="billing-proj", data="data-proj")
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -321,7 +319,7 @@ class TestBqAccessErrors:
         assert detail["error"] == "cross_project_forbidden"
         assert "billing_project" in detail["details"]["hint"].lower()
 
-    def test_sample_returns_502_on_bq_forbidden_non_serviceusage(self, reload_db, bq_access):
+    def test_sample_returns_502_on_bq_forbidden_non_serviceusage(self, db_at_tmp, bq_access):
         """A Forbidden that is NOT about serviceusage (e.g. dataset-level ACL)
         still becomes a 502, but with `bq_forbidden` (no billing_project hint)."""
         from app.api import v2_sample
@@ -331,7 +329,7 @@ class TestBqAccessErrors:
         mock_conn.execute.side_effect = Forbidden("Access Denied: Table foo.bar.baz: User does not have permission")
         bq = bq_access(duckdb_conn=mock_conn, billing="billing-proj", data="data-proj")
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -353,7 +351,7 @@ class TestBqAccessErrors:
         assert exc_info.value.status_code == 502
         assert exc_info.value.detail["error"] == "bq_forbidden"
 
-    def test_sample_returns_502_on_bq_bad_request(self, reload_db, bq_access):
+    def test_sample_returns_502_on_bq_bad_request(self, db_at_tmp, bq_access):
         """`/sample` SQL is server-constructed (validated identifiers + LIMIT n),
         so a BQ BadRequest means registry corruption, not user input. Must
         surface as HTTP 502 with `bq_upstream_error` (NOT 400 / `bq_bad_request`
@@ -365,7 +363,7 @@ class TestBqAccessErrors:
         mock_conn.execute.side_effect = BadRequest("Syntax error: unexpected token at line 1, column 5")
         bq = bq_access(duckdb_conn=mock_conn, billing="billing-proj", data="data-proj")
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -390,7 +388,7 @@ class TestBqAccessErrors:
         assert detail["error"] == "bq_upstream_error"
         assert "Syntax error" in detail["message"]
 
-    def test_sample_passes_billing_project_to_bigquery_query(self, reload_db, bq_access):
+    def test_sample_passes_billing_project_to_bigquery_query(self, db_at_tmp, bq_access):
         """Regression guard: bq.projects.billing must be passed to bigquery_query()
         as the billing project (positional arg 0). Verifies the migration didn't
         regress the original cross-project bug fix."""
@@ -411,7 +409,7 @@ class TestBqAccessErrors:
         mock_conn.execute.side_effect = _fake_execute
         bq = bq_access(duckdb_conn=mock_conn, billing="billing-proj", data="data-proj")
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -451,10 +449,10 @@ class TestNotSyncedDetail:
             query_mode="materialized",
         )
 
-    def test_registered_but_unsynced_table_explains_pending_sync(self, reload_db):
+    def test_registered_but_unsynced_table_explains_pending_sync(self, db_at_tmp):
         from app.api import v2_sample
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register_keboola_row(conn, "kbc_fresh")
@@ -466,11 +464,11 @@ class TestNotSyncedDetail:
         assert "no synced data yet" in exc_info.value.detail
         assert "kbc_fresh" in exc_info.value.detail
 
-    def test_last_sync_error_included_when_recorded(self, reload_db):
+    def test_last_sync_error_included_when_recorded(self, db_at_tmp):
         from app.api import v2_sample
         from src.repositories.sync_state import SyncStateRepository
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register_keboola_row(conn, "kbc_broken")
@@ -483,12 +481,12 @@ class TestNotSyncedDetail:
         assert "last sync error" in exc_info.value.detail
         assert "HTTP 404" in exc_info.value.detail
 
-    def test_endpoint_maps_not_synced_detail_to_404(self, reload_db):
+    def test_endpoint_maps_not_synced_detail_to_404(self, db_at_tmp):
         """The route handler must surface TableNotSyncedError.detail — not the
         generic `table '…' not found` message."""
         from app.api import v2_sample
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register_keboola_row(conn, "kbc_endpoint")
@@ -527,10 +525,10 @@ class TestByDesignNotLocalTablesDoNotBlameTheSync:
             server_only=server_only,
         )
 
-    def _detail_for(self, reload_db, table_id, **kw):
+    def _detail_for(self, db_at_tmp, table_id, **kw):
         from app.api import v2_sample
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register(conn, table_id, **kw)
@@ -541,14 +539,14 @@ class TestByDesignNotLocalTablesDoNotBlameTheSync:
             conn.close()
         return exc_info.value.detail
 
-    def test_remote_mode_row_is_not_described_as_a_pending_sync(self, reload_db):
-        detail = self._detail_for(reload_db, "kbc_remote", query_mode="remote")
+    def test_remote_mode_row_is_not_described_as_a_pending_sync(self, db_at_tmp):
+        detail = self._detail_for(db_at_tmp, "kbc_remote", query_mode="remote")
         assert "first sync" not in detail, detail
         assert "no synced data yet" not in detail, detail
         assert "query_mode='remote'" in detail
         assert "--remote" in detail, "must point at the way to actually read it"
 
-    def test_server_only_still_blames_the_sync_because_the_server_does_copy_it(self, reload_db):
+    def test_server_only_still_blames_the_sync_because_the_server_does_copy_it(self, db_at_tmp):
         """`server_only` suppresses DISTRIBUTION, not materialization.
 
         The server still writes the parquet — `app/api/sync.py` says as much
@@ -566,7 +564,7 @@ class TestByDesignNotLocalTablesDoNotBlameTheSync:
         """
         from app.api import v2_sample
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register(conn, "kbc_srv_only", query_mode="materialized", server_only=True)
@@ -578,18 +576,18 @@ class TestByDesignNotLocalTablesDoNotBlameTheSync:
         assert not isinstance(exc_info.value, v2_sample.TableNotPreviewableError)
         assert "no synced data yet" in exc_info.value.detail
 
-    def test_still_a_not_synced_error_so_existing_catches_and_the_404_hold(self, reload_db):
+    def test_still_a_not_synced_error_so_existing_catches_and_the_404_hold(self, db_at_tmp):
         from app.api import v2_sample
 
         assert issubclass(v2_sample.TableNotPreviewableError, v2_sample.TableNotSyncedError)
         assert issubclass(v2_sample.TableNotPreviewableError, FileNotFoundError)
 
-    def test_a_genuinely_unsynced_local_row_still_blames_the_sync(self, reload_db):
+    def test_a_genuinely_unsynced_local_row_still_blames_the_sync(self, db_at_tmp):
         """The regression guard for the fix itself: narrowing must not silence
         the case the not-synced message was written for."""
         from app.api import v2_sample
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register(conn, "kbc_local_fresh", query_mode="materialized")
@@ -681,10 +679,10 @@ class TestRemoteRowLiveSample:
         finally:
             c.close()
 
-    def test_remote_row_returns_live_rows_from_the_analytics_view(self, reload_db):
+    def test_remote_row_returns_live_rows_from_the_analytics_view(self, db_at_tmp):
         from app.api import v2_sample
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register_remote(conn, "sf_live")
@@ -698,10 +696,10 @@ class TestRemoteRowLiveSample:
         assert len(data["rows"]) == 2
         assert data["rows"][0] == {"a": 1, "b": "x"}
 
-    def test_n_caps_the_live_rows(self, reload_db):
+    def test_n_caps_the_live_rows(self, db_at_tmp):
         from app.api import v2_sample
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register_remote(conn, "sf_capped")
@@ -712,19 +710,26 @@ class TestRemoteRowLiveSample:
             conn.close()
         assert len(data["rows"]) == 3
 
-    def test_remote_wins_over_a_stale_parquet_left_by_a_materialized_era(self, reload_db, monkeypatch):
-        """A row flipped materialized→remote can leave its old parquet on
-        disk. `query_mode='remote'` means every read goes live — serving the
-        stale (possibly empty) copy would silently show outdated data, so the
-        mode check must run BEFORE parquet resolution."""
+    def test_remote_wins_over_a_stale_parquet_left_by_a_materialized_era(self, db_at_tmp, monkeypatch):
+        import os
+        from pathlib import Path
+
+        import duckdb as _duckdb
+
+        from app import utils as app_utils
         from app.api import v2_sample
 
-        monkeypatch.setattr(
-            "app.api.v2_sample.resolve_local_parquet_glob",
-            lambda *a, **kw: pytest.fail("remote row must not resolve a local parquet"),
-            raising=False,
-        )
-        conn = reload_db.get_system_db()
+        stale_dir = Path(os.environ["DATA_DIR"]) / "extracts" / "snowflake" / "data"
+        stale_dir.mkdir(parents=True, exist_ok=True)
+        stale = stale_dir / "sf_flipped.parquet"
+        _duckdb.execute(f"COPY (SELECT 'stale' AS origin) TO '{stale}' (FORMAT PARQUET)")
+        assert app_utils.resolve_local_parquet_glob("sf_flipped", "snowflake", registry_name="sf_flipped") == str(stale)
+
+        def _refuse(*a, **kw):
+            pytest.fail("remote row must not resolve a local parquet")
+
+        monkeypatch.setattr("app.utils.resolve_local_parquet_glob", _refuse)
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register_remote(conn, "sf_flipped")
@@ -735,13 +740,13 @@ class TestRemoteRowLiveSample:
             conn.close()
         assert data["rows"] == [{"origin": "live"}]
 
-    def test_missing_view_falls_back_to_the_by_design_refusal(self, reload_db):
+    def test_missing_view_falls_back_to_the_by_design_refusal(self, db_at_tmp):
         """No analytics view (attach lost, or an engine with no local view):
         the by-design message survives — including the pointer at the way to
         actually read the table — plus the real failure, so nothing lies."""
         from app.api import v2_sample
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register_remote(conn, "sf_noview")
@@ -758,7 +763,7 @@ class TestRemoteRowLiveSample:
         # The real failure is reported, not swallowed behind the reassurance.
         assert "live sample" in detail
 
-    def test_policied_remote_row_fails_closed_for_a_filtered_caller(self, reload_db, monkeypatch):
+    def test_policied_remote_row_fails_closed_for_a_filtered_caller(self, db_at_tmp, monkeypatch):
         """Same Task-13 ratchet as the BQ live branch: policy rewrite is not
         wired into this surface, so a caller the policy would filter must
         never see the raw live rows."""
@@ -766,7 +771,7 @@ class TestRemoteRowLiveSample:
         from app.api import v2_sample
 
         monkeypatch.setattr("app.api.v2_sample.can_access_table", lambda user, tid, conn: True)
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register_remote(conn, "sf_policied", with_policy=True)
@@ -779,13 +784,13 @@ class TestRemoteRowLiveSample:
         assert exc_info.value.status_code == 500
         assert exc_info.value.detail == {"reason": "policy_error", "table": "sf_policied"}
 
-    def test_admin_bypass_on_a_policied_remote_row(self, reload_db, monkeypatch):
+    def test_admin_bypass_on_a_policied_remote_row(self, db_at_tmp, monkeypatch):
         """Mirrors the BQ branch: `policied_relation` itself decides the
         admin bypass, so an admin keeps seeing the raw live sample."""
         monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
         from app.api import v2_sample
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register_remote(conn, "sf_policied_adm", with_policy=True)
@@ -863,12 +868,12 @@ class TestParquetKeyedByRegistryName:
         target = resolve_local_parquet_glob(self.ID, "keboola", registry_name=self.NAME)
         assert target is not None and target.endswith("*.parquet"), target
 
-    def test_sample_resolves_when_wizard_id_differs_from_name(self, reload_db):
+    def test_sample_resolves_when_wizard_id_differs_from_name(self, db_at_tmp):
         from app.api import v2_sample
         from app.utils import get_data_dir
 
         self._write_parquet_by_name(get_data_dir() / "extracts" / "keboola" / "data")
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             self._register(conn)
             user = {"id": "admin1", "email": "a@x.com"}
@@ -878,7 +883,7 @@ class TestParquetKeyedByRegistryName:
         assert data["table_id"] == self.ID
         assert data["rows"] == [{"order_id": 1, "currency": "EUR"}]
 
-    def test_not_synced_detail_reads_sync_state_under_the_name_key(self, reload_db):
+    def test_not_synced_detail_reads_sync_state_under_the_name_key(self, db_at_tmp):
         """sync_state is keyed by the registry NAME (same write-side
         convention), so the 404 detail's last-sync-error lookup must try the
         name too — keyed by id it never surfaced the recorded failure for a
@@ -886,7 +891,7 @@ class TestParquetKeyedByRegistryName:
         from app.api import v2_sample
         from src.repositories.sync_state import SyncStateRepository
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             self._register(conn)  # no parquet written — genuinely unsynced
             SyncStateRepository(conn).set_error(self.NAME, "export-async -> HTTP 403: token lacks bucket access")
@@ -922,7 +927,7 @@ class TestSampleAccessPolicyBqBranch:
         )
         repo.set_access_policy(table_id, sql=f"SELECT * FROM {table_id}", note="test", updated_by="admin")
 
-    def test_non_admin_fails_closed_instead_of_leaking_the_raw_bq_rows(self, reload_db, monkeypatch):
+    def test_non_admin_fails_closed_instead_of_leaking_the_raw_bq_rows(self, db_at_tmp, monkeypatch):
         monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
         from app.api import v2_sample
 
@@ -934,7 +939,7 @@ class TestSampleAccessPolicyBqBranch:
         # test_rbac_check_runs_before_cache above does.
         monkeypatch.setattr("app.api.v2_sample.can_access_table", lambda user, tid, conn: True)
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register_policied_bq_table(conn, "bq_policied")
@@ -946,7 +951,7 @@ class TestSampleAccessPolicyBqBranch:
         assert exc_info.value.status_code == 500
         assert exc_info.value.detail == {"reason": "policy_error", "table": "bq_policied"}
 
-    def test_admin_bypass_is_unaffected(self, reload_db, monkeypatch):
+    def test_admin_bypass_is_unaffected(self, db_at_tmp, monkeypatch):
         """Admin/no-policy unchanged (§12) — the guard checks
         `policied_relation`'s own admin bypass, not a bare
         `access_policy_sql` truthiness, so an admin keeps reading the raw
@@ -957,7 +962,7 @@ class TestSampleAccessPolicyBqBranch:
         admin_rows = [{"secret_col": "admin-visible-row"}]
         monkeypatch.setattr(v2_sample, "_fetch_bq_sample", lambda *a, **kw: admin_rows)
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register_policied_bq_table(conn, "bq_policied_admin")
@@ -967,7 +972,7 @@ class TestSampleAccessPolicyBqBranch:
             conn.close()
         assert data["rows"] == admin_rows
 
-    def test_non_policied_bq_table_is_unaffected(self, reload_db, monkeypatch):
+    def test_non_policied_bq_table_is_unaffected(self, db_at_tmp, monkeypatch):
         """The inert case: a table with no access_policy_sql keeps the
         pre-existing (unfiltered) BQ-sample behavior exactly."""
         from app.api import v2_sample
@@ -975,7 +980,7 @@ class TestSampleAccessPolicyBqBranch:
         rows = [{"event_date": "2026-04-27"}]
         monkeypatch.setattr(v2_sample, "_fetch_bq_sample", lambda *a, **kw: rows)
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _seed(conn)  # registers "bq_view" with no access_policy_sql
             user = {"id": "admin1", "email": "a@x.com"}
@@ -1016,10 +1021,10 @@ class TestRemoteLiveMeansLive:
         finally:
             c.close()
 
-    def test_a_second_read_sees_the_upstream_change(self, reload_db):
+    def test_a_second_read_sees_the_upstream_change(self, db_at_tmp):
         from app.api import v2_sample
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register_remote(conn, "sf_fresh")
@@ -1038,14 +1043,14 @@ class TestRemoteLiveMeansLive:
             "justification for running ahead of parquet resolution says every read goes live"
         )
 
-    def test_a_local_row_still_caches(self, reload_db, monkeypatch):
+    def test_a_local_row_still_caches(self, db_at_tmp, monkeypatch):
         """Non-vacuity: only `remote` opts out. A local/materialized row keeps
         the cache it has always had, so this is a targeted exemption rather
         than a quiet removal of the whole cache."""
         from app.api import v2_sample
 
         assert v2_sample._sample_cache is not None
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             _ensure_admin1(conn)
             self._register_remote(conn, "sf_cached_check")

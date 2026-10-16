@@ -1,4 +1,4 @@
-import type { MemoryRow } from './api'
+import type { MemoryRow, WriteMode } from './api'
 
 export function budgetLine(active: MemoryRow[]): string {
   const chars = active.reduce((sum, row) => sum + row.content.length, 0)
@@ -23,3 +23,6 @@ export function failureText(error: unknown): string {
 export function flagReasons(row: MemoryRow): string[] {
   return row.flags.flatMap((flag) => (typeof flag.reason === 'string' ? [flag.reason] : []))
 }
+
+export const writeMode = (raw: string | null | undefined): WriteMode =>
+  raw === 'off' || raw === 'propose' ? raw : 'auto'

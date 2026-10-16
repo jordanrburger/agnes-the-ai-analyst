@@ -49,12 +49,24 @@ export interface RowContext {
   onRestore: (row: ArtifactRowData) => void
 }
 
-export function detailHref(row: ArtifactRowData): string {
-  return `/artifacts/${encodeURIComponent(row.id)}`
+export function readerUrl(row: ArtifactRowData): string | null {
+  return row.status === 'trashed' ? null : row.url || null
 }
 
-export function openHref(row: ArtifactRowData): string {
-  return row.status === 'trashed' ? detailHref(row) : row.url || detailHref(row)
+function isPlainClick(event: MouseEvent<HTMLElement>): boolean {
+  return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
+}
+
+export function toggleCheck(row: ArtifactRowData, ctx: RowContext) {
+  ctx.onCheck(row, !ctx.checked.has(row.id))
+}
+
+function toggleWhileSelecting(row: ArtifactRowData, ctx: RowContext) {
+  return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (ctx.checked.size === 0 || !isPlainClick(event)) return
+    event.preventDefault()
+    toggleCheck(row, ctx)
+  }
 }
 
 export function isMine(row: ArtifactRowData, me: string | null): boolean {
@@ -187,18 +199,30 @@ function TitleLine({
   showFlags?: boolean
 }) {
   const flags = showFlags ? rowFlags(row, ctx.me) : []
+  const opens = readerUrl(row)
+  const link = opens
+    ? {
+        href: opens,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        onClick: toggleWhileSelecting(row, ctx),
+      }
+    : {
+        href: ctx.detailsHref(row),
+        onClick: (event: MouseEvent<HTMLAnchorElement>) => {
+          if (!isPlainClick(event)) return
+          event.preventDefault()
+          if (ctx.checked.size > 0) toggleCheck(row, ctx)
+          else ctx.onShowDetails(row)
+        },
+      }
   return (
     <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
       <a
-        href={ctx.detailsHref(row)}
+        {...link}
         aria-current={ctx.selectedId === row.id ? 'true' : undefined}
         data-row-title={row.id}
         data-card-title=""
-        onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-          if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
-          event.preventDefault()
-          ctx.onShowDetails(row)
-        }}
         className={`${wrap ? 'tw:line-clamp-2' : 'tw:max-w-full tw:shrink-0 tw:truncate'} tw:rounded tw:text-sm tw:font-semibold tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50`}
         style={{ textDecoration: 'none' }}
         title={row.title || undefined}
@@ -516,6 +540,7 @@ function GridPreview({
 }) {
   const [near, setNear] = useState(false)
   const shown = NO_HOVER || near || ctx.checked.size > 0
+  const opens = readerUrl(row)
   return (
     <div
       className="tw:relative tw:mb-2"
@@ -526,7 +551,22 @@ function GridPreview({
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setNear(false)
       }}
     >
-      {preview}
+      {opens ? (
+        <a
+          href={opens}
+          target="_blank"
+          rel="noopener noreferrer"
+          tabIndex={-1}
+          aria-hidden
+          data-row-actions
+          onClick={toggleWhileSelecting(row, ctx)}
+          className="tw:block"
+        >
+          {preview}
+        </a>
+      ) : (
+        preview
+      )}
       <span
         className="tw:absolute tw:rounded-md"
         style={{

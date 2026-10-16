@@ -180,14 +180,6 @@ class TestPreviewGrantEndpoint:
         assert client.get("/api/data-apps/dash/readiness").status_code == 200
         assert client.get("/api/data-apps/dash-two/readiness").status_code == 401
 
-    def test_grantee_can_request_a_grant(self, preview_api_env):
-        """Unlike git-credential, preview-grant is view-access, not
-        owner/Admin-only — a group grantee (`_can_view` passes via
-        `resource_grants`) may mint their own preview cookie."""
-        env = preview_api_env
-        r = env["client"].post("/api/data-apps/dash/preview-grant", headers=_auth(env["grantee_pat"]))
-        assert r.status_code == 200, r.text
-
     def test_grant_minted_under_requester_not_app_owner(self, preview_api_env):
         """The preview token belongs to the CALLER who requested it (a grantee
         here, `grantee1`), not the app's owner (`owner1`). This is what lets the

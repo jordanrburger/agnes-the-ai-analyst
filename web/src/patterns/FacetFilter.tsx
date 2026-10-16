@@ -486,16 +486,18 @@ export function FacetFilter<T>({
         >
           {facets.map((f) => {
             const picked = selection[f.key] ?? []
-            const optionCounts = counts
-              ? facetCounts(
-                  applyFacets(
-                    rows,
-                    facets.filter((other) => other.key !== f.key || f.match === 'all'),
-                    selection,
-                  ),
-                  f,
-                )
-              : undefined
+            const optionCounts = f.counts
+              ? new Map(Object.entries(f.counts))
+              : counts
+                ? facetCounts(
+                    applyFacets(
+                      rows,
+                      facets.filter((other) => other.key !== f.key || f.match === 'all'),
+                      selection,
+                    ),
+                    f,
+                  )
+                : undefined
             const options = facetOptions(rows, f, picked).filter(
               (v) =>
                 !optionCounts ||

@@ -229,11 +229,13 @@ __all__ = [
     "memory_item_usage_repo",
     "memory_checks_repo",
     "memory_open_questions_repo",
+    "company_decisions_repo",
     "sp_content_dependencies_repo",
     "sp_origin_repo",
     "sharepoint_acl_repo",
     "sharepoint_drive_sync_repo",
     "sharepoint_memberships_repo",
+    "graph_alias_provenance_repo",
     "improvement_proposals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
@@ -280,6 +282,12 @@ __all__ = [
     "artifact_events_repo",
     "artifact_follows_repo",
     "personal_agent_settings_repo",
+    "personal_agents_repo",
+    "personal_agent_batches_repo",
+    "personal_agent_spend_repo",
+    "personal_agent_rules_repo",
+    "personal_agent_digests_repo",
+    "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "report_action_runs_repo",
     # Session facets (0122_session_facets) — Postgres-only
@@ -306,6 +314,7 @@ __all__ = [
     # Session-analysis clustering (0146_session_topics) — Postgres-only
     "session_facet_embeddings_repo",
     "session_topics_repo",
+    "session_failure_issues_repo",
     "voice_calls_repo",
     "user_phone_numbers_repo",
     "agent_voice_settings_repo",
@@ -910,6 +919,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_open_questions": {
         PG: ("src.repositories.memory_open_questions_pg", "MemoryOpenQuestionsPgRepository"),
     },
+    "company_decisions": {
+        PG: ("src.repositories.company_decisions_pg", "CompanyDecisionsPgRepository"),
+    },
     "sp_content_dependencies": {
         PG: ("src.repositories.sp_content_dependencies_pg", "SpContentDependenciesPgRepository"),
     },
@@ -921,6 +933,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "sharepoint_memberships": {
         PG: ("src.repositories.sharepoint_memberships_pg", "SharePointMembershipsPgRepository"),
+    },
+    "graph_alias_provenance": {
+        PG: ("src.repositories.graph_alias_provenance_pg", "GraphAliasProvenancePgRepository"),
     },
     "sp_origin": {
         PG: ("src.repositories.sp_origin_pg", "SpOriginPgRepository"),
@@ -1077,6 +1092,24 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "personal_agent_settings": {
         PG: ("src.repositories.personal_agent_settings_pg", "PersonalAgentSettingsPgRepository"),
     },
+    "personal_agents": {
+        PG: ("src.repositories.personal_agents_pg", "PersonalAgentsPgRepository"),
+    },
+    "personal_agent_spend": {
+        PG: ("src.repositories.personal_agent_spend_pg", "PersonalAgentSpendPgRepository"),
+    },
+    "personal_agent_batches": {
+        PG: ("src.repositories.personal_agent_batches_pg", "PersonalAgentBatchesPgRepository"),
+    },
+    "personal_agent_rules": {
+        PG: ("src.repositories.personal_agent_rules_pg", "PersonalAgentRulesPgRepository"),
+    },
+    "personal_agent_digests": {
+        PG: ("src.repositories.personal_agent_digests_pg", "PersonalAgentDigestsPgRepository"),
+    },
+    "personal_agent_notices": {
+        PG: ("src.repositories.personal_agent_notices_pg", "PersonalAgentNoticesPgRepository"),
+    },
     "report_action_runs": {
         PG: ("src.repositories.report_action_runs_pg", "ReportActionRunsPgRepository"),
     },
@@ -1150,6 +1183,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "session_topics": {
         PG: ("src.repositories.session_topics_pg", "SessionTopicsPgRepository"),
+    },
+    "session_failure_issues": {
+        PG: ("src.repositories.session_failure_issues_pg", "SessionFailureIssuesPgRepository"),
     },
     "voice_calls": {
         PG: ("src.repositories.voice_calls_pg", "VoiceCallsPgRepository"),
@@ -1727,6 +1763,10 @@ def memory_open_questions_repo() -> Any:
     return _build("memory_open_questions")
 
 
+def company_decisions_repo() -> Any:
+    return _build("company_decisions")
+
+
 def sp_content_dependencies_repo() -> Any:
     return _build("sp_content_dependencies")
 
@@ -1745,6 +1785,10 @@ def sharepoint_drive_sync_repo() -> Any:
 
 def sharepoint_memberships_repo() -> Any:
     return _build("sharepoint_memberships")
+
+
+def graph_alias_provenance_repo() -> Any:
+    return _build("graph_alias_provenance")
 
 
 def improvement_proposals_repo() -> Any:
@@ -1954,6 +1998,34 @@ def personal_agent_settings_repo() -> Any:
     return _build("personal_agent_settings")
 
 
+def personal_agents_repo() -> Any:
+    """A person's personal-agent binding and wake checkpoint (PG-only)."""
+    return _build("personal_agents")
+
+
+def personal_agent_batches_repo() -> Any:
+    """Durable event batches a personal agent wakes on (PG-only)."""
+    return _build("personal_agent_batches")
+
+
+def personal_agent_rules_repo() -> Any:
+    """Standing rules a person gave their personal agent (PG-only)."""
+    return _build("personal_agent_rules")
+
+
+def personal_agent_digests_repo() -> Any:
+    return _build("personal_agent_digests")
+
+
+def personal_agent_notices_repo() -> Any:
+    return _build("personal_agent_notices")
+
+
+def personal_agent_spend_repo() -> Any:
+    """Durable spend reservations of a personal agent's model calls (PG-only)."""
+    return _build("personal_agent_spend")
+
+
 def artifact_decisions_repo() -> Any:
     """Decisions recorded against an artifact (PG-only)."""
     return _build("artifact_decisions")
@@ -2047,6 +2119,10 @@ def session_facet_embeddings_repo() -> Any:
 
 def session_topics_repo() -> Any:
     return _build("session_topics")
+
+
+def session_failure_issues_repo() -> Any:
+    return _build("session_failure_issues")
 
 
 def voice_calls_repo() -> Any:

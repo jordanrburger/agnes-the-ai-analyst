@@ -8,6 +8,8 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 
+from cli.profile import profile_name_from_server
+
 # Strict allowlists for values interpolated into the generated install.sh.
 # The endpoint is unauthenticated and users `curl | bash` it, so any shell
 # metacharacter leaking through the Host header or AGNES_VERSION env var
@@ -117,6 +119,7 @@ async def cli_install_script(request: Request):
     # shlex.quote hardens against anything that slipped past the regex
     server_q = shlex.quote(base_url)
     version_q = shlex.quote(version)
+    profile_name = profile_name_from_server(base_url) or "<name>"
     script = f"""#!/usr/bin/env bash
 # Agnes CLI installer — server: {base_url}
 set -euo pipefail
@@ -167,8 +170,8 @@ fi
 #    them. Done in shell so it never depends on `agnes` being on PATH yet.
 mkdir -p "$CFG_DIR"
 CFG="$CFG_DIR/config.yaml"
-PROFILE_HINT="  curl -fsSL $SERVER/cli/install.sh | AGNES_PROFILE=<name> bash
-  agnes --profile <name> auth whoami   (or export AGNES_PROFILE=<name>; AGNES_CONFIG_DIR=<dir> for a separate config root)"
+PROFILE_HINT="  curl -fsSL $SERVER/cli/install.sh | AGNES_PROFILE={profile_name} bash
+  agnes --profile {profile_name} auth whoami   (or export AGNES_PROFILE={profile_name}; AGNES_CONFIG_DIR=<dir> for a separate config root)"
 
 classify_config() {{
     "$1" - "$2" "$SERVER" <<'PYEOF'

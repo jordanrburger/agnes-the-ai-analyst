@@ -16,8 +16,7 @@ Covers:
 
 from __future__ import annotations
 
-import time
-
+from src.db import get_system_db
 from src.repositories import corpus_files_repo, file_corpora_repo
 
 
@@ -80,9 +79,13 @@ def test_page_2_of_26_files_still_renders_as_collection(seeded_app):
 
 def test_default_files_order_is_newest_first(seeded_app):
     corpus_id = _new_corpus("order-corpus")
-    _seed_file(corpus_id, "older.csv")
-    time.sleep(0.02)  # guarantee a distinct created_at from the row above
+    older = _seed_file(corpus_id, "older.csv")
     _seed_file(corpus_id, "newer.csv")
+    conn = get_system_db()
+    try:
+        conn.execute("UPDATE corpus_files SET created_at = created_at - INTERVAL 1 HOUR WHERE id = ?", [older])
+    finally:
+        conn.close()
 
     r = seeded_app["client"].get("/library/order-corpus", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200, r.text

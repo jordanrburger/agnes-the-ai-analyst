@@ -1173,7 +1173,7 @@ def _workspace_source() -> tuple[Path, bool]:
 #: is what the Claude Agent SDK reads as the project's instructions.
 _WORKSPACE_PROMPT_ARCNAME = "CLAUDE.md"
 #: Where an agent's active memories land — kept for a profiled session too.
-_AGENT_MEMORY_ARCNAME = ".claude/agent-memory.md"
+_AGENT_MEMORY_ARCNAME = f"{RULES_SUBDIR}/agent_memory.md"
 
 
 def _editor_prompt_overrides_a_git_template() -> bool:
@@ -1309,9 +1309,8 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
       channel to the remember endpoint (no ``agnes-api`` broker scope, no
       ``$AGNES_SERVER`` env), so the curl recipe the native skill carries
       would only ever fail there.
-    - ``.claude/agent-memory.md`` — the in-budget active memories, rendered
-      by the same helper the native seam writes through
-      (``agent_profile.render_memories``), persona or not.
+    - the in-budget active memories, rendered by the same helper the native
+      seam writes through (``agent_profile.render_memories``), persona or not.
 
     Deterministic for a given agent row + memory set, preserving the
     archive's byte-stability contract: a persona or memory edit is a
@@ -1350,7 +1349,11 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
         if profile is not None:
             members[_WORKSPACE_PROMPT_ARCNAME] = profile.claude_md.encode("utf-8")
             members[f".claude/skills/{profile.skill_name}/SKILL.md"] = profile.skill_body.encode("utf-8")
-        memories = agent_profile.render_memories(agent, agent_profile.memory_reader_ids(session))
+        memories = agent_profile.render_memories(
+            agent,
+            agent_profile.memory_reader_ids(session),
+            shared_only=agent_profile.memory_audience_is_public(session),
+        )
         if memories:
             members[_AGENT_MEMORY_ARCNAME] = memories.encode("utf-8")
         return members
@@ -1665,6 +1668,9 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
 
     if not memory_on_for(session, agent):
         return {}
+    from app.services.memory_auto_default_notify import notify_memory_auto_default
+
+    notify_memory_auto_default(agent)
     try:
         from app.chat.user_memory_rules import render_user_memory_rules
 
@@ -1997,7 +2003,7 @@ def _build_workspace_archive_once(
     (:func:`_agent_workspace_members`): the persona ``CLAUDE.md`` (which then
     wins over the rendered prompt, override mode included — native parity
     with ``_materialize_profile``), the identity skill, and the agent's
-    active memories at ``.claude/agent-memory.md``.
+    active memories.
 
     Every solo session also gets the caller's corporate memory as
     ``.claude/rules/km_*.md`` (:func:`_memory_rule_members`) — the same files
@@ -2054,6 +2060,10 @@ def _build_workspace_archive_once(
     # CLAUDE.md over whatever the workspace carries, override mode included),
     # so the render is skipped outright rather than computed and discarded.
     agent_members = {} if session is None else _agent_workspace_members(session)
+    if session is not None:
+        from app.chat.turn_record import record_delivery
+
+        record_delivery(session)
     # A static chat profile (Discuss in Agnes, the agent/data-package
     # builders, the Studio authors) outranks both: it REPLACES the agent's
     # persona and identity skill — memories stay, as they do natively — and
@@ -2152,6 +2162,7 @@ def _build_workspace_archive_once(
     # than shipped alongside: the native surface prunes that namespace on every
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
+    paths.pop(_AGENT_MEMORY_ARCNAME, None)
     synthesized.update(_memory_rule_members(session, conn, owner))
     paths.pop(_data_overview_arcname(), None)
     paths = _paths_without_replaced_semantic(paths, overview_members)

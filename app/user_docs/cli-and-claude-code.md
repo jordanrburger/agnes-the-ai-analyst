@@ -157,6 +157,19 @@ server. If the profile it would write to points elsewhere, it leaves that
 configuration as it is and prints the command to install into a second
 profile instead. A configuration it cannot read is also left untouched.
 
+Signing in to a second instance from a profile that already signs in to
+another one never replaces it silently. `agnes auth login --server <url>`
+asks on a terminal whether to sign in to a new profile (named after the
+server, for example `agnes-example-com`), to point the current profile at
+the new server, or to cancel. Without a terminal, for example when Claude
+Code runs the command, it stops and prints the `agnes --profile <name> auth
+login` command to run instead. Add `--replace` to point the current profile at
+the new server. `agnes whoami`, `agnes auth status` and `agnes status` name the
+profile a command ran as.
+
+[How it works](/how-it-works#connect) also shows the install command for a
+separate profile, under **Or run manually on a restricted environment**.
+
 `agnes profile remove acme` signs the profile out on its server and deletes its
 CLI state; the workspace folder stays on disk.
 
@@ -243,6 +256,20 @@ A single total, such as a count, doesn't need a snapshot. Just run it
 server-side: `agnes query --remote "SELECT COUNT(*) FROM web_sessions"`.
 Very expensive remote queries are stopped by a cost limit. If you hit it,
 narrow the `--where` or switch to a snapshot.
+
+**See what a query would cost before you run it.** `agnes query --dry-run
+"SELECT …"` runs nothing. It prints where the statement would run, how much
+BigQuery would scan, whether the cost limit would stop it, and the SQL as
+{{ brand }} would send it, with table names turned into the real tables, so a
+wrong rewrite is easy to spot. That SQL is left out when a table in the
+statement has an access policy. A query that reads BigQuery under your own
+Google account has no estimate, because BigQuery applies the cost limit when
+it runs. Add `--json` for the raw answer. If the server is too old to support
+dry runs, or cannot be reached to confirm it, the command stops without sending
+anything. A statement over tables you have pulled runs on your machine, and its
+dry run says so without checking it; a statement that names a table you have
+not pulled is checked and estimated by the server, as it would run there. Add
+`--remote` to have the server check any statement.
 
 A query that runs on BigQuery is refused with `bq_sql_read_differently` when
 BigQuery would read one of its strings or comments differently than

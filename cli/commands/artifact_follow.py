@@ -75,11 +75,25 @@ def follow_remove(artifact_id: str = _ARTIFACT):
     typer.echo(f"unfollowed {artifact_id}")
 
 
+def _setting_or_default(value: str) -> str | None:
+    return None if value.strip().lower() == "default" else value
+
+
+def _source_label(source: str | None) -> str:
+    return "instance default" if source == "instance_default" else "yours"
+
+
 @follow_app.command("settings")
 def follow_settings(
     auto_follow: str | None = typer.Option(None, "--auto-follow", help="on | off"),
-    digest_time: str | None = typer.Option(None, "--digest-time", help="Local time of the daily digest, HH:MM"),
-    timezone: str | None = typer.Option(None, "--timezone", help="IANA time zone, e.g. Europe/Prague"),
+    digest_time: str | None = typer.Option(
+        None, "--digest-time", help="Local time of the daily digest, HH:MM, or default for the instance default"
+    ),
+    timezone: str | None = typer.Option(
+        None, "--timezone", help="IANA time zone, e.g. Europe/Prague, or default for the instance default"
+    ),
+    pause: bool = typer.Option(False, "--pause", help="Pause your agent's autonomous wakes"),
+    resume: bool = typer.Option(False, "--resume", help="Resume your agent's autonomous wakes"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show your personal agent settings, or change them with the options. Server-only when reading: the settings are per-user server app-state, so there is no --scope."""
@@ -89,10 +103,15 @@ def follow_settings(
             typer.echo("Error: --auto-follow must be on or off", err=True)
             raise typer.Exit(2)
         changes["auto_follow"] = auto_follow == "on"
+    if pause and resume:
+        typer.echo("Error: use --pause or --resume, not both", err=True)
+        raise typer.Exit(2)
+    if pause or resume:
+        changes["paused"] = pause
     if digest_time is not None:
-        changes["digest_local_time"] = digest_time
+        changes["digest_local_time"] = _setting_or_default(digest_time)
     if timezone is not None:
-        changes["timezone"] = timezone
+        changes["timezone"] = _setting_or_default(timezone)
     resp = (
         api_patch("/api/me/personal-agent/settings", json=changes)
         if changes
@@ -105,7 +124,12 @@ def follow_settings(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     typer.echo(f"auto-follow: {'on' if body.get('auto_follow') else 'off'}")
-    typer.echo(f"digest time: {body.get('digest_local_time')} ({body.get('timezone') or 'no time zone set'})")
+    typer.echo(f"digest time: {body.get('digest_local_time')} ({_source_label(body.get('digest_local_time_source'))})")
+    typer.echo(f"time zone: {body.get('timezone')} ({_source_label(body.get('timezone_source'))})")
+    if body.get("paused"):
+        typer.echo(f"agent: paused ({body.get('pause_reason') or 'user'})")
+    else:
+        typer.echo("agent: waking on your events")
     typer.echo("source: server")
 
 

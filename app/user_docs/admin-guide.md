@@ -49,7 +49,7 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual. Removing a SharePoint connection also removes its document permission data and deletes the collections that no other SharePoint connection uses |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
@@ -225,14 +225,15 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   amber seven days before and red once it has passed, and a sync the host
   rejects says which token to check instead of a bare git error.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
-  tools to people. **+ Connect an MCP server** opens a catalog of popular
-  servers; pick one, connect it, choose which of its tools to turn on and
-  grant it to groups in one pass. A list at the top of the panel shows where
-  you are: **Connect**, **Choose tools**, **Who can use it** and **Done**, or
-  **Connect**, **Client details** and **Sign-in ready** for a service that
-  signs people in through OAuth. A step you skip, such as granting access
-  later, stays unticked on the last screen. A server that is not listed is
-  added by its URL from the catalog's footer. A service that signs each person in through
+  tools to people. **+ Connect an MCP server** opens a builder: describe the
+  server in the conversation on the left and it fills in the configuration on
+  the right, which you can also edit by hand — **Connection**,
+  **Authentication**, **Tools** and **Access**. **Check connection** reads the
+  tools the server offers; read-only tools arrive on, tools that write or are
+  not marked arrive off. Groups you add get the read-only tools you turned on;
+  tools that write stay admin-only until you allow them per tool on the source
+  page. **Register** saves the source and opens its page, or its sign-in page
+  for a service that signs people in through OAuth. A service that signs each person in through
   OAuth needs the instance's public URL first: set `public_url` under
   **Server** in [Server config](/admin/server-config).
   A server added by URL that signs people in through OAuth is registered
@@ -302,6 +303,14 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   you fix the repository and sync again. The same tab binds an agent's system
   prompt to a file in the repository, so the prompt follows that file on
   every sync.
+- [Submissions](/admin/store/submissions): the skills, plugins and agent
+  templates people upload to the store, with their review state. One search
+  box finds a submission by its name, version or submitter's email; every
+  word you type must match. **Filter** narrows the list by status and type,
+  where you can pick several of each, and by one submitter. The search and
+  filters stay in the page address, so a reload or a shared link keeps them.
+  Open a submission to read its review findings, override a blocked review,
+  rescan it or download its bundle.
 
 ## 8. Server configuration
 
@@ -339,6 +348,16 @@ the worker, the API or the gateway briefly takes the whole site offline.
 The card needs the Postgres app-state backend. The same actions are
 available as `agnes admin process restart` and `agnes admin process
 restarts`.
+
+The Slack bot's secrets (`SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and, for
+Socket Mode, `SLACK_APP_TOKEN`) are saved on the **Slack bot** card in
+[Server config](/admin/server-config) and kept only in the secrets vault;
+those three environment variables are not read (`SLACK_TRANSPORT` still is).
+A saved, replaced or removed secret applies without a restart. With Socket
+Mode, a new app or bot token reconnects within seconds and removing either
+turns Socket Mode off; the signing secret only verifies requests Slack sends
+to the HTTP endpoints. How often the server rechecks the saved tokens is
+`chat.slack_recheck_seconds` (default 15 seconds).
 
 When the Cloud chat provider is `kai-agent` and its engine secret is set,
 **Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
@@ -452,8 +471,16 @@ person's right to read a SharePoint document is based on. It has two values.
   data is older than the limit, are hidden from everyone; the connection's
   *Document permissions* panel shows such a library as *not ready*. Search
   snippets of a collection with audience classes follow the same rule as its
-  previews. Knowledge-graph entity names and Library facets are still hidden
-  in this release. The exception is an admin signed in through the browser, or using
+  previews. In the knowledge graph an entity exists for a person only when
+  they can read at least one document it comes from; otherwise it answers
+  like an unknown entity, also when an admin has revealed it. Every name
+  shown for an entity (search, entity pages, Library facets and the entity
+  filter) comes from a document the person can read. Names recorded before
+  this release know only their collection: run `agnes admin graph
+  alias-provenance rebuild` once before switching, so they are matched to
+  their documents; a name it cannot match stays hidden in a collection with
+  SharePoint documents until that document is extracted again (the command
+  reports how many). The exception is an admin signed in through the browser, or using
   a credential with full access, who reads everything; an admin's credential
   limited to the data stack is checked like anyone else's. Documents that did
   not come from SharePoint, such as uploads, stay visible to their usual
@@ -798,6 +825,10 @@ or unassigned.
   identities seen through shared tokens.
 - `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
   `agnes admin telemetry unassign <identity-id>`.
+- `agnes admin telemetry required [--stale-after-days N]`: the members of
+  the groups that must send session telemetry, when each one's last
+  telemetry session arrived and whether they hold a telemetry token; a
+  member with no session in the window (7 days by default) is marked stale.
 
 The same actions are in the admin API under `/api/admin/telemetry/ingest`
 and `/api/admin/telemetry/identities`.
@@ -816,7 +847,14 @@ and `/api/admin/telemetry/identities`.
   their own default agent writes no entry while that agent is not limited in
   any way.
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
-  and AI cost.
+  and AI cost. Pick a time window, search the events, or narrow them by
+  user, tool, source and event type; each filter shows how many events it
+  would leave. The summary tiles filter too: Distinct users and Distinct
+  tools group the usage by user or tool, and Error rate shows only failed
+  tool calls. Usage is grouped by day, user, tool, source or reference, or
+  shown as raw events; click a row to filter by it. Long results are paged,
+  newest first, up to the first 50,000 events; narrow the filters to reach
+  older ones. The Cost tile follows only the window and the user filter.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
   {{ brand }}. The User, Model and Tag filters have a search box: type
@@ -831,10 +869,24 @@ and `/api/admin/telemetry/identities`.
   conflicts between items, source gaps (data sources people found wrong or
   silent in conversation, which enter Review only when you promote one) and open
   knowledge questions you can answer; the same review is in the CLI as `agnes admin
-  memory proposals`. Memory domains are shared with groups on
+  memory proposals`. Its [Loop health](/admin/improvement/health) tab shows
+  whether each memory job runs, what memory costs, and what became of the
+  memory signals session analysis found in conversations: the ones
+  stored, the ones dropped with the reason (for example a quote that is not
+  the person's own words), and the ones waiting for a retry or given up after
+  repeated failures (`agnes admin memory pipeline`). Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
+- [Issue reports](/admin/issues): problems people reported. If you turn on
+  **failure_issues** under session analysis in
+  [Server config](/admin/server-config), {{ brand }} also files a report
+  when the same tool keeps failing, or the assistant keeps being unable to do
+  something, across several people's conversations. Such a report is from
+  `system:session-analysis`, links each conversation on
+  [Session analysis](/admin/session-analysis), and gets a comment when more
+  conversations fail the same way. When your instance sends reports to a
+  support team, these go to that team too.
 
 ## Best practices
 

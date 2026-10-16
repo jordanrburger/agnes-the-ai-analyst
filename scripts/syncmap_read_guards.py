@@ -41,6 +41,8 @@ _CORPUS_CHUNKS_UNSCOPED = _Methods(
         "list_for_corpus",
         "list_for_corpus_batch",
         "count_for_corpus",
+        "list_missing_embeddings",
+        "set_missing_embeddings",
     )
 )
 _CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora",))
@@ -68,7 +70,9 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
     "read_tables": {
         "prefixes": (
             "src/sharepoint_access/scope.py",
+            "src/sharepoint_access/acl_facets.py",
             "src/repositories/sp_origin_pg.py",
+            "src/repositories/graph_alias_provenance_pg.py",
             "src/models/",
             "src/ingest/runner.py",
             "src/ingest/bundle.py",
@@ -86,6 +90,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "GraphPgRepository.add_alias_source",
                 "GraphPgRepository.create_edge",
                 "GraphPgRepository.delete_claims_for_file",
+                "GraphPgRepository._delete_file_evidence",
                 "GraphPgRepository.reassign_file_corpus",
                 "GraphPgRepository.ingest_batch",
                 "GraphPgRepository.merge_nodes",
@@ -104,7 +109,6 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "GraphPgRepository._subject_label",
                 "GraphPgRepository._subject_status",
                 "GraphPgRepository._subject_statuses",
-                "GraphPgRepository._revealed_with_evidence",
                 "GraphPgRepository._node_visible_sql",
                 "GraphPgRepository.facet_top_values_for_collections",
                 "_latest_date_attribute_conflicts_sql",
@@ -170,6 +174,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "src/repositories/sharepoint_drive_sync_pg.py",
             "src/repositories/sharepoint_fence_pg.py",
             "src/repositories/sharepoint_memberships_pg.py",
+            "src/repositories/sp_content_dependencies_pg.py",
             "migrations/",
             "scripts/migrate_duckdb_to_pg/__init__.py",
             "src/models/",
@@ -198,7 +203,9 @@ READ_TABLES = (
     "edges",
     "node_aliases",
     "node_alias_sources",
+    "node_alias_file_sources",
     "node_collection_membership",
+    "node_collection_acl_membership",
     "edge_collection_membership",
     "graph_collection_stats",
     "node_collection_type_counts",
@@ -212,7 +219,9 @@ READ_MODELS = (
     "Edge",
     "NodeAlias",
     "NodeAliasSource",
+    "NodeAliasFileSource",
     "NodeCollectionMembership",
+    "NodeCollectionAclMembership",
     "EdgeCollectionMembership",
     "GraphCollectionStats",
     "NodeCollectionTypeCounts",

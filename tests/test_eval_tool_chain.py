@@ -402,16 +402,19 @@ def test_run_record_without_tool_calls_still_loads(tmp_path):
 def _messages_response() -> httpx.Response:
     return httpx.Response(
         200,
-        json=[
-            {"role": "user", "parts": None, "tool_calls": None},
-            {
-                "role": "assistant",
-                "parts": [
-                    {"type": "tool", "tool": "graph_search", "args": {"q": "Acme"}},
-                    {"type": "tool", "tool": "graph_claims", "args": {}},
-                ],
-            },
-        ],
+        json={
+            "messages": [
+                {"role": "user", "parts": None, "tool_calls": None},
+                {
+                    "role": "assistant",
+                    "parts": [
+                        {"type": "tool", "tool": "graph_search", "args": {"q": "Acme"}},
+                        {"type": "tool", "tool": "graph_claims", "args": {}},
+                    ],
+                },
+            ],
+            "next_cursor": None,
+        },
     )
 
 
@@ -869,3 +872,66 @@ def test_a_mixed_trace_across_the_rename_boundary_still_grades():
         ToolCall(name="mcp__host__graph_claims", ordinal=2),
     ]
     assert grade_chain(calls, FACT_CHAIN).completed is True
+
+
+def test_tool_results_follow_the_cursor_across_every_page(monkeypatch):
+    pages = {
+        None: {
+            "messages": [
+                {
+                    "role": "assistant",
+                    "parts": [
+                        {"type": "tool", "tool": "graph_search", "state": "output-available", "result": {"hits": 1}}
+                    ],
+                }
+            ],
+            "next_cursor": "c1",
+        },
+        "c1": {
+            "messages": [
+                {
+                    "role": "assistant",
+                    "parts": [
+                        {"type": "tool", "tool": "collection_search", "state": "output-available", "result": "B"},
+                        {"type": "tool", "tool": "graph_claims", "state": "output-error", "result": "timeout"},
+                        {"type": "tool", "tool": "graph_edges", "state": "input-available"},
+                    ],
+                }
+            ],
+            "next_cursor": None,
+        },
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/responses"):
+            return httpx.Response(200, json={"answer": "a", "session_id": "chat-1"})
+        assert request.url.params["limit"]
+        return httpx.Response(200, json=pages[request.url.params.get("cursor")])
+
+    monkeypatch.setenv("TOK_PRINCIPAL", "t")
+    surface = ChatSurface("https://agnes.example.com", "eval-agent", transport=httpx.MockTransport(handler))
+    rec = AgnesArm(surface, persona_tokens={"principal": "TOK_PRINCIPAL"}).run(
+        SimpleNamespace(id="H01", text="q"), persona="principal", run_index=1, round_id="R1"
+    )
+    assert rec.errors == []
+    assert rec.raw["session_id"] == "chat-1"
+    assert rec.raw["tool_results"] == [
+        {"tool": "graph_search", "content": '{"hits": 1}', "is_error": False},
+        {"tool": "collection_search", "content": "B", "is_error": False},
+        {"tool": "graph_claims", "content": "timeout", "is_error": True},
+    ]
+
+
+def test_a_refused_transcript_fails_the_run_instead_of_recording_no_results(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/responses"):
+            return httpx.Response(200, json={"answer": "a", "session_id": "chat-1"})
+        return httpx.Response(401, json={"detail": "agent_pat_wrong_surface"})
+
+    monkeypatch.setenv("TOK_PRINCIPAL", "t")
+    surface = ChatSurface("https://agnes.example.com", "eval-agent", transport=httpx.MockTransport(handler))
+    rec = AgnesArm(surface, persona_tokens={"principal": "TOK_PRINCIPAL"}).run(
+        SimpleNamespace(id="H01", text="q"), persona="principal", run_index=1, round_id="R1"
+    )
+    assert rec.raw["tool_results"] is None
+    assert "not an agent PAT" in rec.errors[0]

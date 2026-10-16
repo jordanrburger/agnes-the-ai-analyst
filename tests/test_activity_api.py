@@ -584,25 +584,6 @@ def test_pinned_floor_survives_a_wall_clock_advance_between_pages(seeded_app, ad
     )
 
 
-def test_omitting_since_ts_falls_back_to_recomputing_the_floor(seeded_app, admin_user):
-    """Backward compatibility: a caller that reconstructs cursor_ts/cursor_id
-    by hand without since_ts (e.g. the Activity Center web page before its
-    own forwarding fix, or any other pre-existing integration) must keep
-    working exactly as before this field existed."""
-    c = seeded_app["client"]
-    r = c.get(
-        "/api/admin/activity",
-        params={
-            "since_minutes": 60,
-            "limit": 1,
-            "cursor_ts": "2026-01-01T00:00:00+00:00",
-            "cursor_id": "does-not-exist",
-        },
-        headers=admin_user,
-    )
-    assert r.status_code == 200
-
-
 def test_cursor_without_since_ts_still_pages_correctly(seeded_app, admin_user):
     """The pre-change cursor shape (cursor_ts + cursor_id, no since_ts) must
     keep paging through REAL rows correctly, not merely return 200 — a

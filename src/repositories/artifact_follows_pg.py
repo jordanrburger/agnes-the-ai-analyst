@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -12,6 +13,29 @@ _RANK = {name: index for index, name in enumerate(SOURCE_STRENGTH)}
 
 def stronger_source(first: str, second: str) -> str:
     return first if _RANK[first] <= _RANK[second] else second
+
+
+def audience_clause(
+    user_column: str, include_groups: Iterable[str], exclude_groups: Iterable[str], include_wins: bool
+) -> tuple[str, dict[str, Any]]:
+    member_of = (
+        "EXISTS (SELECT 1 FROM user_group_members am JOIN user_groups ag ON ag.id = am.group_id "
+        f"WHERE am.user_id = {user_column} AND lower(ag.name) = ANY(CAST(:{{names}} AS TEXT[])))"
+    )
+    included = member_of.format(names="audience_include")
+    excluded = member_of.format(names="audience_exclude")
+    include = sorted({name.lower() for name in include_groups})
+    exclude = sorted({name.lower() for name in exclude_groups})
+    clause = (
+        f"NOT EXISTS (SELECT 1 FROM users su WHERE su.id = {user_column} AND su.kind = 'service') "
+        f"AND (NOT :audience_has_include OR {included}) AND (NOT {excluded} OR (:audience_include_wins AND {included}))"
+    )
+    return clause, {
+        "audience_include": include,
+        "audience_exclude": exclude,
+        "audience_has_include": bool(include),
+        "audience_include_wins": include_wins,
+    }
 
 
 class ArtifactFollowsPgRepository:
@@ -150,3 +174,28 @@ class ArtifactFollowsPgRepository:
                 {"uid": user_id, "states": list(states), "now": now},
             ).mappings()
             return [dict(r) for r in rows]
+
+    def users_missing_personal_agent(
+        self,
+        *,
+        now: datetime,
+        limit: int,
+        include_groups: Iterable[str] = (),
+        exclude_groups: Iterable[str] = (),
+        include_wins: bool = False,
+    ) -> list[str]:
+        clause, params = audience_clause("f.user_id", include_groups, exclude_groups, include_wins)
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT f.user_id FROM artifact_follows f "
+                    "JOIN users u ON u.id = f.user_id AND u.active IS NOT FALSE "
+                    "LEFT JOIN personal_agents p ON p.user_id = f.user_id "
+                    "WHERE p.user_id IS NULL AND f.state = 'active' "
+                    "AND (f.expires_at IS NULL OR f.expires_at > :now) "
+                    f"AND {clause} "
+                    "ORDER BY f.user_id LIMIT :limit"
+                ),
+                {"now": now, "limit": limit, **params},
+            )
+            return [str(row[0]) for row in rows]

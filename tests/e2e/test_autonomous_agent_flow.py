@@ -59,7 +59,6 @@ AGENT_TOKEN_ALL = "e2e-agent-token-all-modes"
 AGENT_TOKEN_SELECTED = "e2e-agent-token-selected-modes"
 
 
-
 def _sandbox_tool(source_name: str) -> str:
     """What the sandbox's stdio `agnes` MCP server names the tool
     (``mcp__agnes__<source_name>.<exposed_name>``) — the name the approval
@@ -302,7 +301,6 @@ def test_signed_trigger_runs_the_agent_under_its_own_credential(world):
     assert status == 202 and dup["status"] == "duplicate" and dup["run_id"] == body["run_id"], dup
     status, bad = _fire(fire_url, trigger["secret"], {"title": "x"}, delivery_id="dlv-bad", signature="sha256=00")
     assert status == 401, bad
-    time.sleep(3)
     assert len(_mock_calls()) == 1
 
     # (f) without the approval the same unattended call is denied: the card

@@ -115,11 +115,10 @@ def test_legacy_theme_brand_validates_and_is_fresh(mod, theme):
     )
 
 
-@pytest.mark.parametrize("theme", ["navy", "blue"])
-def test_legacy_theme_dark_palette_is_complete(mod, theme):
-    """Neither light override applies in dark mode, so a registry colour the
-    dark palette left out would fall back to a light colour that is wrong."""
-    brand = mod.build_legacy_brand(theme, mod.TOKENS_CSS_PATH.read_text(encoding="utf-8"))
+@pytest.mark.parametrize("theme", ["paper", "navy", "blue"])
+def test_dark_palette_is_complete(mod, theme):
+    css = mod.TOKENS_CSS_PATH.read_text(encoding="utf-8")
+    brand = mod.build_default_brand(css) if theme == "paper" else mod.build_legacy_brand(theme, css)
     assert set(brand["theme"]["colorsDark"]) == set(brand["theme"]["colors"])
 
 

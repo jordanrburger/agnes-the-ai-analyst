@@ -365,7 +365,7 @@ out.sink = sink.length;
 
 
 @pytest.mark.parametrize("status", [500, 409])
-def test_undo_and_remove_failures_stay_put(status):
+def test_undo_failures_stay_put(status):
     out = _run(
         f"""
 newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
@@ -376,14 +376,14 @@ press(el, "Undo"); await flush();
 out.undo = snap(el);
 newArticle(); deliver("c2", NOTE, ok({{ id: "n2", status: "active" }})); _renderTurnUserNotes();
 const el2 = lines()[1];
-press(el2, "Remove"); await flush();
-out.remove = snap(el2);
+press(el2, "Undo"); await flush();
+out.forget = snap(el2);
 """
     )
     assert out["undo"]["state"] == "saved"
     assert out["undo"]["error"] == "Couldn't undo. Try again."
-    assert out["remove"]["state"] == "remembered"
-    assert out["remove"]["error"] == "Couldn't remove this note. Try again."
+    assert out["forget"]["state"] == "remembered"
+    assert out["forget"]["error"] == "Couldn't undo. Try again."
 
 
 def test_async_completion_moves_focus_only_when_the_line_held_it():
@@ -618,22 +618,31 @@ out.snap = snap(el);
     assert out["snap"]["error"] == "Couldn't dismiss this note. Try again."
 
 
-def test_remembered_note_can_be_removed():
+def test_remembered_note_can_be_undone():
     out = _run(
         """
+out.start = _userNoteCount;
 newArticle(); deliver("c1", NOTE, ok({ status: "active" })); _renderTurnUserNotes();
 const el = lines()[0];
-out.shown = snap(el);
-press(el, "Remove"); await flush();
-out.removed = snap(el); out.calls = calls;
+out.shown = snap(el); out.counted = _userNoteCount;
+press(el, "Undo"); await flush();
+out.undone = snap(el); out.calls = calls; out.after = _userNoteCount;
+newArticle(); deliver("c2", NOTE, ok({ id: "n2", status: "active", replaces: "old1" })); _renderTurnUserNotes();
+const el2 = lines()[1];
+await flush();
+press(el2, "Undo"); await flush();
+out.replaced = snap(el2); out.final = _userNoteCount;
 """
     )
     assert out["shown"]["state"] == "remembered"
-    assert out["shown"]["heading"] == "Remembered"
-    assert out["shown"]["buttons"] == ["Remove"]
-    assert out["removed"]["state"] == "removed"
-    assert out["removed"]["outcome"] == "Removed."
-    assert out["calls"][0]["body"] == {"action": "archive"}
+    assert out["shown"]["text"] == "Remembered: Prefers short answers"
+    assert out["shown"]["buttons"] == ["Undo", "Edit"]
+    assert out["calls"][0]["body"] == {"action": "undo"}
+    assert out["undone"]["outcome"] == "Removed."
+    assert out["undone"]["buttons"] == []
+    assert (out["start"], out["counted"], out["after"]) == (2, 3, 2)
+    assert out["replaced"]["outcome"] == "Undone. Your earlier note applies again."
+    assert out["final"] == 2
 
 
 def test_the_same_note_twice_draws_one_line():
@@ -757,15 +766,15 @@ respond = () => rowsOf([{ id: "n1", status: "active" }]);
 reload(tailBubble(), [part("n1", {}, { status: "active" })]);
 await flush();
 out.snap = snap(lines()[0]); out.count = _userNoteCount;
-press(lines()[0], "Remove"); await flush();
+press(lines()[0], "Undo"); await flush();
 out.removed = snap(lines()[0]); out.after = _userNoteCount;
 """
         )
     )
     assert out["snap"]["state"] == "remembered"
-    assert out["snap"]["buttons"] == ["Remove"]
+    assert out["snap"]["buttons"] == ["Undo", "Edit"]
     assert out["count"] == 2
-    assert out["removed"]["state"] == "removed"
+    assert out["removed"]["outcome"] == "Removed."
     assert out["after"] == 1
 
 
@@ -1302,13 +1311,13 @@ out.box = bubble.querySelectorAll(".cloud-chat-notes").length;
     assert out["box"] == 0
 
 
-@pytest.mark.parametrize("button", ["Save", "Remove", "Undo"])
-def test_a_refused_write_reads_locked(button):
+@pytest.mark.parametrize(("button", "status"), [("Save", "pending"), ("Undo", "active"), ("Undo", "pending")])
+def test_a_refused_write_reads_locked(button, status):
     out = _run(
         f"""
-newArticle(); deliver("c1", NOTE, ok({{ status: "{"active" if button == "Remove" else "pending"}" }})); _renderTurnUserNotes();
+newArticle(); deliver("c1", NOTE, ok({{ status: "{status}" }})); _renderTurnUserNotes();
 const el = lines()[0];
-if ("{button}" === "Undo") {{ press(el, "Save"); await flush(); }}
+if ("{button}" === "Undo" && "{status}" === "pending") {{ press(el, "Save"); await flush(); }}
 respond = () => {{ throw fail(403); }};
 press(el, "{button}"); await flush();
 out.snap = snap(el);
@@ -1340,9 +1349,9 @@ def test_focus_lands_on_the_sentence_when_the_line_loses_its_last_control():
         """
 newArticle(); deliver("c1", NOTE, ok({ status: "active" })); _renderTurnUserNotes();
 const el = lines()[0];
-globalThis.activeEl = el.querySelectorAll("button").find((b) => b.textContent === "Remove");
+globalThis.activeEl = el.querySelectorAll("button").find((b) => b.textContent === "Undo");
 focusLog.length = 0;
-press(el, "Remove"); await flush();
+press(el, "Undo"); await flush();
 const outcome = el.querySelector(".cloud-chat-note-outcome");
 out.focused = focusLog.map((n) => n.className);
 out.tabindex = outcome.getAttribute("tabindex");

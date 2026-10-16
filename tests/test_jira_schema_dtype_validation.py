@@ -92,4 +92,4 @@ class TestRecognizedDtypesUnchanged:
     def test_every_static_schema_dict_dtype_is_accepted(self, name, schema_dict):
         """Every dtype in every shipped schema dict must pass the stricter
         check — guards against the fix rejecting something legitimate."""
-        get_pyarrow_schema(schema_dict)
+        assert get_pyarrow_schema(schema_dict).names == list(schema_dict)

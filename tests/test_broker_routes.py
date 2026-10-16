@@ -2501,6 +2501,17 @@ def test_sse_completion_records_duration_and_ttfb(broker_app, e2e_env, _fresh_tu
 
     session_id, tok = _agentless_session_ticket()
     real_cls = httpx.AsyncClient
+    clock = [0.0]
+
+    class _Clock:
+        def __getattr__(self, name):
+            return getattr(broker_time, name)
+
+        def perf_counter(self):
+            return clock[0]
+
+    broker_time = broker_mod.time
+    monkeypatch.setattr(broker_mod, "time", _Clock())
 
     class _SlowSSEClient(_StreamShimMixin):
         def __init__(self, *a, **k):
@@ -2518,9 +2529,9 @@ def test_sse_completion_records_duration_and_ttfb(broker_app, e2e_env, _fresh_tu
                 headers = {"content-type": "text/event-stream"}
 
                 async def aiter_bytes(self):
-                    await asyncio.sleep(0.03)  # the model "thinking" before its first byte
+                    clock[0] += 0.25
                     yield b"event: message_start\n\n"
-                    await asyncio.sleep(0.03)  # ...and streaming after it
+                    clock[0] += 0.5
                     yield b"event: message_stop\n\n"
 
                 async def aclose(self):
@@ -2548,9 +2559,8 @@ def test_sse_completion_records_duration_and_ttfb(broker_app, e2e_env, _fresh_tu
     timing = drain_turn_timing(session_id)
     assert timing is not None, "a streamed completion must leave its timing on the turn counters"
     assert timing["llm_calls"] == 1
-    # Whole stream: both sleeps. First byte: only the first one.
-    assert timing["llm_duration_ms"] >= 50, timing
-    assert 20 <= timing["llm_ttfb_ms"] < timing["llm_duration_ms"], timing
+    assert timing["llm_duration_ms"] == 750, timing
+    assert timing["llm_ttfb_ms"] == 250, timing
 
 
 def test_buffered_completion_records_duration_and_ttfb(broker_app, e2e_env, _fresh_turn_counters, monkeypatch):

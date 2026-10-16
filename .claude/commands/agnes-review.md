@@ -30,7 +30,8 @@ Map changed paths → in-scope reviewers:
 | `agnes-reviewer-parity` | `src/repositories/`, `src/db.py`, `migrations/`, `tests/db_pg/` |
 
 `agnes-reviewer-rules` always runs. `agnes-reviewer-adversarial` runs its
-deep checks (real test runs, whole-repo greps, CI history) only when the
+deep checks (real test runs, whole-repo greps, CI history, a probe script
+proving the change's safety fact) only when the
 caller opts in with `--adversarial` — it is slow, so it's not part of the
 default fast pass. The remaining reviewers run only if their paths matched.
 

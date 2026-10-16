@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa
 
+from src.repositories.client_sessions_pg import PrivateMark
 from src.session_telemetry import ingest as ingest_module
 from src.session_telemetry.ingest import ingest
 from src.session_telemetry.otlp import UndecodableBatch
@@ -183,6 +185,88 @@ def test_an_identity_assigned_to_a_since_deactivated_account_leaves_new_sessions
         received_at=T0,
     )
     assert _owner(repo, "new-1")[:2] == (None, None)
+
+
+def _raw_batches(engine) -> int:
+    with engine.connect() as conn:
+        return conn.exec_driver_sql("select count(*) from telemetry_batches").scalar()
+
+
+def _conversation(repo, session_id) -> list:
+    return [e["content"] for e in repo.events(session_id) if e["kind"] in ("prompt", "response") and e["content"]]
+
+
+def _tools(repo, session_id) -> list:
+    return sorted((e["event_key"], e["tool_name"]) for e in repo.events(session_id) if e["kind"].startswith("tool"))
+
+
+def _tool_payloads(repo, session_id) -> list:
+    return [
+        (e["tool_name"], e["content"], e["attrs"].get("command"))
+        for e in repo.events(session_id)
+        if e["kind"].startswith("tool") and (e["content"] or e["attrs"].get("command"))
+    ]
+
+
+def _tokens(repo, session_id) -> int:
+    return sum((e["input_tokens"] or 0) + (e["output_tokens"] or 0) for e in repo.events(session_id))
+
+
+def test_a_private_session_keeps_its_usage_and_tool_names_and_loses_its_content(
+    repo, pg_engine_with_schema, sessions_repo_bound
+):
+    results = _all("claude_rich")
+    session = repo.get(next(iter({c for r in results for c in r.changed_sessions})))
+    tokens, tools = _tokens(repo, session["id"]), _tools(repo, session["id"])
+    assert tokens > 0 and _conversation(repo, session["id"]) and len(_tool_payloads(repo, session["id"])) > 2
+
+    mark = repo.mark_private(session["client_session_id"], "u-anna")
+
+    assert mark is not None and mark.sessions == 1 and mark.events > 0 and mark.batches == 5
+    assert repo.get(session["id"])["events"] == session["events"] and _tokens(repo, session["id"]) == tokens
+    assert _conversation(repo, session["id"]) == [] and _tools(repo, session["id"]) == tools
+    left = _tool_payloads(repo, session["id"])
+    assert left and all(name in ("Task", "Agent", "Skill") and command is None for name, _, command in left)
+    assert all(set(json.loads(content)) <= {"skill", "name", "subagent_type"} for _, content, _ in left)
+    assert _raw_batches(pg_engine_with_schema) == 0
+    again = _all("claude_rich")
+    assert sum(r.private for r in again) > 0 and _conversation(repo, session["id"]) == []
+    assert _tool_payloads(repo, session["id"]) == left
+    assert _raw_batches(pg_engine_with_schema) == 0
+
+
+def test_a_session_marked_before_it_arrives_is_stored_without_its_conversation(
+    repo, pg_engine_with_schema, sessions_repo_bound
+):
+    probe = _all("codex_basic")
+    session = repo.get(next(iter({c for r in probe for c in r.changed_sessions})))
+    with pg_engine_with_schema.begin() as conn:
+        conn.exec_driver_sql("truncate client_sessions, client_session_events, telemetry_batches")
+    assert repo.mark_private(session["client_session_id"], "u-anna") == PrivateMark(0, 0, 0)
+
+    _all("codex_basic")
+
+    stored = repo.find(session["client"], session["client_session_id"])
+    assert stored is not None and stored["events"] == session["events"]
+    assert _conversation(repo, stored["id"]) == [] and _raw_batches(pg_engine_with_schema) == 0
+
+
+def test_another_account_cannot_mark_a_session_private(repo, pg_engine_with_schema, sessions_repo_bound):
+    results = _all("codex_multi")
+    session = repo.get(next(iter({c for r in results for c in r.changed_sessions})))
+    before = _conversation(repo, session["id"])
+
+    assert repo.mark_private(session["client_session_id"], "u-jane") is None
+    assert before and _conversation(repo, session["id"]) == before
+
+    with pg_engine_with_schema.begin() as conn:
+        conn.exec_driver_sql("truncate client_sessions, client_session_events, telemetry_batches")
+    assert repo.mark_private(session["client_session_id"], "u-jane") == PrivateMark(0, 0, 0)
+    _all("codex_multi")
+    stored = repo.find(session["client"], session["client_session_id"])
+    assert _conversation(repo, stored["id"]) == before
+    assert repo.mark_private(session["client_session_id"], "u-anna") is not None
+    assert _conversation(repo, stored["id"]) == []
 
 
 def test_the_client_s_operating_system_is_kept_from_the_first_batch_that_names_it(repo, sessions_repo_bound):

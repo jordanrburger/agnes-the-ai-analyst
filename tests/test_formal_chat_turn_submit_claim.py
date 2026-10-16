@@ -45,6 +45,7 @@ from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import coordination, reset_coordination_for_tests
 from src.db import _ensure_schema
+from tests._wait import wait_until
 from tests.chat_fakes import FakeHandle, FakeWS
 
 
@@ -89,11 +90,16 @@ def test_a_cancelled_submit_does_not_block_its_resend(tmp_path, monkeypatch):
     real_acquire = backend.lease_acquire
     in_acquire = threading.Event()
     let_go = threading.Event()
+    gated_acquires_done: list[str] = []
 
     def gated_acquire(name, holder_id, *, ttl_s):
         if name.startswith("chat-msg-claim:") and not let_go.is_set():
             in_acquire.set()
             let_go.wait(5)
+            try:
+                return real_acquire(name, holder_id, ttl_s=ttl_s)
+            finally:
+                gated_acquires_done.append(name)
         return real_acquire(name, holder_id, ttl_s=ttl_s)
 
     monkeypatch.setattr(backend, "lease_acquire", gated_acquire)
@@ -119,7 +125,9 @@ def test_a_cancelled_submit_does_not_block_its_resend(tmp_path, monkeypatch):
         let_go.set()
         with pytest.raises(asyncio.CancelledError):
             await send
-        await asyncio.sleep(0.05)  # the worker thread finishes the real acquire
+        await asyncio.to_thread(
+            wait_until, lambda: gated_acquires_done and backend.lease_owner(gated_acquires_done[0]) is None
+        )
 
         rows = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
         assert rows == [], "precondition: the cancelled submit persisted nothing"

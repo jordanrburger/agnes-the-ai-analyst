@@ -2470,7 +2470,7 @@ class TestMcpBuilderSmoke:
         assert r.status_code == 404, r.text
 
     def test_builder_page_renders_for_an_admin(self, seeded_app_both):
-        r = seeded_app_both["client"].get("/admin/mcp-sources/new", headers=_admin_headers(seeded_app_both))
+        r = seeded_app_both["client"].get("/_legacy/admin/mcp-sources/new", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200, r.text
         assert "mcp-builder-view" in r.text
 
@@ -3949,9 +3949,8 @@ class TestAdminWalletCatalog:
         assert refresh.status_code == 409, refresh.text
         assert refresh.json()["detail"]["code"] == "wallet_disabled"
 
+    @pytest.mark.pg_only
     def test_refresh_enqueues_once_and_dedupes(self, seeded_app_both, monkeypatch):
-        if seeded_app_both["backend"] == "duckdb":
-            pytest.skip("wallet catalog is Postgres-only")
         monkeypatch.setattr("app.switches.switch_value", lambda name: name == "wallet")
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         first = c.post("/api/admin/wallet/catalog/refreshes", headers=h)
@@ -3966,9 +3965,8 @@ class TestAdminWalletCatalog:
         assert job["kind"] == "wallet-catalog-sync"
         assert job["idempotency_key"] == "wallet-catalog-sync"
 
+    @pytest.mark.pg_only
     def test_status_reports_the_last_failure(self, seeded_app_both, monkeypatch):
-        if seeded_app_both["backend"] == "duckdb":
-            pytest.skip("wallet catalog is Postgres-only")
         monkeypatch.setattr("app.switches.switch_value", lambda name: name == "wallet")
         from src.repositories import wallet_repo
 
@@ -4226,10 +4224,9 @@ class TestAgentRunsSmoke:
         assert by_admin.status_code == 200, by_admin.text
         assert by_admin.json()["state"] == "stopped"
 
+    @pytest.mark.pg_only
     def test_a_recorded_run_is_readable_acknowledgeable_and_stops_asking(self, seeded_app_both):
         env = seeded_app_both
-        if env["backend"] == "duckdb":
-            pytest.skip("agent_runs is Postgres-only; the DuckDB 501 is asserted above")
         agent_id = self._seed_agent(env)
 
         from src.repositories import agent_runs_repo, agent_schedules_repo
@@ -4329,10 +4326,9 @@ class TestAgentRunsSmoke:
         r = env["client"].get("/api/v1/agents/not-yours/runs", headers=self._headers(env))
         assert r.status_code == 404, r.text
 
+    @pytest.mark.pg_only
     def test_an_unknown_run_is_a_404_on_pg(self, seeded_app_both):
         env = seeded_app_both
-        if env["backend"] == "duckdb":
-            pytest.skip("agent_runs is Postgres-only; the DuckDB 501 is asserted above")
         self._seed_agent(env)
         r = env["client"].get("/api/v1/agents/run-smoke/runs/run_nope", headers=self._headers(env))
         assert r.status_code == 404, r.text
@@ -4493,7 +4489,15 @@ class TestAdminAgentsInventorySmoke:
         r = client.get("/api/admin/agents", headers=_admin_headers(s))
         assert r.status_code == 200, r.text
         body = r.json()
-        assert set(body) == {"rows", "total", "leaver_count", "leaver_tokens", "owners", "approvals_enabled", "pending_total"}
+        assert set(body) == {
+            "rows",
+            "total",
+            "leaver_count",
+            "leaver_tokens",
+            "owners",
+            "approvals_enabled",
+            "pending_total",
+        }
         row = next(a for a in body["rows"] if a["id"] == "smoke-foreign-agent")
         assert row["owner_state"] == "active"
         assert row["owner_email"] == "smoke-agent-owner@test.com"
@@ -4543,6 +4547,30 @@ class TestAgentEffectiveToolsetSmoke:
             ).status_code
             == 403
         )
+
+
+class TestAdminTablesOverviewSmoke:
+    def test_overview_reports_a_packaged_tables_delivery(self, seeded_app_both, registered_table_both):
+        s = seeded_app_both
+        client = s["client"]
+        headers = _admin_headers(s)
+        table_id = registered_table_both["table_id"]
+        pkg = client.post(
+            "/api/admin/data-packages",
+            json={"slug": "tables-overview-smoke", "name": "TablesOverviewSmoke"},
+            headers=headers,
+        )
+        assert pkg.status_code == 201, pkg.text
+        pkg_id = pkg.json()["id"]
+        add = client.post(f"/api/admin/data-packages/{pkg_id}/tables", json={"table_id": table_id}, headers=headers)
+        assert add.status_code in (200, 201), add.text
+
+        r = client.get("/api/admin/tables/overview", headers=headers)
+        assert r.status_code == 200, r.text
+        delivery = r.json()["delivery"][table_id]
+        assert delivery["packages"] == [{"id": pkg_id, "name": "TablesOverviewSmoke"}]
+        assert delivery["people"] == 0
+        assert client.get("/api/admin/tables/overview", headers=_analyst_headers(s)).status_code == 403
 
 
 class TestDataPackageOverviewSmoke:
