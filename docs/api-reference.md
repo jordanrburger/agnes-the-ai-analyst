@@ -4875,15 +4875,16 @@ and listed:
   `rejected_changes` and `ignored_changes` too.
 - The same answer carries `ignored_changes`: every valid change that applied
   nothing because the report would not take it (below). Each entry has
-  `index`, the change's `issue_id`, its `issue_key` as stored (trimmed, or
-  `null` when the change had none), `reason` and `linked_key`. `reason` is
+  `index`, the change's `issue_id`, its `issue_key` as received, trimmed
+  (`null` when the change had none), `reason` and `linked_key`. `reason` is
   `other_ticket` (the report is linked to the key in `linked_key`) or
   `resolved_unlinked` (the report was resolved here while it had no key;
   `linked_key` is `null`). Such a change is also counted in `stale` and
   leaves `ok` alone. Re-sending it changes nothing while the report stays as
   it is, so a sender should surface it to a person rather than retry, and
-  treat an unknown `reason` the same way. After an unlink, the next push of
-  that ticket links it. An instance older than this list does not send it.
+  treat an unknown `reason` the same way. For `other_ticket`, an unlink lets
+  the next filing or push link the report again; a `resolved_unlinked` report
+  has no way back. An instance older than this list does not send it.
 - Deploy order does not matter. An instance older than the flag ignores an
   envelope key it does not know and answers `400` for the whole batch as
   before, which the sender already treats as "nothing landed". A sender that
@@ -4900,8 +4901,8 @@ The first key a report is linked to stays its key. A change whose `issue_key`
 differs from the report's `external_key` applies nothing, removals included,
 and is counted `stale`, so a second ticket raised for the same report (a
 duplicate filing) cannot take it over while replies keep going to the first.
-Each such change is logged with the issue id and both keys, and listed in
-`ignored_changes` as `other_ticket`. A change without
+Each such change is logged with the issue id and both keys, and, with
+per-change results, listed in `ignored_changes` as `other_ticket`. A change without
 `issue_key`, or for a report with no key, behaves as before, and an unlink
 clears the key so that the next filing or push links the report again. The
 same applies when the tracker changes a ticket's key (a project key rename,
@@ -4913,8 +4914,8 @@ nothing, removals included, and is counted `stale`: the report is not linked,
 reopened or stripped of its note, and the ticket's later replies do not
 reach it. The usual case is an admin resolving a report while it was being
 filed, but a lost filing answer or a resolve after an unlink ends the same
-way. Each such change is logged with the issue id, and listed in
-`ignored_changes` as `resolved_unlinked`. A report with no key that
+way. Each such change is logged with the issue id, and, with per-change
+results, listed in `ignored_changes` as `resolved_unlinked`. A report with no key that
 is still open is linked by the change as before.
 
 The way back is `POST /api/admin/issues/{id}/unlink-external` (`agnes admin
