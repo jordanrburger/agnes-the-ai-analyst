@@ -194,6 +194,17 @@ class SharepointStatePgRepository:
                 {"cid": connection_id, "kind": kind},
             )
 
+    def delete_connection(self, connection_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM sharepoint_connection_state WHERE connection_id = :cid"), {"cid": connection_id}
+            )
+
+    def connection_ids(self) -> List[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT DISTINCT connection_id FROM sharepoint_connection_state"))
+            return [str(r[0]) for r in rows]
+
     def list_kinds(self, connection_id: str, prefix: str) -> List[str]:
         """Every ``kind`` this connection has a row for, starting with
         ``prefix`` — the shard-state discovery primitive (2026-09-03 auto-
