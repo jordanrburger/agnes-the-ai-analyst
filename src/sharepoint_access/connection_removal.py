@@ -56,12 +56,12 @@ def _retire_collections(connection_id: str, config: dict[str, Any]) -> list[str]
     grants = resource_grants_repo()
     retired: list[str] = []
     for collection_id in connection_collection_ids(config):
-        if collection_id in routed_elsewhere or file_corpora_repo().get(collection_id) is None:
+        if collection_id in routed_elsewhere or file_corpora_repo().get(collection_id, include_deleted=True) is None:
             continue
+        _schedule_derived_purge(collection_id)
+        file_corpora_repo().soft_delete(collection_id)
         for grant in grants.list_all(resource_type=ResourceType.COLLECTION.value):
             if grant.get("resource_id") == collection_id and (grant.get("assigned_by") or "") == ACL_SYNC_SENTINEL:
                 grants.delete(grant["id"])
-        _schedule_derived_purge(collection_id)
-        file_corpora_repo().soft_delete(collection_id)
         retired.append(collection_id)
     return retired
