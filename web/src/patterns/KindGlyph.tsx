@@ -11,9 +11,12 @@ export type KindGlyphName =
   | 'recipe'
   | 'skill'
   | 'table'
+  | 'connection'
+  | 'app'
+  | 'collection'
+  | 'metric'
   | 'flag'
   | 'bulb'
-  | 'app'
   | 'fallback'
 
 export interface KindGlyphProps {
@@ -204,6 +207,73 @@ function SkillShape({ size }: ShapeProps) {
   )
 }
 
+function ConnectionShape({ size }: ShapeProps) {
+  return (
+    <Shape size={size}>
+      <path
+        d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"
+        stroke="currentColor"
+        strokeWidth={1.7}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"
+        stroke="currentColor"
+        strokeWidth={1.7}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Shape>
+  )
+}
+
+function AppShape({ size }: ShapeProps) {
+  return (
+    <Shape size={size}>
+      <rect
+        x={3.5}
+        y={4.5}
+        width={17}
+        height={15}
+        rx={2.5}
+        stroke="currentColor"
+        strokeWidth={1.6}
+      />
+      <path d="M3.5 9h17" stroke="currentColor" strokeWidth={1.6} />
+      <circle cx={6.6} cy={6.8} r={0.9} fill="currentColor" />
+    </Shape>
+  )
+}
+
+function CollectionShape({ size }: ShapeProps) {
+  return (
+    <Shape size={size}>
+      <path
+        d="M4 7.5A1.5 1.5 0 0 1 5.5 6h3.2a1.5 1.5 0 0 1 1.06.44L11 7.5h7.5A1.5 1.5 0 0 1 20 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5Z"
+        stroke="currentColor"
+        strokeWidth={1.6}
+        strokeLinejoin="round"
+      />
+      <path d="M4 10.5h16" stroke="currentColor" strokeWidth={1.6} />
+    </Shape>
+  )
+}
+
+function MetricShape({ size }: ShapeProps) {
+  return (
+    <Shape size={size}>
+      <path
+        d="M12 7.2C10.4 5.7 7.9 5.1 4 5.6v12.6c3.9-.5 6.4.1 8 1.6 1.6-1.5 4.1-2.1 8-1.6V5.6c-3.9-.5-6.4.1-8 1.6Z"
+        stroke="currentColor"
+        strokeWidth={1.6}
+        strokeLinejoin="round"
+      />
+      <path d="M12 7.2v12.6" stroke="currentColor" strokeWidth={1.6} />
+    </Shape>
+  )
+}
+
 function FlagShape({ size }: ShapeProps) {
   return (
     <Stroked size={size}>
@@ -216,17 +286,6 @@ function BulbShape({ size }: ShapeProps) {
   return (
     <Stroked size={size}>
       <path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z" />
-    </Stroked>
-  )
-}
-
-function AppShape({ size }: ShapeProps) {
-  return (
-    <Stroked size={size}>
-      <rect x={4} y={4} width={6.5} height={6.5} rx={1.6} />
-      <rect x={13.5} y={4} width={6.5} height={6.5} rx={1.6} />
-      <rect x={4} y={13.5} width={6.5} height={6.5} rx={1.6} />
-      <rect x={13.5} y={13.5} width={6.5} height={6.5} rx={1.6} />
     </Stroked>
   )
 }
@@ -250,9 +309,12 @@ const SHAPE: Record<KindGlyphName, (props: ShapeProps) => ReactElement> = {
   recipe: RecipeShape,
   skill: SkillShape,
   table: TableShape,
+  connection: ConnectionShape,
+  app: AppShape,
+  collection: CollectionShape,
+  metric: MetricShape,
   flag: FlagShape,
   bulb: BulbShape,
-  app: AppShape,
   fallback: FallbackShape,
 }
 

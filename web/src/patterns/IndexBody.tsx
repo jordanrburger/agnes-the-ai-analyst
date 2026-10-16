@@ -496,7 +496,7 @@ export function IndexResults<T>({
   if (state === 'ready') {
     return (
       <>
-        {results(rows)}
+        {rows.length > 0 && results(rows)}
         {rest.footer}
       </>
     )

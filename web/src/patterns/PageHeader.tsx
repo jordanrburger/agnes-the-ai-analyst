@@ -159,7 +159,18 @@ export function PageHeader({
       ) : (
         heading
       )}
-      {subtitle && <p className="page-header__subtitle">{subtitle}</p>}
+      {subtitle && (
+        <p
+          className={
+            typeof subtitle === 'string'
+              ? 'page-header__subtitle page-header__subtitle--text'
+              : 'page-header__subtitle'
+          }
+          title={typeof subtitle === 'string' ? subtitle : undefined}
+        >
+          {subtitle}
+        </p>
+      )}
     </>
   )
   if ((kind || mark) && !media) {
