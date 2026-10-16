@@ -372,6 +372,12 @@ def _session_transcript_exists(params: Mapping[str, str], user: dict[str, Any]) 
     return True
 
 
+def _artifact_action_exists(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    from src.repositories import artifacts_repo
+
+    return artifacts_repo().get(params["artifact_id"]) is not None
+
+
 def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_packages_repo
 
@@ -670,6 +676,9 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied
     ),
     "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
+    "artifact_action": EntityLookup(
+        exists=lambda value, user: False, not_found="artifact_not_found", exists_params=_artifact_action_exists
+    ),
     "session_transcript": EntityLookup(
         exists=lambda value, user: False, not_found="session_not_found", exists_params=_session_transcript_exists
     ),

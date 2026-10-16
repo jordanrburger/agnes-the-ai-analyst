@@ -3608,6 +3608,27 @@ def numbers(
     return response
 
 
+@router.get("/p/{share_id}/actions/{action_id}", dependencies=[Depends(_require_host_scope)])
+def open_action(request: Request, action_id: str, ctx: ReaderContext = _READ) -> Response:
+    """Sends the reader to the trusted action page on the main site; the document only ever links here."""
+    from src.artifacts import actions
+
+    if not actions.enabled() or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", action_id) or not main_origin():
+        raise ArtifactError("not_found", 404, "no such page")
+    target = f"{main_origin()}/artifacts/{quote(str(ctx.artifact['id']), safe='')}/actions/{action_id}"
+    results = [
+        (key, value)
+        for key, value in request.query_params.multi_items()
+        if re.fullmatch(r"r\.[A-Za-z_][A-Za-z0-9_]{0,31}", key) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value)
+    ][:16]
+    if results:
+        target += "?" + "&".join(f"{quote(key, safe='.')}={quote(value, safe='')}" for key, value in results)
+    response = RedirectResponse(target, status_code=303)
+    response.headers["cache-control"] = "private, no-store"
+    response.headers["referrer-policy"] = "no-referrer"
+    return response
+
+
 # ---------------------------------------------------------------------------
 # unlock
 # ---------------------------------------------------------------------------

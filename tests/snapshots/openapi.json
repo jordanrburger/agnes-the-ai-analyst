@@ -1853,6 +1853,18 @@
       },
       "ActionDeclaration": {
         "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -1867,6 +1879,42 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "runnable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runnable"
+          },
+          "template_current": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Current"
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PolicyTool"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools"
           }
         },
         "required": [
@@ -52351,6 +52399,71 @@
         "title": "PolicyPreviewRequest",
         "type": "object"
       },
+      "PolicyRule": {
+        "properties": {
+          "argument": {
+            "title": "Argument",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "fixed",
+              "allowed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "values": {
+            "items": {},
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "argument",
+          "kind",
+          "values"
+        ],
+        "title": "PolicyRule",
+        "type": "object"
+      },
+      "PolicyTool": {
+        "properties": {
+          "constraints": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyRule"
+            },
+            "title": "Constraints",
+            "type": "array"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          },
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_id",
+          "tool",
+          "constraints"
+        ],
+        "title": "PolicyTool",
+        "type": "object"
+      },
       "PreferredLanguage": {
         "description": "The caller's preferred language: `cs`, `en`, or null when not set.",
         "properties": {
@@ -52402,6 +52515,19 @@
       },
       "PrepareBody": {
         "properties": {
+          "expected_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version number the reader's page was rendered from; a different head is refused with 409.",
+            "title": "Expected Version"
+          },
           "results": {
             "additionalProperties": {
               "type": "string"
@@ -117964,6 +118090,15 @@
         "parameters": [
           {
             "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
             "name": "run_id",
             "required": true,
             "schema": {
@@ -118027,6 +118162,15 @@
         "description": "Allow or deny the one change a running action asks to make. `delivered` says the decision reached the\nagent's session, not that the agent applied it: poll the run for `resolved` and the final status.",
         "operationId": "answer_action_approval_api_artifacts__artifact_id__action_runs__run_id__approval_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "path",
             "name": "run_id",
@@ -118104,6 +118248,15 @@
         "parameters": [
           {
             "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
             "name": "run_id",
             "required": true,
             "schema": {
@@ -118178,6 +118331,15 @@
         "operationId": "list_actions_api_artifacts__artifact_id__actions_get",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -118233,6 +118395,15 @@
         "description": "Resolve the action's inputs from your own server-held results and show the exact task; nothing runs yet.",
         "operationId": "prepare_action_api_artifacts__artifact_id__actions__action_id__prepare_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "path",
             "name": "action_id",

@@ -70,6 +70,21 @@ def view(run: dict[str, Any], *, owner: bool, reveal: bool = True) -> dict[str, 
     return out
 
 
+def describe(version: dict[str, Any], action: dict[str, Any], reader: dict) -> dict[str, Any]:
+    from src.repositories import agents_repo
+
+    agent = agents_repo().get_runnable_by_slug(_reader_id(reader), action["agent_id"])
+    if agent is None:
+        return {"agent": None, "runnable": False, "template_current": False, "tools": []}
+    current = actions.template_fingerprint(agent["id"]) == action.get("fingerprint")
+    return {
+        "agent": {"id": agent["id"], "name": agent.get("name")},
+        "runnable": True,
+        "template_current": current,
+        "tools": actions.policy_tools(agent["id"]) if current else [],
+    }
+
+
 def payload_allowed(artifact: dict, reader: dict, http_request: Any = None) -> bool:
     from src.artifacts.live_data import live_data_service
     from src.source_access.refusals import SourceAccessRefusal
@@ -127,10 +142,22 @@ def _check_template(action: dict[str, Any], reader: dict, *, frozen_fingerprint:
 
 
 def prepare(
-    artifact: dict, reader: dict, action_id: str, result_ids: dict[str, str] | None, http_request: Any = None
+    artifact: dict,
+    reader: dict,
+    action_id: str,
+    result_ids: dict[str, str] | None,
+    http_request: Any = None,
+    expected_version: int | None = None,
 ) -> dict[str, Any]:
     actions.require_enabled()
     version = _head_version(artifact)
+    if expected_version is not None and int(version["number"]) != int(expected_version):
+        raise _refuse(
+            "action_version_changed",
+            409,
+            "the report was republished after you opened it",
+            hint="reload the report and open the action again",
+        )
     action = _declared(version, action_id)
     agent = _check_template(action, reader)
     result_ids = dict(result_ids or {})
@@ -180,6 +207,19 @@ def prepare(
     return {"state": "prepared", "run": view(run, owner=True)}
 
 
+def _announce(run: dict[str, Any] | None) -> None:
+    if run is not None and run.get("status") in OUTCOMES:
+        from src.artifacts import action_notify
+
+        action_notify.announce(run)
+
+
+def _finish(repo: Any, run_id: str, to_status: str, **kwargs: Any) -> dict[str, Any] | None:
+    row = repo.finish(run_id, to_status, **kwargs)
+    _announce(row)
+    return row
+
+
 def _settle(repo: Any, run: dict[str, Any]) -> dict[str, Any]:
     if run["status"] == "prepared" and run["prepared_expires_at"] <= datetime.now(UTC):
         expired = repo.finish(run["id"], "expired", from_statuses=("prepared",))
@@ -187,6 +227,7 @@ def _settle(repo: Any, run: dict[str, Any]) -> dict[str, Any]:
     if run["status"] == "running":
         stale = repo.mark_unknown_if_stale(run["id"], UNKNOWN_AFTER_SECONDS)
         if stale is not None:
+            _announce(stale)
             return stale
     return run
 
@@ -272,7 +313,7 @@ def confirm(artifact: dict, reader: dict, run_id: str, payload_hash: str) -> dic
 
         jobs_repo().enqueue(JOB_KIND, {"run_id": run_id}, max_attempts=1, idempotency_key=f"{JOB_KIND}:{run_id}")
     except Exception as exc:
-        repo.finish(run_id, "failed", from_statuses=("running",), error_code="start_not_queued")
+        _finish(repo, run_id, "failed", from_statuses=("running",), error_code="start_not_queued")
         raise _refuse(
             "action_start_failed", 503, "the action could not be queued", hint="try again in a moment"
         ) from exc
@@ -293,7 +334,7 @@ async def start_run(manager: Any, run_id: str) -> str:
     current = await asyncio.to_thread(actions.template_fingerprint, run["agent_id"])
     if current is None or current != run["template_fingerprint"]:
         await asyncio.to_thread(
-            repo.finish, run_id, "failed", from_statuses=("running",), error_code="action_template_changed"
+            _finish, repo, run_id, "failed", from_statuses=("running",), error_code="action_template_changed"
         )
         return "failed"
     payload = run["frozen_payload"]
@@ -313,16 +354,16 @@ async def start_run(manager: Any, run_id: str) -> str:
             on_created=bind,
         )
     except ActionModeRefused as exc:
-        await asyncio.to_thread(repo.finish, run_id, "failed", from_statuses=("running",), error_code=exc.code)
+        await asyncio.to_thread(_finish, repo, run_id, "failed", from_statuses=("running",), error_code=exc.code)
         return "failed"
     except UserMessagePersistedButUndelivered:
         await asyncio.to_thread(
-            repo.finish, run_id, "unknown", from_statuses=("running",), error_code="task_delivery_unconfirmed"
+            _finish, repo, run_id, "unknown", from_statuses=("running",), error_code="task_delivery_unconfirmed"
         )
         return "unknown"
     except Exception:
         await asyncio.to_thread(
-            repo.finish, run_id, "failed", from_statuses=("running",), error_code="session_start_failed"
+            _finish, repo, run_id, "failed", from_statuses=("running",), error_code="session_start_failed"
         )
         return "failed"
     return "started"
@@ -334,9 +375,9 @@ def settle_failed_start(run_id: str) -> str | None:
     if run is None or run["status"] != "running":
         return None
     if run.get("session_id"):
-        repo.finish(run_id, "unknown", from_statuses=("running",), error_code="start_interrupted")
+        _finish(repo, run_id, "unknown", from_statuses=("running",), error_code="start_interrupted")
         return "unknown"
-    repo.finish(run_id, "failed", from_statuses=("running",), error_code="start_failed")
+    _finish(repo, run_id, "failed", from_statuses=("running",), error_code="start_failed")
     return "failed"
 
 
@@ -363,8 +404,13 @@ def record_outcome(
 ) -> dict[str, Any] | None:
     if to_status not in OUTCOMES:
         raise ValueError(f"not an outcome: {to_status}")
-    return _repo().finish(
-        run_id, to_status, from_statuses=("running", "unknown"), external_link=external_link, error_code=error_code
+    return _finish(
+        _repo(),
+        run_id,
+        to_status,
+        from_statuses=("running", "unknown"),
+        external_link=external_link,
+        error_code=error_code,
     )
 
 

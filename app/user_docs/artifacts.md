@@ -531,11 +531,23 @@ version) and publish with `agnes artifact update <id> --actions actions.json`
 or the `actions` field of the API and the `artifact_update` tool. A doubled brace writes a literal
 brace.
 
+A reader opens an action from the report: the author puts
+`<agnes-action action="file-issue" label="File an issue"></agnes-action>` in
+the document, which draws a button that opens {{ brand }}'s own action page in a
+new tab (`/artifacts/<id>/actions/<action id>`). The button only opens that
+page; it shows no status and carries no numbers. To use a particular
+result of a filtered table or chart, the author can add
+`results="revenue=<result id>"`, which hands over only that result's opaque id.
+The page lists the agent, the tools it may call and the limits on their
+arguments, so you know what the action can do before you start it.
+
 A reader **prepares** an action first. {{ brand }} takes the numbers from
 that reader's own results on the server, never from the page, and shows the
-exact task, how many rows each input has, whether it was cut short and when it
-was computed. Nothing runs and nothing is recomputed between the preview and
-the confirmation. **Confirming** (only from a signed-in browser session, never
+exact task, how many rows each input has, whether it was cut short, whether
+the numbers are verified and when they were computed. If the report was
+republished while the page was open, preparing is refused and you open the
+action again on the current version. Nothing runs and nothing is recomputed
+between the preview and the confirmation. **Confirming** (only from a signed-in browser session, never
 with a token or from an agent) starts the pinned agent with that task. One run
 exists per action and reader for per-reader data, or per set of numbers for
 shared data, so a second click returns the same run.
@@ -548,6 +560,15 @@ that differs from what you approved, a second change in the same run, or an
 approval you did not answer in time is refused. A change too large to show in
 full is refused rather than shortened. Only the person who started the run can
 approve it, and only from a signed-in browser session.
+
+After you confirm, the action page follows the run by itself. When the agent
+asks to make its change, the page shows the system, the tool and every
+argument in full, with **Allow** and **Deny**. Your answer is shown as
+delivered to the agent first and as acted on once the agent has done so. When
+the run ends you get a notification in your inbox that opens the run page,
+where the link to what was created, if any, opens in a new tab. If a run first
+reads `unknown` and a later check finds the change was made, you are notified
+again.
 
 The status of a run is `running`, `succeeded` (the change was made and the
 system confirmed it), `failed` (nothing was changed, for example because no
