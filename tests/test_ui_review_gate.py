@@ -47,6 +47,15 @@ def test_turn_with_unreviewed_ui_changes_is_held_once_and_released_by_a_review()
     assert gate.stop_decision([], "", {}, stop_hook_active=False) is None
 
 
+def test_a_small_ui_change_waits_for_the_next_review_unless_it_adds_a_file():
+    paths, digest = [ROUTE], "abc"
+    small = gate.SMALL_CHANGE_LINES - 1
+    assert gate.lines_changed("a\nb\n", "a\nc\nd\n") == 3
+    assert gate.stop_decision(paths, digest, {}, False, changed_lines=small, new_files=[]) is None
+    assert gate.stop_decision(paths, digest, {}, False, changed_lines=small, new_files=[ROUTE]) is not None
+    assert gate.stop_decision(paths, digest, {}, False, changed_lines=gate.SMALL_CHANGE_LINES, new_files=[]) is not None
+
+
 def test_a_new_shared_pattern_needs_the_persons_approval():
     paths = ["web/src/patterns/ExportPanel.tsx"]
     asked = gate.new_pattern_decision(paths, {}, codex=False)

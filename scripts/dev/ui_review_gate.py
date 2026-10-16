@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import subprocess
@@ -15,6 +16,7 @@ REVIEWER = "agnes-reviewer-ui"
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-ui-review-gate"
 BASE_CANDIDATES = ("origin/main", "main")
 LISTED_PATHS = 20
+SMALL_CHANGE_LINES = 20
 PATCH_TARGETS = ("*** Add File: ", "*** Update File: ", "*** Move to: ")
 NEW_FILE_PREFIX = "*** Add File: "
 PATTERNS_DIR = "web/src/patterns/"
@@ -72,6 +74,45 @@ def ui_changes(root: Path) -> tuple[list[str], str]:
         file = root / rel
         digest.update(file.read_bytes() if file.is_file() else b"<deleted>")
     return paths, digest.hexdigest() if paths else ""
+
+
+def read_text(path: Path) -> str:
+    try:
+        return path.read_text(errors="replace") if path.is_file() else ""
+    except OSError:
+        return ""
+
+
+def base_text(root: Path, base: str, rel: str) -> str | None:
+    return _git(str(root), "show", f"{base}:{rel}")
+
+
+def snapshot(root: Path, paths: list[str]) -> dict[str, str]:
+    return {rel: read_text(root / rel) for rel in paths}
+
+
+def lines_changed(old: str, new: str) -> int:
+    diff = difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
+    return sum(1 for line in diff if line[:1] in "+-" and not line.startswith(("+++", "---")))
+
+
+def change_since_review(root: Path, paths: list[str], reviewed: dict[str, str] | None) -> tuple[int, list[str]]:
+    base = merge_base(root) or "HEAD"
+    total = 0
+    new_files = []
+    for rel in sorted({*paths, *(reviewed or {})}):
+        current = read_text(root / rel)
+        if reviewed is not None and rel in reviewed:
+            before = reviewed[rel]
+        else:
+            at_base = base_text(root, base, rel)
+            if at_base is None:
+                if (root / rel).is_file():
+                    new_files.append(rel)
+                continue
+            before = at_base
+        total += lines_changed(before, current)
+    return total, new_files
 
 
 def state_path(session_id: str) -> Path:
@@ -198,8 +239,17 @@ def record_read(rel: str | None, state: dict, actor: str) -> bool:
     return True
 
 
-def stop_decision(paths: list[str], digest: str, state: dict, stop_hook_active: bool) -> dict | None:
+def stop_decision(
+    paths: list[str],
+    digest: str,
+    state: dict,
+    stop_hook_active: bool,
+    changed_lines: int = SMALL_CHANGE_LINES,
+    new_files: list[str] | None = None,
+) -> dict | None:
     if not paths or stop_hook_active or state.get("reviewed") == digest:
+        return None
+    if changed_lines < SMALL_CHANGE_LINES and not new_files:
         return None
     listed = "\n".join(f"- {p}" for p in paths[:LISTED_PATHS])
     more = f"\n- and {len(paths) - LISTED_PATHS} more" if len(paths) > LISTED_PATHS else ""
@@ -246,12 +296,17 @@ def handle(event: str, payload: dict) -> dict | None:
         return None
     if event == "subagent-stop":
         if str(payload.get("agent_type", "")).endswith(REVIEWER):
-            state["reviewed"] = ui_changes(root)[1]
+            paths, digest = ui_changes(root)
+            state["reviewed"] = digest
+            state["reviewed_files"] = snapshot(root, paths)
             save_state(session_id, state)
         return None
     if event == "stop":
         paths, digest = ui_changes(root)
-        return stop_decision(paths, digest, state, bool(payload.get("stop_hook_active")))
+        if not paths or state.get("reviewed") == digest:
+            return None
+        changed, new_files = change_since_review(root, paths, state.get("reviewed_files"))
+        return stop_decision(paths, digest, state, bool(payload.get("stop_hook_active")), changed, new_files)
     return None
 
 

@@ -15,7 +15,9 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
   main (committed or not) and `agnes-reviewer-ui` has not reviewed that exact
   state, the turn cannot end until the agent runs it and fixes what it finds.
   It asks once per turn, so a review that leaves something unfixed never traps
-  the session; the agent tells the person what was left and why.
+  the session; the agent tells the person what was left and why. A small
+  change (under 20 changed lines since the last review, no new file) waits:
+  it is reviewed with the next bigger change, or by `/agnes-review`.
 
 ## Procedure
 
