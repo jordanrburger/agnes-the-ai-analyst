@@ -5,13 +5,12 @@
   },
   "route": {
     "spa": true,
-    "title": "Data apps",
+    "title": "Apps",
     "chrome": "app",
-    "admin": false,
-    "redirect": "data_apps_library"
+    "admin": false
   },
   "gate": {
-    "skip": "/apps redirects to /library?section=data_app whenever the viewer can see a data app, and the gate seeds one (web/gates/seed/data-app.ts) for /apps/detail/{slug}, so neither head renders here; its empty state was compared before the gate server enabled data apps, and the apps list is gated as the data-app section of /library.",
+    "skip": "The apps list is not compared yet: /apps now renders its own list, and the gate seed has not been re-run against it.",
     "maxDiffRatio": 0.001,
     "masks": [
       "thead"

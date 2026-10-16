@@ -1,15 +1,12 @@
 import { MutationCache, QueryClient } from '@tanstack/react-query'
 import { toast } from '../patterns/toast'
+import { humanError } from './errorMessages'
+import { ApiError } from './errors'
 
 declare module '@tanstack/react-query' {
   interface Register {
     mutationMeta: { errorShownInline?: boolean }
   }
-}
-
-function failureText(error: unknown): string {
-  const detail = error instanceof Error ? error.message : String(error)
-  return detail ? `That did not work: ${detail}` : 'That did not work'
 }
 
 export function createQueryClient(): QueryClient {
@@ -18,9 +15,12 @@ export function createQueryClient(): QueryClient {
     mutationCache: new MutationCache({
       onError: (error, _variables, _context, mutation) => {
         if (mutation.options.onError || mutation.meta?.errorShownInline) return
-        toast.error(failureText(error), {
-          description: 'Try again. If it keeps failing, reload the page.',
-        })
+        toast.error(
+          humanError(error),
+          error instanceof ApiError
+            ? undefined
+            : { description: 'Try again. If it keeps failing, reload the page.' },
+        )
       },
     }),
   })

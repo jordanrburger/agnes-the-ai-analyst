@@ -297,7 +297,6 @@
                         else (rail_library_bands and _band_on_memory) %}
     {% set _on_library = (_path.startswith('/library') or _path == '/artefacts'
                          or (not named_browse_destinations and _on_definitions)
-                         or _path.startswith('/apps/detail')
                          or (not named_browse_destinations and (
                              _path.startswith('/catalog') or _path.startswith('/memory/d') or _path.startswith('/marketplace')
                          )))
@@ -306,6 +305,7 @@
        is its second tab, not a different destination. #}
     {% set _on_agents = _path == '/agents' or _path.startswith('/agents/') %}
     {% set _on_artifacts = _path.startswith('/artifacts') %}
+    {% set _on_apps = _path == '/apps' or _path.startswith('/apps/') %}
     {% set _on_decisions = _path == '/decisions' or _path.startswith('/decisions/') %}
     {% set _on_wallet = _path == '/wallet' or _path.startswith('/wallet/') %}
     {# The Agents row, captured ONCE and emitted in exactly one zone: with
@@ -462,6 +462,12 @@
         <a class="rail-i {% if _on_artifacts %}on{% endif %}" href="/artifacts" id="nav-artifacts"{% if _on_artifacts %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M8 9h8M8 13h8M8 17h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
             <span class="rail-i-label">Artifacts</span>
+        </a>
+        {% endif %}
+        {% if data_apps_enabled() %}
+        <a class="rail-i {% if _on_apps %}on{% endif %}" href="/apps" id="nav-apps"{% if _on_apps %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/></svg>
+            <span class="rail-i-label">Apps</span>
         </a>
         {% endif %}
         {% if can_company_decisions %}

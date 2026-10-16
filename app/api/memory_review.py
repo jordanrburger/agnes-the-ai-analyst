@@ -27,6 +27,7 @@ from src.repositories import (
     memory_checks_repo,
     memory_item_usage_repo,
     memory_items_repo,
+    users_repo,
 )
 from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED, STATUS_VERIFIED
 from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
@@ -51,6 +52,7 @@ class MemoryEvidenceOut(BaseModel):
     source: str | None
     thread_id: str | None
     user_id: str | None
+    user_name: str | None = None
     signal_kind: str | None
     statement: str
     evidence_quote: str
@@ -107,6 +109,7 @@ class MemoryProposalSummaryOut(BaseModel):
     directive_findings: list[dict[str, Any]]
     policy_decision: str | None
     decided_by: str | None
+    decided_by_name: str | None = None
     decided_at: str | None
     decision_note: str | None
     created_at: str | None
@@ -330,6 +333,7 @@ def _summary(
     evaluation: dict[str, Any] | None,
     sharing: DomainSharing,
     evidence: Mapping[str, Any] | None = None,
+    names: Mapping[str, str | None] | None = None,
 ) -> dict[str, Any]:
     payload = row.get("payload") or {}
     audience = str(payload.get("audience") or "all")
@@ -354,6 +358,7 @@ def _summary(
         "directive_findings": list(row.get("directive_findings") or []),
         "policy_decision": row.get("policy_decision"),
         "decided_by": row.get("decided_by"),
+        "decided_by_name": (names or {}).get(row.get("decided_by") or ""),
         "decided_at": _iso(row.get("decided_at")),
         "decision_note": row.get("decision_note"),
         "created_at": _iso(row.get("created_at")),
@@ -390,19 +395,35 @@ def _verification(row: dict[str, Any] | None) -> MemoryVerificationOut | None:
     return MemoryVerificationOut.model_validate({**fields, "evaluation_id": row["id"]})
 
 
-def _evidence(row: dict[str, Any]) -> MemoryEvidenceOut:
+def _user_names(user_ids: Collection[str | None]) -> dict[str, str | None]:
+    ids = sorted({str(i) for i in user_ids if i})
+    if not ids:
+        return {}
+    return {
+        user_id: (info.get("name") or "").strip() or info.get("email") or None
+        for user_id, info in users_repo().get_info_by_ids(ids).items()
+    }
+
+
+def _evidence(row: dict[str, Any], names: Mapping[str, str | None]) -> MemoryEvidenceOut:
     return MemoryEvidenceOut.model_validate(
-        {**_fields(MemoryEvidenceOut, row, "conversation_end"), "withdrawn_at": _iso(row.get("withdrawn_at"))}
+        {
+            **_fields(MemoryEvidenceOut, row, "conversation_end"),
+            "withdrawn_at": _iso(row.get("withdrawn_at")),
+            "user_name": names.get(row.get("user_id") or ""),
+        }
     )
 
 
 def _proposal(row: dict[str, Any]) -> MemoryProposalOut:
     latest = memory_checks_repo().latest_evaluation(row["id"])
     evidence = improvement_proposals_repo().evidence_summary([row["id"]]).get(row["id"])
+    rows = row.get("evidence") or []
+    names = _user_names([*(e.get("user_id") for e in rows), row.get("decided_by")])
     return MemoryProposalOut.model_validate(
         {
-            **_summary(row, latest, DomainSharing.load(), evidence),
-            "evidence": [_evidence(e) for e in row.get("evidence") or []],
+            **_summary(row, latest, DomainSharing.load(), evidence, names),
+            "evidence": [_evidence(e, names) for e in rows],
             "verification": _verification(latest),
         }
     )
@@ -508,9 +529,12 @@ def list_memory_proposals(
     evaluations = memory_checks_repo().latest_evaluations(ids)
     evidence = improvement_proposals_repo().evidence_summary(ids)
     sharing = DomainSharing.load()
+    names = _user_names([r.get("decided_by") for r in rows])
     return MemoryProposalListResponse(
         proposals=[
-            MemoryProposalSummaryOut.model_validate(_summary(r, evaluations.get(r["id"]), sharing, evidence.get(r["id"])))
+            MemoryProposalSummaryOut.model_validate(
+                _summary(r, evaluations.get(r["id"]), sharing, evidence.get(r["id"]), names)
+            )
             for r in rows
         ]
     )
@@ -625,11 +649,12 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
     evidence = improvement_proposals_repo().evidence_for_proposals(
         [pid for pid in proposal_ids if pid not in hidden], limit=ITEM_EVIDENCE_SHOWN
     )
+    names = _user_names([e.get("user_id") for e in evidence])
     return MemoryItemDetailOut.model_validate(
         {
             **_item(row, hidden, DomainSharing.load()).model_dump(),
             "revisions": [_revision(r, hidden) for r in revisions],
-            "evidence": [_evidence(e) for e in evidence],
+            "evidence": [_evidence(e, names) for e in evidence],
         }
     )
 

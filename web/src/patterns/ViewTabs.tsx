@@ -15,6 +15,7 @@ export interface ViewTab {
   id: string
   label: string
   count?: number
+  countTone?: 'info'
   href: string
   changed?: boolean
   saved?: boolean
@@ -67,7 +68,11 @@ function ViewLabel({ view }: { view: ViewTab }) {
       <span className="tw:max-w-40 tw:truncate" title={view.label}>
         {view.label}
       </span>
-      {view.count !== undefined && <span className="tab-strip__count">{view.count}</span>}
+      {view.count !== undefined && (
+        <span className="tab-strip__count" data-tone={view.countTone}>
+          {view.count}
+        </span>
+      )}
       {view.changed && <ChangedDot name={view.label} />}
     </>
   )

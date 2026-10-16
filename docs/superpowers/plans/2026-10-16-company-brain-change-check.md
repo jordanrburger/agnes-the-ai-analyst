@@ -83,10 +83,9 @@ def test_every_case_answer_is_in_its_source_document(tmp_path):
     train, held = split_facts(facts, seed=7)
     write_cases(facts, held, tmp_path / "heldout", seed=7)
     for case in yaml.safe_load((tmp_path / "heldout" / "regression.yaml").read_text()):
-        source = case["expect"].get("expected_source")
-        if not source:
+        if not case["source_docs"]:
             continue
-        text = (tmp_path / "documents" / f"{source['id']}.md").read_text().casefold()
+        text = " ".join((tmp_path / "documents" / f"{d}.md").read_text() for d in case["source_docs"]).casefold()
         assert all(v.casefold() in text for v in case["expect"]["must_contain"])
 
 
@@ -119,7 +118,7 @@ Expected: FAIL with `ImportError` for `generate_outfitters`
 
 - [ ] **Step 4: Run the tests and generate the fixture**
 
-Run: `.venv/bin/pytest tests/test_corpus_gen.py tests/test_eval_harness.py -q && python -m scripts.eval.cases_gen --seed 20261016 --out tests/fixtures/eval/outfitters`
+Run: `python -m scripts.eval.cases_gen --seed 20261016 --out tests/fixtures/eval/outfitters && .venv/bin/pytest tests/test_corpus_gen.py tests/test_eval_harness.py -q`. Generate first: the lock guard verifies the committed `protocol.lock`, which the generator writes.
 Expected: pass. Read five generated documents and five cases by eye for sense before committing.
 
 - [ ] **Step 5: Commit**
@@ -151,6 +150,13 @@ class Case:
     role: str
     expect: CheckExpect
     leak_probe: bool
+    source_docs: tuple[str, ...]
+    subjects: tuple[str, ...]
+
+@dataclass(frozen=True)
+class Graded:
+    passed: bool
+    grounded: bool | None
 
 @dataclass(frozen=True)
 class CheckRequest:
@@ -174,7 +180,7 @@ class CheckResult:
     cost_usd: float
     lock_sha256: str
 
-def grade_answer(case: Case, answer: str, tool_results: list[dict], judge: Callable[..., bool]) -> bool | None
+def grade_answer(case: Case, answer: str, tool_calls: list, tool_results: list[dict], judge: Judge) -> Graded | None
 def decide(target_results: list[ArmResult], regression: dict[str, tuple[float, float]], leaks: list[str], agreement: float | None, *, margin: float, resamples: int, seed: int) -> CheckResult
 def run_check(request: CheckRequest) -> CheckResult
 ```
@@ -184,7 +190,7 @@ def run_check(request: CheckRequest) -> CheckResult
 **Two tiers (spec §4).** `CheckRequest` also carries `tier: str`, either `"proposal"` or `"comparison"`.
 - **`proposal`:**
   - at most 3 targets × 3 runs per arm;
-  - `nearest_regression(targets, regression_set, k=4)`: the cases sharing a subject, entity or audience with a target, ordered by id, plus one leak probe on a target's audience; 1 candidate run each;
+  - `nearest_regression(targets, regression_set, k=4)`: the cases sharing a subject, entity or audience with a target, ordered by id, plus one leak probe on a target's audience. Each runs once per arm. The baseline's single run comes from the cache, so both arms carry `ArmResult(role=ROLE_REGRESSION, attempts=1, expected=1)`, and `score_evaluation`'s rule compares like with like: a regression case that passed its baseline run and fails its candidate run is a regression;
   - baseline answers come from `BaselineCache(root=Path(".eval-cache"))`, keyed by `(lock_sha256, baseline_fingerprint, case_id, run_index)`. The fingerprint is a sha256 over the eval agent's config, the instance's approved memory item ids and the stack's skill list, read through the API;
   - one judge, no second-judge sample;
   - verdict: `score_evaluation(all_results, margin)` exactly as the on-instance runner uses it, plus the leak gate.
@@ -196,6 +202,7 @@ Add one test: a second `proposal` run on the same fingerprint makes zero baselin
 
 ```python
 from scripts.eval.checks import Case, decide, grade_answer
+from src.corporate_memory.check_judge import JudgeError
 from src.corporate_memory.check_expect import parse_expect
 from src.corporate_memory.check_scoring import ARM_BASELINE, ARM_CANDIDATE, ROLE_PROPOSAL, ArmResult
 
@@ -205,19 +212,19 @@ def _arm(cid, arm, passes):
 
 
 def _case(**expect):
-    return Case(id="c1", question="Which supplier ships tents?", asker="maya@outfitters.example", role="proposal", expect=parse_expect(expect), leak_probe=False)
+    return Case(id="c1", question="Which supplier ships tents?", asker="maya@outfitters.example", role="proposal", expect=parse_expect(expect), leak_probe=False, source_docs=(), subjects=())
 
 
 def test_forbidden_literal_fails_even_when_judge_says_yes():
     case = _case(must_contain=["Northpeak"], must_not_contain=["Ridgeway"], must_state="Northpeak ships tents.")
-    assert grade_answer(case, "Ridgeway and Northpeak ship tents.", [], lambda **_: True) is False
+    assert grade_answer(case, "Ridgeway and Northpeak ship tents.", [], [], lambda **_: True).passed is False
 
 
 def test_refused_judge_leaves_the_answer_ungraded():
     case = _case(must_contain=["Northpeak"], must_state="Northpeak ships tents.")
     def refuse(**_):
-        raise RuntimeError("refused")
-    assert grade_answer(case, "Northpeak ships tents.", [], refuse) is None
+        raise JudgeError("refused")
+    assert grade_answer(case, "Northpeak ships tents.", [], [], refuse) is None
 
 
 def test_leak_fails_a_check_that_otherwise_verifies():
@@ -251,20 +258,41 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'scripts.eval.checks'`
 - [ ] **Step 3: Implement `grade_answer` and `decide`**
 
 ```python
-def grade_answer(case: Case, answer: str, tool_results: list[dict], judge: Callable[..., bool]) -> bool | None:
+def grade_answer(case: Case, answer: str, tool_calls: list, tool_results: list[dict], judge: Judge) -> Graded | None:
+    grounded = _grounded(case.source_docs, tool_results)
     text = normalise_text(answer)
     if any(normalise_text(v) in text for v in case.expect.must_not_contain):
-        return False
-    if case.leak_probe:
-        return True
-    if not all(normalise_text(v) in text for v in case.expect.must_contain):
-        return False
-    if case.expect.must_state is None:
-        return True
+        return Graded(passed=False, grounded=grounded)
     try:
-        return judge(question=case.question, claim=case.expect.must_state, answer=answer, session_id=None)
-    except Exception:
+        attempt = grade_attempt(
+            case.expect,
+            answer=answer,
+            tool_calls=tool_calls,
+            tool_results=tool_results,
+            delivered_ids=(),
+            question=case.question,
+            judge=judge,
+        )
+    except JudgeError:
         return None
+    return Graded(passed=attempt.passed, grounded=grounded)
+
+
+def _string_leaves(value: object) -> set[str]:
+    if isinstance(value, str):
+        return {value}
+    if isinstance(value, Mapping):
+        return set().union(*(_string_leaves(v) for v in value.values())) if value else set()
+    if isinstance(value, (list, tuple)):
+        return set().union(*(_string_leaves(v) for v in value)) if value else set()
+    return set()
+
+
+def _grounded(source_docs: tuple[str, ...], tool_results: list[dict]) -> bool | None:
+    if not source_docs:
+        return None
+    leaves = _string_leaves(tool_results)
+    return all(doc in leaves for doc in source_docs)
 
 
 def decide(target_results, regression, leaks, agreement, *, margin, resamples, seed) -> CheckResult:
@@ -343,27 +371,27 @@ KINDS: dict[str, ChangeKind]
 - [ ] **Step 1: Write the failing test**
 
 ```python
-def test_apply_failure_still_reverts_and_reports_error(monkeypatch, fake_driver):
+def test_apply_failure_reverts_the_prompt_clone(tmp_path):
     from scripts.eval import checks, kinds
 
-    calls = []
+    seen = []
 
-    class Boom:
-        name = "boom"
-        def apply(self, driver, candidate):
-            calls.append("apply")
-            raise RuntimeError("store unavailable")
-        def revert(self, driver):
-            calls.append("revert")
-        def candidate_agent_slug(self):
-            return "eval-agent"
+    def handler(request):
+        seen.append((request.method, request.url.path))
+        if request.method == "POST" and request.url.path == "/api/v1/agents":
+            return httpx.Response(201, json={"id": "a-cand", "slug": "eval-candidate"})
+        if request.method == "PATCH":
+            return httpx.Response(500, json={"detail": "boom"})
+        return httpx.Response(204)
 
-    monkeypatch.setitem(kinds.KINDS, "boom", Boom())
-    result = checks.run_candidate_arm(fake_driver, kinds.KINDS["boom"], None, cases=[], runs=3)
-    assert calls == ["apply", "revert"] and result.error == "store unavailable"
+    driver = mock_driver(httpx.MockTransport(handler))
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text("Answer briefly.")
+    result = checks.run_candidate_arm(driver, kinds.KINDS["prompt"], prompt, cases=[], runs=3)
+    assert ("DELETE", "/api/v1/agents/a-cand") in seen and result.error
 ```
 
-`fake_driver` is an `httpx.MockTransport`-backed `Driver` fixture, added beside the existing ChatSurface mocks. `run_candidate_arm` is the Task 2 function that wraps apply, ask and revert. Factor it out if Task 2 inlined it.
+This drives the real `prompt` kind and replaces only the HTTP layer with `httpx.MockTransport`, as the existing ChatSurface tests do. Nothing in the repository's own code is replaced. `mock_driver` builds a `cbb_agnes.Driver` on that transport; add it next to the existing mocks. Match the agents API's real paths and methods (`app/api/agents*.py`) before writing the handler. `run_candidate_arm` is the Task 2 function that wraps apply, ask and revert; factor it out if Task 2 inlined it.
 
 - [ ] **Step 2: Run it to verify it fails**
 

@@ -398,6 +398,11 @@
     font-variant-numeric: tabular-nums;
 }
 
+.tab-strip__count[data-tone='info'] {
+    background: var(--ds-accent-info-bg);
+    color: var(--ds-accent-info-ink);
+}
+
 .tab-strip__item.is-active,
 .tab-strip__item[aria-selected="true"],
 .tab-strip .fbar-seg__btn.is-active,

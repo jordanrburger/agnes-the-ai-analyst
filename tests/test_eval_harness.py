@@ -1618,3 +1618,7 @@ def test_judge_refuses_a_missing_credential_before_building_any_client(tmp_path,
     assert run_eval.main([*base, "--provider", "vertex", "--vertex-project", "bad/project", "--vertex-region", "global"]) == 2
     assert "bad/project" in capsys.readouterr().err
     assert built == []
+
+
+def test_outfitters_protocol_lock_matches_committed_files():
+    verify_lock(load_lock(Path(__file__).resolve().parent / "fixtures" / "eval" / "outfitters" / "protocol.lock"))

@@ -109,9 +109,6 @@
     "src/features/connection-detail/sections.tsx": {
       "a": 2
     },
-    "src/features/data-app-detail/sections.tsx": {
-      "a": 1
-    },
     "src/features/data-apps-index/columns.tsx": {
       "a": 2
     },
