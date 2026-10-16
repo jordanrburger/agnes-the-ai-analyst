@@ -33,7 +33,7 @@ on:
   # train, and what makes `main`'s `strict` up-to-date rule redundant (#2295).
   merge_group:
   schedule:
-    - cron: "0 3 * * *"  # Nightly at 03:00 UTC — runs docker-e2e
+    - cron: "0 3 * * *"
   workflow_dispatch:
 
 # One CI run per pull request at a time. Without this, a measured 16-hour
