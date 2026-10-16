@@ -81,6 +81,11 @@ jobs:
     if: ${{ !cancelled() && (needs.decide.result != 'success' || needs.decide.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      matrix:
+        shard: [1, 2]
+    name: frontend-gates (${{ matrix.shard }}/2)
     defaults:
       run:
         shell: bash
@@ -153,7 +158,7 @@ jobs:
         working-directory: web
         env:
           CI: "1"
-        run: pnpm gates
+        run: pnpm gates --shard=${{ matrix.shard }}/2
 
       - name: Stop Agnes
         if: always()
@@ -165,7 +170,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: frontend-gates-pixel-report
+          name: frontend-gates-pixel-report-${{ matrix.shard }}
           path: |
             web/gates/output/pixel-report.md
             web/gates/output/diffs
@@ -176,7 +181,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: frontend-gates-output
+          name: frontend-gates-output-${{ matrix.shard }}
           path: |
             web/gates/output/diffs
             web/gates/output/structure
