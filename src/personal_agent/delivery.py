@@ -351,7 +351,7 @@ def _conversation_step(
             _announce_conversation(row, session_id)
     elif not _has_external_pending(row):
         return {"skipped": "not_pending"}, row
-    return None, {**row, "inbox_state": "sent", "url": conversation.link(session_id)}
+    return None, {**row, "inbox_state": "sent", "url": conversation.absolute_link(session_id)}
 
 
 def _target_for(repo: Any, row: dict[str, Any]) -> tuple[str, str] | dict[str, Any] | None:

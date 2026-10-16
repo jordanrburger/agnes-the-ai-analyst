@@ -22,6 +22,20 @@ def link(session_id: str) -> str:
     return f"/chat?session={quote(session_id, safe='')}"
 
 
+def absolute_link(session_id: str) -> str:
+    from app.auth.public_url import pinned_public_base_url, shareable_origin
+
+    origin = shareable_origin() or pinned_public_base_url()
+    return f"{origin.rstrip('/')}{link(session_id)}" if origin else link(session_id)
+
+
+def _may_chat(user_id: str) -> bool:
+    from app.auth.access import can_access
+    from app.resource_types import ResourceType
+
+    return bool(can_access(user_id, ResourceType.CHAT.value, "chat"))
+
+
 def _person(user_id: str) -> tuple[str, str] | None:
     from src.repositories import personal_agents_repo, users_repo
 
@@ -42,7 +56,7 @@ def _new_session_id() -> str | None:
 
 def resolve_main(user_id: str) -> str | None:
     person = _person(user_id)
-    if person is None:
+    if person is None or not _may_chat(user_id):
         return None
     email, agent_id = person
     try:
@@ -64,7 +78,7 @@ def still_bound(user_id: str, session_id: str) -> bool:
     from src.voice.instructions import InstructionAccessDenied, assert_email_may_use
 
     person = _person(user_id)
-    if person is None:
+    if person is None or not _may_chat(user_id):
         return False
     email, agent_id = person
     try:
