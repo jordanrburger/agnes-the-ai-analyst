@@ -110,6 +110,11 @@ class ChatSession:
     origin: Optional[str] = None
     private_since: datetime | None = None
     delegated_from: str | None = None
+    agent_thread: str | None = None
+    thread_agent_post_seq: int = 0
+    thread_read_seq: int = 0
+    thread_segment_started_at: datetime | None = None
+    thread_segment_token_base: int = 0
 
 
 @dataclass

@@ -22,6 +22,11 @@ from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_cha
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import agent_run_cancel, inbound
+from app.chat.agent_conversations import (
+    DEFAULT_PAGE_SIZE,
+    is_main_conversation,
+    refuse_main_conversation,
+)
 from app.chat.agent_display import (
     AgentDisplay,
     hidden_session_agent_ids,
@@ -2108,6 +2113,7 @@ async def set_session_archived(
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
     if body.archived:
+        refuse_main_conversation(s)
         # Archiving is not a teardown PROMISE, but it must not hide a live
         # sandbox: an archived conversation leaves the normal history, so a
         # runner that survived it is attached to something nobody looks at
@@ -2194,6 +2200,7 @@ async def delete_session_permanently(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    refuse_main_conversation(s)
     if require_archived and not getattr(s, "archived", False):
         # The early, friendly refusal. NOT the enforcement — that is the
         # `require_archived=` on the delete below, which decides the
@@ -2970,6 +2977,38 @@ def _artifact_subject_ref(session: Any) -> str | None:
     return None
 
 
+async def _newest_first_page(repo: Any, s: Any, user: dict, *, before: str | None, limit: int | None) -> dict:
+    """A main conversation's history, newest page first: ``before`` names the
+    oldest message the client already holds and the page ends just under it.
+    The page is returned oldest first, with ``has_more`` and ``next_before``
+    for the next older page."""
+    from app.cursor import raise_invalid_cursor
+    from src.repositories import agent_conversation_repo
+
+    try:
+        rows, has_more = await asyncio.to_thread(
+            agent_conversation_repo().list_messages_before,
+            s.id,
+            before_id=before,
+            limit=limit or DEFAULT_PAGE_SIZE,
+        )
+    except LookupError:
+        raise_invalid_cursor()
+    page = await asyncio.to_thread(
+        _message_rows,
+        rows,
+        user,
+        subject_ref=_artifact_subject_ref(s),
+        stamp_artifacts=False,
+        files_by_turn=await asyncio.to_thread(_files_by_turn, s.id),
+    )
+    return {
+        "messages": page,
+        "has_more": has_more,
+        "next_before": rows[0].id if has_more and rows else None,
+    }
+
+
 @router.get("/sessions/{chat_id}/messages")
 async def list_messages(
     chat_id: str,
@@ -2981,6 +3020,7 @@ async def list_messages(
     # `400 invalid_query` rather than FastAPI's unparseable bare `422`.
     limit: int | None = Query(None, ge=1),
     cursor: str | None = Query(None),
+    before: str | None = Query(None),
     user: dict = Depends(require_chat_access),
 ):
     """This session's messages, oldest first — the route the web client's
@@ -3015,6 +3055,8 @@ async def list_messages(
         raise HTTPException(404)
     if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
+    if is_main_conversation(s) or before is not None:
+        return await _newest_first_page(repo, s, user, before=before, limit=limit)
     paged = limit is not None or cursor is not None
     if not paged:
         # The historical bare array keeps the repository's own default
@@ -3111,6 +3153,7 @@ async def archive_session(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    refuse_main_conversation(s)
     # The same rule as `PUT /archived` above — this route archives too, so it
     # must not hide a live sandbox either. Through `_kill_quietly` rather
     # than `_get_manager` so the role-split shapes work here as well: a

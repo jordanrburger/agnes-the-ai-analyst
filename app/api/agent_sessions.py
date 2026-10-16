@@ -96,6 +96,12 @@ from app.auth.access import can_access, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user, refuse_driving_another_session
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.chat.agent_conversations import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    is_main_conversation,
+    refuse_main_conversation,
+)
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.manager import (
     APPROVAL_DECISIONS,
@@ -395,6 +401,14 @@ class SessionRuntimePrincipal:
         self.session = session
 
 
+def _require_main_conversation_audience(session: Any, agent: dict, user: dict, pat_agent_id: str | None) -> None:
+    if pat_agent_id is not None or session.user_email != user["email"]:
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+    runnable = agents_repo().get_runnable_by_slug(user["id"], agent["id"])
+    if runnable is None or runnable["id"] != agent["id"] or runnable.get("deleted_at") is not None:
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+
+
 def require_session_principal(
     session_id: str,
     request: Request,
@@ -469,7 +483,9 @@ def require_session_principal(
         agent = agents_repo().get_by_id(session.agent_id)
         if agent is None or agent.get("deleted_at") is not None:
             raise HTTPException(status_code=404, detail={"code": "session_not_found"})
-        if pat_agent_id is not None:
+        if is_main_conversation(session):
+            _require_main_conversation_audience(session, agent, user, pat_agent_id)
+        elif pat_agent_id is not None:
             if pat_agent_id != agent["id"]:
                 raise HTTPException(status_code=404, detail={"code": "session_not_found"})
         elif agent["owner_user_id"] != user["id"] and session.user_email != user["email"]:
@@ -914,6 +930,8 @@ async def post_session_message(
 
     sink = StreamingSink(supports_approvals=body.interactive)
     try:
+        if is_main_conversation(principal.session):
+            await manager.renew_conversation_segment(session_id)
         await manager.attach(session_id, sink)
     except SessionNotFound:
         # attach() raised before seating the sink (see its docstring: every
@@ -1141,11 +1159,29 @@ async def answer_session_question(
 
 @router.get("/sessions/{session_id}")
 async def get_session(
+    before: str | None = Query(None),
+    limit: int | None = Query(None, ge=1, le=MAX_PAGE_SIZE),
     principal: SessionRuntimePrincipal = Depends(require_session_principal),
 ) -> dict:
     session = principal.session
-    msgs = chat_message_repo().list_messages(session.id)
-    return {
+    paged = is_main_conversation(session) or before is not None or limit is not None
+    has_more = False
+    if paged:
+        from app.cursor import raise_invalid_cursor
+        from src.repositories import agent_conversation_repo
+
+        try:
+            msgs, has_more = await asyncio.to_thread(
+                agent_conversation_repo().list_messages_before,
+                session.id,
+                before_id=before,
+                limit=limit or DEFAULT_PAGE_SIZE,
+            )
+        except LookupError:
+            raise_invalid_cursor()
+    else:
+        msgs = chat_message_repo().list_messages(session.id)
+    body: dict[str, Any] = {
         "session_id": session.id,
         "agent_id": session.agent_id,
         "state": "archived" if session.archived else "active",
@@ -1160,6 +1196,10 @@ async def get_session(
             for m in msgs
         ],
     }
+    if paged:
+        body["has_more"] = has_more
+        body["next_before"] = msgs[0].id if has_more and msgs else None
+    return body
 
 
 @router.post("/sessions/{session_id}/cancel", status_code=202)
@@ -1229,6 +1269,7 @@ async def delete_session(
     session_id: str,
     principal: SessionRuntimePrincipal = Depends(require_session_principal),
 ) -> None:
+    refuse_main_conversation(principal.session)
     manager = get_current_chat_manager()
     if manager is not None:
         await _harvest_before_kill(manager, session_id)

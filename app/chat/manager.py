@@ -3080,6 +3080,62 @@ class ChatManager:
             )
         return created
 
+    async def ensure_main_conversation(self, *, user_email: str, agent_id: str) -> tuple[ChatSession, bool]:
+        from src.repositories import agent_conversation_repo
+        from src.voice.instructions import assert_email_may_use
+
+        await asyncio.to_thread(assert_email_may_use, user_email, agent_id)
+        if not self._config.enabled:
+            raise RuntimeError("chat.enabled is false")
+        self._refuse_if_shutting_down("create a session")
+        return await asyncio.to_thread(
+            agent_conversation_repo().ensure_main,
+            user_email=user_email,
+            agent_id=agent_id,
+            session_id=engine_session_id(self._config),
+        )
+
+    async def renew_conversation_segment(self, chat_id: str) -> bool:
+        from app.chat.agent_conversations import is_main_conversation
+        from src.repositories import agent_conversation_repo
+
+        session = await asyncio.to_thread(self._repo.get_session, chat_id)
+        if session is None or not is_main_conversation(session):
+            return False
+        live = self._live.get(chat_id)
+        if live is not None and live.turn_in_flight:
+            return False
+        token_cap = self._config.max_session_tokens
+        total = await asyncio.to_thread(self._repo.session_total_tokens, chat_id)
+        tokens_due = token_cap > 0 and total - session.thread_segment_token_base >= token_cap
+        time_due = False
+        seconds_cap = self._config.max_session_seconds
+        if live is not None and seconds_cap > 0:
+            active_total = live.active_seconds_accum
+            if live.state == SessionState.ACTIVE:
+                active_total += time.monotonic() - live.active_since
+            time_due = active_total > seconds_cap
+        if not tokens_due and not time_due:
+            return False
+        sinks = list(live.sinks) if live is not None else []
+        if live is not None or session.sandbox_id is not None:
+            await self.kill(chat_id, reason="segment_renewal")
+        await asyncio.to_thread(agent_conversation_repo().start_segment, chat_id, total)
+        write_audit(
+            user_email=session.user_email,
+            action="chat.session_segment_renewed",
+            details={"session_id": chat_id, "reason": "tokens" if tokens_due else "active_time"},
+        )
+        if sinks:
+            async with self._get_session_lock(chat_id):
+                if self._live.get(chat_id) is None:
+                    fresh = await asyncio.to_thread(self._repo.get_session, chat_id)
+                    if fresh is not None:
+                        renewed = await self._spawn_live(fresh)
+                        for index, entry in enumerate(sinks):
+                            await self._seat_sink(renewed, entry.sink, is_primary=index == 0)
+        return True
+
     async def create_action_session(self, *, user_email: str, agent_id: str, title: str | None = None) -> ChatSession:
         from src.agent_action_policy import ACTION_MODE_PROFILE
         from src.repositories import RequiresPostgresBackend, agent_action_policy_repo
@@ -9141,6 +9197,7 @@ class ChatManager:
             )
             return
         await self._refuse_if_job_session_busy(chat_id, turn_id)
+        await self.renew_conversation_segment(chat_id)
         live = self._live.get(chat_id)
         if live is not None:
             await self._durable.verify_dispatchable(live)
@@ -11046,6 +11103,10 @@ async def enforce_sender_limits(
     # compacted away (TCRD-291). ``0`` disables the cap.
     if config.max_session_tokens > 0:
         session_tokens = repo.session_total_tokens(chat_id)
+        if session_tokens >= config.max_session_tokens:
+            segment = repo.get_session(chat_id)
+            if segment is not None and segment.agent_thread == "main":
+                session_tokens -= segment.thread_segment_token_base
         if session_tokens >= config.max_session_tokens:
             if on_limit is not None:
                 await on_limit(
