@@ -7326,8 +7326,13 @@ metered server-side.
 - /api/knowledge/search — one query fanned out across document Collections
   (hybrid lexical+vector), corporate memory items (lexical),
   table catalog cards, business metrics and the glossary; typed results
-  (`chunk | knowledge | table | metric | glossary | plugin`) with
+  (`chunk | knowledge | decision | table | metric | glossary | plugin`) with
   citations, RBAC fail-closed per source (an agent or session sees only glossary terms of semantic models it can read).
+  `decision` hits are active company decisions in the caller's audience: binding,
+  with `id`, `title`, `snippet`, `domain`, `decided_by`, `decided_at`; the full
+  record is `GET /api/decisions/{id}`. They are recorded as `retrieved`
+  (`company_decision_usage`), and a failing decision leg answers
+  `degraded: {"decision": "search_unavailable"}`.
   `knowledge` hits are the memory items that reach the caller and carry
   `revision`; there are none while `corporate_memory_v2.enabled` is off or on
   the DuckDB backend.

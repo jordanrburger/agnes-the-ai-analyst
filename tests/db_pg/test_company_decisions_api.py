@@ -324,3 +324,36 @@ def test_bundle_is_404_while_the_switch_is_off(env, monkeypatch):
     refused = client.get(f"{BASE}/bundle", headers=_h(tokens["reader"]))
     assert refused.status_code == 404
     assert refused.json()["detail"]["code"] == "feature_disabled"
+
+
+def _decision_hits(client, token, query="economy flights"):
+    body = client.get("/api/knowledge/search", params={"q": query}, headers=_h(token)).json()
+    return [hit for hit in body["results"] if hit["type"] == "decision"]
+
+
+def test_knowledge_search_returns_active_decisions_only_as_decision_hits(env):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import company_decision_usage_repo
+
+    client, tokens, finance = env
+    active = _record(client, tokens["owner"], finance).json()
+    _record(
+        client,
+        tokens["owner"],
+        finance,
+        title="Pending economy flights",
+        statement="Economy flights need a manager.",
+        decided_by_user_id="head1",
+    )
+    since = datetime.now(UTC) - timedelta(days=1)
+
+    assert _decision_hits(client, tokens["outsider"]) == []
+    assert company_decision_usage_repo().retrieved_counts([active["id"]], since=since) == {}
+
+    hits = _decision_hits(client, tokens["reader"])
+    assert [hit["id"] for hit in hits] == [active["id"]]
+    assert hits[0]["status"] == "active"
+    assert hits[0]["domain"] == "Finance"
+    assert hits[0]["open"] == {"path": f"/decisions/{active['id']}"}
+    assert company_decision_usage_repo().retrieved_counts([active["id"]], since=since) == {active["id"]: 1}

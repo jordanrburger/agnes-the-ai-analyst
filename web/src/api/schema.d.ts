@@ -19340,7 +19340,8 @@ export interface paths {
          * Knowledge Search
          * @description One query across documents, the knowledge base, and the table catalog.
          *
-         *     Results are typed (``chunk | knowledge | table | metric | glossary | plugin``); table hits carry a
+         *     Results are typed (``chunk | knowledge | decision | table | metric | glossary | plugin``); a ``decision`` hit is a
+         *     binding company decision, and the full record is read with ``GET /api/decisions/{id}``. Table hits carry a
          *     pivot hint (query via SQL) instead of rows. Everything is filtered to the
          *     caller's grants, fail-closed per source.
          *

@@ -117,10 +117,13 @@ def _entry_from_row(row: Mapping[str, Any], domain_names: Mapping[str, str | Non
     }
 
 
-def bundle_for(subject: Any, *, now: datetime | None = None, writer: str) -> DecisionBundle:
-    budget = get_company_decisions_bundle_token_budget()
-    if not get_company_decisions_enabled() or not use_pg():
-        return DecisionBundle(decisions=[], index=[], unlisted=0, budget_tokens=budget)
+def delivery_active() -> bool:
+    return get_company_decisions_enabled() and use_pg()
+
+
+def active_in_audience(subject: Any, *, now: datetime | None = None) -> list[dict]:
+    if not delivery_active():
+        return []
     moment = now or datetime.now(UTC)
     audience = audience_for(subject)
     rows = company_decisions_repo().list_visible(
@@ -140,7 +143,15 @@ def bundle_for(subject: Any, *, now: datetime | None = None, writer: str) -> Dec
     for domain_id in {row["domain_id"] for row in rows if row["domain_id"]}:
         domain = domains.get(domain_id)
         domain_names[domain_id] = domain["name"] if domain else None
-    entries = [_entry_from_row(row, domain_names, moment.date()) for row in rows]
+    return [_entry_from_row(row, domain_names, moment.date()) for row in rows]
+
+
+def bundle_for(subject: Any, *, now: datetime | None = None, writer: str) -> DecisionBundle:
+    budget = get_company_decisions_bundle_token_budget()
+    if not delivery_active():
+        return DecisionBundle(decisions=[], index=[], unlisted=0, budget_tokens=budget)
+    moment = now or datetime.now(UTC)
+    entries = active_in_audience(subject, now=moment)
     retrieved = company_decision_usage_repo().retrieved_counts(
         [e["id"] for e in entries], since=moment - timedelta(days=RECENT_DAYS)
     )
