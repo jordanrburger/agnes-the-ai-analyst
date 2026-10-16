@@ -63333,6 +63333,14 @@
       "SlackSecretsStatus": {
         "description": "What ``GET /api/admin/slack-secrets`` answers.",
         "properties": {
+          "manifest_http": {
+            "title": "Manifest Http",
+            "type": "string"
+          },
+          "manifest_socket": {
+            "title": "Manifest Socket",
+            "type": "string"
+          },
           "secrets": {
             "items": {
               "$ref": "#/components/schemas/SlackSecretStatus"
@@ -63342,7 +63350,9 @@
           }
         },
         "required": [
-          "secrets"
+          "secrets",
+          "manifest_http",
+          "manifest_socket"
         ],
         "title": "SlackSecretsStatus",
         "type": "object"
@@ -78726,56 +78736,6 @@
           }
         },
         "summary": "Admin Semantic Layer Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/server-config/classic": {
-      "get": {
-        "description": "Server configuration editor \u2014 instance.yaml fields grouped by section.\n\nShell-only page. The form is populated client-side from\nGET /api/admin/server-config (which redacts secrets) and submitted\nsection-by-section to POST /api/admin/server-config. Auth/server\nsections require an explicit confirmation dialog before save (see\n``_DANGER_SECTIONS`` in the API). Saves trigger the \"restart required\"\nbanner \u2014 hot-reload is out of scope for #91.",
-        "operationId": "admin_server_config_page_admin_server_config_classic_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Server Config Page",
         "tags": [
           "web"
         ]
