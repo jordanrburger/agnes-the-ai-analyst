@@ -151,7 +151,7 @@ change.
 |---|---|---|---|
 | file permission changed, file moved under other permissions | drive security webhook → `sp-delta` | within about a minute of the notification | 5-minute dispatch if the notification is lost |
 | folder, library or site permission changed | webhook → `sp-delta`, change log or path re-read, re-walk as fallback | minutes | the re-walk: about 45 minutes per million items |
-| person added to or removed from a SharePoint **site group** | 15-minute site-group refresh | up to 15 minutes | 15 minutes |
+| person added to or removed from a SharePoint **site group** | drive security webhook → site-group refresh of that site; 15-minute site-group refresh as backstop | about 1–2 minutes | notification delay + 30 s + job pickup; 15 minutes without a subscription |
 | person added to or removed from an **Entra or Microsoft 365 group**, account disabled | per-user membership refresh | about half of the bound | `refresh_interval_hours` + one 15-minute tick: about **2 h 15 min** |
 | new person signs in through SSO for the first time | first snapshot on the next membership run (#4671) | up to 15 minutes | 15 minutes |
 | content edited, added, deleted | webhook → `sp-content-delta` | `extraction.webhook_min_interval_s` (300 s) + about 15 s | 5-minute dispatch |
@@ -166,11 +166,27 @@ needs a read and enqueues `sp-delta` (permissions) and `sp-content-delta`
 a lost notification. Microsoft must reach the instance's public URL; an
 instance it cannot reach runs on the 5-minute dispatch alone.
 
-**Membership changes** do not come through those webhooks: Microsoft sends no
-drive notification for an Entra group change. They come through the
-membership job `sp-membership-refresh`, which runs every 15 minutes per
-connection and enqueues one part per site and one part for users
-(`app/worker/kinds_sharepoint_access.py`):
+**Site group changes** do fire the drive security webhook. In the document
+model, every notification for a walked library also queues a refresh of the
+site groups of that library's site (an `sp-membership-part` job of kind
+`site`, run 30 seconds later). Notifications that arrive while that refresh
+is queued join it; one that arrives while it runs queues one more, because the
+change may have landed after its read. So a burst gives at most one queued and
+one running refresh per site. Microsoft sends the notification about 30–35
+seconds after a site group change, and the change reaches Agnes in about 1–2
+minutes: measured on a test tenant, 67 seconds for a removal and 76 seconds for
+an addition (group assigned directly on a file). When the group is assigned on
+a folder or the whole site, Microsoft answers the permission delta with `410`
+instead, and that path also refreshes the site groups (41 seconds in the same
+test). It needs no new consent; the cost is one site-group read plus one
+members read per group of that site, at most once per site every 30 seconds.
+In the collection model this does not run.
+
+**Entra and Microsoft 365 group changes** do not come through those webhooks:
+Microsoft sends no drive notification for them. They come, like the scheduled
+site-group backstop, through the membership job `sp-membership-refresh`, which
+runs every 15 minutes per connection and enqueues one part per site and one
+part for users (`app/worker/kinds_sharepoint_access.py`):
 
 - the **site** parts re-read every SharePoint site group of the site on every
   run;
@@ -202,10 +218,6 @@ Planned improvements:
 - #4671 ("first SSO sign-in waits up to ~15 min for the first membership
   snapshot"): today nothing starts a snapshot at sign-in, so a new person
   reads no SharePoint document until the next 15-minute membership run.
-- #4640 ("refresh site groups when a drive security webhook fires"): a site
-  group change already fires the drive security webhook (about 34 seconds on
-  a test tenant), but today the handler does not refresh site groups, so the
-  change waits for the 15-minute run.
 
 Background research on push and delta for group membership is in issue #4639.
 
@@ -393,8 +405,9 @@ admin credential with the `all` surface.
    older than `max_age_hours`, is hidden from everyone.
 
 **One user sees too much or too little after a group change.** Group changes
-in Entra or Microsoft 365 take up to about 2 h 15 min at default settings;
-site group changes up to 15 minutes. There is no forced refresh (#4617). To
+in Entra or Microsoft 365 take up to about 2 h 15 min at default settings.
+Site group changes take about 1–2 minutes when the library has a security
+subscription, and up to 15 minutes without one. There is no forced refresh (#4617). To
 cut access now, `agnes admin deactivate <email>`.
 
 **A library shows `not ready`.** It was never walked, or its permission data

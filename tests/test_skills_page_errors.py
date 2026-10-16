@@ -92,7 +92,7 @@ class TestSkillsBuilderZipRouting:
 
 class TestUploadWizardMissingPluginJson:
     def test_message_names_the_skill_type_for_a_skill_folder(self, seeded_app):
-        resp = seeded_app["client"].get("/store/new", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/_legacy/store/new", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200, resp.text
         table = resp.text.split("const ERROR_MESSAGES = {", 1)[1].split("};", 1)[0]
         message = table.split("zip_missing_claude_plugin_json:", 1)[1].split("zip_multiple_plugins:", 1)[0]

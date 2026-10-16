@@ -626,7 +626,12 @@ Microsoft account through the SSO sign-in: their Entra groups, the Microsoft
 members of each SharePoint site group. A new person gets a snapshot within
 about 15 minutes of their first sign-in. Each person's snapshot is renewed
 once it is older than `sharepoint.access.refresh_interval_hours`, and site
-group members are read again every 15 minutes. If a refresh fails, even when
+group members are read again every 15 minutes. In the `document` read model, a
+library with change notifications also refreshes the site groups of its site
+when a notification arrives, at most once per site every 30 seconds, so adding
+a person to a SharePoint site group or removing one takes effect within about
+two minutes instead of at the next scheduled refresh.
+If a refresh fails, even when
 Microsoft cannot be reached at all, the last complete snapshot is kept and the
 failure is shown as `last_attempt_failed` under site groups and membership
 snapshots.
@@ -732,7 +737,8 @@ reaches {{ brand }} only when that person's snapshot is renewed: after at most
 `refresh_interval_hours` plus about 15 minutes, which is about 2 hours 15
 minutes at the default settings, and about half of that on average. A grant
 and a removal take the same time. A change of a SharePoint site group's
-members arrives within about 15 minutes.
+members arrives within about two minutes when the library has change
+notifications, and within about 15 minutes otherwise.
 `agnes admin sharepoint access membership-refresh <connection-id>` re-reads
 all site groups at once, but renews only the snapshots that are already due,
 so it does not speed up a group change in Entra. To cut someone's access at
