@@ -696,7 +696,7 @@ class IssueReportsPgRepository:
                     issue_id,
                     external_key or "unnamed",
                 )
-                return self._not_applied("stale")
+                return {**self._not_applied("stale"), "ignored": "resolved_unlinked", "linked_key": None}
             if prior_key is not None and external_key is not None and external_key != prior_key:
                 logger.warning(
                     "support change for %s from %s ignored: the report is linked to %s",
@@ -704,7 +704,7 @@ class IssueReportsPgRepository:
                     external_key,
                     prior_key,
                 )
-                return self._not_applied("stale")
+                return {**self._not_applied("stale"), "ignored": "other_ticket", "linked_key": prior_key}
             previous = (
                 {"status": prior["status"], "replies_closed": prior["external_replies_closed"]} if prior else None
             )

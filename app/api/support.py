@@ -455,7 +455,7 @@ def _rejection(index: int, raw: Any, exc: _Invalid) -> dict[str, Any]:
     }
 
 
-def _parse(body: bytes) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
+def _parse(body: bytes) -> tuple[list[tuple[int, dict[str, Any]]], list[dict[str, Any]], bool]:
     try:
         payload = json.loads(body)
     except (ValueError, UnicodeDecodeError) as exc:
@@ -476,11 +476,11 @@ def _parse(body: bytes) -> tuple[list[dict[str, Any]], list[dict[str, Any]], boo
     per_change = payload.get("per_change_results", False)
     if not isinstance(per_change, bool):
         raise _Invalid("per_change_results must be a boolean")
-    valid: list[dict[str, Any]] = []
+    valid: list[tuple[int, dict[str, Any]]] = []
     rejected: list[dict[str, Any]] = []
     for index, raw in enumerate(changes):
         try:
-            valid.append(_change(raw))
+            valid.append((index, _change(raw)))
         except _Invalid as exc:
             if not per_change:
                 raise
@@ -525,7 +525,8 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
     repo = issue_reports_repo()
     applied = stale = unknown = conflicts = comments_added = attachments_added = attachments_removed = 0
     report_updates: dict[str, dict[str, Any]] = {}
-    for change in changes:
+    ignored: list[dict[str, Any]] = []
+    for index, change in changes:
         try:
             result = repo.apply_external_change(**change)
         except IntegrityError as exc:
@@ -562,6 +563,16 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             unknown += 1
         else:
             stale += 1
+            if "ignored" in result:
+                ignored.append(
+                    {
+                        "index": index,
+                        "issue_id": change["issue_id"],
+                        "issue_key": change["external_key"],
+                        "reason": result["ignored"],
+                        "linked_key": result["linked_key"],
+                    }
+                )
 
     if rejected:
         logger.warning(
@@ -590,6 +601,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             "attachments_added": attachments_added,
             "attachments_removed": attachments_removed,
             "rejected": len(rejected),
+            "ignored": len(ignored),
         },
     )
 
@@ -639,6 +651,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
     if per_change:
         summary["rejected"] = len(rejected)
         summary["rejected_changes"] = rejected
+        summary["ignored_changes"] = ignored
     if conflicts:
         # Non-2xx on purpose, and the counts still ride along so an operator
         # reading the sender's log can see what DID land. A 200 here would
