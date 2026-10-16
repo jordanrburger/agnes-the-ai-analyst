@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -92,6 +93,24 @@ def normalize_arguments(arguments: Any) -> NormalizedArguments:
         canonical=canonical,
         digest=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
     )
+
+
+SECRET_NAME = re.compile(
+    r"pass(word|phrase)|secret|token|api[_-]?key|credential|authorization|private[_-]?key", re.IGNORECASE
+)
+
+
+def mask_secrets(value: Any) -> Any:
+    from app.chat.approval_actions import MASKED
+
+    if isinstance(value, dict):
+        return {
+            name: (MASKED if SECRET_NAME.search(name) and item is not None else mask_secrets(item))
+            for name, item in value.items()
+        }
+    if isinstance(value, list):
+        return [mask_secrets(item) for item in value]
+    return value
 
 
 def is_mutating(tool: dict[str, Any]) -> bool:
@@ -185,7 +204,7 @@ def admit(session_id: str, frame: dict[str, Any], generation: int) -> Admission:
         "source": source.get("name") or source["id"],
         "tool": tool["exposed_name"],
         "tool_id": tool["tool_id"],
-        "arguments": normalized.value,
+        "arguments": mask_secrets(normalized.value),
         "args_hash": normalized.digest,
     }
     outcome, row = _repo().register_pending(

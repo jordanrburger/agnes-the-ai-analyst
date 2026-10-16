@@ -852,6 +852,36 @@ def test_another_reader_cannot_answer_and_a_stale_approval_cannot_be_used(dispat
         asyncio.run(go())
     assert sent == []
 
+    env["dispatches"].retire(env["session_id"], "appr-2", "test")
+    assert _admit(env, request_id="appr-3").kind == "register"
+    assert action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"]["approval_id"] == "appr-3"
+    action_dispatch.retire_session(env["session_id"], "session_resumed")
+    assert action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"] is None
+
+
+def test_secret_arguments_are_masked_in_what_is_shown_but_the_approved_call_keeps_them(dispatch_env):
+    from src.artifacts import action_dispatch
+
+    env = dispatch_env
+    secret = {**LINEAR_ARGS, "api_token": "s3cr3t", "nested": {"password": "hunter2", "note": "ok"}}
+    admitted = _admit(env, arguments=secret)
+    assert admitted.kind == "register"
+    shown = admitted.external_call["arguments"]
+    assert shown["api_token"] == "(hidden)" and shown["nested"] == {"password": "(hidden)", "note": "ok"}
+    assert "s3cr3t" not in str(admitted.external_call) and "hunter2" not in str(admitted.external_call)
+    row = env["dispatches"].get_by_approval(env["session_id"], "appr-1")
+    assert row["arguments"]["api_token"] == "s3cr3t"
+    assert row["args_hash"] == action_dispatch.normalize_arguments(secret).digest
+    assert "s3cr3t" not in str(action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"])
+
+
+def test_a_tool_without_an_explicit_read_only_classification_counts_as_mutating():
+    from src.artifacts import action_dispatch
+
+    assert action_dispatch.is_mutating({}) is True
+    assert action_dispatch.is_mutating({"mutating": None}) is True
+    assert action_dispatch.is_mutating({"mutating": False}) is False
+
 
 def test_a_write_whose_result_is_uncertain_reads_unknown_and_is_never_retried(dispatch_env):
     from src.artifacts.action_session import _SilentSink
