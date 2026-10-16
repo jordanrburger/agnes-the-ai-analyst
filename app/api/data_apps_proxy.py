@@ -799,7 +799,9 @@ async def _serve_app_file(request: Request, row: dict, file_path: str) -> Respon
         file_row = await run_in_threadpool(files_service.get_file_row, row["id"], file_path)
     except files_service.FileNotFound:
         return JSONResponse({"detail": "file_not_found"}, status_code=404)
-    headers = files.serving_headers(file_row["content_type"], file_row["path"], file_row["sha256"])
+    headers = files.serving_headers(
+        file_row["content_type"], file_row["path"], file_row["sha256"], row.get("files_cache_ttl_s")
+    )
     if files.etag_matches(request.headers.get("if-none-match"), file_row["sha256"]):
         return Response(
             status_code=304,

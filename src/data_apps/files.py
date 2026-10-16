@@ -180,14 +180,15 @@ def verify_content(media_type: str, data: bytes) -> None:
         raise FileError("content_type_mismatch", reason="content", content_type=media_type)
 
 
-def serving_headers(media_type: str, path: str, sha256: str) -> dict[str, str]:
+def serving_headers(media_type: str, path: str, sha256: str, cache_ttl_s: int | None = None) -> dict[str, str]:
     rule = RULES_BY_TYPE.get(media_type)
     inline = bool(rule and rule.inline)
+    cache_control = "private, no-cache" if not cache_ttl_s else f"private, max-age={cache_ttl_s}, must-revalidate"
     headers = {
         "Content-Type": media_type if rule else "application/octet-stream",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "sandbox",
-        "Cache-Control": "private, no-cache",
+        "Cache-Control": cache_control,
         "ETag": etag_for(sha256),
     }
     if not inline:

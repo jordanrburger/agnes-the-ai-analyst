@@ -154,6 +154,9 @@ def _is_git_valid_branch(branch: str) -> bool:
 _IDLE_TIMEOUT_MIN = 60
 _IDLE_TIMEOUT_MAX = 172800
 
+_FILES_CACHE_TTL_MIN = 0
+_FILES_CACHE_TTL_MAX = 86400
+
 # A row stuck in `deploying` longer than this (updated_at) is recovered by
 # reap-idle rather than left wedged forever — see reap_idle_data_apps. Covers
 # both wake paths: the ingress proxy's fire-and-forget recreate-mode wake
@@ -1090,7 +1093,18 @@ def _clamp_idle_timeout(value: int | None) -> int | None:
     return value
 
 
-_RUNTIME_SETTING_FIELDS = ("idle_timeout_s", "sleep_mode", "size", "env", "unset_env")
+def _clamp_files_cache_ttl(value: int | None) -> int | None:
+    if value is None:
+        return None
+    if value < _FILES_CACHE_TTL_MIN or value > _FILES_CACHE_TTL_MAX:
+        raise HTTPException(
+            status_code=400,
+            detail=f"files_cache_ttl_s must be between {_FILES_CACHE_TTL_MIN} and {_FILES_CACHE_TTL_MAX}",
+        )
+    return value
+
+
+_RUNTIME_SETTING_FIELDS = ("idle_timeout_s", "sleep_mode", "files_cache_ttl_s", "size", "env", "unset_env")
 
 
 def _runtime_settings_requested(payload: PatchDataAppRequest) -> bool:
@@ -1130,6 +1144,13 @@ def _plan_runtime_settings(row: dict, payload: PatchDataAppRequest, user: dict) 
     if payload.sleep_mode is not None and payload.sleep_mode != row.get("sleep_mode"):
         updates["sleep_mode"] = payload.sleep_mode
         changes["sleep_mode"] = {"from": row.get("sleep_mode"), "to": payload.sleep_mode}
+    if payload.files_cache_ttl_s is not None:
+        value = _clamp_files_cache_ttl(payload.files_cache_ttl_s)
+        if not use_pg():
+            raise RequiresPostgresBackend("data_app.files_cache_ttl_s")
+        if value != (row.get("files_cache_ttl_s") or 0):
+            updates["files_cache_ttl_s"] = value
+            changes["files_cache_ttl_s"] = {"from": row.get("files_cache_ttl_s") or 0, "to": value}
     redeploy_fields: list[str] = []
     if payload.size is not None:
         _require_admin_for_size(user, payload.size)
@@ -2028,6 +2049,7 @@ class PatchDataAppRequest(BaseModel):
     confirm_broad_share: bool = False
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
+    files_cache_ttl_s: int | None = None
     size: str | None = None
     env: dict[str, str] | None = None
     unset_env: list[str] | None = None
@@ -2085,6 +2107,7 @@ class DataAppSerialized(BaseModel):
     resources: DataAppResources | None = None
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
+    files_cache_ttl_s: int | None = None
     parent_app_id: str | None = None
     parent_slug: str | None = None
     is_draft: bool | None = None
@@ -2406,16 +2429,19 @@ async def patch_data_app(
     Postgres-backed instances only: the column is PG-only (A3), so on
     DuckDB the repo raises ``RequiresPostgresBackend`` → 501.
 
-    **Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s`` and
-    ``sleep_mode`` (``recreate``|``pause``) take effect live; ``env`` (merge
-    ``env``, drop ``unset_env``) and ``size`` are baked into the container, so
-    the response carries ``redeploy_required`` and ``redeploy_required_fields``
-    and a redeploy applies them. ``size`` is one of ``xsmall``, ``small``,
-    ``medium``, ``large`` and is set by an Admin only (``403
-    admin_required_for_app_size``; an unknown name is ``422 invalid_app_size``);
-    owners read it from ``GET /{slug}`` (``size`` and ``resources``). Postgres
-    app-state only (501 otherwise). ``env`` is NOT for secrets: it is stored in
-    clear and readable by the owner and Admins in ``GET /{slug}``; use
+    **Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s``,
+    ``sleep_mode`` (``recreate``|``pause``) and ``files_cache_ttl_s`` take
+    effect live; ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are
+    baked into the container, so the response carries ``redeploy_required``
+    and ``redeploy_required_fields`` and a redeploy applies them. ``size`` is
+    one of ``xsmall``, ``small``, ``medium``, ``large`` and is set by an Admin
+    only (``403 admin_required_for_app_size``; an unknown name is ``422
+    invalid_app_size``); owners read it from ``GET /{slug}`` (``size`` and
+    ``resources``). ``files_cache_ttl_s`` (0-86400, 0 = off) sets the
+    ``Cache-Control`` max-age the app's own ``/_files/*`` route sends for
+    Files-feature content; Postgres app-state only (501 otherwise), same as
+    ``size``. ``env`` is NOT for secrets: it is stored in clear and readable
+    by the owner and Admins in ``GET /{slug}``; use
     ``PUT /{slug}/secrets/{name}`` for credentials.
     """
     _feature_gate()
@@ -2658,6 +2684,9 @@ async def patch_data_app(
             new_size = runtime_updates.pop("size", None)
             if new_size is not None:
                 repo.set_size(slug, new_size)
+            new_files_cache_ttl_s = runtime_updates.pop("files_cache_ttl_s", None)
+            if new_files_cache_ttl_s is not None:
+                repo.set_files_cache_ttl_s(slug, new_files_cache_ttl_s)
             if runtime_updates:
                 repo.update(row["id"], **runtime_updates)
             log_safe(

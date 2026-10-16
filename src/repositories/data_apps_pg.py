@@ -505,3 +505,14 @@ class DataAppsPgRepository:
                 {"v": value, "slug": slug},
             )
             return (result.rowcount or 0) > 0
+
+    def set_files_cache_ttl_s(self, slug: str, value: int) -> bool:
+        """Set ``files_cache_ttl_s`` on a row — Postgres-only column
+        (revision 0336); the DuckDB sibling raises ``RequiresPostgresBackend``.
+        Returns False if the slug does not exist."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("UPDATE data_apps SET files_cache_ttl_s = :v, updated_at = now() WHERE slug = :slug"),
+                {"v": value, "slug": slug},
+            )
+            return (result.rowcount or 0) > 0

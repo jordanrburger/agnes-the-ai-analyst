@@ -9,7 +9,10 @@ DuckDB app-state ladder is frozen (A3), so these columns exist on this side
 alone and every reader defaults their absence to ``'owner'`` / ``[]`` /
 the default size class respectively (``src.data_apps.identity.data_identity_of``
 / ``src.data_apps.packages.declared_package_ids_of`` /
-``src.data_apps.sizes.resolve``). Cross-engine behavior
+``src.data_apps.sizes.resolve``), plus ``files_cache_ttl_s`` (revision
+``0336``), which a DuckDB-backed row simply lacks and
+``src/data_apps/files.py::serving_headers`` reads as ``0`` (no-cache).
+Cross-engine behavior
 parity (not just schema) is covered by
 ``tests/db_pg/test_data_apps_contract.py``; the raw-SQL PG repository lives
 at ``src/repositories/data_apps_pg.py``.
@@ -72,6 +75,7 @@ class DataApp(Base):
     data_package_ids: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"), nullable=False)
     size: Mapped[str | None] = mapped_column(String, nullable=True)
     usage_tracking: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
+    files_cache_ttl_s: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
     # Neither the DuckDB DDL nor the alembic migration marks these NOT NULL
     # (both rely on the default) — mirror that exactly so autogenerate
     # doesn't see a constraint the applied migration never creates.

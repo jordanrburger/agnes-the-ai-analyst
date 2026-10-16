@@ -229,7 +229,7 @@
     "tests/test_data_app_authoring_route_coverage.py": 1,
     "tests/test_data_app_deployments_endpoint_duckdb.py": 1,
     "tests/test_data_app_runtime_settings_unit.py": 1,
-    "tests/test_data_app_settings_api.py": 2,
+    "tests/test_data_app_settings_api.py": 1,
     "tests/test_data_app_sizes.py": 2,
     "tests/test_data_app_tables_naming.py": 3,
     "tests/test_data_apps_api.py": 3,

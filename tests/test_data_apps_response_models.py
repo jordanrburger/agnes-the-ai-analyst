@@ -33,6 +33,7 @@ def _app_row(**overrides: object) -> dict:
         "mem_limit": "",
         "idle_timeout_s": 1800,
         "sleep_mode": "recreate",
+        "files_cache_ttl_s": 0,
         "parent_app_id": "",
         "is_draft": False,
         "draft_branch": "",

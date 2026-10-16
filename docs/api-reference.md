@@ -7182,7 +7182,10 @@ value from a hidden prompt or `--from-stdin`, never an argument. MCP:
 never MCP-exposed.
 
 **Settings after creation.** `PATCH /{slug}` also takes `idle_timeout_s`
-(60-172800) and `sleep_mode` (`recreate`|`pause`; anything else is `422 {"error": "invalid_sleep_mode", "valid": [...]}`, on create too), which apply live, and `env`
+(60-172800), `sleep_mode` (`recreate`|`pause`; anything else is `422 {"error": "invalid_sleep_mode", "valid": [...]}`, on create too) and `files_cache_ttl_s`
+(0-86400, `0` = off - the `Cache-Control` max-age the app's own `/_files/*`
+route sends for Files-feature content), which apply live and the last of
+which needs the Postgres app-state backend (typed `501` otherwise), and `env`
 (`{NAME: value}`, merged into the stored set), `unset_env` (`[NAME]`),
 `size` (`xsmall`, `small`, `medium` or `large`), which are baked into the
 container. `size` is Admin-only (`403 admin_required_for_app_size`; an unknown

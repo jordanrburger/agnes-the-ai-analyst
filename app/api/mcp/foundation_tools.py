@@ -9419,6 +9419,7 @@ def register_foundation_tools(
         slug: str,
         idle_timeout_s: int | None = None,
         sleep_mode: Literal["recreate", "pause"] | None = None,
+        files_cache_ttl_s: int | None = None,
         size: Literal["xsmall", "small", "medium", "large"] | None = None,
         env: dict[str, str] | None = None,
         unset_env: list[str] | None = None,
@@ -9426,26 +9427,30 @@ def register_foundation_tools(
     ) -> dict:
         """Change a hosted app's NON-SECRET runtime settings after creation - owner/Admin only.
 
-        ``idle_timeout_s`` (60-172800) and ``sleep_mode`` apply live. ``env``
-        (names to set, merged into the existing set), ``unset_env`` (names to
-        drop) and ``size`` are baked into the container, so the result says
-        ``redeploy_required`` and a ``data_app_deploy`` applies them. ``size`` is
-        the app's size class (``xsmall`` 512 MiB / 0.5 CPU, ``small`` 1 GiB /
-        1 CPU, ``medium`` 2 GiB / 2 CPUs, ``large`` 4 GiB / 4 CPUs); only an
-        Admin may set it - anyone else gets ``admin_required_for_app_size``.
-        ``env`` is stored in clear and visible to the owner and Admins - NEVER
-        put a credential in it. Secrets are set only by a human with
-        ``agnes app secrets set``; no tool sets one.
+        ``idle_timeout_s`` (60-172800), ``sleep_mode`` and
+        ``files_cache_ttl_s`` apply live. ``env`` (names to set, merged into
+        the existing set), ``unset_env`` (names to drop) and ``size`` are
+        baked into the container, so the result says ``redeploy_required`` and
+        a ``data_app_deploy`` applies them. ``size`` is the app's size class
+        (``xsmall`` 512 MiB / 0.5 CPU, ``small`` 1 GiB / 1 CPU, ``medium``
+        2 GiB / 2 CPUs, ``large`` 4 GiB / 4 CPUs); only an Admin may set it -
+        anyone else gets ``admin_required_for_app_size``. ``env`` is stored in
+        clear and visible to the owner and Admins - NEVER put a credential in
+        it. Secrets are set only by a human with ``agnes app secrets set``; no
+        tool sets one.
 
         Args:
-            slug:           The app's slug.
-            idle_timeout_s: Seconds idle before the app sleeps.
-            sleep_mode:     ``"recreate"`` or ``"pause"``.
-            size:           Size class: ``xsmall``, ``small``, ``medium`` or ``large`` (Admin only).
-            env:            ``{NAME: value}`` to set; names starting ``AGNES_`` are reserved.
-            unset_env:      Names to remove.
-            usage_tracking: ``True`` records who opens the app and how often (off by default,
-                            read with ``data_app_usage``); ``False`` stops recording.
+            slug:              The app's slug.
+            idle_timeout_s:    Seconds idle before the app sleeps.
+            sleep_mode:        ``"recreate"`` or ``"pause"``.
+            files_cache_ttl_s: Seconds browsers may cache files served from this
+                               app's Files feature (0-86400; 0 disables caching).
+                               Postgres app-state only.
+            size:              Size class: ``xsmall``, ``small``, ``medium`` or ``large`` (Admin only).
+            env:               ``{NAME: value}`` to set; names starting ``AGNES_`` are reserved.
+            unset_env:         Names to remove.
+            usage_tracking:    ``True`` records who opens the app and how often (off by default,
+                               read with ``data_app_usage``); ``False`` stops recording.
 
         Returns the updated app dict plus ``redeploy_required`` and
         ``redeploy_required_fields``. Mirrors ``PATCH /api/data-apps/{slug}``
@@ -9456,6 +9461,7 @@ def register_foundation_tools(
             for key, value in {
                 "idle_timeout_s": idle_timeout_s,
                 "sleep_mode": sleep_mode,
+                "files_cache_ttl_s": files_cache_ttl_s,
                 "size": size,
                 "env": env,
                 "unset_env": unset_env,

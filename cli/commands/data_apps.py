@@ -90,7 +90,7 @@ deploy it with ``agnes app deploy <draft_slug> --mode dev``.
 
 Settings, readiness and secrets (``app/api/data_apps_secrets.py``):
 
-  - ``set <slug> [--idle-timeout|--sleep-mode|--size|--env|--unset-env]``
+  - ``set <slug> [--idle-timeout|--sleep-mode|--files-cache-ttl-s|--size|--env|--unset-env]``
                                        PATCH  /api/data-apps/{slug}
   - ``readiness <slug>``               GET    /api/data-apps/{slug}/readiness
   - ``secrets ls <slug>``              GET    /api/data-apps/{slug}/secrets
@@ -1111,6 +1111,7 @@ def _print_settings_result(body: dict) -> None:
         return
     typer.echo(f"Idle timeout: {body.get('idle_timeout_s')}s")
     typer.echo(f"Sleep mode:   {body.get('sleep_mode')}")
+    typer.echo(f"Files cache TTL: {body.get('files_cache_ttl_s') or 0}s")
     typer.echo(f"Usage tracking: {'on' if body.get('usage_tracking') else 'off'}")
     size_line = _size_summary(body)
     if size_line:
@@ -1135,6 +1136,11 @@ def set_settings(
         None, "--idle-timeout", help="Seconds idle before the app sleeps (60-172800)"
     ),
     sleep_mode: str | None = typer.Option(None, "--sleep-mode", help="'recreate' or 'pause'"),
+    files_cache_ttl_s: int | None = typer.Option(
+        None,
+        "--files-cache-ttl-s",
+        help="Seconds browsers may cache the app's served files (0-86400; 0 disables caching). Postgres app-state only.",
+    ),
     size: SizeChoice | None = typer.Option(
         None, "--size", help="Size class: xsmall, small, medium or large (Admin only; needs a redeploy)"
     ),
@@ -1163,6 +1169,8 @@ def set_settings(
         body["idle_timeout_s"] = idle_timeout
     if sleep_mode is not None:
         body["sleep_mode"] = sleep_mode
+    if files_cache_ttl_s is not None:
+        body["files_cache_ttl_s"] = files_cache_ttl_s
     if size is not None:
         body["size"] = size.value
     if env:
@@ -1177,7 +1185,7 @@ def set_settings(
         body["usage_tracking"] = usage_tracking
     if not body:
         typer.echo(
-            "Nothing to change - pass at least one of --idle-timeout, --sleep-mode, --size, --env, --unset-env, --description, --usage-tracking.",
+            "Nothing to change - pass at least one of --idle-timeout, --sleep-mode, --files-cache-ttl-s, --size, --env, --unset-env, --description, --usage-tracking.",
             err=True,
         )
         raise typer.Exit(1)

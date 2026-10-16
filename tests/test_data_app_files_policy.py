@@ -180,6 +180,17 @@ class TestServingHeaders:
         assert h["Content-Type"] == "application/octet-stream"
         assert h["Content-Disposition"].startswith("attachment")
 
+    def test_cache_ttl_unset_keeps_no_cache(self):
+        h = files.serving_headers("image/png", "img/a.png", "ab" * 32, cache_ttl_s=0)
+        assert h["Cache-Control"] == "private, no-cache"
+        h = files.serving_headers("image/png", "img/a.png", "ab" * 32, cache_ttl_s=None)
+        assert h["Cache-Control"] == "private, no-cache"
+
+    def test_cache_ttl_set_still_revalidates(self):
+        h = files.serving_headers("image/png", "img/a.png", "ab" * 32, cache_ttl_s=300)
+        assert h["Cache-Control"] == "private, max-age=300, must-revalidate"
+        assert h["ETag"] == '"' + "ab" * 32 + '"'
+
     def test_etag_matching(self):
         sha = "cd" * 32
         assert files.etag_matches(f'"{sha}"', sha)

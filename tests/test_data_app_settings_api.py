@@ -45,8 +45,16 @@ class TestLiveSettings:
         assert body["redeploy_required"] is False
         assert body["redeploy_required_fields"] == []
 
-    def test_idle_timeout_clamped(self, owned, patch):
-        assert patch("owner", "sapp", {"idle_timeout_s": 5}).status_code == 400
+    @pytest.mark.parametrize(
+        "body",
+        [{"idle_timeout_s": 5}, {"files_cache_ttl_s": -1}, {"files_cache_ttl_s": 999999}],
+    )
+    def test_out_of_range_runtime_settings_clamped(self, owned, patch, body):
+        assert patch("owner", "sapp", body).status_code == 400
+
+    def test_files_cache_ttl_s_requires_postgres_backend(self, owned, patch):
+        r = patch("owner", "sapp", {"files_cache_ttl_s": 300})
+        assert (r.status_code, r.json()["error"]) == (501, "requires_postgres_backend")
 
     def test_sleep_mode_validated(self, owned, patch):
         assert patch("owner", "sapp", {"sleep_mode": "explode"}).status_code == 422

@@ -1250,7 +1250,11 @@ sets one.
 
 `PATCH /{slug}` carries the post-create settings, planned by
 `_plan_runtime_settings` before any write. `idle_timeout_s` and `sleep_mode` are
-read live by the reaper and the wake path; `env` (stored as JSON in the
+read live by the reaper and the wake path; `files_cache_ttl_s` is read live by
+the app's own `/_files/*` route (`src/data_apps/files.py::serving_headers`)
+to set `Cache-Control` and is Postgres-only (A3, revision `0336`) like `size`
+below, so a DuckDB app-state backend refuses the write typed `501` and a row
+on that backend always serves files `private, no-cache`; `env` (stored as JSON in the
 existing `env` column) and `size` are baked in by `build_container_spec`, so
 the answer reports `redeploy_required` while the app is in a reachable state,
 and the redeploy stays an explicit deploy. Nobody picks raw memory or CPU: an
