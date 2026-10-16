@@ -297,7 +297,13 @@ async function renderDashboard() {
   document.querySelector("#freshness").textContent = f.refreshed_at
     ? `Data as of ${new Date(f.refreshed_at).toLocaleString()}`
     : "No data yet";
-  document.querySelector("#refresh-btn").disabled = !f.can_refresh;
+  const refreshBtn = document.querySelector("#refresh-btn");
+  const nextAt = !f.can_refresh && f.next_allowed_at
+    ? new Date(f.next_allowed_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : "";
+  refreshBtn.disabled = !f.can_refresh;
+  refreshBtn.title = nextAt ? `Next refresh available at ${nextAt}` : "";
+  document.querySelector("#refresh-hint").textContent = nextAt ? `Next refresh available at ${nextAt}` : "";
   for (const [name, selector] of [["revenue_by_region", "#revenue"], ["orders_by_week", "#orders"]]) {
     let result;
     try {
@@ -354,8 +360,13 @@ document.addEventListener("DOMContentLoaded", () => {
 - Put `data-live-loading` on each "Loading…" placeholder (not on a panel
   holding static content) so only those get the fallback message.
 - Always show a "Data as of …" line and a Refresh control disabled while
-  `can_refresh` is false. To pick up refreshes made by others, use
-  `Agnes.live()`, not your own `setInterval`.
+  `can_refresh` is false, with a visible line next to it (`#refresh-hint`
+  in the example; the page needs that element) saying when the next
+  refresh is available (`next_allowed_at`, in the reader's local time):
+  a greyed-out button with no reason reads as broken. The helper re-reads
+  the manifest when `next_allowed_at` passes and calls `onData` again, so
+  the control re-enables on its own. To pick up refreshes made by others,
+  use `Agnes.live()`, not your own `setInterval`.
 - On re-render, update the chart in place (Chart.js: `chart.data = …;
   chart.update()`) rather than recreating it. Chart and table recipes:
   the `artifact-publisher` skill's `references/visualizations.md`.

@@ -15,6 +15,7 @@ from tests.db_pg._personal_agent_wake_util import (
     reply,
     rows,
     run,
+    setting_overrides,
     share_event,
     text,
     tool,
@@ -407,3 +408,27 @@ def test_report_missed_is_refused_when_the_event_is_no_longer_readable(world, pg
     narrow(pg_engine, pub["id"])
 
     assert digest.report_missed(PERSON, event_id) is None
+
+
+def test_unset_schedule_follows_the_instance_default_live(world, pg_engine, monkeypatch):
+    from app.worker.registry import ClaimContext
+    from src.personal_agent import digest
+    from src.repositories import personal_agent_settings_repo
+
+    overrides = setting_overrides(monkeypatch)
+    overrides.update(default_digest_time="10:00", default_timezone="Europe/Prague")
+    at_nine_prague = datetime(2027, 1, 6, 8, 0, tzinfo=UTC)
+    at_ten_prague = datetime(2027, 1, 6, 9, 0, tzinfo=UTC)
+    assert [d for d in digest.due_users(at_nine_prague) if d[0] == PERSON] == []
+    assert [d for d in digest.due_users(at_ten_prague) if d[0] == PERSON] == [
+        (PERSON, date(2027, 1, 6), "Europe/Prague")
+    ]
+
+    overrides.update(default_digest_time="25:00", default_timezone="Mars/Olympus")
+    assert [d for d in digest.due_users(at_nine_prague) if d[0] == PERSON] == [(PERSON, date(2027, 1, 6), "UTC")]
+
+    overrides.update(default_digest_time="10:00", default_timezone="Europe/Prague")
+    personal_agent_settings_repo().update(PERSON, digest_local_time="11:30")
+    payload = {"user_id": PERSON, "local_date": "2027-01-06", "timezone": "Europe/Prague"}
+    assert digest.run_digest_job(payload, ClaimContext("job_1", "lease_1"), now=at_ten_prague) == {"skipped": "not_due"}
+    assert rows(pg_engine, "SELECT * FROM personal_agent_digests") == []

@@ -7,7 +7,7 @@ import {
   Note,
   StateView,
   useBuilderConversation,
-  type BuilderShellProps,
+  type BuilderShellContent,
   type BuilderTurnRequest,
 } from '../../patterns'
 import { SaveButton } from '../semantic-model-builder/SaveButton'
@@ -78,7 +78,7 @@ export function usePackageBuilder(
   api: ApiClient,
   packageId?: string,
 ): {
-  shell: Omit<BuilderShellProps, 'header'>
+  shell: BuilderShellContent
   primaryAction?: ReactNode
   packageName?: string
 } {

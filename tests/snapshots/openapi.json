@@ -3403,6 +3403,76 @@
         "title": "AdminInitialWorkspaceSyncResponse",
         "type": "object"
       },
+      "AdminTablesOverview": {
+        "properties": {
+          "access_policies_enabled": {
+            "title": "Access Policies Enabled",
+            "type": "boolean"
+          },
+          "connected_source_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Connected Source Types",
+            "type": "array"
+          },
+          "connected_sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Connected Sources",
+            "type": "array"
+          },
+          "data_source_type": {
+            "title": "Data Source Type",
+            "type": "string"
+          },
+          "delivery": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TableDelivery"
+            },
+            "title": "Delivery",
+            "type": "object"
+          },
+          "semantic_draft_pending_count": {
+            "title": "Semantic Draft Pending Count",
+            "type": "integer"
+          },
+          "semantic_draft_pending_overflow": {
+            "title": "Semantic Draft Pending Overflow",
+            "type": "boolean"
+          },
+          "source_connections": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Source Connections",
+            "type": "object"
+          },
+          "studio_enabled": {
+            "title": "Studio Enabled",
+            "type": "boolean"
+          },
+          "sync_cycle_minutes": {
+            "title": "Sync Cycle Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data_source_type",
+          "access_policies_enabled",
+          "studio_enabled",
+          "delivery",
+          "source_connections",
+          "connected_sources",
+          "connected_source_types",
+          "semantic_draft_pending_count",
+          "semantic_draft_pending_overflow",
+          "sync_cycle_minutes"
+        ],
+        "title": "AdminTablesOverview",
+        "type": "object"
+      },
       "AdminTokenItem": {
         "description": "Admin list row: adds owner identity + last IP for incident response.",
         "properties": {
@@ -15574,6 +15644,42 @@
           "cancelled"
         ],
         "title": "CancelResponse",
+        "type": "object"
+      },
+      "CaptureHealthOut": {
+        "properties": {
+          "abandoned": {
+            "title": "Abandoned",
+            "type": "integer"
+          },
+          "dropped": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Dropped",
+            "type": "object"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "refs": {
+            "title": "Refs",
+            "type": "integer"
+          },
+          "stored": {
+            "title": "Stored",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "refs",
+          "stored",
+          "dropped",
+          "pending",
+          "abandoned"
+        ],
+        "title": "CaptureHealthOut",
         "type": "object"
       },
       "CatalogParentPackage": {
@@ -37469,6 +37575,109 @@
         "title": "LockedGroupOut",
         "type": "object"
       },
+      "LoginOptions": {
+        "properties": {
+          "allowed_domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Domains",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "google_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Google Url"
+          },
+          "hidden_features": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hidden Features",
+            "type": "array"
+          },
+          "logo_svg": {
+            "title": "Logo Svg",
+            "type": "string"
+          },
+          "next": {
+            "title": "Next",
+            "type": "string"
+          },
+          "operator": {
+            "title": "Operator",
+            "type": "string"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/LoginProvider"
+            },
+            "title": "Providers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "operator",
+          "logo_svg",
+          "hidden_features",
+          "providers",
+          "error",
+          "next",
+          "google_url",
+          "allowed_domains"
+        ],
+        "title": "LoginOptions",
+        "type": "object"
+      },
+      "LoginProvider": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "variant": {
+            "enum": [
+              "primary",
+              "secondary"
+            ],
+            "title": "Variant",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "url",
+          "variant"
+        ],
+        "title": "LoginProvider",
+        "type": "object"
+      },
       "MCPCatalogEntryResponse": {
         "description": "One catalog entry (``src/mcp_catalog_data.json``) merged with live\nconnection state \u2014 the shape ``GET /mcp-catalog`` returns per entry.",
         "properties": {
@@ -40390,6 +40599,103 @@
         "title": "McpEntry",
         "type": "object"
       },
+      "McpPatch": {
+        "properties": {
+          "args": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Args"
+          },
+          "auth_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Method"
+          },
+          "auth_secret_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Secret Env"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "transport": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transport"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "McpPatch",
+        "type": "object"
+      },
       "McpTurnRequest": {
         "properties": {
           "draft": {
@@ -40417,6 +40723,44 @@
           }
         },
         "title": "McpTurnRequest",
+        "type": "object"
+      },
+      "McpTurnResponse": {
+        "properties": {
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "patch": {
+            "$ref": "#/components/schemas/McpPatch"
+          },
+          "reply": {
+            "title": "Reply",
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/BuilderSlotOut"
+            },
+            "title": "Slots",
+            "type": "array"
+          },
+          "suggestions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reply",
+          "patch",
+          "suggestions",
+          "engine",
+          "slots"
+        ],
+        "title": "McpTurnResponse",
         "type": "object"
       },
       "MemberAccess": {
@@ -48276,7 +48620,17 @@
             "type": "string"
           },
           "digest_local_time": {
+            "description": "Effective local time of the daily digest, HH:MM.",
             "title": "Digest Local Time",
+            "type": "string"
+          },
+          "digest_local_time_source": {
+            "description": "personal (you set it) or instance_default (the instance's default, followed live).",
+            "enum": [
+              "personal",
+              "instance_default"
+            ],
+            "title": "Digest Local Time Source",
             "type": "string"
           },
           "pause_reason": {
@@ -48297,20 +48651,26 @@
             "type": "boolean"
           },
           "timezone": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "description": "Effective IANA time zone of the daily digest.",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "timezone_source": {
+            "description": "personal (you set it) or instance_default (the instance's default, followed live).",
+            "enum": [
+              "personal",
+              "instance_default"
             ],
-            "title": "Timezone"
+            "title": "Timezone Source",
+            "type": "string"
           }
         },
         "required": [
           "auto_follow",
           "digest_local_time",
+          "digest_local_time_source",
+          "timezone",
+          "timezone_source",
           "backfill_state"
         ],
         "title": "PersonalAgentSettings",
@@ -48338,7 +48698,7 @@
                 "type": "null"
               }
             ],
-            "description": "Local time of the daily digest, HH:MM.",
+            "description": "Local time of the daily digest, HH:MM; null goes back to the instance default.",
             "title": "Digest Local Time"
           },
           "paused": {
@@ -48362,7 +48722,7 @@
                 "type": "null"
               }
             ],
-            "description": "IANA time zone name, e.g. Europe/Prague.",
+            "description": "IANA time zone name, e.g. Europe/Prague; null goes back to the instance default.",
             "title": "Timezone"
           }
         },
@@ -48700,6 +49060,9 @@
       },
       "PipelineOut": {
         "properties": {
+          "captures": {
+            "$ref": "#/components/schemas/CaptureHealthOut"
+          },
           "check_budget_usd": {
             "title": "Check Budget Usd",
             "type": "number"
@@ -48752,7 +49115,8 @@
           "signals",
           "judgement",
           "embeddings",
-          "kai"
+          "kai",
+          "captures"
         ],
         "title": "PipelineOut",
         "type": "object"
@@ -61924,6 +62288,53 @@
         "title": "SetupCodeResponse",
         "type": "object"
       },
+      "SetupInstall": {
+        "properties": {
+          "agnes_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agnes Version"
+          },
+          "cli_profile_name": {
+            "title": "Cli Profile Name",
+            "type": "string"
+          },
+          "script": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Script"
+          },
+          "server_url": {
+            "title": "Server Url",
+            "type": "string"
+          },
+          "signed_in": {
+            "title": "Signed In",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "server_url",
+          "agnes_version",
+          "cli_profile_name",
+          "signed_in",
+          "script"
+        ],
+        "title": "SetupInstall",
+        "type": "object"
+      },
       "SetupStepFact": {
         "properties": {
           "label": {
@@ -62922,6 +63333,14 @@
       "SlackSecretsStatus": {
         "description": "What ``GET /api/admin/slack-secrets`` answers.",
         "properties": {
+          "manifest_http": {
+            "title": "Manifest Http",
+            "type": "string"
+          },
+          "manifest_socket": {
+            "title": "Manifest Socket",
+            "type": "string"
+          },
           "secrets": {
             "items": {
               "$ref": "#/components/schemas/SlackSecretStatus"
@@ -62931,7 +63350,9 @@
           }
         },
         "required": [
-          "secrets"
+          "secrets",
+          "manifest_http",
+          "manifest_socket"
         ],
         "title": "SlackSecretsStatus",
         "type": "object"
@@ -65221,6 +65642,14 @@
             "title": "Skip",
             "type": "integer"
           },
+          "submitters": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/StoreSubmitterItem"
+            },
+            "title": "Submitters",
+            "type": "array"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -65233,6 +65662,30 @@
           "skip"
         ],
         "title": "StoreSubmissionsListResponse",
+        "type": "object"
+      },
+      "StoreSubmitterItem": {
+        "properties": {
+          "submitter_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitter Email"
+          },
+          "submitter_id": {
+            "title": "Submitter Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submitter_id"
+        ],
+        "title": "StoreSubmitterItem",
         "type": "object"
       },
       "StoredExecutionProfile": {
@@ -65899,6 +66352,38 @@
         "title": "TableAccessDiagnosis",
         "type": "object"
       },
+      "TableDelivery": {
+        "properties": {
+          "last_sync": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/TablePackageRef"
+            },
+            "title": "Packages",
+            "type": "array"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "packages",
+          "people"
+        ],
+        "title": "TableDelivery",
+        "type": "object"
+      },
       "TableDocsRequest": {
         "description": "Per-table docs surface \u2014 v52 (sample_questions / things_to_know /\npairs_well_with) extended in v56 with structured fields (grain /\nplatforms / partition_col / history / gotchas) for the\n/catalog/p/<slug> package detail page rewrite.\n\nAll fields optional. Sending `[]` for a list clears it; sending\n`\"\"` for a scalar clears it; omitting leaves it untouched\n(Optional-is-no-op contract).",
         "properties": {
@@ -66022,6 +66507,24 @@
           "body"
         ],
         "title": "TableGotcha",
+        "type": "object"
+      },
+      "TablePackageRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "TablePackageRef",
         "type": "object"
       },
       "TablePolicyDiagnosis": {
@@ -76434,7 +76937,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -77872,56 +78375,6 @@
         ]
       }
     },
-    "/admin/mcp-sources/new": {
-      "get": {
-        "description": "Connect a tool server, in the same builder shell the other four use.\n\n/admin/mcp-sources stays the LIST. What moved here is the create path,\nwhich was the least builder-shaped surface in the product: a modal with\neleven fields, then a second page to introspect, curate the tools and grant\nthem \u2014 an order the admin was expected to know, with no way to find out\nwhether the server was even reachable until step three.\n\nIt suits the shell better than it looks. The procedure is fixed, so the\nconversation sequences work and reports what the server said rather than\ninventing anything; the exact values still arrive by paste, into fields,\nbecause a URL and an env var name are values from another system.",
-        "operationId": "admin_mcp_builder_admin_mcp_sources_new_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Mcp Builder",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/mcp-sources/{source_id}": {
       "get": {
         "description": "Detail page for a single MCP source \u2014 config, introspect, curation.",
@@ -78283,56 +78736,6 @@
           }
         },
         "summary": "Admin Semantic Layer Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/server-config/classic": {
-      "get": {
-        "description": "Server configuration editor \u2014 instance.yaml fields grouped by section.\n\nShell-only page. The form is populated client-side from\nGET /api/admin/server-config (which redacts secrets) and submitted\nsection-by-section to POST /api/admin/server-config. Auth/server\nsections require an explicit confirmation dialog before save (see\n``_DANGER_SECTIONS`` in the API). Saves trigger the \"restart required\"\nbanner \u2014 hot-reload is out of scope for #91.",
-        "operationId": "admin_server_config_page_admin_server_config_classic_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Server Config Page",
         "tags": [
           "web"
         ]
@@ -89223,7 +89626,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/McpTurnResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -89287,7 +89692,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceIntrospection"
+                }
               }
             },
             "description": "Successful Response"
@@ -108001,7 +108408,7 @@
     },
     "/api/admin/store/submissions": {
       "get": {
-        "description": "List flea-market guardrail submissions newest-first.\n\nAll filters AND together. ``status`` is comma-separated\n(e.g. ``blocked_inline,blocked_llm``). ``submitter`` matches\n``submitter_id`` exactly. ``type`` is one of ``skill`` / ``agent`` /\n``plugin``. ``name`` and ``version`` are case-insensitive substrings.\n``limit`` clamped to [1, 500].",
+        "description": "List flea-market guardrail submissions newest-first.\n\nAll filters AND together. ``status`` is comma-separated\n(e.g. ``blocked_inline,blocked_llm``); ``archived`` and ``deleted`` are\nlifecycle states and combine with the verdict statuses as alternatives.\n``submitter`` matches ``submitter_id`` exactly. ``type`` is a\ncomma-separated list of ``skill`` / ``agent`` / ``plugin``. ``name`` and\n``version`` are case-insensitive substrings; ``q`` matches the name,\nversion or submitter email. ``limit`` clamped to [1, 500].",
         "operationId": "admin_list_store_submissions_api_admin_store_submissions_get",
         "parameters": [
           {
@@ -108082,6 +108489,22 @@
                 }
               ],
               "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -108890,6 +109313,62 @@
         "summary": "Set Support Secret",
         "tags": [
           "admin-support-secrets"
+        ]
+      }
+    },
+    "/api/admin/tables/overview": {
+      "get": {
+        "description": "Typed read model for the /admin/tables page: per-table delivery (packages, reach, last sync), source project names, connected source types, pending semantic drafts and the switches the page branches on.",
+        "operationId": "get_admin_tables_overview_api_admin_tables_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTablesOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Admin Tables Overview",
+        "tags": [
+          "admin"
         ]
       }
     },
@@ -118361,6 +118840,66 @@
           }
         },
         "summary": "Import Discovered Projects",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/login-options": {
+      "get": {
+        "description": "What the signed-out sign-in pages show: the offered providers, the\ninstance branding and the message for an OAuth callback error. Public and\nfree of anything sensitive; `next` is kept only when it is a same-site path.",
+        "operationId": "login_options_api_auth_login_options_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "next",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Next",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Error",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginOptions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Login Options",
         "tags": [
           "auth"
         ]
@@ -135771,7 +136310,7 @@
         ]
       },
       "patch": {
-        "description": "Change automatic following, the digest time or the time zone.",
+        "description": "Change automatic following, the digest time or the time zone; null for either goes back to the instance default.",
         "operationId": "update_settings_api_me_personal_agent_settings_patch",
         "parameters": [
           {
@@ -138425,7 +138964,7 @@
     },
     "/api/memory/pipeline": {
       "get": {
-        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
+        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored (with drop reasons, pending and abandoned captures), how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
         "operationId": "memory_pipeline_api_memory_pipeline_get",
         "parameters": [
           {
@@ -142675,6 +143214,62 @@
           }
         },
         "summary": "Get Setup Advanced Guide",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/api/setup/install": {
+      "get": {
+        "description": "What the `/setup` page shows: this server's URL, version and CLI profile\nname for everyone, and the Claude Code setup script only for a signed-in\ncaller.",
+        "operationId": "get_setup_install_api_setup_install_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupInstall"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Setup Install",
         "tags": [
           "setup"
         ]

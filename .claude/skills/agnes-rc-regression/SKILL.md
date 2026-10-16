@@ -506,7 +506,10 @@ as `blocked: permission`, never worked around.
 The exploratory pass exists to find what the suite does not check yet. A
 finding that stays only in a report is found again, by hand, at the next
 release. So the pass ends with every confirmed finding either turned into a
-test or listed with the reason it cannot be one.
+test or listed with the reason it cannot be one. Each test replays a
+confirmed defect, which is exception 1 of the root `CLAUDE.md` test rule; the
+kinds that rule never allows (assertions on copy, markup, `id`/`class` or CSS)
+stay out here too.
 
 ### Where a finding goes
 
@@ -523,7 +526,7 @@ test or listed with the reason it cannot be one.
 | content at the upper size limits (near-limit uploads, bulk batches and zips, the largest sample tables, near-cap chat uploads) | `test_content_collections.py` / `test_content_tables.py` / `test_content_chat.py`: a size-dependent test is a standard-size case plus a `heavy`-marked case with the heavy size fixed in it (`pytest.param(..., marks=pytest.mark.heavy)`); the volume is read only by `RemoteConfig` in `_config.py`, and `AGNES_RC_VOLUME=heavy` only lets the `heavy` cases run, it never changes the size of an unmarked one. Run the heavy wave alone: `-m heavy` with `AGNES_RC_VOLUME=heavy` | `remote`, `heavy` |
 | a sad-path hypothesis not yet confirmed against an instance (a race, an orphan, a broken file) | `test_sadpath_*.py`; runs only with `AGNES_RC_SADPATH=1`, see "Sad-path hypotheses" below | `remote`, `sadpath` |
 | a test that leaves state cleanup cannot remove (store imports that create stub users) | the module of its area; runs only with `AGNES_RC_DISPOSABLE=1`, set only for a run against a throwaway instance and never in the shared env file | `remote`, `disposable` |
-| a rendered page (HTML content, a control that must be absent) | `test_findings.py`, asserting on the served HTML | `remote` |
+| a rendered page (a control that must be absent, data that must not show) | `test_findings.py`, asserting on the behaviour behind it: the action's endpoint refuses, the data's endpoint does not return it. Never assert on markup; when only the browser shows the defect, `tests/remote/ui/` by accessible role, or list it with that reason | `remote` |
 | accessibility, layout at a viewport, browser compatibility | `tests/remote/ui/` (Playwright + axe) | `remote`, `ui` |
 | anything else deterministic over HTTP | `test_findings.py`, named after the behaviour, the finding id in the assertion message | `remote` |
 

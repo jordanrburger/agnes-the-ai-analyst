@@ -337,14 +337,28 @@ or `--each-person <connection>`.
 
 ## Your personal artifact agent
 
-If your administrator has turned on the personal artifact agent, you get one
-agent of your own that you did not build: **My artifact agent**. It appears on
+If your administrator has turned on the personal artifact agent for you, you
+get one agent of your own that you did not build: **My artifact agent**. An
+administrator can offer it to some groups only; if you are not among them, its
+page is not shown and `agnes artifact follow` answers that it is not available
+to you. Your follows, rules and the agent itself are kept, and it carries on
+when you are included again. It appears on
 [Agents](/agents) once you follow an artifact, belongs to you alone and cannot be
 shared. It reads the changes on the artifacts you follow, in the background,
 using only what you can read, and sends you a message in {{ brand }} when
 something matters to you. Most changes need no message. It never edits an
 artifact and never changes its own instructions because a comment or a
 document says so.
+
+**Mentions and shares reach you once.** When someone mentions you or shares an
+artifact with you while your agent is on, you get one notice in {{ brand }}
+about it: your agent's message, or, when it has not written to you about it
+within about five minutes, the usual mention or share notice. You never get the
+usual notice twice; a message from your agent that is also about other changes
+can mention it again. The
+email arrives as before. If your agent is paused or its allowance for the month
+is used up at that moment, you get the usual notice and the agent leaves that
+mention or share alone, also after it resumes.
 
 To tell it what matters to you, chat with it and ask: "tell me when the pricing
 artifact changes". It proposes the rule and you see the exact wording. The rule
@@ -355,14 +369,24 @@ you, then `agnes personal-agent rules confirm ID` to apply one or
 own proposal. To remove a rule, ask the agent in a chat to propose its removal
 and confirm that the same way.
 
+Chatting with it uses the same model as your other chats; its background work
+uses a low-cost model your administrator chooses. If it cannot decide about a
+change after two tries, it counts the change in your digest as not worth a
+message, so you can still report it as missed.
+
 It is paused when you pause it (`agnes artifact follow settings --pause`) and
-also for the rest of the month when its allowance for background work is used
-up; the settings say which. Nothing is lost while it is paused: it picks up
-where it stopped. `agnes personal-agent runs` shows each of its recent wakes,
+also while its allowance for background work this month has too little left
+for another wake; the settings say which. When the allowance runs out you get
+one notification that month, and the agent tries again every 15 minutes, so it
+resumes on its own when your administrator raises the allowance or on the 1st
+of the next month. Your daily digest still arrives meanwhile. Nothing is lost
+while it is paused: it picks up where it stopped. It has no daily message
+limit; if it messages you too often, tell it in a chat what you want to hear
+about. `agnes personal-agent runs` shows each of its recent wakes,
 how many changes it messaged you about and how many it left alone.
 
-**Your daily digest.** Once a day, at the time you choose (08:00 by default, in
-your time zone once you set one), your agent sends one notification with what it
+**Your daily digest.** Once a day, at the time and in the time zone you choose,
+or your instance's defaults until you choose, your agent sends one notification with what it
 parked for you and a count of the changes it judged not worth a message. Open it
 to read the digest at [Your artifact agent](/me/personal-agent), which also shows
 the agent's state, this month's spend, your rules, its latest wakes and your
@@ -371,8 +395,15 @@ you open it: something you lost access to is only counted as no longer
 available. If the agent left alone a change you wanted to hear about, press
 **Report a missed change** next to it, or run `agnes personal-agent missed
 EVENT_ID`; `agnes personal-agent digests` lists them. Set the digest time and
-time zone on the same page or with `agnes artifact follow settings --digest-time
-08:00 --timezone Europe/Prague`.
+time zone on the same page (clear a field to go back to the instance default),
+with `agnes artifact follow settings --digest-time 11:00 --timezone
+Europe/Prague` (`default` instead of a value goes back to the instance default),
+or just tell your agent in a chat, for example "send me the digest at 11": it
+changes the setting after you approve the change. Asking what your settings are,
+such as "what is my digest time?", needs no approval. The same works for following:
+"stop following the Q3 pricing artifact" makes the agent find it, ask which one
+you mean if several match, and unfollow it after you approve; it is not followed
+again automatically until you follow it again.
 
 **Suggested chats.** When a change deserves a deeper look, the agent can offer a
 draft request instead of doing the work itself. The notification then opens a

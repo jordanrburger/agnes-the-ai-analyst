@@ -1,4 +1,4 @@
-import { Button, Checkbox, Label } from '@keboola/design'
+import { Button, Checkbox } from '@keboola/design'
 import { useState } from 'react'
 import { ListSearch, LongList, StateView, matchesAllTerms } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
@@ -79,18 +79,15 @@ export function TablePicker({ open, tables, chosen, onAdd, onDismiss }: TablePic
               ) : (
                 <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
                   {visible.map((table) => (
-                    <li key={table.id} className="tw:flex tw:items-start tw:gap-2">
+                    <li key={table.id}>
                       <Checkbox
                         id={`pick-${table.id}`}
                         checked={picked.includes(table.id)}
+                        description={tableMeta(table)}
                         onCheckedChange={(checked) => toggle(table.id, checked === true)}
-                      />
-                      <Label htmlFor={`pick-${table.id}`} className="tw:flex tw:flex-col">
-                        <span>{table.name}</span>
-                        <span className="tw:text-xs tw:text-muted-foreground">
-                          {tableMeta(table)}
-                        </span>
-                      </Label>
+                      >
+                        {table.name}
+                      </Checkbox>
                     </li>
                   ))}
                 </ul>

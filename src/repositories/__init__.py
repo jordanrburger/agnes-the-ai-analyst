@@ -287,6 +287,7 @@ __all__ = [
     "personal_agent_spend_repo",
     "personal_agent_rules_repo",
     "personal_agent_digests_repo",
+    "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "report_action_runs_repo",
     # Session facets (0122_session_facets) — Postgres-only
@@ -313,6 +314,7 @@ __all__ = [
     # Session-analysis clustering (0146_session_topics) — Postgres-only
     "session_facet_embeddings_repo",
     "session_topics_repo",
+    "session_failure_issues_repo",
     "voice_calls_repo",
     "user_phone_numbers_repo",
     "agent_voice_settings_repo",
@@ -1105,6 +1107,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "personal_agent_digests": {
         PG: ("src.repositories.personal_agent_digests_pg", "PersonalAgentDigestsPgRepository"),
     },
+    "personal_agent_notices": {
+        PG: ("src.repositories.personal_agent_notices_pg", "PersonalAgentNoticesPgRepository"),
+    },
     "report_action_runs": {
         PG: ("src.repositories.report_action_runs_pg", "ReportActionRunsPgRepository"),
     },
@@ -1178,6 +1183,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "session_topics": {
         PG: ("src.repositories.session_topics_pg", "SessionTopicsPgRepository"),
+    },
+    "session_failure_issues": {
+        PG: ("src.repositories.session_failure_issues_pg", "SessionFailureIssuesPgRepository"),
     },
     "voice_calls": {
         PG: ("src.repositories.voice_calls_pg", "VoiceCallsPgRepository"),
@@ -2009,6 +2017,10 @@ def personal_agent_digests_repo() -> Any:
     return _build("personal_agent_digests")
 
 
+def personal_agent_notices_repo() -> Any:
+    return _build("personal_agent_notices")
+
+
 def personal_agent_spend_repo() -> Any:
     """Durable spend reservations of a personal agent's model calls (PG-only)."""
     return _build("personal_agent_spend")
@@ -2107,6 +2119,10 @@ def session_facet_embeddings_repo() -> Any:
 
 def session_topics_repo() -> Any:
     return _build("session_topics")
+
+
+def session_failure_issues_repo() -> Any:
+    return _build("session_failure_issues")
 
 
 def voice_calls_repo() -> Any:

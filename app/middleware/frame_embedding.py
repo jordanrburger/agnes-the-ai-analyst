@@ -23,10 +23,6 @@ class EmbeddablePage:
 
 EMBEDDABLE_PAGES: tuple[EmbeddablePage, ...] = (
     EmbeddablePage("/artifacts/{artifact_id}", section="artifact", review="artifact-page"),
-    EmbeddablePage("/admin/store/submissions", section="store", review="store-submissions"),
-    EmbeddablePage(
-        "/admin/store/submissions/{submission_id}", section="store", review="store-submission-detail"
-    ),
     EmbeddablePage("/marketplace/flea/{entity_id}", section="store", review="store-entry"),
 )
 

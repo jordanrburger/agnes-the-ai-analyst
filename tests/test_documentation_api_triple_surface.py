@@ -2109,11 +2109,22 @@ _EXEMPT: dict[str, str] = {
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
     ),
+    "/api/auth/login-options": (
+        "web-page-only read backing the signed-out /login* SPA pages (#3132) — "
+        "which sign-in providers the instance offers and its branding; a CLI "
+        "or MCP caller is already signed in, so it has no other surface"
+    ),
     "/api/setup-advanced": (
         "web-page-only read backing the /setup-advanced SPA migration (#3132) — "
         "shipped reference text with the instance brand and workspace folder "
         "name filled in; the guide is for people reading a page, so it has no "
         "CLI or MCP surface"
+    ),
+    "/api/setup/install": (
+        "web-page-only read backing the /setup SPA migration (#3132) — the "
+        "server URL, version, CLI profile name and setup script the CLI install "
+        "page shows; the CLI and MCP callers are already installed, so it has "
+        "no other surface"
     ),
     "/api/store/guardrails": (
         "web-page-only read backing the /store/examples SPA migration — the "
@@ -2420,6 +2431,11 @@ _EXEMPT: dict[str, str] = {
     "/api/store/entities/builder/turn": _ENTITY_BUILDER_TURN_REASON,
     "/api/store/entities/builder/preview-agent": _ENTITY_PREVIEW_AGENT_REASON,
     "/api/admin/data-packages/builder/turn": _PACKAGE_BUILDER_TURN_REASON,
+    "/api/admin/tables/overview": (
+        "admin-only read model for the /admin/tables web page — the same "
+        "registry the grandfathered GET /api/admin/registry exposes, plus "
+        "package reach the CLI/MCP read via /api/admin/data-packages"
+    ),
     "/api/admin/data-packages/overview": (
         "admin-only read model for the /admin/data-packages web page — "
         "the same data the grandfathered GET /api/admin/data-packages "

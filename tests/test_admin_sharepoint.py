@@ -1694,6 +1694,62 @@ class TestScopeRemoval:
         assert remaining[0]["group_id"] == sentinel_group["id"]
 
 
+class TestConnectionRemoval:
+    def test_removing_a_connection_retires_its_collection_and_sync_grants(self, seeded_app):
+        from app.resource_types import ResourceType
+        from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL
+        from src.repositories import resource_grants_repo, user_groups_repo
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="removed-conn")
+        confirmed = c.post(
+            f"{BASE}/{conn_id}/scopes",
+            json={"source_scope_id": "drive:removed", "display_path": "Removed"},
+            headers=_auth(token),
+        )
+        collection_id = confirmed.json()["collection_id"]
+        _add_corpus_file(collection_id)
+        sentinel_group = user_groups_repo().ensure(name="entra:removed-conn-oid", created_by=ACL_SYNC_SENTINEL)
+        resource_grants_repo().ensure_grant(
+            sentinel_group["id"], ResourceType.COLLECTION.value, collection_id, assigned_by=ACL_SYNC_SENTINEL
+        )
+
+        r = c.delete(f"/api/admin/source-connections/{conn_id}", headers=_auth(token))
+
+        assert r.status_code == 204, r.text
+        assert c.get(f"/api/collections/{collection_id}", headers=_auth(token)).status_code == 404
+        assert not [
+            g
+            for g in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value)
+            if g["resource_id"] == collection_id
+        ]
+
+    def test_removing_a_connection_keeps_a_collection_another_connection_routes_to(self, seeded_app):
+        from src.repositories import source_connections_repo
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        removed_id = _create_connection(c, token, name="removed-sharing-conn")
+        kept_id = _create_connection(c, token, name="kept-sharing-conn")
+        confirmed = c.post(
+            f"{BASE}/{removed_id}/scopes",
+            json={"source_scope_id": "drive:shared", "display_path": "Shared"},
+            headers=_auth(token),
+        )
+        collection_id = confirmed.json()["collection_id"]
+        kept = source_connections_repo().get(kept_id)
+        source_connections_repo().update(
+            kept_id,
+            config={**kept["config"], "scopes": [{"source_scope_id": "drive:other", "collection_id": collection_id}]},
+        )
+
+        r = c.delete(f"/api/admin/source-connections/{removed_id}", headers=_auth(token))
+
+        assert r.status_code == 204, r.text
+        assert c.get(f"/api/collections/{collection_id}", headers=_auth(token)).status_code == 200
+
+
 class TestUntickRetickLifecycle:
     """Tick → untick → re-tick must never breed a duplicate collection.
 

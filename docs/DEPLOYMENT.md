@@ -249,6 +249,119 @@ container IP rather than the VM host, so the module renders `env:` and the
 VM's tag list into the check's instance tags — scope Postgres monitors by
 `env` and `compose_service`, never by `host`.
 
+### VM capacity during a replacement
+
+Terraform replaces a VM by destroying it first and creating it second (the
+data disk and the static IP cannot be attached to two VMs at once). When the
+zone has no capacity for the new VM, the old one is already gone and the
+instance stays down until someone moves it to another shape. Two pieces keep
+that from happening.
+
+**A standing reservation per VM.** `capacity_reservation = true` on
+`prod_instance` or a `dev_instances` entry creates a GCE reservation
+`<vm name>-<machine type>` for one VM of that shape in `zone`, with
+`specific_reservation_required = true`, and points the VM's
+`reservation_affinity` at it. The running VM consumes it, so it adds no cost
+while the VM runs; while the VM is stopped or absent it is billed as a running
+VM. A same-shape replacement keeps the capacity: the new VM takes the
+reservation the old one released.
+
+- Turning it on replaces the VM (`reservation_affinity` is ForceNew in the
+  google provider). Turn it on in the same apply as a replacement you would
+  run anyway, behind the guard below.
+- Changing `machine_type` while it is on creates the reservation for the new
+  shape and replaces the VM; the old shape's reservation is deleted in the
+  same apply, after the old VM.
+- Turning it off needs `-replace` of the VM in the same apply. Without it the
+  apply stops when it tries to delete the reservation the VM still consumes;
+  nothing is destroyed.
+- Changing `zone` is outside what this covers: the zonal data disk is
+  replaced with it, and neither the reservation nor the guard stops that.
+  Do not run a zone move through this workflow; move a zone by hand.
+- The reservation consumes CPU quota for its shape from the moment it exists.
+  Changing shape needs quota for the new shape's reservation on top of the
+  running VM until the apply finishes.
+
+**The capacity guard.** `scripts/capacity-guard.sh` in the module reads the
+plan and refuses to let an apply start when GCE has no capacity for a VM of
+this module that the plan creates, replaces or resizes. Consumers get it with `terraform init`
+under `.terraform/modules/<module name>/infra/modules/customer-instance/scripts/`.
+It needs `jq` and an authenticated `gcloud` with `compute.reservations.*` on
+the project (both are on GitHub-hosted Ubuntu runners). Run it around every
+apply. In GitHub Actions, set the path once for the whole job, so the release
+step finds it too:
+
+```yaml
+env:
+  CAPACITY_GUARD: .terraform/modules/agnes/infra/modules/customer-instance/scripts/capacity-guard.sh
+```
+
+The apply step (`args` holds the job's `-var-file`/`-var`/`-replace`
+arguments):
+
+```bash
+set -euo pipefail
+terraform plan -input=false -out=plan.bin "${args[@]}"
+terraform show -json plan.bin > plan.json
+targets=$("$CAPACITY_GUARD" targets plan.json)
+if [[ -n "$targets" ]]; then
+  mapfile -t target_args <<<"$targets"
+  terraform plan -input=false -out=reservations.bin "${args[@]}" "${target_args[@]}"
+  terraform show -json reservations.bin > reservations.json
+  "$CAPACITY_GUARD" only-reservations reservations.json
+  terraform apply -input=false reservations.bin
+  terraform plan -input=false -out=plan.bin "${args[@]}"
+  terraform show -json plan.bin > plan.json
+fi
+"$CAPACITY_GUARD" reserve plan.json
+terraform apply -input=false plan.bin
+```
+
+and a step that runs whatever happened before it (`if: always()`):
+
+```bash
+set -euo pipefail
+if [[ -f plan.json ]]; then "$CAPACITY_GUARD" release plan.json; fi
+```
+
+- `targets` lists the reservations the plan creates. Applying them on their
+  own, before the VM is touched, makes the new shape's capacity ours first. In
+  a single apply, Terraform starts creating the reservation and destroying the
+  VM in parallel. `only-reservations` refuses the targeted plan if it would
+  change anything else. If GCE refuses the reservation, the targeted apply
+  fails and the VM stays.
+- `reserve` checks every VM of this module the plan creates, replaces or
+  resizes. It recognises the module by its call's `source`
+  (`…/infra/modules/customer-instance`), and names any other VM in the plan
+  and leaves it unchecked. A VM
+  pointing at a reservation must find it with the planned machine type. For
+  a VM without one, `reserve` creates a temporary reservation
+  `agnes-capacity-guard-<plan id>-<n>` of the VM's shape, which the new VM
+  consumes. It refuses a VM whose reservation affinity is unknown at plan
+  time or is `NO_RESERVATION`. On any failure, and on SIGINT or SIGTERM, it
+  deletes what it created and exits non-zero: do not apply. A creation that
+  GCE accepted but never confirmed to the script is left for `release`, which
+  finds it only once GCE lists it; after an interrupted run, check again with
+  the listing command below.
+- `release` deletes the temporary reservations of this plan, which it finds
+  by the plan id, a hash of `plan.json`. That way it never touches another
+  run's reservations in the same project (two runs must not share one
+  `plan.json`), and it also catches a reservation
+  whose creation finished after `reserve` was interrupted. A temporary
+  reservation left behind is billed as a running VM, so a failed `release`
+  fails the job. If the runner is lost before `release` runs, list the
+  leftovers with
+  `gcloud compute reservations list --filter="name ~ ^agnes-capacity-guard-"`.
+
+Reservations are not available for every machine type: GCE refuses some
+(the A-series accelerator shapes among them), and legacy shared-core types are
+reported unsupported. For such a shape the targeted apply or `reserve` fails,
+and the apply does not start.
+
+A temporary reservation is consumed automatically, so another running VM of
+the same shape in the same project and zone that holds no reservation can take
+it first. Only a standing reservation is exclusive to its VM.
+
 ## 2. Docker Compose — OSS self-host
 
 For running Agnes on your own VM / bare metal without Terraform. You're responsible for provisioning and maintenance.

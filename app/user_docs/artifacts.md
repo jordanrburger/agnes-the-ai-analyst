@@ -327,7 +327,8 @@ all. Ask your assistant to build the form and to summarise the answers.
 
 Type `@` in a comment or reply on the review page and pick a name to
 **mention** that person. They get an email and a notice in {{ brand }} with a
-link to your comment. You can only mention people who can read that comment:
+link to your comment; if they have a personal artifact agent, that notice can
+come from their agent instead (see [Agents](/documentation/agents)). You can only mention people who can read that comment:
 if comments are visible to everyone who can open the artifact, that is
 everyone with access; otherwise only Editors and the person who started the
 thread. The suggestions list offers an {{ brand }} administrator only when they have access of their own (owner, shared with them or one of their groups, and for a private thread, at Editor level); an administrator you type in by hand is still accepted. To bring in someone else, share the artifact with them first.
@@ -422,6 +423,11 @@ run is queued as soon as the queries and settings are valid. A new version
 with unchanged queries keeps its numbers; with changed queries the numbers are
 computed again on the next open (per reader) or queued when you publish
 (shared).
+
+The author sets how often the data may be refreshed. Until the next refresh
+is allowed, *Refresh data* in the document menu stays greyed out and says, in
+your local time, when it becomes available again; it turns back on by itself
+at that time.
 
 **Verified numbers.** A query can name an approved metric instead of
 carrying SQL of its own. {{ brand }} then writes the SQL from the metric's
@@ -807,7 +813,8 @@ copies any of the four. In the command line the Knowledge map is
 ## Following and presenting
 
 - {{ brand }} can **follow** artifacts for you, once your administrator has
-  switched the personal artifact agent on. You follow an artifact by creating
+  switched the personal artifact agent on for you (it can be limited to some
+  groups). You follow an artifact by creating
   or publishing it, commenting or replying on it, being mentioned in it or
   having it shared with you; just opening one follows it for 14 days. In your
   first follow {{ brand }} also looks back 30 days at what you already took
@@ -820,7 +827,10 @@ copies any of the four. In the command line the Knowledge map is
 - Once you follow something, {{ brand }} gives you a **personal agent** (see
   [Agents](/documentation/agents)). It reads the changes on what you follow and
   sends you a message in {{ brand }} only when one matters to you; an
-  important one also reaches Slack or Telegram if you have linked them. It can
+  important one also reaches Slack or Telegram if you have linked them. A
+  mention or a share reaches you once: through your agent's message, or the
+  usual notice when the agent has not written about it within about five
+  minutes. It can
   read only what you can read and can never change an artifact. Pause it with
   `agnes artifact follow settings --pause` and resume with `--resume`; its
   settings also show when it paused itself because this month's allowance for

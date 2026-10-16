@@ -56,7 +56,7 @@
      or _path.startswith('/admin/data-packages'))
    ) or _path.startswith('/admin/linked-apps') %}
 {% set _from_admin = request.query_params.get('from') == 'admin' %}
-{% set _admin_page = (_path == '/admin' or _path.startswith('/admin/')) and (_from_admin or not _builder_page) %}
+{% set _admin_page = ((_path == '/admin' or _path.startswith('/admin/')) and (_from_admin or not _builder_page)) or (_path == '/inbox' and _from_admin and session.user.is_admin) %}
 {# A third PRESENTATION of this exact same DOM: `.rail-topbar` lays every zone
    out in a 56px horizontal bar across the top of the page instead of a 240px
    (or icon-mode-collapsed) column down the left edge. One class on this `<nav>`, the server
@@ -1048,7 +1048,7 @@
         </div>
             {% if can_notifications %}
             {% set _on_notifications = _path == '/inbox' %}
-            <a class="rail-i rail-bell {% if _on_notifications %}on{% endif %}" href="/inbox" id="nav-notifications"{% if _on_notifications %} aria-current="page"{% endif %}
+            <a class="rail-i rail-bell {% if _on_notifications %}on{% endif %}" href="{{ '/inbox?from=admin' if _admin_mode else '/inbox' }}" id="nav-notifications"{% if _on_notifications %} aria-current="page"{% endif %}
                aria-label="{{ _bell.label or 'Inbox' }}">
                 <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M10 20.5a2 2 0 0 0 4 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
                 <span class="rail-i-label">Inbox</span>

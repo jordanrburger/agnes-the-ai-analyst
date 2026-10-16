@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { Button } from '@keboola/design'
 import { useState } from 'react'
 import {
   BuilderItem,
@@ -164,3 +165,47 @@ export const Blocked: Story = { args: { blocked: true } }
 export const LinkAfterSave: Story = { args: { saved: true } }
 
 export const LinkWithNothingToLinkTo: Story = { args: { saved: true, packages: [] } }
+
+function PreviewDemo() {
+  const [chosen, setChosen] = useState(['Orders dashboard'])
+  return (
+    <BuilderShell
+      header={{ title: 'Linked apps', back: { href: '/admin', label: 'Admin' } }}
+      preview={{
+        label: 'Library preview',
+        hint: 'what the granted groups will see',
+        children: (
+          <BuilderSection number={1} title="Apps" summary={`${chosen.length} chosen`}>
+            {chosen.map((name) => (
+              <BuilderItem key={name} title={name}>
+                <p>Opens in a new tab</p>
+              </BuilderItem>
+            ))}
+          </BuilderSection>
+        ),
+      }}
+      configLabel="Configuration"
+      configHint="which server, which apps, who sees them"
+      config={
+        <BuilderSection number={1} title="Apps" summary="2 listed">
+          {['Orders dashboard', 'Churn explorer'].map((name) => (
+            <BuilderItem key={name} title={name}>
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  setChosen((current) =>
+                    current.includes(name) ? current.filter((n) => n !== name) : [...current, name],
+                  )
+                }
+              >
+                {chosen.includes(name) ? 'On' : 'Off'}
+              </Button>
+            </BuilderItem>
+          ))}
+        </BuilderSection>
+      }
+    />
+  )
+}
+
+export const Preview: StoryObj<typeof PreviewDemo> = { render: () => <PreviewDemo /> }
