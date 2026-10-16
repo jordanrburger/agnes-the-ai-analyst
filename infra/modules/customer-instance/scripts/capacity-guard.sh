@@ -16,7 +16,8 @@ Usage:
       Exit non-zero when the plan changes anything but reservations.
   capacity-guard.sh reserve <plan.json>
       For every customer-instance VM the plan creates, replaces or resizes
-      (other VMs are listed and skipped), confirm its specific
+      (other VMs, and VMs in a project the plan creates, are listed and
+      skipped), confirm its specific
       reservation exists with the planned machine type, or hold capacity for
       it in a temporary reservation. Exits non-zero when GCE refuses, after
       deleting what it created; do not apply then, and still run `release`.
@@ -64,6 +65,7 @@ vms_needing_capacity() {
     | (.change.after_unknown.reservation_affinity // false) as $unknown
     | {
         address,
+        new_project: ((.change.after_unknown.project // false) == true),
         project: .change.after.project,
         zone: .change.after.zone,
         machine_type: (.change.after.machine_type | split("/") | last),
@@ -87,7 +89,7 @@ vm_locations() {
     | [.[]
       | select(.module_vm)
       | (.change.after // .change.before)
-      | select(. != null)
+      | select(. != null and (.project | type) == "string")
       | "\(.project) \(.zone)"]
     | unique[]
   ' "$1"
@@ -180,6 +182,10 @@ reserve() {
   while IFS= read -r vm; do
     [[ -n "$vm" ]] || continue
     address=$(jq -r .address <<<"$vm")
+    if [[ $(jq -r .new_project <<<"$vm") == true ]]; then
+      echo "capacity-guard: $address is in a project this plan creates, which holds no VM to lose and no reservation yet; it is not checked." >&2
+      continue
+    fi
     project=$(jq -r .project <<<"$vm")
     zone=$(jq -r .zone <<<"$vm")
     machine_type=$(jq -r .machine_type <<<"$vm")
