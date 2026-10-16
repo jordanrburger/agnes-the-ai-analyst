@@ -5,7 +5,14 @@ import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
 import { applyFacets, appliedCount, countText } from './facets'
 import { useState } from 'react'
 import { GroupHeadTable, type GroupHeadProps } from './groupToggle'
-import { IndexBody, stateAction, type IndexBodyProps, type IndexGroup } from './IndexBody'
+import {
+  IndexBody,
+  IndexResults,
+  stateAction,
+  type IndexBodyProps,
+  type IndexGroup,
+  type IndexResultsProps,
+} from './IndexBody'
 import { searchRows, type IndexSearch, type QueryLike } from './IndexPage'
 import { useSharedSection } from './sharedToolbar'
 import { StateView, type ViewState } from './StateView'
@@ -35,9 +42,11 @@ export interface IndexSectionProps<T> {
   /** Controls beside Filter in the toolbar (a Display menu). */
   toolbarExtra?: ReactNode
   /** `groups` may be a function of the rows left after search and filters. */
-  body: Omit<IndexBodyProps<T>, 'rows' | 'state' | 'groups'> & {
-    groups?: IndexGroup<T>[] | ((rows: T[]) => IndexGroup<T>[] | undefined)
-  }
+  body: IndexSectionBody<T> | (Omit<IndexResultsProps<T>, 'onClear'> & { groups?: never })
+}
+
+type IndexSectionBody<T> = Omit<IndexBodyProps<T>, 'rows' | 'state' | 'groups'> & {
+  groups?: IndexGroup<T>[] | ((rows: T[]) => IndexGroup<T>[] | undefined)
 }
 
 function sectionState<T>(
@@ -123,6 +132,22 @@ export function IndexSection<T>({
         onToggle: () => setFolded(!folded),
       }
     : undefined
+  const footerNode = belowTable ? (
+    <StateView
+      state="nothing_found"
+      message={nothingFound}
+      action={
+        onClear || nothingFoundActions ? (
+          <>
+            {stateAction('nothing_found', undefined, onClear)}
+            {nothingFoundActions}
+          </>
+        ) : undefined
+      }
+    />
+  ) : (
+    body.footer
+  )
   return (
     <section
       className={['index-section', shared && 'index-section--grouped', className]
@@ -181,32 +206,25 @@ export function IndexSection<T>({
               {facets && <FacetChipRow facets={facets} menu={menu} />}
             </>
           )}
-          <IndexBody
-            {...body}
-            groupHead={groupHead}
-            groups={typeof body.groups === 'function' ? body.groups(rows) : body.groups}
-            rows={rows}
-            state={belowTable ? 'ready' : state}
-            onClear={onClear}
-            footer={
-              belowTable ? (
-                <StateView
-                  state="nothing_found"
-                  message={nothingFound}
-                  action={
-                    onClear || nothingFoundActions ? (
-                      <>
-                        {stateAction('nothing_found', undefined, onClear)}
-                        {nothingFoundActions}
-                      </>
-                    ) : undefined
-                  }
-                />
-              ) : (
-                body.footer
-              )
-            }
-          />
+          {body.results ? (
+            <IndexResults
+              {...body}
+              rows={rows}
+              state={belowTable ? 'ready' : state}
+              onClear={onClear}
+              footer={footerNode}
+            />
+          ) : (
+            <IndexBody
+              {...body}
+              groupHead={groupHead}
+              groups={typeof body.groups === 'function' ? body.groups(rows) : body.groups}
+              rows={rows}
+              state={belowTable ? 'ready' : state}
+              onClear={onClear}
+              footer={footerNode}
+            />
+          )}
         </>
       )}
     </section>

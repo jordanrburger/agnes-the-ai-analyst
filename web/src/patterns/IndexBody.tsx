@@ -86,6 +86,7 @@ export interface IndexBodyProps<T> {
   groups?: IndexGroup<T>[]
   selection?: RowSelection<T>
   groupHead?: GroupHeadProps
+  results?: never
 }
 
 export interface IndexGroup<T> {
@@ -473,5 +474,42 @@ export function IndexBody<T>({
       </table>
       {footer}
     </div>
+  )
+}
+
+export type IndexResultsProps<T> = Pick<
+  IndexBodyProps<T>,
+  'messages' | 'emptyAction' | 'onClear' | 'footer'
+> & {
+  results: (rows: T[]) => ReactNode
+}
+
+const NO_CARD = () => null
+const NO_KEY = () => ''
+
+export function IndexResults<T>({
+  results,
+  rows,
+  state,
+  ...rest
+}: IndexResultsProps<T> & { rows: T[]; state: ViewState | 'ready' }) {
+  if (state === 'ready') {
+    return (
+      <>
+        {results(rows)}
+        {rest.footer}
+      </>
+    )
+  }
+  return (
+    <IndexBody<T>
+      {...rest}
+      columns={[]}
+      rowKey={NO_KEY}
+      rows={rows}
+      state={state}
+      view="cards"
+      card={NO_CARD}
+    />
   )
 }
