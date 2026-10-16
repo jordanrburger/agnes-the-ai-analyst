@@ -2514,6 +2514,10 @@ async def lifespan(app):
                     marketplace_fingerprint=_marketplace_fingerprint,
                     materialize_memory_rules=_materialize_memory_rules,
                     marketplace_sha_debounce_seconds=app.state.chat_config.marketplace_sha_debounce_seconds,
+                    # The engine provider packs its own workspace tarball; only
+                    # the docker provider mounts the session dir, so only it
+                    # gets the native session context written there.
+                    native_session_context=app.state.chat_config.provider == "docker",
                 )
                 if app.state.chat_config.provider == "docker":
                     from app.chat.docker_provider import DockerSandboxProvider

@@ -520,8 +520,21 @@ class WorkdirManager:
         marketplace_fingerprint: Callable[[object], str] | None = None,
         materialize_memory_rules: Callable[[str, Path], int] | None = None,
         marketplace_sha_debounce_seconds: int = 0,
+        native_session_context: bool = True,
     ) -> None:
         self._data_dir = data_dir
+        # Whether a session directory is the sandbox's actual workspace. The
+        # docker provider bind-mounts it, so ``prepare_session_dir`` writes the
+        # native session context into it (memory rules, data overview,
+        # semantic cache, user memory, the managed marketplace) and turns the
+        # shared ``.claude`` link into a copy to do so safely. The kai-agent
+        # provider never mounts it — the engine packs its own workspace
+        # tarball (app/api/kai.py) — so for that provider the directory keeps
+        # the plain symlinked shape it had before the native runtime existed;
+        # ``app/main.py`` passes ``provider == "docker"``. Default ``True``
+        # because every other constructor (tests, the per-user init path) is
+        # a docker-shaped one.
+        self._native_session_context = native_session_context
         self._repo = repo
         self._bundled_template_dir = bundled_template_dir
         self._server_url = server_url
@@ -820,7 +833,7 @@ class WorkdirManager:
         sessions_root.mkdir(parents=True, exist_ok=True)
         sdir = sessions_root / chat_id
         sdir.mkdir(parents=True, exist_ok=True)
-        session = self._repo.get_session(chat_id)
+        session = self._repo.get_session(chat_id) if self._native_session_context else None
         managed_marketplace = session is not None and self._export_marketplace is not None
         # Symlink shared workspace state into the session dir so
         # claude-agent-sdk resolves .claude/{skills,plugins,agents,commands,hooks}

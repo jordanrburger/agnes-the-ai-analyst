@@ -1314,3 +1314,45 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(workdir_mgr, tmp_pa
     workdir_mgr.prepare_session_dir("owner@x", row.id, profile=profile)
     assert not (sdir / ".claude/agnes-marketplace").exists()
     assert asyncio.run(metadata(sdir)).isdisjoint({"allowed", "excluded"})
+
+
+def test_without_native_session_context_a_session_row_keeps_the_workspace_symlinks(tmp_path: Path, monkeypatch):
+    """The kai-agent provider never mounts the session dir: the engine packs
+    its own workspace tarball (app/api/kai.py). So on an instance that keeps
+    that provider the session dir stays exactly what it was on main — the
+    shared workspace symlinked in, nothing materialized, no native context
+    written — even though a session row exists for the chat."""
+    from app.chat import session_context
+    from app.chat.types import Surface
+
+    conn = migrated_system_db()
+    repo = ChatRepository(conn)
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("default")
+    (bundled / ".claude").mkdir()
+    (bundled / ".claude" / "settings.json").write_text("{}")
+    mgr = WorkdirManager(
+        data_dir=tmp_path / "data",
+        repo=repo,
+        bundled_template_dir=bundled,
+        server_url="https://agnes.example",
+        agnes_version="0.55.0",
+        get_marketplace_sha=lambda: "mkt-sha-1",
+        get_template_status=lambda: None,
+        export_marketplace=_fake_export(["reports"]),
+        native_session_context=False,
+    )
+
+    def _never(*args, **kwargs):
+        raise AssertionError("native session context must not run for a non-native provider")
+
+    monkeypatch.setattr(session_context, "materialize_session_context", _never)
+    monkeypatch.setattr(session_context, "refresh_session_marketplace", _never)
+    row = repo.create_session(user_email="u@x", surface=Surface.WEB)
+    ws = mgr.ensure_user_workdir("u@x")
+
+    sdir = mgr.prepare_session_dir("u@x", row.id)
+
+    assert (sdir / ".claude").is_symlink() and (sdir / ".claude").resolve() == (ws / ".claude").resolve()
+    assert (sdir / "CLAUDE.md").is_symlink()
