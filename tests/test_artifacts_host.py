@@ -267,6 +267,24 @@ def test_status_bar_tag_on_the_route_matrix(reader_client, reader_state, monkeyp
     assert b"data-token" not in review_body
 
 
+def test_review_frame_of_a_form_artifact_carries_the_form_helper_and_no_data_token(
+    reader_client, reader_state, monkeypatch
+):
+    monkeypatch.setattr(
+        "src.repositories.users_repo",
+        lambda: _FakeUsers({"id": "owner-1", "name": "Ada Lovelace", "email": "ada@example.com"}),
+    )
+    reader_state["artifact"].update(form_responses=True, data_mode="viewer")
+    body = reader_client.get(f"/p/{SHARE}/review/frame").content.decode()
+    assert "agnes-artifact.js" in body
+    assert 'data-form-responses="1"' in body
+    assert "data-token" not in body
+
+    reader_state["artifact"].update(form_responses=False)
+    off = reader_client.get(f"/p/{SHARE}/review/frame").content.decode()
+    assert "agnes-artifact.js" not in off
+
+
 def test_status_bar_anonymous_gets_no_owner_email_no_finalize(reader_client, reader_state, monkeypatch):
     """No draft "Mark as final" action and no author email beyond what the
     owner already exposes, for an anonymous public-link reader (Review Focus

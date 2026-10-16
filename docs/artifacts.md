@@ -2658,6 +2658,13 @@ calls `Agnes.data()` and treats a `no_data` rejection as "no live data" (or
 relies on its own knowledge), and it uses `Agnes.formResponses()` to know
 whether the form can send.
 
+**On the review page.** `/p/{share_id}/review/frame` carries the same helper
+for an artifact with `form_responses` on, so a reader who is also leaving
+passage comments can send the form from there. The tag has no `data-token`:
+the frame is the one embeddable document and never holds the reader's data
+credential, so `Agnes.data()` is unavailable there, while `formResponses()` and
+`respond()` open the same confirmation window as on `/p/{share_id}`.
+
 **The confirmation window.** The answer travels in the URL *fragment* of
 `GET /p/{share_id}/respond`, which a browser never sends to a server, and
 `respond.js` (a static file, not author code) renders it, as Markdown through
