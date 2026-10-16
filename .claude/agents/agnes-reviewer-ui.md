@@ -82,7 +82,10 @@ the replacement is whatever the catalogue and rules say today.
 
 1. **One archetype per page.** A new or rewritten route is data hooks plus
    exactly one archetype. Hand-built layout, a second page frame, or a page
-   type the catalogue lists but the route does not use.
+   type the catalogue lists but the route does not use. A route listed in
+   `web/src/patterns/bespoke.json` is exempt from this check (the archetype
+   guard skips it for a stated reason); still review its content against the
+   other checks.
 2. **A need the catalogue covers, built locally.** A one-off component next to
    a route or under `web/src/features/` that does what a catalogue pattern
    already does (tables, cards, facts, sections, dialogs, side panels, notices,
@@ -137,7 +140,9 @@ the replacement is whatever the catalogue and rules say today.
     focus, disabled and radius tokens. Hover turning blue on a neutral control.
 14. **New global CSS or JS.** A new `.css` import in a route or feature, a new
     file under `app/web/static/css/` or `app/web/static/js/`, a new `stylesheets`
-    entry in `web/pages/`, inline `<style>` in a template, spacing fixed in the
+    entry in `web/pages/`, inline `<style>` in a template outside its
+    `{% block head_extra %}` (where a Jinja page's own CSS belongs, per
+    `references/web-page.md`), spacing fixed in the
     page (`tw:` margin or padding to undo a gap) instead of in the pattern.
 15. **New Jinja pages.** A new template under `app/web/templates/` for a new
     page (D1). A change to a page that is still Jinja must extend
@@ -175,7 +180,10 @@ BLOCKING: breaks a written rule or decision that a reader can cite (checks
 should-fix (checks 10, 17, an undefined-looking case you could not fully
 confirm). NIT: advice (19, 20, cosmetic). When unsure, default NON-BLOCKING.
 A finding must cite the rule: a catalogue row, `D<n>`, a principle slug or a
-guard file; if you cannot cite one, it is at most a NIT.
+guard file; if you cannot cite one, it is at most a NIT. A finding whose only
+citation is a UX principle whose Enforcement for that surface says "review
+only" is NON-BLOCKING; it is BLOCKING only when the same code also breaks a
+decision or catalogue rule.
 
 ## Output
 
