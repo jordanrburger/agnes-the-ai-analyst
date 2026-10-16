@@ -849,25 +849,27 @@ export function Review({
       }
     >
       <div className="settings__review">
-        {changes.map((c) => {
-          const what = consequence?.(c) ?? (c.item.needsConfirmation ? c.item.help : undefined)
-          return (
-            <div key={c.item.key} className="settings__change">
-              <p className="settings__label">{c.item.label}</p>
-              <p className="settings__diff">
-                <del>{describe(c, 'before')}</del> → <ins>{describe(c, 'after')}</ins>
-              </p>
-              {c.item.effect !== 'live' && restart.length !== changes.length && (
-                <p className="settings__hint">{EFFECT_TAG[c.item.effect]}</p>
-              )}
-              {what && (
-                <p className="settings__consequence">
-                  <strong>What happens:</strong> {what}
+        <div className="settings__review-changes" tabIndex={0} role="group" aria-label="Changes">
+          {changes.map((c) => {
+            const what = consequence?.(c) ?? (c.item.needsConfirmation ? c.item.help : undefined)
+            return (
+              <div key={c.item.key} className="settings__change">
+                <p className="settings__label">{c.item.label}</p>
+                <p className="settings__diff">
+                  <del>{describe(c, 'before')}</del> → <ins>{describe(c, 'after')}</ins>
                 </p>
-              )}
-            </div>
-          )
-        })}
+                {c.item.effect !== 'live' && restart.length !== changes.length && (
+                  <p className="settings__hint">{EFFECT_TAG[c.item.effect]}</p>
+                )}
+                {what && (
+                  <p className="settings__consequence">
+                    <strong>What happens:</strong> {what}
+                  </p>
+                )}
+              </div>
+            )
+          })}
+        </div>
         {restart.length > 0 && (
           <div className="settings__restart-note">
             <p>

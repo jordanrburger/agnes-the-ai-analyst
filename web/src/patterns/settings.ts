@@ -1,3 +1,5 @@
+import { formatSize } from './fileSize'
+
 export type SettingKind =
   | 'text'
   | 'integer'
@@ -123,6 +125,19 @@ export interface Displayable {
   displayScale?: number | null
 }
 
+const EMBEDDED_FILE_MIN_LENGTH = 120
+
+function embeddedFileLabel(value: string): string | null {
+  if (value.length <= EMBEDDED_FILE_MIN_LENGTH) return null
+  const lower = value.toLowerCase()
+  const kind = lower.includes('<svg')
+    ? 'SVG'
+    : lower.includes('data:image/')
+      ? 'embedded image'
+      : null
+  return kind ? `${kind}, ${formatSize(new TextEncoder().encode(value).length)}` : null
+}
+
 export function formatValue(item: Displayable, value: SettingValue | undefined): string {
   if (value === undefined || value === null || value === '') return 'empty'
   if (item.kind === 'select') {
@@ -131,6 +146,8 @@ export function formatValue(item: Displayable, value: SettingValue | undefined):
   if (typeof value === 'boolean') return value ? 'on' : 'off'
   if (Array.isArray(value)) return value.length ? value.join(', ') : 'empty list'
   if (typeof value === 'object') return JSON.stringify(value)
+  const embedded = typeof value === 'string' ? embeddedFileLabel(value) : null
+  if (embedded) return embedded
   const shown = toDisplay(value, item.displayScale)
   return typeof shown === 'number' && item.unit ? `${shown} ${item.unit}` : String(shown)
 }

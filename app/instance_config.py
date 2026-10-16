@@ -1868,6 +1868,11 @@ def is_safe_link_href(value: str) -> bool:
     return match is None or match.group(0).lower() in _SAFE_LINK_SCHEMES
 
 
+def is_logo_mark_markup(value: str) -> bool:
+    text = value.lstrip("﻿").lstrip().lower()
+    return text.startswith("<") and ("<svg" in text or "<img" in text)
+
+
 def get_privacy_policy_url() -> str:
     """The operator's own privacy policy, when they have one.
 

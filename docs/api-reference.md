@@ -838,6 +838,11 @@ or radius value (written into a `<style>` declaration) may not contain `;`, quot
 `&`, braces, `<`, `>`, `@`, a backslash, a comment, `url(` or `expression(`. The
 retired `theme.font_url` reaches no declaration and is not checked.
 
+`instance.logo_mark_svg`, one of the markup leaves above, is also validated when a
+save changes it: it must start with `<` and hold an `<svg` or `<img` tag (an XML
+declaration, a comment or a doctype may come first), so a web address or plain text
+answers 422 before any confirmation is asked for.
+
 An env-var reference (`${VAR}`) is accepted only in a credential field (a key
 such as `api_key`, `client_secret` or `password`) outside `connectors`, and only
 for an env var bound to that exact field: `ai.api_key` → `ANTHROPIC_API_KEY`,

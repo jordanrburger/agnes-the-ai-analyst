@@ -288,6 +288,30 @@ def _normalize_primary_key(v):
     return v
 
 
+def _changed_patch_value(before: dict, sections: dict[str, dict[str, Any]], section: str, key: str) -> Any:
+    patch = sections.get(section)
+    if not isinstance(patch, dict) or key not in patch:
+        return None
+    value = patch[key]
+    stored_section = before.get(section)
+    stored = stored_section.get(key) if isinstance(stored_section, dict) else None
+    if value is None or value == "" or value == stored:
+        return None
+    return value
+
+
+def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
+    from app.instance_config import is_logo_mark_markup
+
+    value = _changed_patch_value(before, sections, "instance", "logo_mark_svg")
+    if value is not None and (not isinstance(value, str) or (value.strip() and not is_logo_mark_markup(value))):
+        raise HTTPException(
+            status_code=422,
+            detail="Square logo mark (SVG) needs the SVG code itself, not a web address. "
+            "Open the SVG file in a text editor and paste everything in it.",
+        )
+
+
 # Values that reach a page, or a shell command the page tells someone to paste, in a way HTML autoescape
 # cannot make safe: an `href` (autoescape leaves the SCHEME alone), a `<style>` declaration (a `<style>`
 # element does not decode entities, so the `;` of an escaped quote ends the declaration) and a folder
@@ -310,19 +334,7 @@ def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, A
         is_safe_workspace_dir_name,
     )
 
-    def changed_value(section: str, key: str) -> Any:
-        """The patched value of ``section.key``, or ``None`` when absent, blank or the stored one."""
-        patch = sections.get(section)
-        if not isinstance(patch, dict) or key not in patch:
-            return None
-        value = patch[key]
-        stored_section = before.get(section)
-        stored = stored_section.get(key) if isinstance(stored_section, dict) else None
-        if value is None or value == "" or value == stored:
-            return None
-        return value
-
-    value = changed_value("instance", "privacy_policy_url")
+    value = _changed_patch_value(before, sections, "instance", "privacy_policy_url")
     if value is not None:
         if not isinstance(value, str):
             raise HTTPException(status_code=422, detail="instance.privacy_policy_url must be a string")
@@ -332,7 +344,7 @@ def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, A
                 detail="instance.privacy_policy_url must be an http(s) URL or a relative path",
             )
 
-    value = changed_value("instance", "workspace_dir")
+    value = _changed_patch_value(before, sections, "instance", "workspace_dir")
     folder = value.strip() if isinstance(value, str) else value
     if value is not None and (not isinstance(folder, str) or (folder and not is_safe_workspace_dir_name(folder))):
         raise HTTPException(
@@ -341,7 +353,7 @@ def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, A
         )
 
     for key in THEME_CSS_VAR_MAP:
-        value = changed_value("theme", key)
+        value = _changed_patch_value(before, sections, "theme", key)
         if value is not None and clean_css_value(value) is None:
             raise HTTPException(
                 status_code=422,
@@ -8154,6 +8166,8 @@ def update_server_config(
         projects_before = resolved_bigquery_projects()
         before = _load_current_instance_yaml()
         overlay_before = _read_overlay_leniently(config_path)
+
+        _validate_logo_mark_in_patch(before, request.sections)
 
         # Field-level danger gate, INSIDE the lock and before any write, on the
         # SAME snapshot the merge below and the audit diff are computed from — a
