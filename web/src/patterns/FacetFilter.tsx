@@ -16,6 +16,7 @@ import {
   chipLabel,
   chipValues,
   facetCounts,
+  facetDisplay,
   facetOptions,
   type ExclusiveFacet,
   type Facet,
@@ -564,7 +565,7 @@ export function FacetFilter<T>({
                       picked={picked}
                       counts={optionCounts}
                       single={f.single}
-                      display={f.display}
+                      display={facetDisplay(f, options)}
                       onToggle={(v) =>
                         onChange(
                           f.single
@@ -618,7 +619,10 @@ export function FacetChips<T>({
   return (
     <div className="fbar-chips">
       {applied.map((f) => {
-        const vals = (selection[f.key] ?? []).map(f.display ?? ((v) => v))
+        const picked = selection[f.key] ?? []
+        const vals = picked.map(
+          facetDisplay(f, [...(f.options ?? []), ...Object.keys(f.counts ?? {}), ...picked]),
+        )
         const label = chipLabel(f, vals.length)
         const full = `${label}: ${vals.join(', ')}`
         return (

@@ -22,7 +22,6 @@ export interface Facet<T> {
   match?: FacetMatch
   onMatchChange?: (match: FacetMatch) => void
   matchLabel?: string
-  /** The text shown for a value, when the value itself is an id. */
   display?: (value: string) => string
 }
 
@@ -54,6 +53,20 @@ export function facetOptions<T>(
   }
   const shown = facet.display ?? ((v: string) => v)
   return [...seen].sort((a, b) => rank(a) - rank(b) || shown(a).localeCompare(shown(b)))
+}
+
+export function facetDisplay<T>(
+  facet: Facet<T>,
+  among: readonly string[],
+): (value: string) => string {
+  const text = facet.display
+  if (!text) return (v) => v
+  const uses = new Map<string, number>()
+  for (const v of new Set(among)) uses.set(text(v), (uses.get(text(v)) ?? 0) + 1)
+  return (v) => {
+    const t = text(v)
+    return t !== v && (uses.get(t) ?? 0) > 1 ? `${t} (${v})` : t
+  }
 }
 
 export function facetCounts<T>(rows: T[], facet: Facet<T>): Map<string, number> {
