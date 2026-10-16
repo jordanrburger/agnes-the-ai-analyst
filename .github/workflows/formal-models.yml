@@ -77,7 +77,7 @@ jobs:
     name: tlc (${{ matrix.spec }})
     needs: specs
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.event_name == 'schedule' && 300 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -105,7 +105,7 @@ jobs:
       - name: Model-check ${{ matrix.spec }}
         env:
           FORMAL_SLOW: ${{ github.event_name == 'schedule' && '1' || '' }}
-          FORMAL_CFG_TIMEOUT: "600"
+          FORMAL_CFG_TIMEOUT: ${{ github.event_name != 'schedule' && '600' || '' }}
           SPEC_DIR: ${{ matrix.spec }}
         run: formal/run_tlc.sh "$SPEC_DIR"
 
