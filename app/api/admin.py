@@ -4441,8 +4441,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 5000,
                     "hint": (
-                        "Most rows one live-data query of an artifact returns (1 to 50000). A query's own "
-                        "max_rows is clamped to it. Read per call."
+                        "Most rows one live-data query of an artifact returns (1 to 50000). A query without "
+                        "its own max_rows gets this many; a declared max_rows is clamped to it. Read per call."
                     ),
                 },
                 "max_result_bytes": {
