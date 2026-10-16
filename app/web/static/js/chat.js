@@ -1081,6 +1081,7 @@ const WS_RECONNECT_FAILED_COPY =
 // The refusal already arrived as a `companion_access` error frame; retrying
 // would only reproduce it.
 const WS_CLOSE_REJECTED = new Set([4404, 4409]);
+const _agentAccessRevoked = new Set();
 // The server's own drain (app/chat/manager.py's ChatShuttingDown) closes
 // with this dedicated code instead of leaving an unhandled exception to
 // uvicorn's generic 1011 — see app/api/chat.py's ws_stream. Retrying INTO a
@@ -1216,6 +1217,7 @@ function _resetWsReconnect() {
 /** Re-open ``chatId`` after an unexpected drop — silently — or, with the
  *  budget spent, tell the reader what to do about it. */
 function _scheduleWsReconnect(chatId) {
+  if (_agentAccessRevoked.has(chatId)) return;
   if (_wsReconnectAttempts >= WS_RECONNECT_MAX_ATTEMPTS) {
     _stopTurnWatcher();
     setStatus(WS_RECONNECT_FAILED_COPY, "error");
@@ -8344,6 +8346,7 @@ function _awaitingSubmitAnswer(chatId) {
  */
 async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {
   _stopLines.delete(chatId);
+  if (!reconnecting) _agentAccessRevoked.delete(chatId);
   // Claim this open. Every await below is followed by a check that we are
   // still the newest one; a superseded call returns without touching the
   // transcript, `currentChatId` or `ws`.
@@ -8671,6 +8674,11 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     // already awaiting the current one is bridged onto the new attach rather
     // than left to time out (see resetServerReady).
     resetServerReady(chatId);
+    if (_agentAccessRevoked.has(chatId)) {
+      _stopTurnWatcher();
+      setStatus("");
+      return;
+    }
     // A rejection is not a dropped connection — a new socket would be turned
     // away identically, so skip the retries and say so now.
     const closeAction = wsCloseAction(ev.code, ev.reason, {
@@ -9008,6 +9016,14 @@ function handleFrame(frame) {
       // An older server sends no flag at all, which reads as false and
       // leaves the sentence that tells them to type it.
       const canResume = /human_input_timeout|turn_paused/i.test(String(frame.kind || "")) && frame.resumable === true;
+      if (frame.kind === "agent_access") {
+        _agentAccessRevoked.add(currentChatId);
+        renderSystemNote("You no longer have access to this agent, so it cannot answer here.", "warn");
+        setTurnInFlight(false);
+        onboardingNoteTurnEnded();
+        _collapseFinishedToolCalls();
+        break;
+      }
       if (frame.kind === "companion_access" && _boundDiscussMeta() && window.ArtifactDock) {
         _renderArtifactChatClosed(frame.reason);
         setTurnInFlight(false);
