@@ -10,11 +10,13 @@ from typing import Any
 import pytest
 
 ENV_VAR = "AGNES_FEATURE_TRACE"
+PER_TEST_ENV_VAR = "AGNES_FEATURE_TRACE_TESTS"
 PRODUCT_ROOTS = frozenset({"app", "cli", "connectors", "src", "services"})
 TOOL_IDS = (3, 4)
 TOOL_NAME = "agnes-feature-trace"
 WORKER_KEY = "agnes_feature_trace"
 WORKER_ERRORS_KEY = "agnes_feature_trace_errors"
+WORKER_TESTS_KEY = "agnes_feature_trace_tests"
 SITE_PACKAGES = f"{os.sep}site-packages{os.sep}"
 
 
@@ -41,9 +43,12 @@ def report(message: str) -> None:
 
 
 class FeatureTrace:
-    def __init__(self, root: Path, output: Path) -> None:
+    def __init__(self, root: Path, output: Path, per_test_output: Path | None = None) -> None:
         self.root = str(root) + os.sep
         self.output = output
+        self.per_test_output = per_test_output
+        self.per_test: dict[str, set[str]] = {}
+        self.current_files: set[str] | None = None
         self.functions: set[str] = set()
         self.errors: dict[str, str] = {}
         self.tool: int | None = None
@@ -58,6 +63,8 @@ class FeatureTrace:
                 rel = product_path(code.co_filename, self.root)
                 if rel is not None:
                     self.functions.add(f"{rel}::{code.co_qualname}")
+                    if self.current_files is not None:
+                        self.current_files.add(rel)
         except Exception as exc:  # noqa: BLE001
             self.fail("recording a call", exc)
         return sys.monitoring.DISABLE
@@ -97,6 +104,19 @@ class FeatureTrace:
             except Exception as cleanup:  # noqa: BLE001
                 self.fail("stopping after a failed start", cleanup)
 
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_protocol(self, item: pytest.Item) -> Any:
+        recording = self.per_test_output is not None and self.tool is not None
+        if recording:
+            self.current_files = set()
+            sys.monitoring.restart_events()
+        try:
+            yield
+        finally:
+            if recording and self.current_files is not None:
+                self.per_test[item.nodeid] = self.current_files
+            self.current_files = None
+
     @pytest.hookimpl(optionalhook=True)
     def pytest_testnodedown(self, node: Any, error: Any) -> None:
         worker = getattr(getattr(node, "gateway", None), "id", "a worker")
@@ -106,6 +126,8 @@ class FeatureTrace:
                 self.fail(f"collecting {worker}", f"{worker} sent no trace{f' ({error})' if error else ''}")
                 return
             self.functions.update(output[WORKER_KEY])
+            for test, files in output.get(WORKER_TESTS_KEY, {}).items():
+                self.per_test.setdefault(test, set()).update(files)
             for stage, detail in output.get(WORKER_ERRORS_KEY, {}).items():
                 self.fail(f"{stage} on {worker}", detail)
         except Exception as exc:  # noqa: BLE001
@@ -121,17 +143,27 @@ class FeatureTrace:
         if workeroutput is not None:
             workeroutput[WORKER_KEY] = sorted(self.functions)
             workeroutput[WORKER_ERRORS_KEY] = dict(self.errors)
+            workeroutput[WORKER_TESTS_KEY] = {test: sorted(files) for test, files in self.per_test.items()}
             return
         if not self.errors:
             try:
                 self.output.parent.mkdir(parents=True, exist_ok=True)
                 payload = {"functions": sorted(self.functions), "count": len(self.functions)}
                 self.output.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
+                if self.per_test_output is not None:
+                    self.per_test_output.parent.mkdir(parents=True, exist_ok=True)
+                    tests = {test: sorted(files) for test, files in sorted(self.per_test.items())}
+                    self.per_test_output.write_text(
+                        json.dumps({"tests": tests, "count": len(tests)}, separators=(",", ":")) + "\n",
+                        encoding="utf-8",
+                    )
                 return
             except Exception as exc:  # noqa: BLE001
                 self.fail(f"writing {self.output}", exc)
         try:
             self.output.unlink(missing_ok=True)
+            if self.per_test_output is not None:
+                self.per_test_output.unlink(missing_ok=True)
         except OSError as exc:
             self.fail(f"removing the partial trace {self.output}", exc)
         for stage, detail in self.errors.items():
@@ -145,4 +177,7 @@ def pytest_configure(config: pytest.Config) -> None:
     if not hasattr(sys, "monitoring"):
         report(f"{ENV_VAR} needs Python 3.12+ for sys.monitoring, this is {sys.version.split()[0]}")
         return
-    config.pluginmanager.register(FeatureTrace(config.rootpath, Path(output)), "agnes-feature-trace")
+    per_test = os.environ.get(PER_TEST_ENV_VAR, "")
+    config.pluginmanager.register(
+        FeatureTrace(config.rootpath, Path(output), Path(per_test) if per_test else None), "agnes-feature-trace"
+    )

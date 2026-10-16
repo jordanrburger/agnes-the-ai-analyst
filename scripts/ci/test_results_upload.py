@@ -44,6 +44,9 @@ CHANGED_FILE_COLUMNS = [
     "file_path",
     "recorded_at",
 ]
+COVERAGE_COLUMNS = ["run_id", "head_sha", "test_id", "source_file", "recorded_at"]
+COMMON_TEST_ID = "*"
+COMMON_FILE_SHARE = 0.2
 ARTIFACT_PREFIX = "ci-results-"
 GCS_UPLOAD_BASE = "https://storage.googleapis.com/upload/storage/v1/b"
 FILE_TAG = "agnes-ci-test-results"
@@ -328,7 +331,41 @@ def build_tables(
     return results, changed
 
 
-TABLES = (("test_results", RESULT_COLUMNS), ("changed_files", CHANGED_FILE_COLUMNS))
+def read_coverage(directory: Path) -> dict[str, set[str]]:
+    merged: dict[str, set[str]] = {}
+    for path in sorted(directory.rglob("*.json")):
+        try:
+            tests = json.loads(path.read_text(encoding="utf-8"))["tests"]
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"::warning::CI test coverage: {path.name} skipped: {type(error).__name__}")
+            continue
+        for test_id, files in tests.items():
+            merged.setdefault(test_id, set()).update(files)
+    return merged
+
+
+def build_coverage_rows(
+    coverage: dict[str, set[str]], context: dict[str, str], now: str, common_share: float = COMMON_FILE_SHARE
+) -> list[dict[str, str]]:
+    counts: dict[str, int] = {}
+    for files in coverage.values():
+        for file_path in files:
+            counts[file_path] = counts.get(file_path, 0) + 1
+    threshold = max(2, common_share * len(coverage))
+    common = sorted(file_path for file_path, count in counts.items() if count >= threshold)
+    base = {"run_id": context["run_id"], "head_sha": context["head_sha"], "recorded_at": now}
+    rows = [{**base, "test_id": COMMON_TEST_ID, "source_file": file_path} for file_path in common]
+    shared = set(common)
+    for test_id in sorted(coverage):
+        rows.extend({**base, "test_id": test_id, "source_file": f} for f in sorted(coverage[test_id] - shared))
+    return rows
+
+
+TABLES = (
+    ("test_results", RESULT_COLUMNS),
+    ("changed_files", CHANGED_FILE_COLUMNS),
+    ("test_coverage", COVERAGE_COLUMNS),
+)
 
 
 def check(api_url: str, token: str, bucket: str, timeout_s: int) -> int:
@@ -354,12 +391,13 @@ def check(api_url: str, token: str, bucket: str, timeout_s: int) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("results_dir", nargs="?", type=Path)
+    parser.add_argument("--coverage-dir", type=Path)
     parser.add_argument("--print-schema", action="store_true")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)
     if args.print_schema:
-        print(json.dumps({"test_results": RESULT_COLUMNS, "changed_files": CHANGED_FILE_COLUMNS}, indent=2))
+        print(json.dumps(dict(TABLES), indent=2))
         return 0
     env = dict(os.environ)
     token = env.get("KEBOOLA_STORAGE_TOKEN", "")
@@ -379,7 +417,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if args.check else 0
     if args.check:
         return check(api_url, token, bucket, args.timeout)
-    if args.results_dir is None or not args.results_dir.is_dir():
+    has_results = args.results_dir is not None and args.results_dir.is_dir()
+    has_coverage = args.coverage_dir is not None and args.coverage_dir.is_dir()
+    if not has_results and not has_coverage:
         print("::notice::CI test results upload skipped, no result files were collected")
         return 0
     try:
@@ -390,10 +430,11 @@ def main(argv: list[str] | None = None) -> int:
         except (UploadError, subprocess.SubprocessError) as error:
             print(f"::warning::CI test results: changed files not recorded: {error}")
             files = []
-        results, changed = build_tables(args.results_dir, context, files, now)
+        results, changed = build_tables(args.results_dir, context, files, now) if has_results else ([], [])
+        coverage = build_coverage_rows(read_coverage(args.coverage_dir), context, now) if has_coverage else []
         storage = Storage(api_url, token, args.timeout)
         storage.require_bucket(bucket, storage.verify_token())
-        for (table, columns), rows in zip(TABLES, (results, changed), strict=True):
+        for (table, columns), rows in zip(TABLES, (results, changed, coverage), strict=True):
             if not rows:
                 print(f"{table}: no rows")
                 continue
