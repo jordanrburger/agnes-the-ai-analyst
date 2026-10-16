@@ -17,7 +17,9 @@ export interface MdNode {
 
 const ATX_HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/
 const SETEXT_UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/
-const NOT_PARAGRAPH_START = /^(?: {4,}|\t|\s*>|\s*[-*+][ \t]|\s*\d+[.)][ \t]|\s*\||\s*<)/
+const QUOTE_PREFIX = /^(?: {0,3}> ?)+/
+const INTERRUPTS_PARAGRAPH = /^ {0,3}(?:[-*+][ \t]|1[.)][ \t]|\|)/
+const NOT_PARAGRAPH_START = /^(?: {4,}|\t|\s*[-*+][ \t]|\s*\d+[.)][ \t]|\s*\||\s*<)/
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const CLOSING_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
 const CALLOUT_MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*\n?/i
@@ -75,38 +77,59 @@ export function outlineOf(
       text: headingLabel(raw),
     })
   }
-  source.split('\n').forEach((line, index) => {
-    if (fence) {
-      const closing = CLOSING_FENCE.exec(line)?.[1]
-      if (closing && closing[0] === fence[0] && closing.length >= fence.length) fence = null
-      return
-    }
-    const opening = FENCE.exec(line)?.[1]
-    if (opening) {
-      fence = opening
-      paragraph = null
-      return
-    }
-    const underline = SETEXT_UNDERLINE.exec(line)?.[1]
-    if (underline && paragraph) {
-      add(underline[0] === '=' ? 1 : 2, paragraph.start, paragraph.lines.join(' '))
-      paragraph = null
-      return
-    }
-    const heading = ATX_HEADING.exec(line)
-    if (heading) {
-      paragraph = null
-      add((heading[1] ?? '').length, index + 1, heading[2] ?? '')
-      return
-    }
-    if (line.trim() === '') {
-      paragraph = null
-    } else if (paragraph) {
-      paragraph.lines.push(line.trim())
-    } else if (!NOT_PARAGRAPH_START.test(line)) {
-      paragraph = { start: index + 1, lines: [line.trim()] }
-    }
-  })
+  let quoteDepth = 0
+  let blockOpen = false
+  source
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .forEach((raw, index) => {
+      const prefix = QUOTE_PREFIX.exec(raw)?.[0] ?? ''
+      const depth = prefix.split('>').length - 1
+      const line = raw.slice(prefix.length)
+      if (depth !== quoteDepth) {
+        quoteDepth = depth
+        paragraph = null
+        blockOpen = false
+      }
+      if (fence) {
+        const closing = CLOSING_FENCE.exec(line)?.[1]
+        if (closing && closing[0] === fence[0] && closing.length >= fence.length) fence = null
+        return
+      }
+      const opening = FENCE.exec(line)?.[1]
+      if (opening) {
+        fence = opening
+        paragraph = null
+        blockOpen = true
+        return
+      }
+      const underline = SETEXT_UNDERLINE.exec(line)?.[1]
+      if (underline && paragraph) {
+        add(underline[0] === '=' ? 1 : 2, paragraph.start, paragraph.lines.join(' '))
+        paragraph = null
+        return
+      }
+      const heading = ATX_HEADING.exec(line)
+      if (heading) {
+        paragraph = null
+        add((heading[1] ?? '').length, index + 1, heading[2] ?? '')
+        return
+      }
+      if (line.trim() === '') {
+        paragraph = null
+        blockOpen = false
+      } else if (paragraph) {
+        if (INTERRUPTS_PARAGRAPH.test(line)) {
+          paragraph = null
+          blockOpen = true
+        } else {
+          paragraph.lines.push(line.trim())
+        }
+      } else if (!blockOpen) {
+        if (NOT_PARAGRAPH_START.test(line)) blockOpen = true
+        else paragraph = { start: index + 1, lines: [line.trim()] }
+      }
+    })
   return headings
 }
 
