@@ -297,6 +297,18 @@ def apply_user_groups(user_id: str, email: str, access_token: str, conn) -> Sync
     return mirror_user_groups(user_id, email, access_token, os.environ.get(PREFIX_ENV, ""), adopt_legacy=True)
 
 
+def _mapped_admin_group_id(user_id: str, fetched_groups: list[dict[str, str]]) -> str | None:
+    from app.auth.group_sources import entra_config
+    from app.auth.group_sources.apply import mapped_admin_group_id
+
+    cfg = entra_config.load()
+    if not (cfg.enabled and cfg.admin_group):
+        return None
+    source_prefix = cfg.group_prefix.strip().lower()
+    keys = (entra_group_name(g["id"]) for g in fetched_groups if _group_label(g).startswith(source_prefix))
+    return mapped_admin_group_id(keys, entra_group_name(cfg.admin_group), user_id)
+
+
 def mirror_user_groups(user_id: str, email: str, access_token: str, prefix: str, *, adopt_legacy: bool) -> SyncResult:
     from src.repositories import user_group_members_repo, user_groups_repo
 
@@ -346,6 +358,9 @@ def mirror_user_groups(user_id: str, email: str, access_token: str, prefix: str,
         members_repo = user_group_members_repo()
 
         group_ids = [_ensure_entra_group(ug_repo, g, adopt_legacy)["id"] for g in relevant_groups]
+        admin_id = _mapped_admin_group_id(user_id, fetched_groups)
+        if admin_id is not None and admin_id not in group_ids:
+            group_ids.append(admin_id)
         members_repo.replace_microsoft_sync_groups(user_id, group_ids, added_by=MICROSOFT_SYNC_SENTINEL)
     except Exception as e:  # noqa: BLE001 - fail-soft by design
         logger.warning("Microsoft group write failed for %s: %s", email, e)

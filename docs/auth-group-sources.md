@@ -444,7 +444,9 @@ What it does:
   [Who gets groups, and how a user is identified](#who-gets-groups-and-how-a-user-is-identified).
   Service accounts never do.
 - Entra shares its `microsoft_sync` rows with the Microsoft sign-in group sync
-  ([`auth-microsoft-oauth.md`](auth-microsoft-oauth.md)). While that sync is
-  also on, each Microsoft sign-in replaces the whole set and drops the Admin
-  membership until the next background refresh, up to 15 minutes later. Switch
-  the sign-in sync off when Admin comes from an Entra group.
+  ([`auth-microsoft-oauth.md`](auth-microsoft-oauth.md)), which replaces the
+  whole set on every Microsoft sign-in. While the Entra source is on with an
+  admin group, the sign-in sync applies the same rule to the groups the token
+  returns (the source's group prefix included), so a sign-in keeps the Admin
+  membership of someone in the admin group instead of dropping it until the
+  next refresh.

@@ -215,7 +215,10 @@ def test_group_rows_from_the_acl_mirror_are_adopted_and_others_skipped(tenant, a
     assert set(_groups(alice["id"])) == {"entra:g-acl", "entra:g-new"}
 
 
-def test_member_of_the_mapped_entra_group_gets_admin_and_an_unset_mapping_maps_nothing(tenant, alice, settings):
+def test_member_of_the_mapped_entra_group_gets_admin_and_an_unset_mapping_maps_nothing(
+    tenant, alice, settings, monkeypatch
+):
+    from app.auth import microsoft_group_sync
     from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import user_groups_repo
 
@@ -226,6 +229,14 @@ def test_member_of_the_mapped_entra_group_gets_admin_and_an_unset_mapping_maps_n
 
     settings["admin_group"] = "g-admins"
     assert _refresh(alice) == "applied"
+    assert set(_groups(alice["id"])) == {"entra:g-finance", "entra:g-admins", "Admin"}
+
+    signed_in_groups = [
+        {"id": "g-finance", "mail": "finance@example.com", "displayName": "Finance"},
+        {"id": "g-admins", "mail": "", "displayName": "Agnes admins"},
+    ]
+    monkeypatch.setattr(microsoft_group_sync, "fetch_user_groups", lambda token: signed_in_groups)
+    assert microsoft_group_sync.mirror_user_groups(alice["id"], alice["email"], "token", "", adopt_legacy=False).applied
     assert set(_groups(alice["id"])) == {"entra:g-finance", "entra:g-admins", "Admin"}
 
     tenant.set_groups("oid-alice", [("g-finance", "finance@example.com", "Finance")])

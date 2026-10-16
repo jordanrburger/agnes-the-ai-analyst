@@ -35,7 +35,11 @@ def owned_ensure(source: str, added_by: str) -> EnsureGroup:
 
 
 def _admin_group_id(result: Groups, admin_key: str | None, user_id: str) -> str | None:
-    if not admin_key or all(group.key != admin_key for group in result.groups):
+    return mapped_admin_group_id((group.key for group in result.groups), admin_key, user_id)
+
+
+def mapped_admin_group_id(keys: Iterable[str], admin_key: str | None, user_id: str) -> str | None:
+    if not admin_key or admin_key not in set(keys):
         return None
     from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import user_groups_repo, users_repo
