@@ -210,6 +210,20 @@ user sees there, and when to send them.
   page as "This build". Linked from the version in the page footer and from
   the account menu ("What's new"). Send anyone asking "what's new / what
   changed / did X ship yet" here.
+- `/features` — **Agnes features** (Help menu), shown only when the instance
+  turned `features.agnes_features` on; otherwise it answers 404 and Help keeps
+  *Documentation*. Plain-language product tour: an overview of every feature
+  area, one page per area under `/features` (chat, company data, metrics,
+  company knowledge, agents, artifacts, data apps, skills and plugins, your
+  own tools, governance, the experimental agent wallet) and one technical
+  article. Each capability shows whether it is on for this instance. Send
+  anyone asking "what can Agnes do / which tool should I use / is X available
+  here" to the overview, then the feature page.
+- `/features/whats-new` — the timeline of what changed in Agnes, by feature
+  area, last 30 days by default with other periods, theme and highlight
+  filters and a weekly histogram; each entry links to the feature page that
+  explains it. Same switch as `/features`. `/whats-new` stays the formal
+  changelog of the running build.
 - `/news` — in-app news and announcements. **Hidden by default**
   (`features.news_enabled`) — it redirects home, and the account menu shows no
   News item, unless the instance turned it back on.

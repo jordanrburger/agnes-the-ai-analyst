@@ -7610,8 +7610,8 @@ and `credential` kind (`session` | `user_pat` | `stack_pat` | `agent_pat`, from
 this route: `get_current_user` refuses it 401 before a body is produced,
 matching `/api/library`'s ruling, so `agent_pat` documents the wire enum, not
 an observed response) — with what this instance offers them: the rail's own
-feature flags (`can_chat`, `can_agent_profiles`, `can_news`, `password_auth`,
-`data_apps` — the SAME predicates the web chrome evaluates, `can_chat`
+feature flags (`can_chat`, `can_agent_profiles`, `can_news`, `can_agnes_features`,
+`password_auth`, `data_apps` — the SAME predicates the web chrome evaluates, `can_chat`
 through the rail's own `_compute_can_chat` (chat enabled AND an explicit
 `chat` grant), so a client never lights up a surface the web hides and the
 route refuses), `brand.name` / `brand.short` (the mid-sentence form, `get_instance_brand_short`), `instance.id` / `instance.web_url` (the configured
@@ -9489,6 +9489,12 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
   in the admin-authored news item the page pins on top when that feature is
   enabled — no parity claim with the page's rendered content, product
   changelog only.
+
+### `/api/agnes-features` — Agnes features pages
+
+- /api/agnes-features — the overview of what Agnes can do: the overview page as typed blocks, a summary of every feature page (`pages`), the newest major entries of the timeline (`highlights`) and the edition metadata. Any authenticated user; `404 feature_disabled` while the `agnes_features` switch is off. Each capability carries its editorial `status` and `maturity` plus `availability` for the caller (`on`, `off_admin`, `off_operator`, `not_on_this_instance`), resolved on every request, or `null` when the card has no capability key.
+- /api/agnes-features/news — the timeline of what changed, newest first, with the `edition` it comes from (`coverage_start`, `reviewed_through_date`, `reviewed_through_commit`) and the `themes` entries filter by. Entries marked `audience: admin` are an editorial filter, not an authorization boundary. The formal changelog stays at `/api/whats-new`.
+- /api/agnes-features/{slug} — one feature page: a header, sections with explicit ids and blocks (`prose`, `capabilities`, `diagram`, `screenshot`, `divider`) discriminated by `type`, and `previous`/`next`. The slug comes from the bundled content only; `overview` and `news` are not pages and answer `404 page_not_found`.
 
 ### Config surface & marketplace plugin controls (admin)
 

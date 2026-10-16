@@ -54,6 +54,7 @@ from app.auth.provider_registry import provider_allowed
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_agent_profiles_enabled,
+    get_agnes_features_enabled,
     get_contribute_skill_enabled,
     get_instance_brand,
     get_instance_brand_short,
@@ -176,6 +177,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "metric_governance": get_metric_governance_enabled,
     "company_decisions": _company_decisions_available,
     "news": get_news_enabled,
+    "agnes_features": get_agnes_features_enabled,
     "corporate_memory_v2": _corporate_memory_available,
     "password_login": lambda: provider_allowed("password"),
     "email_login": lambda: provider_allowed("email"),
@@ -189,6 +191,7 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
 }
 NOT_FOUND_GUARDS: Final = frozenset(
     {
+        "agnes_features",
         "metric_governance",
         "company_decisions",
         "password_login",
@@ -452,6 +455,12 @@ def _doc_page_exists(slug: str, user: dict[str, Any]) -> bool:
     return documentation.get_page(slug) is not None
 
 
+def _agnes_features_page_exists(slug: str, user: dict[str, Any]) -> bool:
+    from app.agnes_features import content
+
+    return content.get_page(slug) is not None
+
+
 def _data_package_slug_readable(slug: str, user: dict[str, Any]) -> bool:
     from contextlib import contextmanager
 
@@ -674,6 +683,7 @@ ENTITIES: dict[str, EntityLookup] = {
     ),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
+    "agnes_features_page": EntityLookup(exists=_agnes_features_page_exists, not_found="Feature page not found"),
     "recipe": EntityLookup(exists=_recipe_exists, not_found="recipe_not_found"),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
     "memory_proposal": EntityLookup(

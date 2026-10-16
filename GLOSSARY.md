@@ -972,3 +972,19 @@ _Avoid_: Queue (there is one job queue; lanes divide the workers that drain it),
 **Start Deadline**:
 How long a queued agent run may wait to start, counted from when it was accepted. A run still waiting past it is not started at all and is recorded as failed (`start_deadline_passed`); waiting on a run that has already started does not count. An admin sets it per instance, and it can be turned off.
 _Avoid_: TTL, queue timeout, expiry (nothing that already ran is stopped)
+
+## Agnes Features
+
+The in-product pages that explain what Agnes can do and what is new, written for business users and reached from the Help menu.
+
+**Agnes features**:
+The pages that explain what Agnes can do (an overview, one page per feature area and one article on how Agnes is built) and the timeline of what is new. Shipped with the product, read-only, and behind the `agnes_features` switch. It is not the user guide (`/documentation`) and not the formal changelog (`/whats-new`).
+_Avoid_: Product pages, feature docs, help center, release notes
+
+**Edition**:
+One reviewed span of the what-is-new timeline: the dates it covers, the commit it was reviewed through and the entries in it. A period outside the edition is shown as not covered, never as empty.
+_Avoid_: Release, version, issue
+
+**Availability**:
+Whether a capability can be used on this instance by the person looking: on, off and an admin can turn it on, off and the operator sets it, or not available on this instance because a prerequisite such as Postgres is missing. Separate from the capability's editorial status (Available, Admin turns on, Experimental).
+_Avoid_: Status (that word is the editorial label), enabled, entitlement

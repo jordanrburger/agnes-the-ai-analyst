@@ -101,6 +101,17 @@ export const WithFooter: Story = {
   },
 }
 
+export const CustomResultsLoading: Story = {
+  render: () => (
+    <IndexResults<Dataset>
+      rows={undefined as unknown as Dataset[]}
+      state="loading"
+      messages={{ loading: 'Loading…', empty: 'No datasets.' }}
+      results={() => null}
+    />
+  ),
+}
+
 export const Loading: Story = {
   args: { rows: undefined, state: 'loading' },
 }
