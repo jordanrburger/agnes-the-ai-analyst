@@ -223,10 +223,10 @@ def test_cancelling_the_compose_strands_no_staged_file(env, monkeypatch):
                 budget=None,
             )
         )
-        while not entered.is_set():
-            await asyncio.sleep(0.01)
+        assert await asyncio.to_thread(entered.wait, 5)
         task.cancel()
-        await asyncio.sleep(0.05)
+        for _ in range(5):
+            await asyncio.sleep(0)
         release.set()
         with pytest.raises(asyncio.CancelledError):
             await task

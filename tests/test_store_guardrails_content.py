@@ -90,44 +90,22 @@ class TestSkillDescriptions:
         codes = {i["code"] for i in out["issues"]}
         assert "empty" in codes
 
-    def test_todo_literal_fails_as_placeholder(self, plugin_dir):
-        _write_skill(plugin_dir, description="TODO")
+    @pytest.mark.parametrize(
+        ("description", "code"),
+        [
+            pytest.param("TODO", "placeholder_text", id="todo-literal"),
+            pytest.param("TODO add the real description later", "placeholder_text", id="todo-prefix"),
+            pytest.param("Use when {{my_skill}} fires", "placeholder_text", id="unfilled-jinja"),
+            pytest.param("too short here", "too_short", id="under-length-floor"),
+            pytest.param("foo bar baz quux", "too_short", id="length-floor-before-word-count"),
+            pytest.param(("foo " * 20).strip(), "low_word_count", id="one-distinct-word"),
+        ],
+    )
+    def test_weak_description_fails_with_its_code(self, plugin_dir, description, code):
+        _write_skill(plugin_dir, description=description)
         out = content_check(plugin_dir)
-        codes = {i["code"] for i in out["issues"]}
-        assert "placeholder_text" in codes
-
-    def test_todo_prefix_fails(self, plugin_dir):
-        _write_skill(plugin_dir, description="TODO add the real description later")
-        out = content_check(plugin_dir)
-        codes = {i["code"] for i in out["issues"]}
-        assert "placeholder_text" in codes
-
-    def test_short_description_fails(self, plugin_dir):
-        _write_skill(plugin_dir, description="too short here")  # 14 chars
-        out = content_check(plugin_dir)
-        codes = {i["code"] for i in out["issues"]}
-        assert "too_short" in codes
-
-    def test_unfilled_jinja_placeholder_fails(self, plugin_dir):
-        _write_skill(plugin_dir, description="Use when {{my_skill}} fires")
-        out = content_check(plugin_dir)
-        codes = {i["code"] for i in out["issues"]}
-        assert "placeholder_text" in codes
-
-    def test_length_floor_takes_precedence_over_word_count(self, plugin_dir):
-        # 4 words but well under 30 chars.
-        _write_skill(plugin_dir, description="foo bar baz quux")
-        out = content_check(plugin_dir)
-        codes = {i["code"] for i in out["issues"]}
-        assert "too_short" in codes
-
-    def test_low_distinct_words_fails(self, plugin_dir):
-        # 80 chars clears the length floor but only 1 distinct word
-        # after stripping punctuation — low_word_count fires.
-        _write_skill(plugin_dir, description=("foo " * 20).strip())
-        out = content_check(plugin_dir)
-        codes = {i["code"] for i in out["issues"]}
-        assert "low_word_count" in codes
+        assert out["status"] == "fail"
+        assert code in {i["code"] for i in out["issues"]}
 
     def test_body_too_short_fails(self, plugin_dir):
         _write_skill(plugin_dir, body="short body")

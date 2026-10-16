@@ -541,6 +541,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/me/artifact-follows/{artifact_id}": ("artifact follow remove", "artifact_follow_remove"),
     "/api/me/artifact-events": ("artifact events", "artifact_events"),
     "/api/me/personal-agent/settings": ("artifact follow settings", "personal_agent_settings"),
+    "/api/me/personal-agent": ("personal-agent runs", "personal_agent_status"),
+    "/api/me/personal-agent/rules": ("personal-agent rules", "personal_agent_rules"),
+    "/api/me/personal-agent/digests": ("personal-agent digests", "personal_agent_digests"),
+    "/api/me/personal-agent/digests/{digest_id}": ("personal-agent digests", "personal_agent_digests"),
+    "/api/me/personal-agent/missed": ("personal-agent missed", "personal_agent_report_missed"),
     # Artifacts GC (Task 8, spec §6, §18) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
     # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
     "/api/admin/artifacts/gc": ("admin artifacts gc", "admin_artifacts_gc"),
@@ -1210,6 +1215,22 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/me/personal-agent/rules/{rule_id}": (
+        "proposing the removal of a standing rule is refused unless the request carries the person's own open chat "
+        "turn with their personal agent, so no CLI call or token can do it; the MCP tool `personal_agent_rule_remove` "
+        "is the only way in, behind interactive approval, and it only proposes - the person applies it with "
+        "`agnes personal-agent rules confirm`"
+    ),
+    "/api/me/personal-agent/rules/{rule_id}/confirmation": (
+        "confirming a proposed standing rule or removal is the person's own decision and is refused to an agent "
+        "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
+        "confirm`) and never an MCP tool: a tool an agent can call would let it approve its own proposal"
+    ),
+    "/api/me/personal-agent/rules/{rule_id}/rejection": (
+        "rejecting a proposed standing rule or removal is the person's own decision and is refused to an agent "
+        "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
+        "reject`) and never an MCP tool, on the same reasoning as confirm"
+    ),
     "/api/decisions/{decision_id}/supersession": (
         "person credential only: reached by `agnes decision supersede`; an agent never records or changes a "
         "company decision (invariant 1), so there is no MCP tool"
@@ -2088,6 +2109,11 @@ _EXEMPT: dict[str, str] = {
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
     ),
+    "/api/auth/login-options": (
+        "web-page-only read backing the signed-out /login* SPA pages (#3132) — "
+        "which sign-in providers the instance offers and its branding; a CLI "
+        "or MCP caller is already signed in, so it has no other surface"
+    ),
     "/api/setup-advanced": (
         "web-page-only read backing the /setup-advanced SPA migration (#3132) — "
         "shipped reference text with the instance brand and workspace folder "
@@ -2399,6 +2425,11 @@ _EXEMPT: dict[str, str] = {
     "/api/store/entities/builder/turn": _ENTITY_BUILDER_TURN_REASON,
     "/api/store/entities/builder/preview-agent": _ENTITY_PREVIEW_AGENT_REASON,
     "/api/admin/data-packages/builder/turn": _PACKAGE_BUILDER_TURN_REASON,
+    "/api/admin/tables/overview": (
+        "admin-only read model for the /admin/tables web page — the same "
+        "registry the grandfathered GET /api/admin/registry exposes, plus "
+        "package reach the CLI/MCP read via /api/admin/data-packages"
+    ),
     "/api/admin/data-packages/overview": (
         "admin-only read model for the /admin/data-packages web page — "
         "the same data the grandfathered GET /api/admin/data-packages "
@@ -3772,6 +3803,11 @@ _EXEMPT: dict[str, str] = {
     # compact-tables (task G) — same exemption class as reap-idle immediately
     # above: a scheduler-triggered admin maintenance op over every declared
     # app-owned table, not an analyst query surface.
+    "/api/data-apps/rotate-credentials": (
+        "scheduler-driven hosted-app credential rotation sweep — "
+        "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "
+        "run-corporate-memory exemptions; no analyst CLI/MCP analogue"
+    ),
     "/api/data-apps/compact-tables": (
         "scheduler-driven app-owned-tables compaction sweep (data-apps platform Task G) — "
         "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "
@@ -3819,6 +3855,11 @@ _EXEMPT: dict[str, str] = {
         "plan) — internal to `agnes push`, mirrors the grandfathered "
         "/api/upload/sessions and /api/upload/local-md endpoints; no standalone "
         "CLI subcommand or MCP analogue"
+    ),
+    "/api/upload/private-sessions/{session_id}": (
+        "marks the caller's own Claude Code or Codex session private and erases the content "
+        "from its stored telemetry — called by `agnes mark-private` and `agnes push` (client-side delivery "
+        "mechanism, like /api/upload/sessions/{filename}); no standalone CLI subcommand or MCP analogue"
     ),
     "/api/upload/sessions/{filename}": (
         "removes the caller's own uploaded session transcript — called by "

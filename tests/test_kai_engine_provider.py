@@ -1146,10 +1146,7 @@ def test_cancel_posts_stop_and_suppresses_abort_noise():
         first = [json.loads(await handle.stdout.readline()) for _ in range(3)]
         assert _types(first) == ["activity", "activity", "token"]
         await _send(handle, {"type": "cancel"})
-        for _ in range(50):
-            if engine.stop_count:
-                break
-            await asyncio.sleep(0.02)
+        await _until(lambda: engine.stop_count)
         assert engine.stop_count == 1
         gate.set()
         frames = await _drain_until_done(handle)
@@ -1188,17 +1185,20 @@ def test_a_turn_targeted_cancel_never_stops_another_turn():
         assert _types(first) == ["activity", "activity", "token"]
         await _send(handle, {"type": "user_msg", "text": "second", "turn_id": "turn-2"})
         await _send(handle, {"type": "cancel", "turn_id": "turn-2"})
-        await asyncio.sleep(0.1)
+        await _until(lambda: "turn-2" in handle._dropped_turn_ids)
+        await _until(lambda: not handle._side_tasks)
         assert engine.stop_count == 0
         gate.set()
         frames = await _drain_until_done(handle)  # turn 1's done
         frames += await _drain_until_done(handle)  # the dropped turn 2's done
         await _send(handle, {"type": "cancel", "turn_id": "turn-1"})
-        await asyncio.sleep(0.1)
+        await _send(handle, {"type": "user_msg", "text": "third", "turn_id": "turn-3"})
+        frames += await _drain_until_done(handle)
+        await _until(lambda: not handle._side_tasks)
         await handle.kill()
         assert engine.stop_count == 0
-        assert len(engine.chat_requests) == 1
-        assert _types(frames).count("done") == 2
+        assert [r["body"]["message"]["parts"][0]["text"] for r in engine.chat_requests] == ["first", "third"]
+        assert _types(frames).count("done") == 3
 
     asyncio.run(_run())
 
@@ -1243,10 +1243,7 @@ def test_approval_round_trip():
         assert json.loads(card["command"]) == {"name": "x"}
 
         await _send(handle, {"type": "approval_decision", "request_id": "call-9", "decision": "allow"})
-        for _ in range(50):
-            if engine.approvals:
-                break
-            await asyncio.sleep(0.02)
+        await _until(lambda: engine.approvals)
         assert engine.approvals == [{"toolUseId": "call-9", "approved": True}]
         resolved = json.loads(await handle.stdout.readline())
         assert resolved["type"] == "approval_resolved"
@@ -1395,7 +1392,7 @@ def test_mid_turn_user_msg_is_buffered_until_the_turn_ends():
         # Second message lands mid-turn — the engine would 409 a concurrent
         # POST, so it must be buffered, not sent.
         await _send(handle, {"type": "user_msg", "text": "second"})
-        await asyncio.sleep(0.05)
+        await _until(lambda: handle._pending_msgs)
         assert len(engine.chat_requests) == 1
         gate.set()
         await _drain_until_done(handle)  # first turn's tail
@@ -1474,7 +1471,7 @@ def test_teardown_mid_turn_stops_the_engine():
         provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
         handle = await _spawn(provider)
         await _send(handle, {"type": "user_msg", "text": "long analysis"})
-        await asyncio.sleep(0.05)
+        await _until(lambda: engine.chat_requests)
         assert len(engine.chat_requests) == 1, "turn must be in flight for this test to mean anything"
         await provider.pause(handle)
         assert engine.stop_count == 1, "teardown orphaned an in-flight engine turn"
@@ -1906,10 +1903,7 @@ def test_web_decision_is_not_double_resolved_by_engine_output():
             if frame.get("type") == "approval_request":
                 break
         await _send(handle, {"type": "approval_decision", "request_id": "call-7", "decision": "allow"})
-        for _ in range(250):
-            if engine.approvals:
-                break
-            await asyncio.sleep(0.02)
+        await _until(lambda: engine.approvals)
         gate.set()
         frames = await _drain_until_done(handle)
         await handle.kill()
@@ -2077,10 +2071,7 @@ def test_the_card_is_retired_before_its_tool_result_can_arrive():
         # Synchronised on the POST actually reaching the engine (its response
         # is still blocked), then on the tool output flowing — the exact
         # interleaving load produced in CI, staged deterministically.
-        for _ in range(500):
-            if engine.approvals:
-                break
-            await asyncio.sleep(0.001)
+        await _until(lambda: engine.approvals)
         assert engine.approvals, "the decision never reached the engine"
         stream_gate.set()
 
@@ -2195,10 +2186,7 @@ def test_approvals_kill_switch_auto_denies():
             argv=[],
         )
         await _send(handle, {"type": "user_msg", "text": "hi"})
-        for _ in range(250):
-            if engine.approvals:
-                break
-            await asyncio.sleep(0.02)
+        await _until(lambda: engine.approvals)
         assert engine.approvals == [{"toolUseId": "call-8", "approved": False}]
         gate.set()
         frames = await _drain_until_done(handle)
@@ -2306,7 +2294,7 @@ def _make_manager(tmp_path: Path, config: ChatConfig) -> ChatManager:
 def test_create_session_mints_uuid_ids_for_engine_provider(tmp_path):
     mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
     session = asyncio.run(mgr.create_session(user_email="u@x", surface=Surface.WEB))
-    uuid.UUID(session.id)  # engine stores body.id in a uuid column
+    assert str(uuid.UUID(session.id)) == session.id
 
 
 def test_create_session_keeps_chat_hex_ids_for_native_providers(tmp_path):
@@ -2561,7 +2549,8 @@ def test_ask_user_question_raises_a_question_card_not_a_bare_allow():
         assert card["timeout_seconds"] > 0
         assert "approval_request" not in _types(before), "no shield card in front of a question (#1974)"
         # The heart of the regression: the turn is PARKED, not resolved.
-        await asyncio.sleep(0.1)
+        expiry = handle._turn_state.question_expiries["call-q"]
+        await _until(lambda: handle._side_tasks == {expiry})
         assert engine.approvals == [], "an allow with no answers IS the bug — the tool would read 'did not answer'"
 
         gate.set()
@@ -2597,10 +2586,7 @@ def test_an_answered_question_leaves_no_sleeping_expiry_task():
         await _await_frame(handle, "question_resolved")
 
         assert "call-q" not in state.question_expiries, "the resolved card kept its expiry registered"
-        for _ in range(100):
-            if expiry.done():
-                break
-            await asyncio.sleep(0.01)
+        await _until(lambda: expiry.done())
         assert expiry.done(), "an answered question left its expiry task asleep for the full timeout"
         assert expiry.cancelled()
         assert not [t for t in handle._side_tasks if not t.done()], "a sleeping side task outlived its card"
@@ -2628,10 +2614,7 @@ def test_turn_end_cancels_the_expiry_of_a_question_nobody_answered():
         expiry = state.question_expiries["call-q"]
         gate.set()  # the turn finishes with the question still parked
         await _await_frame(handle, "question_resolved")
-        for _ in range(100):
-            if expiry.done():
-                break
-            await asyncio.sleep(0.01)
+        await _until(lambda: expiry.done())
 
         assert expiry.done(), "turn teardown left the question's expiry task asleep"
         assert not state.question_expiries
@@ -2795,10 +2778,7 @@ def test_an_unanswered_question_stops_the_turn_instead_of_guessing():
         # …and structurally, for the client that turns "type continue" into a
         # button: the stop landed, so resuming is a safe offer.
         assert err["resumable"] is True
-        for _ in range(60):
-            if engine.stop_count:
-                break
-            await asyncio.sleep(0.05)
+        await _until(lambda: engine.stop_count)
         assert engine.stop_count == 1, "an unanswered question must stop the turn"
 
         gate.set()
@@ -2914,10 +2894,7 @@ def test_the_stop_suppresses_the_engines_own_interruption_error():
         await _await_frame(handle, "question_request")
         err, _ = await _await_frame(handle, "error", timeout=5.0)
         assert err["kind"] == "human_input_timeout"
-        for _ in range(60):
-            if engine.stop_count:
-                break
-            await asyncio.sleep(0.05)
+        await _until(lambda: engine.stop_count)
         assert engine.stop_count == 1
 
         gate.set()
@@ -2988,7 +2965,6 @@ def test_a_question_that_expires_after_its_turn_ended_never_stops_the_next_one()
         held = asyncio.Event()
         engine.approval_gate = held
         turn_a_gate = asyncio.Event()
-        second_turn_started = asyncio.Event()
         engine.turns = [
             _question_turn(turn_a_gate),
             # Turn B: ordinary and short. It must survive.
@@ -3010,25 +2986,17 @@ def test_a_question_that_expires_after_its_turn_ended_never_stops_the_next_one()
         # Queue B while A is still in flight, then let the expiry fire and
         # park inside the denial POST.
         await _send(handle, {"type": "user_msg", "text": "B"})
-        for _ in range(100):
-            if engine.approvals:
-                break
-            await asyncio.sleep(0.05)
+        await _until(lambda: engine.approvals)
         assert engine.approvals, "the question never expired"
 
         # Now end turn A underneath the parked timeout task, so B starts.
         turn_a_gate.set()
-        for _ in range(100):
-            if len(engine.chat_requests) == 2:
-                second_turn_started.set()
-                break
-            await asyncio.sleep(0.05)
-        assert second_turn_started.is_set(), "the queued turn never started"
+        await _until(lambda: len(engine.chat_requests) == 2)
 
         # Release the denial POST: the timeout task wakes into a world where
         # its turn is gone.
         held.set()
-        await asyncio.sleep(0.4)
+        await _until(lambda: not handle._side_tasks)
         assert engine.stop_count == 0, "the timeout stopped the turn the user had just asked for"
         assert handle._stop_requested is False
 
@@ -3071,10 +3039,7 @@ def test_a_stop_resolving_after_its_turn_already_finished_posts_no_notice():
 
         # The expiry's own stop POST is now parked on `stop_gate`, having
         # already passed `_expire_question`'s pre-stop turn-state check.
-        for _ in range(100):
-            if engine.stop_count:
-                break
-            await asyncio.sleep(0.05)
+        await _until(lambda: engine.stop_count)
         assert engine.stop_count == 1
 
         # Let the turn's SSE stream finish underneath the parked stop —
@@ -3122,8 +3087,7 @@ def test_answering_a_question_stops_nothing():
         )
         resolved, _ = await _await_frame(handle, "question_resolved", timeout=5.0)
         assert resolved["decision"] == "answered"
-        # Well past the 1 s window the card was given.
-        await asyncio.sleep(1.5)
+        await _until(lambda: not handle._side_tasks)
         assert engine.stop_count == 0
 
         gate.set()
@@ -3150,7 +3114,8 @@ def test_a_question_card_is_raised_even_when_approvals_are_off():
         )
         await _send(handle, {"type": "user_msg", "text": "hi"})
         await _await_frame(handle, "question_request")
-        await asyncio.sleep(0.1)
+        expiry = handle._turn_state.question_expiries["call-q"]
+        await _until(lambda: handle._side_tasks == {expiry})
         assert engine.approvals == [], "the kill-switch must not instant-deny the question"
 
         gate.set()
@@ -3185,10 +3150,7 @@ def test_a_question_with_nothing_to_render_is_allowed_rather_than_parked():
         handle = await _spawn(provider)
         await _send(handle, {"type": "user_msg", "text": "hi"})
         frames = await _drain_until_done(handle)
-        for _ in range(50):
-            if engine.approvals:
-                break
-            await asyncio.sleep(0.02)
+        await _until(lambda: engine.approvals)
         frames += await _read_trailing(handle)
         await handle.kill()
 
@@ -3229,10 +3191,7 @@ async def _run_remember(env_extra=None):
     handle = await provider.spawn(workdir=Path("/tmp"), env=env, argv=[])
     await _send(handle, {"type": "user_msg", "text": "hi"})
     frames = await _drain_until_done(handle)
-    for _ in range(50):
-        if engine.approvals:
-            break
-        await asyncio.sleep(0.02)
+    await _until(lambda: engine.approvals)
     frames += await _read_trailing(handle)
     await handle.kill()
     return engine, frames
@@ -3341,10 +3300,7 @@ def test_a_question_abandoned_by_the_turn_is_denied_to_the_engine_too():
         handle = await _spawn(provider)
         await _send(handle, {"type": "user_msg", "text": "hi"})
         frames = await _drain_until_done(handle)
-        for _ in range(50):
-            if engine.approvals:
-                break
-            await asyncio.sleep(0.02)
+        await _until(lambda: engine.approvals)
         frames += await _read_trailing(handle)
         await handle.kill()
 
@@ -3435,10 +3391,7 @@ def test_a_mutating_tool_still_raises_its_card_when_approvals_are_off():
             argv=[],
         )
         await _send(handle, {"type": "user_msg", "text": "hi"})
-        for _ in range(250):
-            if engine.approvals:
-                break
-            await asyncio.sleep(0.02)
+        await _until(lambda: engine.approvals)
         assert engine.approvals == [{"toolUseId": "call-m", "approved": False}]
         gate.set()
         frames = await _drain_until_done(handle)
@@ -3531,10 +3484,7 @@ async def _answer_card(handle, engine: FakeEngine, request_id: str, decision: st
             break
     before = len(engine.approvals)
     await _send(handle, {"type": "approval_decision", "request_id": request_id, "decision": decision})
-    for _ in range(50):
-        if len(engine.approvals) > before:
-            break
-        await asyncio.sleep(0.02)
+    await _until(lambda: len(engine.approvals) > before)
     assert engine.approvals[-1] == {"toolUseId": request_id, "approved": decision in ("allow", "allow_session")}
     return frame
 
@@ -3570,10 +3520,7 @@ def test_allow_for_session_answers_the_next_identical_call_without_a_card():
 
         await _send(handle, {"type": "user_msg", "text": "again"})
         second = await _drain_until_done(handle)
-        for _ in range(50):
-            if len(engine.approvals) == 2:
-                break
-            await asyncio.sleep(0.02)
+        await _until(lambda: len(engine.approvals) == 2)
         second += await _read_trailing(handle)
         await handle.kill()
 
@@ -3992,7 +3939,7 @@ def test_shutdown_prewarm_cancellation_respects_the_drain_budget(tmp_path):
             # bound exists for.
             while not stop.is_set():
                 try:
-                    await asyncio.sleep(0.05)
+                    await stop.wait()
                 except asyncio.CancelledError:
                     continue
             return True
@@ -4128,10 +4075,7 @@ def test_a_plan_exit_card_carries_the_plan_and_is_never_remembered():
 
         # Answer it the way a client that still offers the button would.
         await _send(handle, {"type": "approval_decision", "request_id": "call-plan-1", "decision": "allow_session"})
-        for _ in range(50):
-            if engine.approvals:
-                break
-            await asyncio.sleep(0.02)
+        await _until(lambda: engine.approvals)
         gate.set()
         await _drain_until_done(handle)
         await handle.kill()
@@ -4177,10 +4121,7 @@ def test_an_over_long_plan_is_refused_upstream_and_never_shown_truncated():
         handle = await _spawn(provider)
         await _send(handle, {"type": "user_msg", "text": "hi"})
 
-        for _ in range(100):
-            if engine.approvals:
-                break
-            await asyncio.sleep(0.02)
+        await _until(lambda: engine.approvals)
         assert engine.approvals == [
             {
                 "toolUseId": "call-plan-long",
@@ -4232,10 +4173,7 @@ def test_a_plan_exit_without_a_plan_is_refused_and_draws_no_card(plan_input):
         provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
         handle = await _spawn(provider)
         await _send(handle, {"type": "user_msg", "text": "hi"})
-        for _ in range(100):
-            if engine.approvals:
-                break
-            await asyncio.sleep(0.02)
+        await _until(lambda: engine.approvals)
         assert engine.approvals == [
             {"toolUseId": "call-plan-empty", "approved": False, "reason": runner.PLAN_MISSING_MESSAGE}
         ]
@@ -4340,6 +4278,8 @@ def test_a_document_too_big_for_a_turn_reaches_a_running_sandbox_as_text(tmp_pat
         assert _file_parts(second) == []
         assert "cim.pdf" not in _text_part(second)
 
+    asyncio.run(_run())
+
 
 def _wallet_turn(tool_name: str, gate: asyncio.Event) -> list[dict]:
     return [
@@ -4372,10 +4312,7 @@ def test_wallet_purchase_runs_on_the_mandate_without_a_card(approvals):
             argv=[],
         )
         await _send(handle, {"type": "user_msg", "text": "buy it"})
-        for _ in range(250):
-            if engine.approvals:
-                break
-            await asyncio.sleep(0.02)
+        await _until(lambda: engine.approvals)
         assert engine.approvals == [{"toolUseId": "call-w", "approved": True}]
         gate.set()
         frames = await _drain_until_done(handle)
@@ -5468,10 +5405,7 @@ async def _kai_decision(tool: str, approvals: str) -> tuple[list[dict], list[dic
         argv=[],
     )
     await _send(handle, {"type": "user_msg", "text": "go"})
-    for _ in range(250):
-        if engine.approvals:
-            break
-        await asyncio.sleep(0.02)
+    await _until(lambda: engine.approvals)
     approvals_sent = list(engine.approvals)
     gate.set()
     frames = await _drain_until_done(handle)
@@ -5586,10 +5520,7 @@ def test_a_queued_turn_dropped_by_a_targeted_cancel_was_never_submitted():
         await _send(handle, {"type": "user_msg", "text": "first", "turn_id": "t1"})
         await _send(handle, {"type": "user_msg", "text": "second", "turn_id": "t2"})
         await _send(handle, {"type": "cancel", "turn_id": "t2"})
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + 5
-        while "t2" not in handle._dropped_turn_ids and loop.time() < deadline:
-            await asyncio.sleep(0.01)
+        await _until(lambda: "t2" in handle._dropped_turn_ids)
         gate.set()
         first = await _drain_until_done(handle)
         second = await _drain_until_done(handle)
@@ -5928,10 +5859,7 @@ def test_a_cancelled_turn_records_the_cancel_not_a_failure():
         for _ in range(3):
             await handle.stdout.readline()
         await _send(handle, {"type": "cancel"})
-        for _ in range(50):
-            if engine.stop_count:
-                break
-            await asyncio.sleep(0.02)
+        await _until(lambda: engine.stop_count)
         gate.set()
         frames = await _drain_until_done(handle)
         await handle.kill()

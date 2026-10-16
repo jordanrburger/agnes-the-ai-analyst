@@ -186,11 +186,10 @@ def test_contribute_rejects_missing_frontmatter_name(e2e_env):
         contribute_skill("# Just a heading, no YAML frontmatter")
 
 
-def test_rest_delete_removes_plugin_and_grants(e2e_env):
+def test_rest_delete_removes_plugin_and_grants(e2e_env, shared_app):
     from fastapi.testclient import TestClient
 
     from app.auth.jwt import create_access_token
-    from app.main import create_app
     from app.utils import get_marketplaces_dir
     from src.db import SYSTEM_ADMIN_GROUP, get_system_db
     from src.repositories import resource_grants_repo
@@ -210,7 +209,7 @@ def test_rest_delete_removes_plugin_and_grants(e2e_env):
     assert (root / "plugins" / pname).exists()
 
     token = create_access_token("del_admin1", "deladmin@test.com")
-    client = TestClient(create_app())
+    client = TestClient(shared_app)
     r = client.delete(
         f"/api/admin/contributed-skills/{pname}",
         headers={"Authorization": f"Bearer {token}"},

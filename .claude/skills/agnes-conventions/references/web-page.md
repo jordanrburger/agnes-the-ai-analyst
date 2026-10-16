@@ -106,7 +106,7 @@ async def my_page(request: Request, user: dict = Depends(require_admin),
     return templates.TemplateResponse(request, "my_page.html", ctx)
 ```
 
-Real pattern: `app/web/router.py` `admin_users_page` (~`:11649`).
+Real pattern: `app/web/router.py` `admin_users_page`.
 
 ### Visual standard
 
@@ -152,7 +152,7 @@ the body.
 
 ### Anchors
 
-- bases: `app/web/templates/base_ds.html` (the `ds` import), `app/web/templates/base_page.html:33`
+- bases: `app/web/templates/base_ds.html` (the `ds` import), `app/web/templates/base_page.html`
 - real page: `app/web/templates/admin_users.html:1`
 - route: `app/web/router.py::admin_users_page`
 - contract: `tests/test_design_system_contract.py`

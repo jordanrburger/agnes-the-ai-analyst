@@ -16,6 +16,7 @@ import datetime
 import json
 import re
 import unicodedata
+from collections.abc import Callable
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -1176,6 +1177,18 @@ def _tenant_token(tenant_id: str) -> str:
     return pyjwt.encode({"tid": tenant_id, "aud": "https://graph.microsoft.com"}, "k" * 32, algorithm="HS256")
 
 
+async def _until(predicate: Callable[[], bool]) -> None:
+    for _ in range(10_000):
+        if predicate():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("condition not reached while the event loop kept running")
+
+
+def _discovery_waiters() -> int:
+    return sum(len(event._waiters or ()) for event in gc._REGION_DISCOVERIES.values())
+
+
 def _region_rejection(valid: str) -> httpx.Response:
     return httpx.Response(
         400,
@@ -1345,8 +1358,8 @@ class TestSearchDocumentCountRegion:
         async def handler(request: httpx.Request) -> httpx.Response:
             region = json.loads(request.content)["requests"][0]["region"]
             regions.append(region)
-            await asyncio.sleep(0.01)
             if region != "EUR":
+                await _until(lambda: _discovery_waiters() == 7)
                 return _region_rejection("EUR")
             return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 3}]}]})
 
@@ -1378,7 +1391,10 @@ class TestSearchDocumentCountRegion:
             calls.append(json.loads(request.content)["requests"][0]["region"])
             in_flight += 1
             peak = max(peak, in_flight)
-            await asyncio.sleep(0.02)
+            if len(calls) == 1:
+                await _until(lambda: _discovery_waiters() == 7)
+            else:
+                await _until(lambda: peak >= 7)
             in_flight -= 1
             return httpx.Response(503, text="unavailable")
 
@@ -1403,8 +1419,8 @@ class TestSearchDocumentCountRegion:
 
         async def handler(request: httpx.Request) -> httpx.Response:
             region = json.loads(request.content)["requests"][0]["region"]
-            await asyncio.sleep(0.005)
             if region != "EUR":
+                await _until(lambda: _discovery_waiters() == 3)
                 return _region_rejection("EUR")
             return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 1}]}]})
 

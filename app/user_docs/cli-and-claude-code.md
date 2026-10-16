@@ -157,6 +157,19 @@ server. If the profile it would write to points elsewhere, it leaves that
 configuration as it is and prints the command to install into a second
 profile instead. A configuration it cannot read is also left untouched.
 
+Signing in to a second instance from a profile that already signs in to
+another one never replaces it silently. `agnes auth login --server <url>`
+asks on a terminal whether to sign in to a new profile (named after the
+server, for example `agnes-example-com`), to point the current profile at
+the new server, or to cancel. Without a terminal, for example when Claude
+Code runs the command, it stops and prints the `agnes --profile <name> auth
+login` command to run instead. Add `--replace` to point the current profile at
+the new server. `agnes whoami`, `agnes auth status` and `agnes status` name the
+profile a command ran as.
+
+[How it works](/how-it-works#connect) also shows the install command for a
+separate profile, under **Or run manually on a restricted environment**.
+
 `agnes profile remove acme` signs the profile out on its server and deletes its
 CLI state; the workspace folder stays on disk.
 

@@ -191,7 +191,7 @@ def test_validate_template_tree_requires_workspace_subdir(tmp_path):
 
 def test_validate_template_tree_ignores_root_files(tmp_path):
     """Files OUTSIDE workspace/ (README, CI configs) are silently ignored."""
-    from src.initial_workspace import validate_template_tree
+    from src.initial_workspace import TemplateValidationError, validate_template_tree
 
     root = tmp_path / "tree"
     workspace = root / "workspace"
@@ -205,8 +205,11 @@ def test_validate_template_tree_ignores_root_files(tmp_path):
     # Even a "reserved" path at REPO ROOT is fine — only workspace/ scope matters
     (root / ".claude").mkdir(exist_ok=True)
     (root / ".claude" / "init-complete").write_text("not in workspace/\n", encoding="utf-8")
-    # Should NOT raise
     validate_template_tree(root)
+    (workspace / ".claude").mkdir()
+    (workspace / ".claude" / "init-complete").write_text("in workspace/\n", encoding="utf-8")
+    with pytest.raises(TemplateValidationError):
+        validate_template_tree(root)
 
 
 def test_sync_template_rejects_repo_without_workspace_subdir(clean_env, tmp_path):

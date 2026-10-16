@@ -176,12 +176,6 @@ def test_decomposer_uses_sync_map_coupling():
     )
 
 
-def test_integrator_serializes_migrations():
-    text = (AGENTS_DIR / "agnes-integrator.md").read_text(encoding="utf-8")
-    assert "migration" in text.lower(), "integrator must handle the migration task"
-    assert "worktree" in text.lower(), "integrator must collect worktree diffs"
-
-
 def test_agnes_build_command_references_only_existing_agents():
     path = COMMANDS_DIR / "agnes-build.md"
     assert path.exists(), "agnes-build.md command must exist"

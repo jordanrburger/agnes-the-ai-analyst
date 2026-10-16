@@ -10,6 +10,14 @@ A **company decision** is a choice your organization has made and every agent mu
 
 A company decision is authority, not knowledge. Notes in [corporate memory](/documentation/corporate-memory), documents and conversations never change or outrank it. Only people record decisions; an agent never records one, and a memory note is never a decision.
 
+## The Decisions page
+
+The [Decisions](/decisions) page lists the decisions you can see; switch between the active decisions, the ones waiting for confirmation and all of them, or filter the list by typing. Open a decision to read its statement and rationale, who decided it, what it replaced and when it was recorded, confirmed, reaffirmed, rejected or retired. The actions you may take on it, such as confirm, reject, withdraw, reaffirm, retire and supersede, are on that page.
+
+Record a new decision on [Record a decision](/decisions/new). When you are not an admin, choose the memory domain you hold decision rights on; only those domains are offered.
+
+Only people with decision rights see the Record a decision link and the owner actions: reaffirm, retire and supersede show on a decision only when you hold decision rights on its memory domain.
+
 ## What agents see
 
 Agents receive only **binding** decisions: the active ones in the memory domains you receive. A decision that is still waiting for confirmation, was rejected, was replaced or was retired binds nothing, and agents never see it. Neither does a decision whose memory domain was deleted: only its decision owners and admins still see it. This holds for every credential an agent uses, including the web chat and an AI connector working on your behalf.
@@ -30,7 +38,7 @@ When you record a decision and name another person as its decider, for example t
 
 - It is not binding until the named decider confirms it, and agents do not see it.
 - The decider must hold decision rights on the domain themselves.
-- They are told in Needs you in their [Inbox](/inbox): "A decision was recorded in your name".
+- They are told with a "Confirm a decision recorded in your name" notice in Needs you in their [Inbox](/inbox), on an instance that has one, and the decision is waiting on its own page.
 - Only they can confirm it. Neither you nor an admin can confirm it for them.
 - They can reject it with a note, and you can withdraw it while it is pending.
 
@@ -42,9 +50,9 @@ Only the recorder, the named decider, the domain's decision owners and admins se
 
 What was decided never changes in place, so an agent that followed a decision always followed the same statement.
 
-- **Supersede** records a new decision that replaces an old one. When you are its decider it takes effect at once and the old one reads as superseded; when it names someone else, the old decision stays in force until they confirm the new one. Moving a decision to another domain needs decision rights on both.
+- **Supersede** records a new decision that replaces an old one. When you are its decider it takes effect at once and the old one reads as superseded; when it names someone else, the old decision stays in force until they confirm the new one. The new decision keeps the old one's memory domain unless you choose another. Moving a decision to another domain needs decision rights on both, and a decider you name other than yourself needs them on both too.
 - **Retire** ends a decision without a replacement and needs a reason. A pending replacement of it is rejected.
-- **Reaffirm** says a decision still holds and sets its next review date. An active decision past its review date is marked overdue.
+- **Reaffirm** says a decision still holds. You choose its next review date as part of reaffirming it; leaving the date empty clears it. An active decision past its review date is marked overdue.
 - **Edit** changes only the title, rationale or review date of an active decision.
 
 Nothing is ever deleted: superseded, retired and rejected decisions stay in the log with who did what and when.

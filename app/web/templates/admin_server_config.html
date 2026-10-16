@@ -193,6 +193,7 @@
   .cfg-banner.is-visible { display: block; }
   .cfg-banner.success { background: var(--ds-accent-success-bg); border-color: var(--ds-accent-success-line); color: var(--ds-accent-success-ink); }
   .cfg-banner.error { background: var(--ds-accent-danger-bg); border-color: var(--ds-accent-danger-line); color: var(--ds-accent-danger-ink); }
+  .cfg-banner.warn { background: var(--ds-accent-warn-bg); border-color: var(--ds-accent-warn-line); color: var(--ds-accent-warn-ink); }
 
   /* Admin-triggered process restarts (spec 2026-09-29): the "Restart … now"
      offer after a save whose effect is `restart`, and the Processes card. */
@@ -1200,6 +1201,7 @@ const SECTION_META = {
   data_source: { title: "Data source", help: "Switch source type or update connection details. Optional BQ + Keboola knobs render below as structured fields with hints; expand each to edit." },
   email: { title: "Email (SMTP)", help: "SMTP relay for magic-link login. Leave blank to disable." },
   telegram: { title: "Telegram", help: "Bot credentials for notifications." },
+  personal_agent: { title: "Personal artifact agent", help: "Limits for each person's artifact agent: model, monthly budget, wakes and messages per day, and the default digest time and time zone. Read on every call." },
   theme: { title: "Theme", help: "Brand colors and typography." },
   server: {
     title: "Server",
@@ -1369,7 +1371,7 @@ function showBanner(msg, kind) {
   // Auto-dismiss success (and neutral) banners after 4 s; leave errors
   // visible until the next action so the operator can read them.
   clearTimeout(_bannerTimer);
-  if (kind !== "error") {
+  if (kind !== "error" && kind !== "warn") {
     _bannerTimer = setTimeout(hideBanner, 4000);
   }
 }
@@ -1938,7 +1940,7 @@ const SECTION_GROUPS = [
   // access" is a real registry section (SECTION_META above) that belongs in
   // the same group as "Cloud chat", just not the same card: it toggles the
   // feature, the bespoke card holds the provider keys the feature needs.
-  { label: "Services",     sections: ["chat", "agents", "voice", "support", "jira", "artifacts", "group_sources"], bespoke: [
+  { label: "Services",     sections: ["chat", "agents", "voice", "support", "jira", "artifacts", "personal_agent", "group_sources"], bespoke: [
     { id: "chat-section",          title: "Cloud chat" },
     { id: "kai-e2b-section",        title: "Chat sandbox E2B key" },
     { id: "slack-secrets-section", title: "Slack bot secrets" },
@@ -2840,7 +2842,8 @@ async function postPatch(section, patch, confirmDanger) {
       showBanner(`Save failed: ${window.apiDetailText(data.detail) || status}`, "error");
       return;
     }
-    showBanner(saveResultMessage(section, data), "success");
+    const warnings = data.warnings || [];
+    showBanner([saveResultMessage(section, data), ...warnings].join(" "), warnings.length ? "warn" : "success");
     showRestartOffer(data.restart_targets);
     // Re-fetch so the form reflects the new (still-redacted) state.
     await loadConfig();

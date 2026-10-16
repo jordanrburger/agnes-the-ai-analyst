@@ -29,6 +29,7 @@ ADMIN_METRICS_PATH = "/api/admin/metrics"
 MEMORY_DOMAINS_PATH = "/api/admin/memory-domains"
 PACKAGES_PATH = "/api/admin/data-packages"
 COLLECTIONS_PATH = "/api/collections"
+MCP_SOURCES_PATH = "/api/admin/mcp-sources"
 ADMIN_TOKENS_PATH = "/auth/admin/tokens"
 USERS_PATH = "/api/users"
 GROUPS_PATH = "/api/admin/groups"
@@ -301,6 +302,14 @@ def _collections(admin: RemoteClient, prefix: str) -> list[Resource]:
     ]
 
 
+def _mcp_sources(admin: RemoteClient, prefix: str) -> list[Resource]:
+    return [
+        Resource(f"MCP source {row.get('name')} ({row['id']})", f"{MCP_SOURCES_PATH}/{row['id']}")
+        for row in _kind_rows(admin, MCP_SOURCES_PATH)
+        if _prefixed(prefix, row.get("name"))
+    ]
+
+
 def _all_tokens(admin: RemoteClient) -> list[dict]:
     rows: list[dict] = []
     while True:
@@ -323,6 +332,7 @@ def _users(admin: RemoteClient, prefix: str) -> list[Resource]:
         Resource(f"user {row['email']} ({row['id']})", f"{USERS_PATH}/{row['id']}?hard=true")
         for row in _capped(_rows(admin, USERS_PATH, {"search": prefix, "limit": USERS_LIMIT}), USERS_LIMIT, USERS_PATH)
         if _starts(row.get("email"), prefix)
+        or (_starts(row.get("name"), prefix) and str(row.get("email") or "").lower().endswith("@example.com"))
     ]
 
 
@@ -347,6 +357,7 @@ KINDS: tuple[Callable[[RemoteClient, str], list[Resource]], ...] = (
     _memory_domains,
     _packages,
     _collections,
+    _mcp_sources,
     _tokens,
     _users,
     _groups,
@@ -427,7 +438,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "contributed skills, semantic models and sources (every model an upload source owns is detached and "
             "deleted first, which prunes its metrics, glossary terms and column metadata), metrics, "
             "memory domains, "
-            "data packages, collections, PATs, users (hard delete) and groups (with their grants) whose name, "
+            "data packages, collections, MCP sources, PATs, users (hard delete, matched by email or display name) and "
+            "groups (with their grants) whose name, "
             f"slug, title or owner starts with rcqa-<{ENV_RUN_ID}>- or, for SQL-safe names such as metrics and "
             f"semantic models, with rcqa_<{ENV_RUN_ID}>_. Every kind is listed before anything is removed. "
             "Issue reports cannot be deleted, so they are not covered. "
@@ -435,7 +447,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "the prefix is left, 1 when something is, 2 when the instance cannot be listed."
         )
     )
-    parser.parse_args(argv)
+    parser.add_argument("--dry-run", action="store_true", help="list what would be removed and remove nothing")
+    args = parser.parse_args(argv)
     if not os.environ.get(ENV_RUN_ID, "").strip():
         print(f"purge: {ENV_RUN_ID} must name the run to remove", file=sys.stderr)
         return EXIT_UNUSABLE
@@ -448,6 +461,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_UNUSABLE
     with RemoteClient(cfg.base_url, cfg.admin_token, cfg.http_timeout_s, label="admin") as admin:
         try:
+            if args.dry_run:
+                found = find(admin, cfg.prefix)
+                for resource in found:
+                    print(f"would remove {resource.label}")
+                print(f"purge {cfg.prefix}: {len(found)} would be removed (dry run)")
+                return EXIT_CLEAN
             result = purge(admin, cfg.prefix)
         except PurgeError as exc:
             print(f"purge: {exc}", file=sys.stderr)

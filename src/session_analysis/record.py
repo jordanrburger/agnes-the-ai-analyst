@@ -79,6 +79,7 @@ SUCCESS_SIGNAL_SOURCES = (
     "abrupt_termination",
     "long_engaged",
     "llm_verdict",
+    "probe",
 )
 
 #: Bump ONLY for a deliberate prompt change — it invalidates every cached
@@ -171,6 +172,8 @@ class ConversationRecord:
     #: a driver without the signal — the analyst corpus — need not know it.
     external_outcome_rating: int | None = None
     user_id: str | None = None
+    agent_id: str | None = None
+    tool_error_count_by_name: dict[str, int] | None = None
 
     @property
     def has_error(self) -> bool:

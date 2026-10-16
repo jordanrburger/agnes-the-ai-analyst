@@ -1479,6 +1479,36 @@ def _run_artifact_follow_backfill(payload: dict) -> dict:
     return run_backfill_job(payload)
 
 
+def _run_personal_agent_provision(payload: dict) -> dict:
+    from src.personal_agent.provisioning import run_provision_job
+
+    return run_provision_job(payload)
+
+
+def _run_personal_agent_wake(payload: dict, claim: ClaimContext) -> dict:
+    from src.personal_agent.wake import run_wake
+
+    return run_wake(payload, claim)
+
+
+def _run_personal_agent_sweep(payload: dict) -> dict:
+    from src.personal_agent.batches import run_sweep_job
+
+    return run_sweep_job(payload)
+
+
+def _run_personal_agent_digest(payload: dict, claim: ClaimContext) -> dict:
+    from src.personal_agent.digest import run_digest_job
+
+    return run_digest_job(payload, claim)
+
+
+def _run_personal_agent_deliver(payload: dict) -> dict:
+    from src.personal_agent.delivery import run_deliver_job
+
+    return run_deliver_job(payload)
+
+
 def _run_artifact_follow_maintenance(payload: dict) -> dict:
     from src.artifacts.follows import run_maintenance_job
 
@@ -2113,6 +2143,12 @@ def _run_session_topics_assign(payload: dict) -> dict:
     return run_assign(payload)
 
 
+def _run_corpus_chunks_embed(payload: dict) -> dict:
+    from src.ingest.embedding_backfill import backfill_missing_embeddings
+
+    return backfill_missing_embeddings()
+
+
 def _run_session_topics_fit(payload: dict) -> dict:
     """``session-topics-fit`` — one whole-corpus KMeans fit over already-
     embedded facet rows, landing as a new active clustering run (design
@@ -2122,6 +2158,12 @@ def _run_session_topics_fit(payload: dict) -> dict:
     from app.worker.kinds_session_topics import run_fit
 
     return run_fit(payload)
+
+
+def _run_session_failure_issues(payload: dict) -> dict:
+    from app.worker.kinds_session_failure_issues import run
+
+    return run()
 
 
 #: Kinds whose payload gets this claimed job's own ``id`` merged in before
@@ -2619,6 +2661,53 @@ def register_all_kinds() -> None:
         JobKind(
             name="artifact-follow-backfill",
             handler=_run_artifact_follow_backfill,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-provision",
+            handler=_run_personal_agent_provision,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-wake",
+            handler=_run_personal_agent_wake,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+            takes_claim=True,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-sweep",
+            handler=_run_personal_agent_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-digest",
+            handler=_run_personal_agent_digest,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+            takes_claim=True,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-deliver",
+            handler=_run_personal_agent_deliver,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
@@ -3136,6 +3225,16 @@ def register_all_kinds() -> None:
 
     register_kind(
         JobKind(
+            name="corpus-chunks-embed",
+            handler=_run_corpus_chunks_embed,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
             name="session-topics-fit",
             handler=_run_session_topics_fit,
             lane=LIGHT_LANE,
@@ -3147,6 +3246,15 @@ def register_all_kinds() -> None:
             # previous active run stays intact meanwhile, for an operator to
             # look at the failure.
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="session-failure-issues",
+            handler=_run_session_failure_issues,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=3600,
         )
     )
     from app.chat.manager import get_current_chat_manager

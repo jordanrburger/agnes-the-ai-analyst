@@ -19,6 +19,7 @@ import pytest
 from app.artifacts import access
 from app.chat import approval_preview as ap
 from src.artifacts.queries import DEFAULT_MAX_ROWS
+from tests.chat_fakes import _wait_until
 
 ARTIFACT = {
     "id": "B2--MjhbConxTUNw5JPlEF1e",
@@ -426,10 +427,7 @@ def test_pump_attaches_the_preview_before_fan_out(tmp_path, readable, monkeypatc
                 "arguments": {"artifact_id": ARTIFACT["id"], "body": "Hello", "title": "Answers"},
             }
         )
-        for _ in range(200):
-            if live.pending_approvals:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: bool(live.pending_approvals))
         pump.cancel()
         try:
             await pump
@@ -480,10 +478,7 @@ def test_pump_survives_a_preview_failure(tmp_path, monkeypatch):
                 "arguments": {"artifact_id": "x"},
             }
         )
-        for _ in range(200):
-            if live.pending_approvals:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: bool(live.pending_approvals))
         pump.cancel()
         try:
             await pump
@@ -639,7 +634,7 @@ def test_a_truncated_body_reports_its_full_length(readable):
 
 
 def test_native_gate_puts_the_arguments_on_the_request(tmp_path):
-    from tests.test_chat_approval_gate import ApprovalGate, _await_request, _mcp, _write_hook
+    from tests.test_chat_approval_gate import ApprovalGate, _mcp, _wait_for_request, _write_hook
 
     async def _run():
         emitted: list[dict] = []
@@ -647,11 +642,7 @@ def test_native_gate_puts_the_arguments_on_the_request(tmp_path):
         task = asyncio.create_task(
             gate.check(_mcp("mcp__agnes__artifact_comment", {"artifact_id": "a1", "body": "Hi"}), None, {})
         )
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
-        req = _await_request(emitted)
+        req = await _wait_for_request(emitted)
         assert req["arguments"] == {"artifact_id": "a1", "body": "Hi"}
         gate.resolve(req["request_id"], "deny")
         await task
@@ -725,10 +716,7 @@ def test_pump_tells_the_engine_provider_apart_by_its_credentials_flag(tmp_path, 
                 "arguments": {"artifact_id": ARTIFACT["id"], "body": "Hello"},
             }
         )
-        for _ in range(200):
-            if live.pending_approvals:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: bool(live.pending_approvals))
         pump.cancel()
         try:
             await pump
@@ -881,10 +869,7 @@ def test_pump_skips_the_identity_lookups_for_non_artifact_tools(tmp_path, monkey
                 "arguments": {"command": "rm -rf build"},
             }
         )
-        for _ in range(200):
-            if live.pending_approvals:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: bool(live.pending_approvals))
         pump.cancel()
         try:
             await pump

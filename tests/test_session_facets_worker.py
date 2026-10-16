@@ -231,23 +231,23 @@ def test_memory_capture_is_skipped_when_upsert_keeps_the_newer_row(monkeypatch):
     assert calls == []
 
 
-def test_a_capture_failure_still_counts_the_conversation_processed(monkeypatch):
+def test_a_capture_failure_keeps_the_facets_and_leaves_the_retry_to_the_sweep(monkeypatch):
     import app.worker.kinds_session_facets as mod
 
     facets, marks = _enable(monkeypatch, mod)
     monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
 
     def _boom(*a, **kw):
-        raise RuntimeError("capture blew up")
+        raise RuntimeError("signal store is down")
 
     monkeypatch.setattr(mod, "capture_memory_signals", _boom)
     out = run_session_facets({})
-    assert out["processed"] == 1
     assert "c0" in facets.rows
+    assert out["processed"] == 1
     assert marks.value == (datetime.fromisoformat("2026-09-01T11:00:00+00:00"), "c0")
 
 
-def test_an_incomplete_capture_holds_the_page(monkeypatch):
+def test_an_incomplete_capture_leaves_the_retry_to_the_sweep_and_advances(monkeypatch):
     import app.worker.kinds_session_facets as mod
 
     facets, marks = _enable(monkeypatch, mod)
@@ -255,32 +255,33 @@ def test_an_incomplete_capture_holds_the_page(monkeypatch):
     monkeypatch.setattr(mod, "capture_memory_signals", lambda *a, **kw: mod.CaptureStatus.PENDING)
     out = run_session_facets({})
     assert "c0" in facets.rows
-    assert out["budget_exhausted"] is True
-    assert marks.value is None
+    assert out["budget_exhausted"] is False
+    assert marks.value == (datetime.fromisoformat("2026-09-01T11:00:00+00:00"), "c0")
 
 
-def test_a_cached_conversation_with_a_pending_capture_is_retried_without_re_extraction(monkeypatch):
+def _pending_row(thread_id, end, refs):
+    return {"thread_id": thread_id, "conversation_end": end, "knowledge_signals": refs}
+
+
+def test_a_pending_capture_is_retried_wherever_the_walk_is(monkeypatch):
     import app.worker.kinds_session_facets as mod
 
     facets, marks = _enable(monkeypatch, mod, memory=True)
     end = datetime.fromisoformat("2026-09-01T10:00:00+00:00")
-    facets.cache = {"c0": (end, SIGNALS_PROMPT_VERSION)}
     refs = [{"kind": "user_taught", "subject": "bench", "turn_ids": [0]}]
-    monkeypatch.setattr(mod, "pending_captures", lambda source, ids: {"c0": (end, refs)} if "c0" in ids else {})
+    monkeypatch.setattr(mod, "due_captures", lambda source, limit: [_pending_row("c0", end, refs)])
+    monkeypatch.setattr(mod, "_chat_records", lambda ids: [c for c in _convs(1) if c["thread_id"] in ids])
     retried = []
     monkeypatch.setattr(
         mod,
         "retry_capture",
         lambda record, stored, *a, **kw: retried.append((record.thread_id, stored)) or mod.CaptureStatus.STORED,
     )
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
     out = run_session_facets({})
     assert retried == [("c0", refs)]
     assert out["signals_recaptured"] == 1
-    assert out["processed"] == 0
     assert "c0" not in facets.rows
-    assert marks.values[f"session_facets:v{SIGNALS_PROMPT_VERSION}"] == (datetime.fromisoformat("2026-09-01T11:00:00+00:00"), "c0")
-    assert marks.value is None
 
 
 def test_with_memory_on_a_base_version_row_is_re_extracted_with_signals(monkeypatch):
@@ -318,19 +319,20 @@ def test_with_memory_off_a_signals_version_row_is_not_re_extracted(monkeypatch):
     assert marks.value is not None
 
 
-def test_a_pending_capture_for_an_older_state_is_not_retried(monkeypatch):
+def test_a_pending_capture_for_an_older_state_is_deferred_not_retried(monkeypatch):
     import app.worker.kinds_session_facets as mod
 
-    facets, _marks = _enable(monkeypatch, mod)
-    end = datetime.fromisoformat("2026-09-01T10:00:00+00:00")
-    facets.cache = {"c0": (end, PROMPT_VERSION)}
+    _facets, _marks = _enable(monkeypatch, mod, memory=True)
     older = datetime.fromisoformat("2026-09-01T09:00:00+00:00")
-    monkeypatch.setattr(mod, "pending_captures", lambda source, ids: {"c0": (older, [])})
-    retried = []
+    monkeypatch.setattr(mod, "due_captures", lambda source, limit: [_pending_row("c0", older, [])])
+    monkeypatch.setattr(mod, "_chat_records", lambda ids: _convs(1))
+    retried, deferred = [], []
     monkeypatch.setattr(mod, "retry_capture", lambda *a, **kw: retried.append(1))
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
+    monkeypatch.setattr(mod, "defer_capture", lambda source, thread_id: deferred.append(thread_id))
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
     out = run_session_facets({})
     assert retried == []
+    assert deferred == ["c0"]
     assert out["signals_recaptured"] == 0
 
 
@@ -379,12 +381,14 @@ def test_a_call_near_the_deadline_gets_only_the_remainder(monkeypatch):
     """Each call gets the REMAINING tick budget, not the whole thing again:
     recorded timeout_s values must never exceed the budget and must not grow
     across successive calls on the same tick."""
-    import time as time_mod
+    from types import SimpleNamespace
 
     import app.worker.kinds_session_facets as mod
     import connectors.llm as llm_mod
 
     budget = 10.0
+    clock = [1000.0]
+    monkeypatch.setattr(mod, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     _facets, marks = _enable(monkeypatch, mod, max_concurrent=1)
     monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
     monkeypatch.setattr(mod, "TICK_BUDGET_SECONDS", budget)
@@ -394,7 +398,7 @@ def test_a_call_near_the_deadline_gets_only_the_remainder(monkeypatch):
     class RecordingExtractor:
         def extract_json(self, **kwargs):
             recorded.append(kwargs["timeout_s"])
-            time_mod.sleep(0.05)
+            clock[0] += 2.0
             return {
                 "task_summary": "s",
                 "task_label": "l",
@@ -419,8 +423,7 @@ def test_a_call_near_the_deadline_gets_only_the_remainder(monkeypatch):
 
     assert out["processed"] == 3
     assert len(recorded) == 3
-    assert all(t is not None and 0 < t <= budget for t in recorded)
-    assert recorded == sorted(recorded, reverse=True), f"timeout_s grew across attempts: {recorded}"
+    assert recorded == [10.0, 8.0, 6.0]
     assert marks.value is not None
 
 
@@ -688,7 +691,7 @@ def test_a_permanent_failure_does_not_pin_the_page_forever(monkeypatch):
 def test_a_model_the_provider_does_not_serve_fails_the_job_and_holds_the_page(monkeypatch):
     import app.worker.kinds_session_facets as mod
     from connectors.llm.exceptions import LLMModelNotFoundError
-    from src.session_analysis.extract import FacetExtractionError
+    from src.session_analysis.extract import FacetExtractionError, FacetsProviderRefused
 
     _facets, marks = _enable(monkeypatch, mod, max_concurrent=1)
     monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
@@ -700,8 +703,11 @@ def test_a_model_the_provider_does_not_serve_fails_the_job_and_holds_the_page(mo
 
     monkeypatch.setattr(mod, "extract_facets", _unknown_model)
 
-    with pytest.raises(LLMModelNotFoundError, match="claude-haiku-5.5"):
+    with pytest.raises(FacetsProviderRefused, match="claude-haiku-5.5") as refused:
         run_session_facets({})
+
+    assert (refused.value.kind, refused.value.model) == ("model_not_found", "test-model")
+    assert isinstance(refused.value.__cause__, LLMModelNotFoundError)
 
     assert marks.value is None, "a refused model advanced the walk past conversations it never analysed"
     assert attempts == ["c0"]

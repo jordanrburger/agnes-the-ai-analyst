@@ -688,6 +688,7 @@ from app.api.content_system_examples import router as content_system_examples_ro
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.llms_txt import router as llms_txt_router
 from app.api.cli_auth import router as cli_auth_router
+from app.api.login_options import router as login_options_router
 from app.api.tokens import router as tokens_router, admin_router as tokens_admin_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.agents_admin import router as agents_admin_router
@@ -3620,6 +3621,7 @@ def create_app() -> FastAPI:
 
     # Auth providers (conditional registration)
     from app.auth.providers.google import router as google_auth_router
+    from app.auth.providers.password import legacy_router as password_legacy_router
     from app.auth.providers.password import router as password_auth_router
     from app.auth.providers.email import router as email_auth_router
     from app.auth.providers.keboola import router as keboola_auth_router
@@ -3630,6 +3632,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(google_auth_router)
     app.include_router(password_auth_router)
+    app.include_router(password_legacy_router)
     app.include_router(email_auth_router)  # Always register, check availability per-request
     app.include_router(keboola_auth_router)  # Always register, availability + allowlist per-request
     app.include_router(microsoft_auth_router)  # Always register, availability + allowlist per-request
@@ -3689,6 +3692,7 @@ def create_app() -> FastAPI:
     # /llms.txt: root-level, unauthenticated setup doc — must precede web_router's catch-all.
     app.include_router(llms_txt_router)
     app.include_router(cli_auth_router)
+    app.include_router(login_options_router)
     app.include_router(tokens_router)
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)

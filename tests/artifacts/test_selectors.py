@@ -86,8 +86,9 @@ class TestValidateBody:
         with pytest.raises(ValueError, match="must not be empty"):
             validate_body("   ", "Comment")
 
-    def test_body_within_limits_is_accepted(self):
-        validate_body("looks good", "Comment")  # must not raise
+    @pytest.mark.parametrize("body", ["looks good", "x" * MAX_BODY_CHARS], ids=["short", "at-limit"])
+    def test_body_within_limits_is_accepted(self, body):
+        assert validate_body(body, "Comment") is None
 
 
 # --------------------------------------------------------------------------
@@ -363,7 +364,7 @@ class TestTextOfHtmlMatchesTheOldRegex:
 
 class TestAnchorableText:
     def test_includes_script_string_literals(self):
-        html = '<p>Hi</p><script>var a = {en: "Non-human triggers", cs: \'Ahoj\'}; var t = `Tpl text`;</script>'
+        html = "<p>Hi</p><script>var a = {en: \"Non-human triggers\", cs: 'Ahoj'}; var t = `Tpl text`;</script>"
         text = anchorable_text_of_html(html)
         for part in ("Hi", "Non-human triggers", "Ahoj", "Tpl text"):
             assert part in text
@@ -374,7 +375,7 @@ class TestAnchorableText:
 
     def test_surrogate_pair_escapes_combine_into_one_character(self):
         html = '<script>x("Done \\uD83D\\uDE00 today")</script>'
-        assert "Done \U0001F600 today" in anchorable_text_of_html(html)
+        assert "Done \U0001f600 today" in anchorable_text_of_html(html)
 
     def test_quoted_attribute_with_closing_tag_does_not_hide_body(self):
         html = '<script data-x="a > </script> b">x("Rendered row")</script>'

@@ -20,6 +20,7 @@ class IngestResult:
     sessions: int
     changed_sessions: tuple[str, ...]
     conflicts: int
+    private: int = 0
 
 
 _EMPTY = IngestResult(0, 0, (), 0)
@@ -62,18 +63,10 @@ def ingest(
     for event in events:
         by_session[(event.client, event.client_session_id)].append(event)
     ordered = sorted(by_session.items())
-    stored = conflicts = 0
+    stored = conflicts = private = 0
     changed: list[str] = []
     with repo.engine.begin() as conn:
         conn.exec_driver_sql("set local synchronous_commit = off")
-        repo.insert_batch_in(
-            conn,
-            received_at=at,
-            signal=signal,
-            token_id=token_id,
-            owner_user_id=None if shared else token_user["id"],
-            body=body,
-        )
         identities: dict = {}
         if shared:
             wanted = {claims[key].identity for key, _ in ordered if key in claims and claims[key].identity}
@@ -100,7 +93,17 @@ def ingest(
                 conflicts += 1
                 continue
             savepoint.commit()
+            private += result.private
             stored += result.inserted + result.replaced
             if result.changed:
                 changed.append(result.session_id)
-    return IngestResult(stored, len(by_session), tuple(changed), conflicts)
+        if not private:
+            repo.insert_batch_in(
+                conn,
+                received_at=at,
+                signal=signal,
+                token_id=token_id,
+                owner_user_id=None if shared else token_user["id"],
+                body=body,
+            )
+    return IngestResult(stored, len(by_session), tuple(changed), conflicts, private)

@@ -205,5 +205,5 @@ stops one unless `--broad-local` is passed. Failures in code you touched: fix be
 Failures unrelated: confirm they reproduce on a clean branch, note in the PR
 body, do not block.
 
-A **release-cut PR** is the exception: it is the artifact the tag is built from,
-so run the full suite on it once before merge.
+A **release-cut PR** is no exception: the merge queue runs the full suite on it
+like on every other entry, so do not run a broad suite locally for it.

@@ -91,6 +91,8 @@ def test_lock_acquire_release(tmp_path, monkeypatch):
     with MigrationLock() as lock:
         assert lock.held
     assert lock_path.exists()  # file remains; lock released
+    with MigrationLock() as again:
+        assert again.held
 
 
 def test_second_acquire_raises(tmp_path, monkeypatch):

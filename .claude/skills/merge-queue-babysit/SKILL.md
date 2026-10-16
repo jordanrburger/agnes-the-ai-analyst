@@ -77,8 +77,8 @@ step 4 below.
 
 - **`own_defect`** — the failure follows your PR across groups, or the
   failing test is in your diff.
-  1. Make sure the PR is not in the queue. If someone re-enqueued it on the
-     failing head (`Next step: dequeue`): `gh pr merge <N> --disable-auto`.
+  1. Do not dequeue it yourself. If someone re-enqueued it on the failing
+     head, the queue re-entry guard takes it back out within a minute.
   2. Reproduce on the PR merged with `origin/main` in a detached worktree
      (`git worktree add --detach <dir> origin/main`, then merge the PR head
      there). Never a bare `git stash`: the stash stack is shared across
@@ -121,7 +121,9 @@ step 4 below.
   `unknown`: reproduce it before anything else. Re-enqueue once
   (`flaky_reenqueue_cap`). If it fails again, the next triage reclassifies it.
 - **`unknown`** — report it to the user with the evidence. Take no action.
-  This includes a manual removal: someone took the PR out on purpose.
+  Triage looks past manual removals (a person's, or the queue re-entry
+  guard's) to the ejection before them; a PR whose only removals are manual
+  has no ejection to act on.
 
 ## What it reads
 

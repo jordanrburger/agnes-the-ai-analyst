@@ -163,9 +163,9 @@ def _gate_semantic_annotations() -> bool:
 
 
 def _gate_company_decisions() -> bool:
-    from app.instance_config import get_company_decisions_enabled
+    from app.web.router import _company_decisions_available
 
-    return bool(get_company_decisions_enabled())
+    return _company_decisions_available()
 
 
 #: ``requires:`` values → the predicate that draws that feature's nav entry
@@ -297,6 +297,7 @@ def substitute(text: str, *, brand: str, server_url: str) -> str:
 GATED_PATHS: dict[str, str] = {
     "/agents": "agent_profiles",
     "/artifacts": "artifacts",
+    "/decisions": "company_decisions",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",
     "/mcp-connect": "mcp_connector_ui",

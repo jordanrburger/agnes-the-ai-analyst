@@ -37,6 +37,7 @@ const KINDS: Record<string, KindStyle> = {
   agent_share_declined: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_changed: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_shared_with_you: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
+  memory_auto_default: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {

@@ -279,7 +279,7 @@ class TestReservation:
         asyncio.run(drive())
 
     def test_an_idle_sweep_spares_a_session_a_caller_is_holding(self, spawns, monkeypatch):
-        monkeypatch.setattr(session_pool, "IDLE_TIMEOUT_S", 0.0)
+        monkeypatch.setattr(session_pool, "IDLE_TIMEOUT_S", -1.0)
 
         async def drive():
             pool = session_pool.get_pool()
@@ -293,7 +293,6 @@ class TestReservation:
 
             holder = asyncio.create_task(hold())
             await busy.wait()
-            await asyncio.sleep(0.01)
             closed_before = spawns["closed"]
             async with pool.acquire(_params({"T": "other"})):  # any acquire sweeps
                 pass
@@ -311,12 +310,13 @@ class TestReservation:
         async def drive():
             pool = session_pool.get_pool()
             first_inside = asyncio.Event()
+            key = session_pool.spec_key(_params({"T": "x"}))
 
             async def failing():
                 with pytest.raises(RuntimeError):
                     async with pool.acquire(_params({"T": "x"})):
                         first_inside.set()
-                        await asyncio.sleep(0.02)
+                        await _wait_until(lambda: pool._entries[key].reserved == 2)
                         raise RuntimeError("transport died")
 
             async def queued():
@@ -339,9 +339,11 @@ class TestSpawnConcurrency:
         tool calls behind it — which is what a pool-wide lock held across the
         spawn does."""
         gate: dict = {}
+        started: list[str] = []
 
         @asynccontextmanager
         async def _slow_stdio_client(params):
+            started.append((params.env or {}).get("T"))
             if (params.env or {}).get("T") == "slow":
                 await gate["release"].wait()
             yield (object(), object())
@@ -368,9 +370,11 @@ class TestSpawnConcurrency:
                     pass
 
             slow_task = asyncio.create_task(slow())
-            await asyncio.sleep(0)  # let it reach the spawn
+            await _wait_until(lambda: "slow" in started)
             async with pool.acquire(_params({"T": "fast"})):
                 pass
+            assert started == ["slow", "fast"]
+            assert not slow_task.done()
             gate["release"].set()
             await slow_task
 
@@ -402,7 +406,7 @@ class TestCancellation:
 
             async def slow_call():
                 async with pool.acquire(_params({"T": "x"})):
-                    await asyncio.sleep(5)
+                    await asyncio.Event().wait()
 
             with pytest.raises((asyncio.TimeoutError, TimeoutError)):
                 await asyncio.wait_for(slow_call(), timeout=0.05)
@@ -634,8 +638,24 @@ class _GatedTransport:
 async def _wait_until(predicate, timeout: float = 2.0) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
-    while not predicate() and loop.time() < deadline:
+    while not predicate():
+        if loop.time() >= deadline:
+            raise AssertionError(f"condition not met within {timeout} s")
         await asyncio.sleep(0.005)
+
+
+class _RecordingLock(asyncio.Lock):
+    def __init__(self) -> None:
+        super().__init__()
+        self.acquisitions = 0
+        self.blocked = 0
+
+    async def acquire(self) -> bool:
+        if self.locked():
+            self.blocked += 1
+        acquired = await super().acquire()
+        self.acquisitions += 1
+        return acquired
 
 
 class TestIdleReaper:
@@ -716,7 +736,7 @@ class TestAbandonedCheckout:
                 await task
             reserved = fresh.reserved
             transport.gates["close"].set()
-            await asyncio.sleep(0.01)
+            await _wait_until(lambda: transport.counter["closed"] >= 1)
             return reserved
 
         assert asyncio.run(drive()) == 0, "an abandoned checkout left its reservation behind"
@@ -762,6 +782,7 @@ class TestAbandonedStartup:
         async def drive():
             pool = session_pool.get_pool()
             state = pool._state()
+            state.guard = _RecordingLock()
             transport.gates["start"] = asyncio.Event()
 
             async def caller():
@@ -772,7 +793,7 @@ class TestAbandonedStartup:
             await _wait_until(lambda: transport.counter["n"] >= 1)
             await state.guard.acquire()  # hold the pool guard...
             transport.gates["start"].set()  # ...and only then let the spawn finish
-            await asyncio.sleep(0.05)  # caller is now blocked on the guard
+            await _wait_until(lambda: state.guard.blocked >= 1)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -793,6 +814,8 @@ class TestCloseRace:
 
         async def drive():
             pool = session_pool.get_pool()
+            state = pool._state()
+            state.guard = _RecordingLock()
             transport.gates["start"] = asyncio.Event()
 
             async def caller():
@@ -801,8 +824,9 @@ class TestCloseRace:
 
             task = asyncio.create_task(caller())
             await _wait_until(lambda: transport.counter["n"] >= 1)
+            before = state.guard.acquisitions
             closer = asyncio.create_task(session_pool.close_all())
-            await asyncio.sleep(0.01)  # closer is now waiting on the spawn
+            await _wait_until(lambda: state.guard.acquisitions > before and not state.guard.locked())
             transport.gates["start"].set()
             await task
             await closer

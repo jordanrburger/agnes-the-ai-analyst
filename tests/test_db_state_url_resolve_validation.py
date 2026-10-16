@@ -60,9 +60,7 @@ def test_hostname_resolving_to_public_ip_passes() -> None:
         os.environ.pop("AGNES_ALLOW_RESERVED_CLOUD_URL", None)
         with patch("app.api.db_state._resolve_host",
                    lambda h: {"8.8.8.8"} if h == "cloud.example" else set()):
-            _validate_cloud_url(  # must not raise
-                "postgresql+psycopg://u:p@cloud.example:5432/db"
-            )
+            assert _validate_cloud_url("postgresql+psycopg://u:p@cloud.example:5432/db") is None
 
 
 def test_hostname_with_dns_failure_does_not_crash() -> None:
@@ -76,9 +74,7 @@ def test_hostname_with_dns_failure_does_not_crash() -> None:
         import os
         os.environ.pop("AGNES_ALLOW_RESERVED_CLOUD_URL", None)
         with patch("app.api.db_state._resolve_host", lambda h: set()):
-            _validate_cloud_url(  # must not raise
-                "postgresql+psycopg://u:p@nonexistent.invalid:5432/db"
-            )
+            assert _validate_cloud_url("postgresql+psycopg://u:p@nonexistent.invalid:5432/db") is None
 
 
 def test_mixed_resolution_with_one_reserved_ip_rejects() -> None:

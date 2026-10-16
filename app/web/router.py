@@ -37,6 +37,7 @@ from app.instance_config import (
     FEATURE_FLAGS,
     feature_enabled,
     get_agent_profiles_enabled,
+    get_company_decisions_enabled,
     get_contribute_skill_enabled,
     get_custom_scripts,
     get_data_apps_config,
@@ -516,6 +517,19 @@ def _data_apps_nav_enabled() -> bool:
         return False
 
 
+def _personal_agent_nav_enabled(user: dict | None) -> bool:
+    from src.personal_agent.audience import personal_agent_eligible
+    from src.repositories import use_pg
+
+    if not isinstance(user, dict) or not (_artifacts_nav_enabled() and use_pg()):
+        return False
+    try:
+        return personal_agent_eligible(str(user["id"]))
+    except Exception:
+        logger.warning("personal agent nav visibility could not be resolved", exc_info=True)
+        return False
+
+
 def _artifacts_nav_enabled() -> bool:
     """Whether the "Artifacts" rail entry should render (plan Task 11).
 
@@ -561,6 +575,16 @@ def _issue_reporting_available() -> bool:
     except Exception:
         pg = False
     return bool(switch_value("issue_reports")) and pg
+
+
+def _company_decisions_available() -> bool:
+    from src.repositories import use_pg
+
+    try:
+        pg = bool(use_pg())
+    except Exception:
+        pg = False
+    return get_company_decisions_enabled() and pg
 
 
 def _artifacts_enabled() -> bool:
@@ -1485,6 +1509,7 @@ async def privacy_page(request: Request):
     return templates.TemplateResponse(request, "privacy.html", _build_context(request))
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/login", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
     from app.auth.dependencies import _get_local_dev_user, is_local_dev_mode
@@ -1631,6 +1656,7 @@ async def login_page(request: Request):
     return templates.TemplateResponse(request, "login.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/login/password", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/login/password", response_class=HTMLResponse)
 async def login_password_page(request: Request):
     """Password login form (email + password)."""
@@ -1652,6 +1678,7 @@ async def login_password_page(request: Request):
     return templates.TemplateResponse(request, "login_email.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/login/email", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/login/email", response_class=HTMLResponse)
 async def login_email_page(request: Request):
     """Email magic link login form.
@@ -1929,6 +1956,7 @@ def how_it_works_page(
     ]
 
     from app.web.agent_registry import connect_agents
+    from cli.profile import profile_name_from_server
     from src.repositories import RequiresPostgresBackend, client_sessions_repo
 
     try:
@@ -1949,6 +1977,7 @@ def how_it_works_page(
         server_url=server_url,
         connect_agents=connect_agents(),
         session_telemetry_available=session_telemetry_available,
+        cli_profile_name=profile_name_from_server(server_url) or "<name>",
     )
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 
@@ -4928,6 +4957,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # each `/artifacts*` page route's own redirect-to-`/` when the
         # switch is off.
         "can_artifacts": _artifacts_nav_enabled(),
+        "can_personal_agent": _personal_agent_nav_enabled(user),
         "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
@@ -4955,6 +4985,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # every _chrome_ctx page too.
         "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
         "can_metric_governance": get_metric_governance_enabled(),
+        "can_company_decisions": _company_decisions_available(),
         # Marketplace / Data Packages / Memory rail rows — off by default:
         # the three sections are Library bands, not separate destinations,
         # and were rendering unconditionally for every signed-in caller.
@@ -5285,6 +5316,7 @@ async def setup_page(
     """
     from jinja2 import TemplateError
 
+    from cli.profile import profile_name_from_server
     from src.prompt_render import make_prompt_env
     from src.welcome_template import _sanitize_banner_html, compute_default_agent_prompt
 
@@ -5345,6 +5377,7 @@ async def setup_page(
         # Override both variables so the partial and the JS array stay in sync.
         setup_instructions_lines=setup_instructions_lines,
         setup_script_text=setup_script_text,
+        cli_profile_name=profile_name_from_server(base_url) or "<name>",
     )
     return templates.TemplateResponse(request, "install.html", ctx)
 
@@ -5405,6 +5438,7 @@ def _web_csrf_ok(request: Request, supplied: str) -> bool:
     )
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/auth/logout", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/auth/logout", response_class=HTMLResponse)
 async def logout_page(request: Request, user: dict | None = Depends(get_optional_user)):
     """Logout CONFIRMATION page (no state change) — issue #1675.
@@ -6455,7 +6489,11 @@ async def admin_linked_apps_builder(
     return RedirectResponse("/admin/linked-apps", status_code=302)
 
 
-@router.get("/admin/mcp-sources/new", response_class=HTMLResponse)
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/mcp-sources/new",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 async def admin_mcp_builder(
     request: Request,
     user: dict = Depends(require_admin),
@@ -6887,6 +6925,7 @@ def _pending_semantic_draft_count() -> tuple[int, bool]:
     return len(rows), False
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/tables", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/tables", response_class=HTMLResponse)
 async def admin_tables(
     request: Request,
@@ -8836,6 +8875,9 @@ async def admin_grants_redirect(request: Request, user: dict = Depends(require_a
     return RedirectResponse(url=target, status_code=308)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/linked-apps", response_class=HTMLResponse, include_in_schema=False
+)
 @router.get("/admin/linked-apps", response_class=HTMLResponse)
 async def admin_linked_apps_page(
     request: Request,
@@ -9137,8 +9179,13 @@ async def admin_store_submissions_page(
     return templates.TemplateResponse(request, "admin_store_submissions.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/store/submissions/{{submission_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/store/submissions/{submission_id}", response_class=HTMLResponse)
-async def admin_store_submission_detail_page(
+def admin_store_submission_detail_page(
     submission_id: str,
     request: Request,
     user: dict = Depends(require_admin),
