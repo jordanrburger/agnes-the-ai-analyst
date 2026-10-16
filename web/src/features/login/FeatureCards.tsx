@@ -91,10 +91,17 @@ export function FeatureCards({ hidden }: { hidden: readonly string[] }) {
     <div className="tw:flex tw:flex-col tw:gap-3">
       {CARDS.filter((card) => !hidden.includes(card.key)).map((card) => (
         <div
-          className="tw:flex tw:gap-3 tw:rounded-lg tw:border tw:border-white/15 tw:bg-white/10 tw:px-4 tw:py-3 tw:text-left"
+          className="tw:flex tw:gap-3 tw:rounded-lg tw:border tw:px-4 tw:py-3 tw:text-left"
+          style={{
+            borderColor: 'rgb(255 255 255 / 0.15)',
+            backgroundColor: 'rgb(255 255 255 / 0.1)',
+          }}
           key={card.key}
         >
-          <div className="tw:flex tw:size-10 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:bg-white/15">
+          <div
+            className="tw:flex tw:size-10 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md"
+            style={{ backgroundColor: 'rgb(255 255 255 / 0.15)' }}
+          >
             {card.icon}
           </div>
           <div className="tw:flex tw:flex-col tw:gap-1">
@@ -106,7 +113,9 @@ export function FeatureCards({ hidden }: { hidden: readonly string[] }) {
                 </Badge>
               ) : null}
             </h3>
-            <p className="tw:text-sm tw:opacity-90">{card.body}</p>
+            <p className="tw:text-sm" style={{ opacity: 0.9 }}>
+              {card.body}
+            </p>
           </div>
         </div>
       ))}

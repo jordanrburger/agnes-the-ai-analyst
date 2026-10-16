@@ -40,7 +40,7 @@ export function LoginPage({
       features={
         <>
           <FeaturesTitle>{instanceName}</FeaturesTitle>
-          {operator ? <p className="tw:text-sm tw:opacity-75">Operated by {operator}</p> : null}
+          {operator ? <p className="tw:text-sm tw:opacity-70">Operated by {operator}</p> : null}
           <FeaturesSubtitle>
             One place for your team’s curated data, plugins, skills, and shared memory — so your AI
             agent stops guessing and starts answering.

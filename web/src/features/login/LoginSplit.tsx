@@ -36,7 +36,7 @@ export function MadeBy() {
 export function LoginCard({ children }: { children: ReactNode }) {
   return (
     <Card>
-      <Card.Content className="tw:flex tw:flex-col tw:gap-4 tw:px-10 tw:py-12 tw:text-center">
+      <Card.Content className="tw:flex tw:flex-col tw:gap-4 tw:px-12 tw:py-12 tw:text-center">
         {children}
       </Card.Content>
     </Card>
@@ -54,14 +54,18 @@ export function LoginHeading({ title, description }: { title: string; descriptio
 
 export function FeaturesTitle({ children }: { children: ReactNode }) {
   return (
-    <h1 className="tw:mb-3 tw:text-inherit tw:text-[28px] tw:leading-snug tw:font-semibold">
+    <h1 className="tw:mb-3 tw:text-inherit tw:text-3xl tw:leading-tight tw:font-semibold">
       {children}
     </h1>
   )
 }
 
 export function FeaturesSubtitle({ children }: { children: ReactNode }) {
-  return <p className="tw:mb-6 tw:leading-relaxed tw:opacity-90">{children}</p>
+  return (
+    <p className="tw:mb-6 tw:leading-relaxed" style={{ opacity: 0.9 }}>
+      {children}
+    </p>
+  )
 }
 
 export function Divider() {
@@ -72,7 +76,8 @@ export function LoginLogo({ svg }: { svg: string }) {
   if (!svg) return null
   return (
     <img
-      className="tw:max-h-12 tw:max-w-[200px] tw:self-center"
+      className="tw:max-h-12 tw:self-center"
+      style={{ maxWidth: 200 }}
       src={`data:image/svg+xml;utf8,${encodeURIComponent(svg)}`}
       alt=""
     />
