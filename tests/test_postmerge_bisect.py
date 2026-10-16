@@ -116,6 +116,8 @@ def test_quarantine_matches_node_id_prefix_or_file_and_skips_expired_entries(tmp
     assert is_quarantined("tests/test_a.py::test_one", quarantine)
     assert is_quarantined("tests/test_b.py::anything", quarantine)
     assert is_quarantined("tests/test_c.py::Klass::test_x", quarantine)
+    assert is_quarantined("tests/test_a.py::test_one[x]", quarantine)
+    assert not is_quarantined("tests/test_a.py::test_one_more", quarantine)
     assert not is_quarantined("tests/test_a.py::test_two", quarantine)
     assert not is_quarantined("tests/test_old.py::test_x", quarantine)
     assert quarantine_owner(path) == "someone"

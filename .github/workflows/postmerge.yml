@@ -171,7 +171,7 @@ jobs:
       - name: Close the post-merge issue when main is green
         env:
           GH_TOKEN: ${{ secrets.POSTMERGE_BOT_TOKEN || github.token }}
-          SHA: ${{ needs.resolve.outputs.sha }}
+          SHA: ${{ needs.suite.outputs.run_sha || needs.resolve.outputs.sha }}
           RUN_URL: ${{ needs.suite.outputs.run_url || needs.resolve.outputs.green_run }}
         run: |
           dry=()

@@ -40,6 +40,12 @@ on:
         description: "Run the full test suite only (the post-merge safety net sets this)"
         type: boolean
         default: false
+      dispatch_id:
+        description: "Correlation id the post-merge safety net puts in the run title"
+        type: string
+        default: ""
+
+run-name: ${{ inputs.dispatch_id && format('CI {0}', inputs.dispatch_id) || '' }}
 
 # One CI run per pull request at a time. Without this, a measured 16-hour
 # window held 100 runs across 47 branches of which 25 were STILL RUNNING after

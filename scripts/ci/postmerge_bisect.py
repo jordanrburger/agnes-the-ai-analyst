@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -28,7 +29,10 @@ LOOKBACK_COMMITS = 120
 MAX_BISECT_TESTS = 40
 MAX_REVERTS_PER_DAY = 4
 SKIPPED_REVERT_LABELS = frozenset({"release-cut"})
-NOT_COLLECTED_EXIT_CODES = frozenset({4, 5})
+USAGE_ERROR_EXIT_CODE = 4
+NO_TESTS_EXIT_CODE = 5
+BROWSER_TESTS = re.compile(r"^tests/(test_phone_width_[a-z_]+|test_rc_ui_offenders)\.py")
+_OUTCOME = re.compile(r"(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b")
 FAILED_CONCLUSIONS = frozenset({"failure", "timed_out"})
 
 _TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
@@ -41,6 +45,10 @@ _MERGE_SUBJECT = re.compile(r"^Merge pull request #(\d+) from ")
 _MATRIX_COUNT = {"test-shard": re.compile(r'MAIN_SHARDS:\s*"(\d+)"'), "test-pg": re.compile(r'PG_SHARDS:\s*"(\d+)"')}
 
 RunAt = Callable[[str, list[str]], set[str]]
+
+
+class Inconclusive(Exception):
+    pass
 
 
 def quote_fields(**fields: object) -> str:
@@ -82,7 +90,7 @@ def quarantine_owner(path: Path) -> str:
 
 
 def is_quarantined(node_id: str, quarantine: Iterable[str]) -> bool:
-    return any(node_id.startswith(entry) for entry in quarantine)
+    return any(node_id == entry or node_id.startswith((entry + "::", entry + "[")) for entry in quarantine)
 
 
 def split_flaky(run_at: RunAt, sha: str, tests: list[str]) -> tuple[list[str], list[str]]:
@@ -258,9 +266,14 @@ def pytest_runner(extra_args: Sequence[str]) -> RunAt:
     def run_at(sha: str, tests: list[str]) -> set[str]:
         _sh("git", "checkout", "--detach", "--force", sha)
         ensure_deps()
-        remaining = list(tests)
+        remaining = [t for t in tests if (REPO_ROOT / t.split("::", 1)[0]).exists()]
         failed: set[str] = set()
         env = {**os.environ, "TESTING": "1"}
+        if any(BROWSER_TESTS.match(t) for t in remaining):
+            subprocess.run(
+                [sys.executable, "-m", "playwright", "install", "--with-deps", "chromium"], cwd=REPO_ROOT, check=True
+            )
+            env["AGNES_REQUIRE_BROWSER"] = "1"
         while remaining:
             proc = subprocess.run(
                 [
@@ -270,7 +283,7 @@ def pytest_runner(extra_args: Sequence[str]) -> RunAt:
                     *remaining,
                     "-rfE",
                     "--tb=line",
-                    "-q",
+                    "-v",
                     "-p",
                     "no:cacheprovider",
                     *extra_args,
@@ -281,21 +294,36 @@ def pytest_runner(extra_args: Sequence[str]) -> RunAt:
                 env=env,
                 check=False,
             )
-            output = proc.stdout + proc.stderr
-            if proc.returncode in NOT_COLLECTED_EXIT_CODES:
-                absent = {m.group(1) for m in _NOT_FOUND.finditer(output)}
-                gone = [t for t in remaining if any(a.endswith(t) for a in absent)]
-                if gone and len(gone) < len(remaining):
-                    remaining = [t for t in remaining if t not in gone]
-                    continue
+            output = _ANSI.sub("", proc.stdout + proc.stderr)
+            if proc.returncode == NO_TESTS_EXIT_CODE:
                 break
-            failed |= {t for t in remaining if t in set(parse_summary_failures_lines(output))}
-            if proc.returncode not in (0, 1) and not failed:
+            if proc.returncode == USAGE_ERROR_EXIT_CODE:
+                absent = {m.group(1) for m in _NOT_FOUND.finditer(output)}
+                gone = [t for t in remaining if any(a == t or a.endswith(t) or t.startswith(a) for a in absent)]
+                if not gone:
+                    raise Inconclusive(f"pytest usage error at {sha[:8]}: {output.strip()[-300:]}")
+                remaining = [t for t in remaining if t not in gone]
+                continue
+            reported = set(parse_summary_failures_lines(output))
+            failed |= {t for t in remaining if t in reported}
+            unproven = [t for t in remaining if t not in failed and "::" in t and not _passed(output, t)]
+            if unproven:
+                raise Inconclusive(f"no pass or fail recorded at {sha[:8]} for: {', '.join(unproven[:5])}")
+            if proc.returncode != 0 and not failed:
                 failed |= set(remaining)
             break
         return failed
 
     return run_at
+
+
+def _passed(output: str, test_id: str) -> bool:
+    for line in output.splitlines():
+        if test_id in line:
+            match = _OUTCOME.search(line.replace(test_id, ""))
+            if match and match.group(1) in ("PASSED", "XPASS", "XFAIL"):
+                return True
+    return False
 
 
 def parse_summary_failures_lines(output: str) -> list[str]:
@@ -353,33 +381,35 @@ def cmd_triage(args: argparse.Namespace) -> int:
     candidates = [t for t in failed if not is_quarantined(t, quarantine)]
     result["quarantined"] = [t for t in failed if t not in candidates]
     run_at = pytest_runner(["-n", "logical"] if len(candidates) > 8 else [])
-    if candidates:
-        confirmed, flaky = split_flaky(run_at, args.bad, candidates)
-        result["confirmed"], result["flaky"] = confirmed, flaky
-    else:
-        confirmed = []
-    if confirmed and len(confirmed) > MAX_BISECT_TESTS:
-        result["note"] = (
-            f"{len(confirmed)} failing tests is past the bisect cap of {MAX_BISECT_TESTS}; looks like an infrastructure or environment break, not one commit"
-        )
-        confirmed = []
-    if confirmed:
-        good = find_last_good(gh, args.bad, sizes, args.lookback)
-        result["good_sha"] = good
-        if good is None:
-            result["note"] = f"no commit with a full green run in the {args.lookback} commits before {args.bad[:8]}"
-        else:
-            history = first_parent_history(good, args.bad)
-            outcome = bisect_first_bad(history, good, confirmed, failing_twice(run_at))
-            result["unresolved"] = [
-                {"test": t, "reason": "fails on the last good commit too, so no commit in the range caused it"}
-                for t in outcome.fails_at_good
-            ]
-            result["culprits"] = [
-                {**describe_commit(sha), "tests": tests, "range": len(history)}
-                for sha, tests in group_by_culprit(outcome, history).items()
-            ]
-            result["steps"] = [asdict(s) for s in outcome.steps]
+    confirmed: list[str] = []
+    try:
+        if candidates:
+            confirmed, flaky = split_flaky(run_at, args.bad, candidates)
+            result["confirmed"], result["flaky"] = confirmed, flaky
+        if len(confirmed) > MAX_BISECT_TESTS:
+            result["note"] = (
+                f"{len(confirmed)} failing tests is past the bisect cap of {MAX_BISECT_TESTS}; looks like an infrastructure or environment break, not one commit"
+            )
+            confirmed = []
+        if confirmed:
+            good = find_last_good(gh, args.bad, sizes, args.lookback)
+            result["good_sha"] = good
+            if good is None:
+                result["note"] = f"no commit with a full green run in the {args.lookback} commits before {args.bad[:8]}"
+            else:
+                history = first_parent_history(good, args.bad)
+                outcome = bisect_first_bad(history, good, confirmed, failing_twice(run_at))
+                result["unresolved"] = [
+                    {"test": t, "reason": "fails on the last good commit too, so no commit in the range caused it"}
+                    for t in outcome.fails_at_good
+                ]
+                result["culprits"] = [
+                    {**describe_commit(sha), "tests": tests, "range": len(history)}
+                    for sha, tests in group_by_culprit(outcome, history).items()
+                ]
+                result["steps"] = [asdict(s) for s in outcome.steps]
+    except Inconclusive as error:
+        result["note"] = f"triage stopped, a test run proved nothing: {error}"
     _sh("git", "checkout", "--detach", "--force", args.bad)
     Path(args.out).write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(json.dumps(result, indent=2))
@@ -423,11 +453,15 @@ def _today() -> str:
 def reverts_opened_today(repo: str) -> list[dict]:
     prs = (
         _gh_json(
-            "pr", "list", "--repo", repo, "--state", "all", "--limit", "100", "--json", "headRefName,createdAt,state"
+            "pr", "list", "--repo", repo, "--state", "all", "--limit", "200", "--json", "headRefName,createdAt,state"
         )
         or []
     )
     return [p for p in prs if p["headRefName"].startswith(REVERT_BRANCH_PREFIX) and p["createdAt"].startswith(_today())]
+
+
+def existing_prs_for_branch(repo: str, branch: str) -> list[dict]:
+    return _gh_json("pr", "list", "--repo", repo, "--head", branch, "--state", "all", "--json", "number,state") or []
 
 
 def pr_info(repo: str, number: int) -> dict:
@@ -441,9 +475,9 @@ def open_revert(repo: str, owner: str, culprit: dict, result: dict, dry_run: boo
     labels = {label["name"] for label in info.get("labels", [])}
     if labels & SKIPPED_REVERT_LABELS:
         return f"skipped: #{pr} is a release cut, revert it by hand if needed"
-    existing = [p for p in reverts_opened_today(repo) if p["headRefName"] == branch]
+    existing = existing_prs_for_branch(repo, branch)
     if existing:
-        return f"skipped: {branch} already exists"
+        return f"skipped: PR #{existing[0]['number']} ({existing[0]['state'].lower()}) already exists on {branch}"
     if len(reverts_opened_today(repo)) >= MAX_REVERTS_PER_DAY:
         return f"skipped: the cap of {MAX_REVERTS_PER_DAY} revert PRs a day is reached"
     author = (info.get("author") or {}).get("login", "")
@@ -534,7 +568,11 @@ def cmd_act(args: argparse.Namespace) -> int:
             handle.write(summary + "\n")
     outcomes = []
     for culprit in result["culprits"]:
-        outcomes.append(f"{culprit['short']}: {open_revert(args.repo, args.owner, culprit, result, args.dry_run)}")
+        try:
+            outcome = open_revert(args.repo, args.owner, culprit, result, args.dry_run)
+        except (subprocess.CalledProcessError, RuntimeError, OSError) as error:
+            outcome = f"failed: {error}"
+        outcomes.append(f"{culprit['short']}: {outcome}")
     if outcomes:
         summary += "\n\nRevert PRs:\n" + "\n".join(f"- {o}" for o in outcomes)
         print("\n".join(outcomes))
@@ -564,6 +602,12 @@ def cmd_green(args: argparse.Namespace) -> int:
     if args.dry_run:
         print(f"dry run: would close the '{ISSUE_TITLE}' issue if one is open; main is green at {args.sha[:8]}")
         return 0
+    head = _gh_json("api", f"repos/{args.repo}/commits/main")["sha"]
+    if head != args.sha:
+        sizes = expected_matrix_sizes((REPO_ROOT / ".github/workflows" / CI_WORKFLOW).read_text(encoding="utf-8"))
+        if not Github(args.repo).full_suite_passed(head, sizes):
+            print(f"main moved to {head[:8]} after {args.sha[:8]} was tested; the next run decides")
+            return 0
     number = find_open_issue(args.repo)
     if number is not None:
         _sh(
@@ -581,16 +625,30 @@ def cmd_green(args: argparse.Namespace) -> int:
 
 def cmd_dispatch(args: argparse.Namespace) -> int:
     started = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    _sh("gh", "workflow", "run", CI_WORKFLOW, "--repo", args.repo, "--ref", args.ref, "-f", "suite_only=true")
+    marker = uuid.uuid4().hex[:12]
+    _sh(
+        "gh",
+        "workflow",
+        "run",
+        CI_WORKFLOW,
+        "--repo",
+        args.repo,
+        "--ref",
+        args.ref,
+        "-f",
+        "suite_only=true",
+        "-f",
+        f"dispatch_id={marker}",
+    )
     deadline = time.time() + args.timeout
     run: dict | None = None
     while time.time() < deadline and run is None:
         time.sleep(10)
         runs = _gh_lines(
             f"repos/{args.repo}/actions/workflows/{CI_WORKFLOW}/runs?event=workflow_dispatch&branch={args.ref}&created=>={started}&per_page=20",
-            ".workflow_runs[] | {id, head_sha, status, conclusion, html_url, actor: .actor.login}",
+            ".workflow_runs[] | {id, head_sha, status, conclusion, html_url, title: .display_title}",
         )
-        runs = [r for r in runs if r["actor"] == "github-actions[bot]"]
+        runs = [r for r in runs if marker in r["title"]]
         run = runs[0] if runs else None
     if run is None:
         print("::error::the dispatched CI run never appeared")
