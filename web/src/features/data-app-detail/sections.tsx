@@ -1122,7 +1122,7 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
           <InfoTip label="What does this mean?">
             {IDENTITY_COPY[app.data_identity === 'viewer' ? 'viewer' : 'owner'].long}
           </InfoTip>
-          {ctx.canManage && (
+          {ctx.canManage && app.my_role !== 'collaborator' && (
             <span>
               <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="identity">
                 Change who the data is read as
@@ -1207,7 +1207,11 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
         <IdentitySection
           api={ctx.api}
           app={app}
-          canEdit={ctx.canManage && !app.is_draft}
+          canEdit={
+            ctx.canManage &&
+            !app.is_draft &&
+            (app.my_role === undefined || app.my_role !== 'collaborator')
+          }
           form={ctx.form}
         />
       ),

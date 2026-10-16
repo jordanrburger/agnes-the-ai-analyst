@@ -119,6 +119,7 @@ open** only lets people use the app; **Can edit** lets them build it.
 | Delete the app | yes | yes | no | no |
 | Change who can open it | yes | yes | yes | no |
 | Add or remove collaborators | yes | yes | yes | no |
+| Change the data identity (whose data the app reads) | yes | yes | no | no |
 
 A collaborator's name does not replace the owner's: the app still belongs to
 its owner, who is shown as the owner. Apps you collaborate on appear under
