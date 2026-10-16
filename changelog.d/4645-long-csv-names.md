@@ -7,9 +7,10 @@
   fit, and a name that still would not fit is refused before anything is
   written. Files already stuck recover with a re-ingest.
 - **A re-ingest that fails the same way no longer asks for another re-ingest.**
-  When a table's query view is still missing after a re-ingest, the file page
-  and the collection's file list say that re-ingesting will not help and to
-  contact the operator, and the file's `processing_detail` names why each view
-  check failed (`view_errors`: `view_missing`, `view_unreadable`,
-  `analytics_db_unavailable` or `rebuild_failed`; the full error stays in the
-  server log).
+  When the same query views are still missing for the same reason after a
+  re-ingest, and the reason is not an unavailable analytics database or a
+  failed rebuild, the file page and the collection's file list say that
+  re-ingesting will not help and to contact the operator. The file's
+  `processing_detail` names why each view check failed (`view_errors`:
+  `view_missing`, `view_unreadable`, `analytics_db_unavailable` or
+  `rebuild_failed`; the full error stays in the server log).

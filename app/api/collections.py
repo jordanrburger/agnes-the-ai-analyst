@@ -2478,11 +2478,17 @@ async def reingest_file(
         from src.repositories import jobs_repo
 
         mark_reingest_requested(file_id, row.get("processing_detail"))
-        jobs_repo().enqueue(
-            "collections-purge",
-            payload={"corpus_id": collection_id, "file_id": file_id, "reingest_after_purge": True},
-            idempotency_key=f"collections-purge:{collection_id}:{file_id}",
-        )
+        try:
+            jobs_repo().enqueue(
+                "collections-purge",
+                payload={"corpus_id": collection_id, "file_id": file_id, "reingest_after_purge": True},
+                idempotency_key=f"collections-purge:{collection_id}:{file_id}",
+            )
+        except Exception:
+            cf_repo.set_status(
+                file_id, status=row.get("processing_status") or "pending", detail=row.get("processing_detail")
+            )
+            raise
 
     return {**_file_out(cf_repo.get(file_id))}
 

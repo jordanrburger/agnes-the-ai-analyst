@@ -59,20 +59,30 @@ def _image_pending_detail(result) -> dict:
 
 _VIEW_UNAVAILABLE = "table_view_unavailable"
 _REINGEST_REQUESTED = "reingest requested"
+_PASSING_VIEW_ERRORS = frozenset({"analytics_db_unavailable", "rebuild_failed"})
 
 
 def mark_reingest_requested(file_id: str, previous_detail: dict | None) -> None:
     previous = previous_detail or {}
-    reingest_pending = previous.get("reason") == _REINGEST_REQUESTED
-    previous_reason = previous.get("previous_reason") if reingest_pending else previous.get("reason")
-    detail = {"reason": _REINGEST_REQUESTED}
-    if previous_reason:
-        detail["previous_reason"] = str(previous_reason)
+    if previous.get("reason") == _REINGEST_REQUESTED:
+        previous = {"reason": previous.get("previous_reason"), "view_errors": previous.get("previous_view_errors")}
+    detail: dict = {"reason": _REINGEST_REQUESTED}
+    if previous.get("reason"):
+        detail["previous_reason"] = str(previous["reason"])
+    if previous.get("view_errors"):
+        detail["previous_view_errors"] = previous["view_errors"]
     corpus_files_repo().set_status(file_id, status="pending", detail=detail)
 
 
+def _view_failure_repeats(view_errors: dict[str, str], started_detail: dict) -> bool:
+    return (
+        str(started_detail.get("previous_reason") or "").startswith(_VIEW_UNAVAILABLE)
+        and started_detail.get("previous_view_errors") == view_errors
+        and not _PASSING_VIEW_ERRORS & set(view_errors.values())
+    )
+
+
 def _view_unavailable_detail(table_ids: list[str], view_errors: dict[str, str], started_row: dict) -> dict:
-    previous_reason = str((started_row.get("processing_detail") or {}).get("previous_reason") or "")
     detail: dict = {
         "tier": 1,
         "kind": "tabular",
@@ -80,7 +90,7 @@ def _view_unavailable_detail(table_ids: list[str], view_errors: dict[str, str], 
         "derived_table_ids": table_ids,
         "view_errors": view_errors,
     }
-    if previous_reason.startswith(_VIEW_UNAVAILABLE):
+    if _view_failure_repeats(view_errors, started_row.get("processing_detail") or {}):
         detail["reason"] = (
             f"{_VIEW_UNAVAILABLE}: the table was written but its query view did not appear again after a "
             "re-ingest; re-ingesting will not help, contact your operator"
