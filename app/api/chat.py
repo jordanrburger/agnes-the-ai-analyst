@@ -2364,14 +2364,22 @@ def get_journey(
     return user_journey_repo().get(user["id"])
 
 
+_JOURNEY_UPDATES = asyncio.Lock()
+
+
+def _update_journey_state(user_id: str, fields: dict[str, bool | int]) -> dict[str, bool | int]:
+    return user_journey_repo().update(user_id, **fields)
+
+
 @router.put("/journey", response_model=JourneyState)
-def update_journey(
+async def update_journey(
     body: JourneyUpdateBody,
     user: dict = Depends(require_chat_access),
 ):
     fields = {k: v for k, v in body.model_dump().items() if v is not None}
     _reject_restricted_principal(user, "update an onboarding journey")
-    return user_journey_repo().update(user["id"], **fields)
+    async with _JOURNEY_UPDATES:
+        return await asyncio.to_thread(_update_journey_state, user["id"], fields)
 
 
 @router.post(
