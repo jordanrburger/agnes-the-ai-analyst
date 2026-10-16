@@ -1050,33 +1050,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/server-config/classic": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Server Config Page
-         * @description Server configuration editor — instance.yaml fields grouped by section.
-         *
-         *     Shell-only page. The form is populated client-side from
-         *     GET /api/admin/server-config (which redacts secrets) and submitted
-         *     section-by-section to POST /api/admin/server-config. Auth/server
-         *     sections require an explicit confirmation dialog before save (see
-         *     ``_DANGER_SECTIONS`` in the API). Saves trigger the "restart required"
-         *     banner — hot-reload is out of scope for #91.
-         */
-        get: operations["admin_server_config_page_admin_server_config_classic_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/session-analysis": {
         parameters: {
             query?: never;
@@ -51856,6 +51829,10 @@ export interface components {
          * @description What ``GET /api/admin/slack-secrets`` answers.
          */
         SlackSecretsStatus: {
+            /** Manifest Http */
+            manifest_http: string;
+            /** Manifest Socket */
+            manifest_socket: string;
             /** Secrets */
             secrets: components["schemas"]["SlackSecretStatus"][];
         };
@@ -57208,37 +57185,6 @@ export interface operations {
         };
     };
     admin_semantic_layer_page_admin_semantic_layer_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_server_config_page_admin_server_config_classic_get: {
         parameters: {
             query?: never;
             header?: {
