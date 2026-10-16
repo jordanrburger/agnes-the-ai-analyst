@@ -241,6 +241,8 @@ POST /api/broker/anthropic
 POST /api/broker/anthropic/{subpath}
 POST /api/broker/data-apps
 POST /api/broker/data-apps.git/{slug}/{path}
+POST /api/broker/openai/v1/chat/completions
+POST /api/broker/openai/v1/responses
 POST /api/broker/otlp/v1/{signal}
 POST /api/catalog/profile/{table_name}/refresh
 POST /api/chat/sessions

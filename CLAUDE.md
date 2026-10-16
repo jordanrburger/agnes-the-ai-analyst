@@ -202,26 +202,48 @@ the exact `AgentPrincipal` mechanism above, reused rather than reinvented.
 Design:
 [`docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md).
 
-### Native chat runtime
+### Native chat runtime (opt-in per instance)
 
-Chat uses `chat.provider: docker` with the apps-runner sidecar. The harness is
-`claude-code` by default or `openai-agents`; the SDK runs inside the sandbox,
-while Agnes retains identity, broker credentials, live grants, model pinning,
-budgets, usage and conversation replay. `chat.llm.model` is resolved per turn;
-a pinned agent model wins. The OpenAI harness requires an explicit model.
-
-OpenAI's API key is vault row `chat/openai_api_key`, managed through
+Two chat providers share one web/Slack surface, chosen per instance by the
+`chat_provider` switch (`chat.provider` / `AGNES_CHAT_PROVIDER`, default
+`kai-agent`, restart effect): the embedded kai-agent engine, which owns its
+agent loop and remote sandbox, and `docker`, the native runtime — the SDK
+runs inside a container the apps-runner sidecar spawns, while Agnes keeps
+identity, broker credentials, live grants, model pinning, budgets, usage and
+conversation replay. The harness inside that container is `claude-code` by
+default or `openai-agents` (`chat.harness`; refused at boot on any provider
+but docker, and its broker + key routes sit behind the `native_agent_runtime`
+switch). `chat.llm.model` is resolved per turn; a pinned agent model wins.
+OpenAI's key is vault row `chat/openai_api_key`, managed through
 `/api/admin/chat/openai-key` and `agnes admin openai-key`; never add a key to
-sandbox/deployment environment inputs. `chat.llm.api` defaults to `responses`;
-OpenAI Agents on Vertex requires explicit `chat_completions` and server ADC.
-That adapter has no automatic compaction or Responses-only history conversion.
-Claude plugin/hook behavior is not implied by the shared harness interface.
+sandbox or deployment environment inputs.
 
-The Kai runtime and `/api/kai/*` are removed. Preserve historical transcripts,
-engine labels, frozen migrations and the unrelated Keboola `kai-memory`
-contract. Old Kai configuration must fail with migration guidance, and
-migration must not delete existing database directories or volumes. Operator
-setup and limitations: [`docs/cloud-chat.md`](docs/cloud-chat.md).
+**Everything native is gated on the provider shape** — `provides_own_credentials
+is not True` in `ChatManager`, `native_session_context` in `WorkdirManager` —
+so an instance that keeps `kai-agent` runs exactly the code it ran before the
+native runtime existed. Enabling `docker` on an instance is deployment work
+(the `customer-instance` module's per-VM `chat_provider` provisions apps-runner,
+the sandbox image and `AGNES_INTERNAL_URL`); saving the switch alone on a
+default VM fails the boot gates loudly.
+
+**A conversation survives the switch** (`app/chat/runtime_handoff.py`). The
+sandbox ref's prefix (`kai-engine:` / `agnes-chatsbx-`) is the only durable
+record of the runtime that last ran a chat; on resume a ref from the OTHER
+runtime is never offered to the current provider's `resume`. The manager
+hands the conversation over — harvests the engine sandbox's `outputs/` while
+the engine still answers, releases a leftover container best-effort — clears
+the ref and spawns fresh on the current runtime with the same id. The
+persisted transcript seeds the new runtime (the engine on its first turn, the
+native runner through its restore context plus a staged full transcript when
+the excerpt truncates), harvested outputs are restored into the native
+workspace on that one spawn only (never through a symlink), and the engine
+workspace tarball carries the host `outputs/`. A docker-born `chat_<hex>` id
+reaches the engine under `engine_chat_key`'s uuid5 alias in every route,
+`body.id` and the token's `scope_id` (the engine binds the token to the chat
+it names); the host keeps keying the session, tickets and files by the Agnes
+id. The handoff never deletes a row or object; what it cannot recover is a
+file that only ever existed inside an engine sandbox. Operator notes:
+[`docs/cloud-chat.md`](docs/cloud-chat.md).
 
 ### Artifacts
 

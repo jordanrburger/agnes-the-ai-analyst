@@ -49,10 +49,12 @@ Once something is in your stack, it follows you:
   Type `/` in the chat composer to see the skills and commands your chat
   has — the built-in ones plus, where your instance delivers them to chat,
   the ones in your stack — and pick one directly.
-  Chats using Claude Code can use the full plugin. Chats using OpenAI Agents
-  receive file-based skills; Claude-specific plugin commands, hooks and agent
-  templates are not supported there. The `/` menu reflects the selected chat
-  runtime.
+  A plugin arrives there whole: a helper script or command-line tool it
+  ships beside its skills is available to the chat agent too. The exception
+  is an instance whose administrator selected the OpenAI Agents harness, where
+  chats receive a plugin's skills as files and its commands, hooks and agent
+  templates are not available; the `/` menu reflects what the running chat can
+  actually use.
 - **Claude Code.** If you use {{ brand }} in Claude Code (see
   [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code)),
   your stack is delivered there as a plugin marketplace and kept up to date

@@ -342,12 +342,20 @@ chat), passed to the runner as `AGNES_HARNESS`, and resolved there
 against the runner's own id→loop registry (an *inherited* unknown id —
 version-skewed sandbox — degrades to the default with a stderr warning
 instead of crashing). `claude-code` (the claude-agent-sdk CLI) is the
-only production harness; the platform deliberately leans on its
-ecosystem — skills, marketplace re-serving, hooks — so a second adapter
-is a when-needed decision, not a roadmap item. The seam exists so that
-decision doesn't require an architecture change. (The seam governs the
-native sandbox runner, i.e. the `docker` provider; the kai-agent engine
-owns its own agent loop.)
+default and the only harness with the full plugin ecosystem — skills,
+marketplace re-serving, hooks, subagents. `openai-agents` (the OpenAI
+Agents SDK) is an opt-in alternative for the `docker` provider: it runs the
+same session loop against the same scoped tools and approval gates, delivers
+a plugin's skills as files (no plugin commands, hooks or agent templates),
+and calls its model through the server-side OpenAI broker — either the
+OpenAI Responses API with the vault key `chat/openai_api_key`
+(`/api/admin/chat/openai-key`, `agnes admin openai-key`) or, with
+`chat.llm.provider: vertex` and `chat.llm.api: chat_completions`, Google
+Vertex through server ADC. Both the broker and the key route exist only
+while the `native_agent_runtime` switch is on, and the boot gate refuses
+`chat.harness: openai-agents` on any provider but `docker` (the kai-agent
+engine owns its own agent loop). `chat.llm.model` is read per turn; an
+agent's pinned model wins.
 
 ### Marketplace plugins in a chat session
 
@@ -1914,6 +1922,42 @@ the native runner's full feature surface — per-user durable workspaces,
 co-drive with host data access, agent memory writes, Agnes-side token
 metering, operator-controlled egress — and are prepared to operate the
 daemon, sidecar and sandbox image yourself.
+
+## Switching the provider: conversations continue
+
+`chat.provider` is a restart-effect switch, and switching it does not strand
+existing conversations. A chat's sandbox ref (`kai-engine:<id>` for the
+engine, `agnes-chatsbx-…` for docker) is the only record of the runtime that
+last ran it; when the current provider meets a ref from the other one, the
+manager hands the conversation over instead of offering the ref to a
+`resume()` that cannot speak it (`app/chat/runtime_handoff.py`):
+
+- **kai-agent → docker.** While the engine still answers, `outputs/` of the
+  engine sandbox is harvested into the object store (the same harvest a turn
+  end runs). The ref is cleared, a container is spawned under the same chat
+  id, every harvested output of the conversation is restored into its
+  `/work/outputs` on that one spawn (never through a symlink the sandbox may
+  have planted), and the runner boots with the persisted transcript: the
+  bounded excerpt in its system prompt plus, when that excerpt had to cut or
+  drop turns, the complete transcript staged at `/tmp/agnes-history.md`.
+- **docker → kai-agent.** The container left behind is released through the
+  apps-runner sidecar if it is still reachable. The engine keys chats by uuid
+  and binds the session token to the chat it names, so a docker-born
+  `chat_<hex>` conversation reaches it under a stable uuid5 alias
+  (`engine_chat_key`) in every route, `body.id` and the token's `scope_id`;
+  the host keeps keying the session, tickets and files by the Agnes id. The
+  engine workspace tarball carries the host session dir's `outputs/`, and the
+  first engine turn is seeded with the persisted transcript.
+
+Both directions keep the chat id, `chat_messages` and uploads untouched and
+are audited as `chat.runtime_handoff`. The limits: a file that only ever
+existed inside an engine sandbox and was never written to `outputs/` is gone
+once that sandbox is gone (the harvest at handoff is best-effort and needs the
+engine URL and `KAI_HOST_JWT_SECRET` still configured); tool-call details are
+not part of the transcript either runtime receives; and the engine's
+first-turn seed is consumed once, so a first turn that never reaches the
+engine loses it. Co-drive sessions follow the same path with their ephemeral
+workspace.
 
 ## LLM provider: Google Vertex AI
 

@@ -48,15 +48,18 @@ A few things on the new-chat page are worth knowing:
   skills list. That text is not captured either: click the message box, or
   press **Esc** and then **/**, before you type.
 
-### Older conversations after an upgrade
+### When your administrator changes the chat runtime
 
-An older conversation may become read-only when your administrator replaces
-its chat service. You can still read its history and open files already saved
-in {{ brand }}. Start a new chat for new work.
+{{ brand }} can run chats on more than one runtime, and your administrator may
+switch between them. Your conversations carry over: the next message in an
+existing chat simply continues on the new runtime, with the same history and
+the files {{ brand }} saved for it. The first answer after a switch may take a
+little longer while the new runtime starts and reads the conversation so far.
 
-Files that were only kept in the old service are not transferred automatically.
-Ask your administrator to export those files before retiring the old deployment,
-then add the files you need to your new chat.
+Files that a chat only kept in its working area and never saved to
+`outputs/` do not come across; if the old runtime is still available,
+{{ brand }} copies what it can before letting it go. Save anything you want
+to keep as an output.
 
 ### Following what {{ brand }} is doing
 

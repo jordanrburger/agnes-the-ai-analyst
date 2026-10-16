@@ -4936,6 +4936,7 @@
               {
                 "enum": [
                   "claude-code",
+                  "openai-agents",
                   "kai-agent"
                 ],
                 "type": "string"
@@ -46940,6 +46941,34 @@
         "title": "OntologySaveOut",
         "type": "object"
       },
+      "OpenAIKeyBody": {
+        "properties": {
+          "value": {
+            "format": "password",
+            "title": "Value",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "OpenAIKeyBody",
+        "type": "object"
+      },
+      "OpenAIKeyStatus": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_value"
+        ],
+        "title": "OpenAIKeyStatus",
+        "type": "object"
+      },
       "OpenInFullChatResponse": {
         "description": "``POST /api/chat/sessions/{chat_id}/open-in-full-chat``: the NEW\nsession's id and the web page that opens it.",
         "properties": {
@@ -76626,7 +76655,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.1"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -83277,6 +83306,163 @@
         "summary": "Assign Certified Query Owner",
         "tags": [
           "certified-queries"
+        ]
+      }
+    },
+    "/api/admin/chat/openai-key": {
+      "delete": {
+        "operationId": "clear_key_api_admin_chat_openai_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Key",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "operationId": "key_status_api_admin_chat_openai_key_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAIKeyStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Key Status",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "operationId": "set_key_api_admin_chat_openai_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenAIKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Key",
+        "tags": [
+          "admin"
         ]
       }
     },
@@ -119039,6 +119225,56 @@
           }
         },
         "summary": "Git Broker",
+        "tags": [
+          "broker"
+        ]
+      }
+    },
+    "/api/broker/openai/v1/chat/completions": {
+      "post": {
+        "operationId": "chat_completions_api_broker_openai_v1_chat_completions_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Chat Completions",
+        "tags": [
+          "broker"
+        ]
+      }
+    },
+    "/api/broker/openai/v1/responses": {
+      "post": {
+        "operationId": "responses_api_broker_openai_v1_responses_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Responses",
         "tags": [
           "broker"
         ]

@@ -2616,14 +2616,12 @@ class TestAgentVoiceConfigParity:
 def test_openai_vault_key_cli_and_api_parity(parity_env, monkeypatch, operation):
     from cryptography.fernet import Fernet
 
-    from app import instance_config
+    from app import switches
     from src.repositories import system_secrets_repo
 
-    original = instance_config.feature_enabled
+    original = switches.switch_value
     monkeypatch.setattr(
-        instance_config,
-        "feature_enabled",
-        lambda *keys, **kwargs: True if keys == ("features", "native_agent_runtime") else original(*keys, **kwargs),
+        switches, "switch_value", lambda name: True if name == "native_agent_runtime" else original(name)
     )
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     secret = "test-openai-parity-key"

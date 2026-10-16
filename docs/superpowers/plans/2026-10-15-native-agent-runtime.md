@@ -1,5 +1,13 @@
 # Native Agent Runtime Implementation Plan
 
+> **Decision update (2026-10-16).** Kai is **not** removed. The native runtime
+> ships as the existing opt-in `chat.provider: docker` with the default left at
+> `kai-agent`, every native code path gated on the provider shape, and existing
+> conversations handed over across a provider switch in both directions. Where
+> this document says "remove Kai" or describes a retired-runtime refusal, the
+> plan in `docs/superpowers/plans/2026-10-16-native-chat-runtime-opt-in.md`
+> supersedes it; the architecture of the native runtime itself stands.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox syntax for tracking.
 
 **Goal:** Remove Kai from the live Agnes stack and deliver a verified local SDK-driven application with reproducible comparison evidence.
