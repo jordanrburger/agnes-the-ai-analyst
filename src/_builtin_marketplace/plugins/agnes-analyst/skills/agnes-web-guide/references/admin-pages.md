@@ -151,8 +151,8 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
 
 ### Instance
 
-- `/admin/server-config` — server configuration switches (feature flags,
-  caps, providers).
+- `/admin/server-config` — Instance settings: branding, sign-in, feature
+  switches, caps and providers.
 - `/admin/database` — app-state database backend status and the
   DuckDB↔Postgres migration controls. No sidebar row: reached from the command
   palette (`g d`) or from the DuckDB-only notices that link it in context.

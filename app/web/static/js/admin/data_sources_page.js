@@ -382,7 +382,7 @@ function _pipelineStripHtml(row) {
   // is the cost guard. Jira arrives over webhooks and files are replaced by
   // hand, so both keep the freshness reading but say it in their own words.
   if (p.cost) {
-    const costTitle = p.cost.title || "Refused above these — a query over the scan cap returns remote_scan_too_large. Editable in server config.";
+    const costTitle = p.cost.title || "Refused above these — a query over the scan cap returns remote_scan_too_large. Editable in Instance settings.";
     cells.push(`
       <a class="ds-pipe__cell" href="/admin/server-config"
          title="${_esc(costTitle)}">
@@ -2355,12 +2355,12 @@ async function loadConnections() {
 async function importKeboolaConnection(id) {
   const row = _connections.find((c) => c.id === id);
   if (!row || !row.stack_url || !row.credentialed) {
-    showToast("No working Keboola credential yet — set one in Server config first.", false);
+    showToast("No working Keboola credential yet — set one in Instance settings first.", false);
     return;
   }
   if (!row.token_env_allowlisted) {
     showToast(
-      "This instance's configured token_env isn't on the credential allowlist — use Server config to add it via AGNES_CONFIG_SECRET_ENVS, or connect a new project from “+ Add data source” instead.",
+      "This instance's configured token_env isn't on the credential allowlist — use Instance settings to add it via AGNES_CONFIG_SECRET_ENVS, or connect a new project from “+ Add data source” instead.",
       false,
     );
     return;

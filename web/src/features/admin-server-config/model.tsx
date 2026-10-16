@@ -330,7 +330,7 @@ export function searchIndex(data: SettingsResponse): SearchEntry[] {
     {
       id: 'history',
       title: 'Change history',
-      where: 'Server config',
+      where: 'Instance settings',
       help: 'Who changed which setting and when',
       href: HISTORY_HREF,
       kind: 'connection' as const,
