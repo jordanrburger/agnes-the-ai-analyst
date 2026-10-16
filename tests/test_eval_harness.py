@@ -14,6 +14,7 @@ import json
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -1637,6 +1638,9 @@ class FakeStack:
         self.asks: dict[str, int] = {}
         self.calls: list[tuple[str, str]] = []
         self.sessions = 0
+        self.groups = {"Everyone": "g-everyone"}
+        self.members: dict[str, list[str]] = {}
+        self.grants: list[dict] = []
 
     def answer(self, slug: str, question: str) -> str:
         if slug == "eval-candidate" and question in SEEN_ANSWERS:
@@ -1662,6 +1666,9 @@ class FakeStack:
             self.sessions += 1
             question = json.loads(request.content)["input"]
             return httpx.Response(200, json={"answer": self.answer(slug, question), "session_id": f"s{self.sessions}"})
+        if path.startswith("/api/v1/agents/") and path.endswith("/scope"):
+            self.agents[path.split("/")[4]]["scope"] = json.loads(request.content)["items"]
+            return httpx.Response(200, json={})
         if path.startswith("/api/v1/agents/"):
             agent_id = path.split("/")[4]
             if method == "GET":
@@ -1674,10 +1681,24 @@ class FakeStack:
             if method == "DELETE":
                 self.agents.pop(agent_id, None)
                 return httpx.Response(204)
+        if path == "/api/admin/groups" and method == "POST":
+            name = json.loads(request.content)["name"]
+            self.groups[name] = f"g-{len(self.groups)}"
+            return httpx.Response(201, json={"id": self.groups[name]})
         if path == "/api/admin/groups":
-            return httpx.Response(200, json=[{"name": "Everyone", "id": "g-everyone"}])
+            return httpx.Response(200, json=[{"name": n, "id": i} for n, i in self.groups.items()])
+        if path.startswith("/api/admin/groups/") and path.endswith("/members"):
+            group = self.members.setdefault(path.split("/")[4], [])
+            if method == "POST":
+                group.append(json.loads(request.content)["email"])
+            return httpx.Response(200, json=[{"email": e} for e in group])
+        if path == "/api/admin/grants" and method == "POST":
+            self.grants.append(json.loads(request.content))
+            return httpx.Response(201, json={})
         if path == "/api/admin/grants":
-            return httpx.Response(200, json=[] if method == "GET" else {})
+            return httpx.Response(200, json=self.grants)
+        if path == "/api/admin/registry":
+            return httpx.Response(200, json={"tables": []})
         if path == "/api/memory/items" or path == "/api/stack":
             return httpx.Response(200, json={"items": []})
         if path.startswith("/api/chat/sessions/"):
@@ -1805,3 +1826,16 @@ def test_check_apply_failure_still_reverts_and_never_verifies(tmp_path):
     assert any(m == "DELETE" and p.startswith("/api/v1/agents/a-eval-candidate-") for m, p in stack.calls)
     assert "eval-candidate" not in stack.asks
     assert result.status == "unverified" and result.reason == "error"
+
+
+def test_check_cache_never_reuses_another_question_or_another_judge(tmp_path):
+    from scripts.eval.checks import Answer, BaselineCache, Graded, load_cases
+
+    case = load_cases(MINI / "targets.yaml")[0]
+    scripted = BaselineCache(tmp_path, judge_key="scripted:judge")
+    scripted.put("lock", "fp", case, Answer(case.id, "baseline", 1, "text", graded=Graded(True, None)))
+    reworded = replace(case, question="Who supplies the Summit Trail boot?")
+
+    assert scripted.get("lock", "fp", case, 1).graded == Graded(True, None)
+    assert scripted.get("lock", "fp", reworded, 1) is None
+    assert BaselineCache(tmp_path, judge_key="anthropic:judge").get("lock", "fp", case, 1).graded is None

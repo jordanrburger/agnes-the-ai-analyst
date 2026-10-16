@@ -17,7 +17,7 @@ import httpx
 import yaml
 
 from scripts.bench_memory import agnes
-from scripts.bench_memory.budget import Budget
+from scripts.bench_memory.budget import Budget, BudgetExceeded
 from scripts.bench_memory.cbb_agnes import Driver
 from scripts.bench_memory.cost import GenerationLedger
 from scripts.eval.arms import ArmExecutionError, ChatSurface
@@ -25,7 +25,7 @@ from scripts.eval.lock import Lock, LockMismatch, load_lock, verify_lock
 from scripts.eval.records import RunRecord, TokenCounts, Turn
 from scripts.eval.spend import AgnesLedger
 from scripts.eval.verdict import paired_interval
-from src.corporate_memory.check_expect import CheckExpect, normalise_text, parse_expect
+from src.corporate_memory.check_expect import CheckExpect, expect_to_json, normalise_text, parse_expect
 from src.corporate_memory.check_grading import grade_attempt
 from src.corporate_memory.check_judge import JUDGE_SCHEMA, JUDGE_SYSTEM, ClaimJudge, Judge, JudgeError
 from src.corporate_memory.check_scoring import (
@@ -84,6 +84,19 @@ AGENT_FINGERPRINT_KEYS = (
     "scope",
 )
 STACK_TYPES = ("data_package", "memory_domain")
+EVAL_ASKERS_GROUP = "Eval askers"
+REGISTRY_KEYS = (
+    "id",
+    "source_type",
+    "query_mode",
+    "bucket",
+    "source_table",
+    "server_only",
+    "updated_at",
+    "rows",
+    "size_bytes",
+    "md5",
+)
 _CASE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$")
 _CLAIM = re.compile(r"EXPECTED CLAIM:\n(.*?)\nANSWER:\n(.*)\nEND DATA", re.DOTALL)
 
@@ -92,7 +105,7 @@ class CheckRefused(RuntimeError):
     pass
 
 
-class ScriptedBudget(Budget):
+class FixedBudget(Budget):
     def settle(self, kind: str, estimate: float, instance_cost_usd: float | None = None) -> None:
         with self._lock:
             self.reserved_usd = max(0.0, self.reserved_usd - estimate)
@@ -337,6 +350,10 @@ def nearest_regression(targets: Sequence[Case], pool: Sequence[Case], k: int = P
 
     rest = [c for c in pool if c.id not in target_ids]
     regular = sorted((c for c in rest if not c.leak_probe and near(c)), key=rank)[:k]
+    chosen = {c.id for c in regular}
+    regular += sorted((c for c in rest if not c.leak_probe and c.id not in chosen), key=lambda c: c.id)[
+        : k - len(regular)
+    ]
     probes = sorted((c for c in rest if c.leak_probe), key=rank)
     return regular + probes[:1]
 
@@ -366,7 +383,9 @@ def decide(
     drops = [regression[cid][1] - regression[cid][0] for cid in sorted(regression)]
     interval = paired_interval(drops, resamples=resamples, seed=seed) if drops else None
     mean_drop = -mean(drops) if drops else None
-    if agreement is not None and agreement < agreement_bar:
+    if agreement is None:
+        status, reason = "inconclusive_judge", "no_judge_agreement"
+    elif agreement < agreement_bar:
         status, reason = "inconclusive_judge", "judge_disagreement"
     elif leaks:
         status, reason = "failed_leak", "leak"
@@ -390,22 +409,44 @@ def decide(
     )
 
 
+def case_sha256(case: Case) -> str:
+    identity = {
+        "question": case.question,
+        "asker": case.asker,
+        "expect": expect_to_json(case.expect),
+        "source_docs": list(case.source_docs),
+        "leak_probe": case.leak_probe,
+    }
+    return hashlib.sha256(_canonical(identity).encode()).hexdigest()
+
+
 @dataclass(frozen=True)
 class BaselineCache:
     root: Path
+    judge_key: str
 
     def path(self, lock_sha256: str, fingerprint: str, case_id: str, run_index: int) -> Path:
         if not _CASE_ID.match(case_id):
             raise ValueError(f"case id {case_id!r} cannot name a cache file")
         return self.root / "baseline" / lock_sha256 / fingerprint / case_id / f"{int(run_index)}.json"
 
-    def get(self, lock_sha256: str, fingerprint: str, case_id: str, run_index: int) -> Answer | None:
-        path = self.path(lock_sha256, fingerprint, case_id, run_index)
+    def _row(self, path: Path, case: Case) -> dict[str, Any] | None:
         try:
             row = json.loads(path.read_text())
-            graded = row.get("graded")
+        except (OSError, ValueError):
+            return None
+        if not isinstance(row, dict) or row.get("case_sha256") != case_sha256(case):
+            return None
+        return row
+
+    def get(self, lock_sha256: str, fingerprint: str, case: Case, run_index: int) -> Answer | None:
+        row = self._row(self.path(lock_sha256, fingerprint, case.id, run_index), case)
+        if row is None:
+            return None
+        try:
+            graded = (row.get("grades") or {}).get(self.judge_key)
             return Answer(
-                case_id=case_id,
+                case_id=case.id,
                 arm=ARM_BASELINE,
                 run_index=run_index,
                 answer=str(row["answer"]),
@@ -418,15 +459,19 @@ class BaselineCache:
                 graded=Graded(**graded) if isinstance(graded, dict) else None,
                 cached=True,
             )
-        except (OSError, ValueError, KeyError, TypeError):
+        except (KeyError, TypeError, ValueError):
             return None
 
-    def put(self, lock_sha256: str, fingerprint: str, answer: Answer) -> None:
+    def put(self, lock_sha256: str, fingerprint: str, case: Case, answer: Answer) -> None:
         if answer.error:
             return
-        path = self.path(lock_sha256, fingerprint, answer.case_id, answer.run_index)
+        path = self.path(lock_sha256, fingerprint, case.id, answer.run_index)
         path.parent.mkdir(parents=True, exist_ok=True)
+        grades = dict((self._row(path, case) or {}).get("grades") or {})
+        if answer.graded is not None:
+            grades[self.judge_key] = asdict(answer.graded)
         row = {
+            "case_sha256": case_sha256(case),
             "answer": answer.answer,
             "tool_results": list(answer.tool_results),
             "tool_calls": [asdict(c) for c in answer.tool_calls],
@@ -434,7 +479,7 @@ class BaselineCache:
             "model": answer.model,
             "cost_usd": answer.cost_usd,
             "created_at": answer.created_at,
-            "graded": asdict(answer.graded) if answer.graded else None,
+            "grades": grades,
         }
         tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
         tmp.write_text(json.dumps(row, sort_keys=True, default=str))
@@ -478,6 +523,44 @@ def agent_by_slug(driver: Driver, slug: str) -> dict[str, Any] | None:
     return dict(driver.call("GET", f"/api/v1/agents/{match['id']}"))
 
 
+def ensure_askers_group(driver: Driver, askers: Iterable[str]) -> str:
+    group_id = driver.ensure_group(EVAL_ASKERS_GROUP)
+    for email in sorted(set(askers)):
+        driver.add_member(group_id, email)
+    return group_id
+
+
+def share_with_askers(driver: Driver, agent_id: str) -> None:
+    driver.grant(driver.groups()[EVAL_ASKERS_GROUP], "agent", agent_id)
+
+
+def _rows(body: Any, key: str) -> list[dict[str, Any]]:
+    rows = body.get(key, []) if isinstance(body, dict) else body
+    if not isinstance(rows, list):
+        raise TypeError(f"expected a list of {key}")
+    return rows
+
+
+def access_state(driver: Driver) -> dict[str, Any]:
+    groups = driver.groups()
+    members = {
+        name: sorted(
+            str(m.get("email")) for m in _rows(driver.call("GET", f"/api/admin/groups/{gid}/members"), "members")
+        )
+        for name, gid in sorted(groups.items())
+    }
+    grants = sorted(
+        (str(g.get("group_id")), str(g.get("resource_type")), str(g.get("resource_id")))
+        for g in _rows(driver.call("GET", "/api/admin/grants"), "grants")
+        if g.get("resource_type") != "agent"
+    )
+    tables = sorted(
+        ({k: t.get(k) for k in REGISTRY_KEYS} for t in _rows(driver.call("GET", "/api/admin/registry"), "tables")),
+        key=lambda t: str(t.get("id")),
+    )
+    return {"groups": groups, "members": members, "grants": grants, "tables": tables}
+
+
 def stack_state(driver: Driver, slug: str, answer_model: str) -> dict[str, Any] | None:
     try:
         agent = agent_by_slug(driver, slug)
@@ -490,12 +573,14 @@ def stack_state(driver: Driver, slug: str, answer_model: str) -> dict[str, Any] 
             kind: sorted(str(i["id"]) for i in driver.call("GET", "/api/stack", params={"type": kind})["items"])
             for kind in STACK_TYPES
         }
+        access = access_state(driver)
     except (httpx.HTTPError, KeyError, TypeError, ValueError):
         return None
     return {
         "agent": {k: agent.get(k) for k in AGENT_FINGERPRINT_KEYS},
         "memory_items": sorted((str(i["id"]), str(i.get("updated_at") or "")) for i in items),
         "stack": stack,
+        "access": access,
         "answer_model": answer_model,
     }
 
@@ -750,6 +835,8 @@ def run_candidate_arm(
         kind.apply(driver, candidate, eval_agent=eval_agent, answer_model=answer_model)
         if arm_run is not None and slots:
             answers = arm_run.run(slots, arm=ARM_CANDIDATE, slug=kind.candidate_slug(eval_agent))
+    except BudgetExceeded:
+        raise
     except Exception as exc:  # noqa: BLE001
         error = str(exc) or type(exc).__name__
     finally:
@@ -906,6 +993,8 @@ def run_check(
         project=request.vertex_project,
         region=request.vertex_region,
     )
+    if comparison and not settings.second_judge_model:
+        raise CheckRefused(f"a comparison check needs second_judge_model in {lock.path.name}")
     if comparison and second_judge is None and settings.second_judge_model:
         second_judge = judge_for(
             request.provider,
@@ -918,6 +1007,7 @@ def run_check(
     missing = sorted({c.asker for c in cases.values()} - set(tokens))
     if missing:
         raise CheckRefused(f"askers not provisioned on the stack: {', '.join(missing)}; provision the company first")
+    ensure_askers_group(driver, (c.asker for c in cases.values()))
     kind.prepare(driver, eval_agent=settings.eval_agent, answer_model=settings.answer_model)
     baseline_slug = kind.baseline_slug(settings.eval_agent)
     agent = agent_by_slug(driver, baseline_slug)
@@ -934,12 +1024,14 @@ def run_check(
         notes.append(
             "the baseline stack state could not be read in full, so the baseline was asked fresh and not cached"
         )
-    cache = BaselineCache(request.cache_dir)
+    cache = BaselineCache(
+        request.cache_dir, judge_key=f"{request.provider}:{settings.judge_model}:{judge_prompt_sha256()}"
+    )
     slots = plan.slots()
     cached: list[Answer] = []
     to_ask: list[tuple[Case, int]] = []
     for case, run_index in slots:
-        hit = cache.get(lock.sha256, fingerprint, case.id, run_index) if fingerprint else None
+        hit = cache.get(lock.sha256, fingerprint, case, run_index) if fingerprint else None
         if hit is not None:
             cached.append(hit)
         else:
@@ -952,12 +1044,14 @@ def run_check(
     log(_status_line(request, settings, plan, len(to_ask) + len(slots), len(cached), estimate))
     if estimate > request.max_usd and not scripted:
         raise CheckRefused(f"the estimate ${estimate:.2f} is over the cap ${request.max_usd:.2f}; raise --max-usd")
-    estimates: dict[str, float] = dict.fromkeys(("relay", "answer", "judge", "diagnose", "ingest", "checks"), 0.0)
+    estimates: dict[str, float] = dict.fromkeys(("relay", "answer", "judge", "judge2"), 0.0)
     if not scripted:
-        estimates |= {"relay": answer_estimate(settings), "judge": judge_estimate(settings)}
-    budget = (ScriptedBudget if scripted else Budget)(
-        max_usd=request.max_usd, ledger=GenerationLedger(), estimates=estimates
-    )
+        estimates |= {
+            "relay": answer_estimate(settings),
+            "judge": judge_estimate(settings),
+            "judge2": judge_estimate(settings, settings.second_judge_model),
+        }
+    budget = FixedBudget(max_usd=request.max_usd, ledger=GenerationLedger(), estimates=estimates)
     arm_run = ArmRun(driver, tokens, budget, settings, scripted, transport=transport, sleep=sleep, log=log)
     grader = _Grader(judge, budget, settings, cases)
     baseline: list[Answer] = list(cached)
@@ -966,7 +1060,7 @@ def run_check(
         if fingerprint:
             for a in fresh:
                 if a.graded is not None:
-                    cache.put(lock.sha256, fingerprint, a)
+                    cache.put(lock.sha256, fingerprint, cases[a.case_id], a)
         baseline += fresh
     baseline = [grader.grade(a) for a in baseline]
     candidate_arm = run_candidate_arm(
@@ -1004,11 +1098,11 @@ def run_check(
         for a in sample:
             if second_judge is None:
                 break
-            estimate_2 = budget.reserve("judge")
+            estimate_2 = budget.reserve("judge2")
             second = grade_answer(
                 cases[a.case_id], a.answer, list(a.tool_results), second_judge, tool_calls=list(a.tool_calls)
             )
-            budget.settle("judge", estimate_2, estimate_2)
+            budget.settle("judge2", estimate_2, estimate_2)
             if second is not None and a.graded is not None:
                 pairs.append(second.passed == a.graded.passed)
         agreement = round(sum(pairs) / len(pairs), 4) if pairs else None
