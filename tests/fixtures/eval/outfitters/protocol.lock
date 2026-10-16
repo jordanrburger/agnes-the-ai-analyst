@@ -1,0 +1,25 @@
+protocol: company-brain-change-check
+seed: 20261016
+repo_commit: null
+answer_model: null
+judge_model: null
+second_judge_model: null
+files:
+  documents:
+    path: documents
+    sha256: bfae17c880f94a56f79039a55c509ea403c5d3354076f2a6c63eda48c0faa5b1
+  document_index:
+    path: documents.jsonl
+    sha256: d70003d8526f6d8e2879b8d9251c4a1fcdbc89fb8ad262e48c8e2885086ab7bb
+  facts:
+    path: facts.jsonl
+    sha256: f79dfb126971bf74a6e9a7f19b0f6db1f24a2ab425d16b102a6241a96b9b809f
+  split:
+    path: split.json
+    sha256: 00f7f83652a7647ed7e7f56dd15e1f675826d5ed1975b9231b70836e59a37fac
+  regression:
+    path: heldout/regression.yaml
+    sha256: 4b74c7553fb52a5296d71e5a116b30a810a5a0657e01b52b8c8ca322837b24aa
+  graph:
+    path: heldout/graph.yaml
+    sha256: 33a948adeff753420d2a13cb7ed10ee5c0b1ef39def57f8b0fb0293b3fe8fb2d
