@@ -7,6 +7,8 @@ from typing import Any
 
 from sqlalchemy.engine import Connection
 
+from src.personal_agent import conversation
+
 log = logging.getLogger(__name__)
 
 FALLBACK_DELAY_SECONDS = 300
@@ -122,6 +124,9 @@ def deliver_fallback(row: dict[str, Any]) -> str:
             repo.claim_on(conn, str(row["id"]), "cancelled")
         return "cancelled"
     payload, chat_text = rendered
+    session_id = conversation.resolve_main(user_id) if conversation.enabled() else None
+    if session_id is not None:
+        return _fallback_into_conversation(repo, row, payload, chat_text, session_id)
     envelope = inbox_envelope(payload)
     if envelope is None:
         raise ValueError("fallback notice rejected by the inbox")
@@ -132,6 +137,34 @@ def deliver_fallback(row: dict[str, Any]) -> str:
     if fresh:
         try:
             publish_notification(user_id, payload, inbox=False)
+        except Exception:
+            log.warning("personal agent: live fallback notice failed", exc_info=True)
+        if chat_text:
+            send_user_chat(user_id, chat_text)
+    return "fallback"
+
+
+def _fallback_into_conversation(
+    repo: Any, row: dict[str, Any], payload: dict[str, Any], chat_text: str | None, session_id: str
+) -> str:
+    from app.notifications import inbox_envelope, publish_notification
+    from src.artifacts.share_notify import send_user_chat
+
+    user_id = str(row["user_id"])
+    envelope = inbox_envelope(payload)
+    if envelope is None:
+        raise ValueError("fallback notice rejected by the inbox")
+    body = envelope["body"] or envelope["title"]
+    content = (
+        f"[{envelope['title']}]({envelope['url']})\n\n{body}" if envelope["url"] else f"{envelope['title']}\n\n{body}"
+    )
+    with repo.engine.begin() as conn:
+        if not repo.claim_on(conn, str(row["id"]), "fallback"):
+            return "claimed"
+        posted = conversation.post(conn, session_id, conversation.NOTICE_POST_KEY.format(row["id"]), content)
+    if posted.created:
+        try:
+            publish_notification(user_id, {**payload, "url": conversation.link(session_id)}, inbox=False)
         except Exception:
             log.warning("personal agent: live fallback notice failed", exc_info=True)
         if chat_text:

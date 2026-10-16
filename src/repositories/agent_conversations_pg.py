@@ -12,6 +12,8 @@ from src.repositories.chat_messages_pg import _decode_json_column, insert_messag
 from src.repositories.chat_sessions_pg import _row_to_session
 
 MAIN_THREAD = "main"
+POST_KEY_PREFIX = "personal_agent"
+UNSEEN_POSTS_LIMIT = 10
 
 _MESSAGE_COLUMNS = (
     "id, session_id, role, content, tool_calls, parts, tokens_in, tokens_out, "
@@ -212,6 +214,44 @@ class AgentConversationPgRepository:
             created_at=now,
         )
         return AgentPost(message=message, created=True, seq=seq)
+
+    def unseen_agent_posts(self, session_id: str, limit: int = UNSEEN_POSTS_LIMIT) -> list[ChatMessage]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_MESSAGE_COLUMNS} FROM chat_messages m WHERE m.session_id = :id "
+                        "AND starts_with(m.client_msg_id, :prefix) AND m.created_at > COALESCE("
+                        "(SELECT thread_posts_consumed_at FROM chat_sessions WHERE id = :id), '-infinity'::timestamptz) "
+                        "ORDER BY m.created_at DESC, m.id DESC LIMIT :limit"
+                    ),
+                    {"id": session_id, "prefix": POST_KEY_PREFIX, "limit": int(limit)},
+                )
+                .mappings()
+                .all()
+            )
+        return [_to_message(r) for r in reversed(rows)]
+
+    def consume_agent_posts(self, session_id: str, upto: datetime) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET thread_posts_consumed_at = "
+                    "GREATEST(COALESCE(thread_posts_consumed_at, :upto), :upto) "
+                    "WHERE id = :id AND agent_thread = 'main'"
+                ),
+                {"id": session_id, "upto": upto},
+            )
+
+    def note_away_reply(self, session_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET thread_agent_post_seq = thread_agent_post_seq + 1 "
+                    "WHERE id = :id AND agent_thread = 'main'"
+                ),
+                {"id": session_id},
+            )
 
     def list_messages_before(
         self, session_id: str, *, before_id: str | None = None, limit: int = 50
