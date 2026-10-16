@@ -55,7 +55,7 @@ caption: An admin connects your systems once. Each person, and each AI tool they
 
 - **[Getting started](/documentation/getting-started)** · Available — A checklist of your first steps.
 - **[Documentation](/documentation)** · Available — The user guide at `/documentation`; the chat answers "how do I…?" from it.
-- **[What's new](/features/whats-new)** · Available — Release notes at `/whats-new`. Your admins' **News** page: Admin turns on.
+- **[What's new](/features/whats-new)** · Available — A timeline of what changed in Agnes, by feature area and period; the formal changelog of your version stays at `/whats-new`. Your admins' **News** page: Admin turns on.
 - **[Report a problem](/features/governance)** · Admin turns on [issue_reports] — Report from the Help menu, follow it in **My reports**. **Requires:** Postgres app-state.
 
 

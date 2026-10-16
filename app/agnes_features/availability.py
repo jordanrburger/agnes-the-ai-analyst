@@ -90,7 +90,20 @@ def _chat_user_memory(_ctx: CapabilityContext) -> FeatureAvailability:
     return FeatureAvailability.OFF_ADMIN if _postgres_active() else FeatureAvailability.NOT_ON_THIS_INSTANCE
 
 
+def _postgres_switch(name: str) -> Resolver:
+    switch = _switch(name)
+
+    def resolve(ctx: CapabilityContext) -> FeatureAvailability:
+        if not _postgres_active():
+            return FeatureAvailability.NOT_ON_THIS_INSTANCE
+        return switch(ctx)
+
+    return resolve
+
+
 def _voice_calls(ctx: CapabilityContext) -> FeatureAvailability:
+    if not _postgres_active():
+        return FeatureAvailability.NOT_ON_THIS_INSTANCE
     if _agent_profiles(ctx) is not FeatureAvailability.ON:
         return FeatureAvailability.OFF_OPERATOR
     return _switch("voice_calls")(ctx)
@@ -107,11 +120,11 @@ RESOLVERS: dict[str, Resolver] = {
     "chat_data_overview": _chat_switch("chat_data_overview"),
     "chat_user_memory": _chat_user_memory,
     "agent_profiles": _agent_profiles,
-    "agent_inbound_triggers": _switch("agent_inbound_triggers"),
+    "agent_inbound_triggers": _postgres_switch("agent_inbound_triggers"),
     "agent_run_cancel": _switch("agent_run_cancel"),
     "artifacts": _artifacts,
     "data_apps": _data_apps,
-    "wallet": _switch("wallet"),
+    "wallet": _postgres_switch("wallet"),
     "voice_calls": _voice_calls,
     "issue_reports": _issue_reports,
     "sharepoint": _switch("sharepoint"),

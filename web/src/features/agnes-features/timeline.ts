@@ -123,8 +123,8 @@ export function uncoveredEdges(
   edition: EditionBounds,
 ): { before: boolean; after: boolean } {
   return {
-    before: range.since !== '' && range.since < edition.coverage_start,
-    after: range.until !== '' && range.until > edition.reviewed_through_date,
+    before: range.since === '' || range.since < edition.coverage_start,
+    after: range.until === '' || range.until > edition.reviewed_through_date,
   }
 }
 

@@ -146,17 +146,7 @@ function WhatsNewTimelineRoute() {
         to: undefined,
       }),
     })
-  const resetAll = () =>
-    void navigate({
-      resetScroll: false,
-      search: () => ({}),
-    })
   const changeFacets = (next: FacetSelection) => {
-    const cleared = Object.values(next).every((values) => values.length === 0)
-    if (cleared && Object.keys(selection).length > 0) {
-      resetAll()
-      return
-    }
     void navigate({
       resetScroll: false,
       search: (prev) => ({
