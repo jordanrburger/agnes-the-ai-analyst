@@ -329,7 +329,9 @@ if [[ -f plan.json ]]; then "$CAPACITY_GUARD" release plan.json; fi
   a single apply, Terraform starts creating the reservation and destroying the
   VM in parallel. `only-reservations` refuses the targeted plan if it would
   change anything else. If GCE refuses the reservation, the targeted apply
-  fails and the VM stays.
+  fails and the VM stays. On a new instance, turn `capacity_reservation` on
+  only after the first apply: the reservation's targeted plan also creates
+  the project, and `only-reservations` refuses it.
 - `reserve` checks every VM of this module the plan creates, replaces or
   resizes. It recognises the module by its call's `source`
   (`…/infra/modules/customer-instance`), and names any other VM in the plan
