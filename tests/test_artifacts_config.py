@@ -291,3 +291,19 @@ def test_an_invalid_env_value_does_not_override_the_yaml(monkeypatch):
     _yaml_block(monkeypatch, {"external_access": "deny"})
     monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "maybe")
     assert ic.artifacts_config()["external_access"] == "deny"
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        ("hub.agnes.example.com", "https://hub.agnes.example.com"),
+        ("artifacts.localhost.example.com", "https://artifacts.localhost.example.com"),
+        ("evillocalhost", "https://evillocalhost"),
+        ("artifacts.localhost", "http://artifacts.localhost:9100"),
+        ("localhost", "http://localhost:9100"),
+        ("", ""),
+    ],
+)
+def test_artifacts_origin_keeps_https_except_for_a_loopback_only_host(monkeypatch, host, expected):
+    monkeypatch.setattr(ic, "get_public_url", lambda: "http://127.0.0.1:9100")
+    assert ic.artifacts_origin(host) == expected

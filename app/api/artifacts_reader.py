@@ -381,8 +381,9 @@ def _host() -> str:
 
 
 def _host_origin() -> str:
-    host = _host()
-    return f"https://{host}" if host else ""
+    from app.instance_config import artifacts_origin
+
+    return artifacts_origin(_host())
 
 
 def _service():

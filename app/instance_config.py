@@ -3440,6 +3440,23 @@ def artifacts_config() -> dict:
     return cfg
 
 
+def artifacts_origin(host: str | None = None) -> str:
+    from urllib.parse import urlsplit
+
+    name = str((artifacts_config().get("host") if host is None else host) or "").strip().lower().rstrip(".")
+    if not name:
+        return ""
+    if name != "localhost" and not name.endswith(".localhost"):
+        return f"https://{name}"
+    try:
+        parts = urlsplit(get_public_url())
+        port = parts.port
+    except ValueError:
+        return f"https://{name}"
+    scheme = parts.scheme if parts.scheme in ("http", "https") else "https"
+    return f"{scheme}://{name}" + (f":{port}" if port else "")
+
+
 def artifact_chat_enabled() -> bool:
     """Whether "Ask Agnes" in artifacts is on for this instance —
     ``artifacts.chat.enabled`` (spec 2026-09-27 §5.2), default off.
