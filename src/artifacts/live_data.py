@@ -44,13 +44,18 @@ stale result over a newer one.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
+import functools
 import hashlib
 import json
 import logging
 import math
 import secrets
+import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -739,79 +744,23 @@ class LiveDataService:
         # never a new one, so repeated failures cannot stretch their life.
         ttl_s = _VIEWER_CACHE_CADENCES * self._interval(artifact)
         expires_at = (started + timedelta(seconds=ttl_s)).isoformat()
-        results: dict[str, Any] = {}
-        for query in manifest.queries:
-            try:
-                sql, resolution = self._resolve_executable(query)
-            except ArtifactError as exc:
-                results[query.name] = _viewer_carry_forward(None, None, exc.message, attempt)
-                continue
-            try:
-                # Before the run: see ``_dependencies``. A statement whose
-                # tables cannot be resolved caches nothing -- rows nobody can
-                # re-check must not be kept.
-                dependencies = self._dependencies(sql, viewer)
-            except Exception:
-                log.warning("artifacts: could not resolve the tables of viewer query %s of %s", query.name, pid)
-                results[query.name] = _viewer_carry_forward(
-                    None,
-                    None,
-                    "the tables this query reads could not be verified, so its rows are not kept",
-                    attempt,
-                )
-                continue
-            try:
-                versions_before = self._read_versions(dependencies) if resolution is not None else None
-                with bq_references.collect_source_bases() as bases:
-                    result = self._run(query, viewer, http_request=http_request, sql=sql)
-                entry = {
-                    "columns": list(result.columns),
-                    "rows": [list(r) for r in result.rows],
-                    "row_count": len(result.rows),
-                    "truncated": bool(result.truncated),
-                    "error": None,
-                    "refreshed_at": attempt,
-                    "last_attempt_at": attempt,
-                }
-                # Same per-query cap as shared mode: the result is cached and
-                # returned whole, so an oversized one becomes that query's
-                # error before it is held, cached or returned. Measured on the
-                # result itself, before the validity bindings below are added:
-                # those are bookkeeping, and the cap must mean the same result
-                # size in both modes whatever tables a query happens to read.
-                self._assert_result_size(json.dumps(entry, allow_nan=False).encode("utf-8"))
-                scope = result_records.execution_scope(result.row_scope)
-                entry.update(
-                    expires_at=expires_at,
-                    source_bases=self._result_record(bases, sql, tables=dependencies.get("tables")),
-                    result_id=result_records.new_result_id(),
-                    execution_scope=scope,
-                    evidence=self._viewer_evidence(
-                        resolution,
-                        dependencies,
-                        versions_before,
-                        viewer,
-                        scope,
-                        lambda check_sql, q=query: self._run(q, viewer, http_request=http_request, sql=check_sql),
-                    ),
-                    binding=self._result_binding(artifact, manifest, query.name, viewer),
-                    **dependencies,
-                )
-            except Exception as exc:
-                message = self._error_text(exc)
-                log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, message)
-                # Mirrors shared mode: a transient failure keeps the last good
-                # rows, labelled with the error and with their OWN success
-                # time, so a warehouse outage shows stale data honestly rather
-                # than blanking the report. An authorization failure does the
-                # opposite: the viewer may no longer read these rows, so the
-                # cached ones are evicted and only the reason is kept. An
-                # access-policy failure is one of those (the query layer
-                # refuses rather than read unfiltered), never transient.
-                carried = None if _is_authorization_failure(exc) else previous.get(query.name)
-                results[query.name] = _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
-                continue
-            results[query.name] = entry
+        run = functools.partial(
+            self._viewer_entry,
+            artifact=artifact,
+            manifest=manifest,
+            viewer=viewer,
+            http_request=http_request,
+            previous=previous,
+            prior_cache=prior_cache,
+            attempt=attempt,
+            expires_at=expires_at,
+        )
+        busy = functools.partial(
+            self._viewer_busy_entry, pid=pid, previous=previous, prior_cache=prior_cache, attempt=attempt
+        )
+        queries = list(manifest.queries)
+        entries = self._run_viewer_queries(run, queries, str(self._viewer_id(viewer)), busy)
+        results = {query.name: entry for query, entry in zip(queries, entries, strict=True)}
         payload = {"refreshed_at": attempt, "enforcement_mode": enforcement_mode, "results": results}
         key = self._viewer_cache_key(artifact, viewer)
         # A slower run that started earlier must not replace a newer one that
@@ -852,6 +801,109 @@ class LiveDataService:
             "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
             "refreshed": True,
         }
+
+    def _viewer_entry(
+        self,
+        query: Any,
+        *,
+        artifact: dict,
+        manifest: Manifest,
+        viewer: dict,
+        http_request: Any,
+        previous: dict[str, Any],
+        prior_cache: dict,
+        attempt: str,
+        expires_at: str,
+    ) -> dict[str, Any]:
+        pid = artifact["id"]
+        try:
+            sql, resolution = self._resolve_executable(query)
+        except ArtifactError as exc:
+            return _viewer_carry_forward(None, None, exc.message, attempt)
+        try:
+            dependencies = self._dependencies(sql, viewer)
+        except Exception:
+            log.warning("artifacts: could not resolve the tables of viewer query %s of %s", query.name, pid)
+            return _viewer_carry_forward(
+                None,
+                None,
+                "the tables this query reads could not be verified, so its rows are not kept",
+                attempt,
+            )
+        try:
+            versions_before = self._read_versions(dependencies) if resolution is not None else None
+            with bq_references.collect_source_bases() as bases:
+                result = self._run(query, viewer, http_request=http_request, sql=sql)
+            entry = {
+                "columns": list(result.columns),
+                "rows": [list(r) for r in result.rows],
+                "row_count": len(result.rows),
+                "truncated": bool(result.truncated),
+                "error": None,
+                "refreshed_at": attempt,
+                "last_attempt_at": attempt,
+            }
+            self._assert_result_size(json.dumps(entry, allow_nan=False).encode("utf-8"))
+            scope = result_records.execution_scope(result.row_scope)
+            entry.update(
+                expires_at=expires_at,
+                source_bases=self._result_record(bases, sql, tables=dependencies.get("tables")),
+                result_id=result_records.new_result_id(),
+                execution_scope=scope,
+                evidence=self._viewer_evidence(
+                    resolution,
+                    dependencies,
+                    versions_before,
+                    viewer,
+                    scope,
+                    lambda check_sql, q=query: self._run(q, viewer, http_request=http_request, sql=check_sql),
+                ),
+                binding=self._result_binding(artifact, manifest, query.name, viewer),
+                **dependencies,
+            )
+        except Exception as exc:
+            message = self._error_text(exc)
+            log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, message)
+            carried = None if _is_authorization_failure(exc) else previous.get(query.name)
+            return _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
+        return entry
+
+    @staticmethod
+    def _viewer_busy_entry(
+        query: Any,
+        busy: _ViewerQueryBusy,
+        *,
+        pid: str,
+        previous: dict[str, Any],
+        prior_cache: dict,
+        attempt: str,
+    ) -> dict[str, Any]:
+        log.warning("artifacts: viewer query %s of %s got no query slot: %s", query.name, pid, busy)
+        return _viewer_carry_forward(previous.get(query.name), prior_cache.get("refreshed_at"), str(busy), attempt)
+
+    def _run_viewer_queries(
+        self,
+        run: Callable[[Any], dict[str, Any]],
+        queries: list[Any],
+        viewer_id: str,
+        busy: Callable[[Any, _ViewerQueryBusy], dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        per_reader, _ = _viewer_query_concurrency()
+        wait_s = max(0, int(self.limits.get("query_timeout_s", 60)))
+
+        def held(query: Any) -> dict[str, Any]:
+            try:
+                with _VIEWER_QUERY_SLOTS.hold(viewer_id, _viewer_query_concurrency, wait_s):
+                    return run(query)
+            except _ViewerQueryBusy as exc:
+                return busy(query, exc)
+
+        workers = min(len(queries), per_reader)
+        if workers <= 1:
+            return [held(query) for query in queries]
+        contexts = [contextvars.copy_context() for _ in queries]
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-viewer-query") as pool:
+            return list(pool.map(lambda ctx, query: ctx.run(held, query), contexts, queries))
 
     def _retain_viewer_results(
         self, conn: Any, artifact: dict, viewer: dict, results: dict[str, Any], enforcement_mode: str, ttl_s: int
@@ -1157,8 +1209,7 @@ class LiveDataService:
                 "requested_by_principal": bool(by_principal),
                 "generation": self.data_repo.latest_generation(artifact_id) + 1,
             },
-            idempotency_key=f"{REFRESH_JOB_KIND}:{artifact_id}"
-            + (f":head{for_head}" if for_head is not None else ""),
+            idempotency_key=f"{REFRESH_JOB_KIND}:{artifact_id}" + (f":head{for_head}" if for_head is not None else ""),
         )
         return str(row["id"])
 
@@ -1182,9 +1233,7 @@ class LiveDataService:
             self._require_audience(artifact)
         except ArtifactError:
             return None
-        return self.enqueue_refresh(
-            str(artifact["id"]), actor_user_id, by_principal=by_principal, for_head=for_head
-        )
+        return self.enqueue_refresh(str(artifact["id"]), actor_user_id, by_principal=by_principal, for_head=for_head)
 
     # ------------------------------------------------------------------
     # internals
@@ -1921,6 +1970,67 @@ def _aware_iso(value: Any) -> datetime | None:
 #: One would expire it exactly when the next refresh becomes due, leaving a
 #: failure at that moment nothing to carry forward.
 _VIEWER_CACHE_CADENCES = 2
+
+
+def _viewer_query_concurrency() -> tuple[int, int]:
+    from app.api.v2_quota import _build_quota_tracker
+    from app.instance_config import artifacts_limits
+
+    limits = artifacts_limits()
+    scan_slots = _build_quota_tracker().max_concurrent_per_user
+    per_reader = max(1, min(int(limits["viewer_query_concurrency_per_reader"]), scan_slots - 1))
+    return per_reader, max(1, int(limits["viewer_query_concurrency_total"]))
+
+
+class _ViewerQueryBusy(Exception):
+    def __init__(self, total: int, wait_s: int) -> None:
+        super().__init__(
+            f"the server was already running its {total} live-data queries for readers for {wait_s}s, "
+            "so this query did not run; refresh the report again in a moment"
+        )
+
+
+_VIEWER_SLOT_RECHECK_S = 1.0
+
+
+class _ViewerQuerySlots:
+    def __init__(self) -> None:
+        self._held: dict[str, int] = {}
+        self._total = 0
+        self._changed = threading.Condition()
+
+    @contextlib.contextmanager
+    def hold(self, viewer_id: str, limits: Callable[[], tuple[int, int]], wait_s: int) -> Iterator[None]:
+        current = {"total": 1}
+
+        def free() -> bool:
+            per_reader, total = limits()
+            current["total"] = total
+            return self._held.get(viewer_id, 0) < per_reader and self._total < total
+
+        deadline = time.monotonic() + wait_s
+        with self._changed:
+            while not free():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise _ViewerQueryBusy(current["total"], wait_s)
+                self._changed.wait(min(remaining, _VIEWER_SLOT_RECHECK_S))
+            self._held[viewer_id] = self._held.get(viewer_id, 0) + 1
+            self._total += 1
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._total -= 1
+                remaining = self._held[viewer_id] - 1
+                if remaining:
+                    self._held[viewer_id] = remaining
+                else:
+                    del self._held[viewer_id]
+                self._changed.notify_all()
+
+
+_VIEWER_QUERY_SLOTS = _ViewerQuerySlots()
 
 
 def _viewer_refreshed_at(cached: dict, result: dict) -> str | None:

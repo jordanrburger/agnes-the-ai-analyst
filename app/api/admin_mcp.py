@@ -1877,7 +1877,7 @@ def _oauth_redirect_uri() -> str:
             detail={
                 "error": "public_url_not_configured",
                 "message": "no public URL is configured for this server — required to build the OAuth "
-                "redirect_uri. Set one at /admin/server-config (Server config, server.public_url), "
+                "redirect_uri. Set one at /admin/server-config (Instance settings, server.public_url), "
                 "then retry.",
             },
         )

@@ -80,9 +80,14 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
     assert fields["external_access"]["default"] == "allow"
     assert fields["external_access"]["env_locked"] is False
     assert set(fields["object_store"]["fields"]) == {"endpoint_url", "region"}
-    assert {"max_rows_per_query", "max_result_bytes"} <= set(fields["limits"]["fields"])
-    assert fields["limits"]["fields"]["max_rows_per_query"]["kind"] == "int"
-    assert fields["limits"]["fields"]["max_result_bytes"]["kind"] == "int"
+    live_data_caps = {
+        "max_rows_per_query",
+        "max_result_bytes",
+        "viewer_query_concurrency_per_reader",
+        "viewer_query_concurrency_total",
+    }
+    assert live_data_caps <= set(fields["limits"]["fields"])
+    assert {fields["limits"]["fields"][key]["kind"] for key in live_data_caps} == {"int"}
     assert set(fields["chat"]["fields"]) == {"enabled", "selection_images"}
     assert fields["chat"]["fields"]["enabled"]["default"] is False
     assert fields["chat"]["fields"]["selection_images"]["kind"] == "int"
@@ -186,6 +191,10 @@ def test_saving_usage_telemetry_resumes_a_paused_flush(seeded_app, monkeypatch):
         pytest.param({"chat": {"selection_images": "3"}}, id="chat-8"),
         pytest.param({"chat": {"selection_images": True}}, id="chat-9"),
         pytest.param({"chat": {"selection_images": 1.5}}, id="chat-10"),
+        pytest.param({"limits": {"viewer_query_concurrency_total": 0}}, id="concurrency-0"),
+        pytest.param({"limits": {"viewer_query_concurrency_total": 65}}, id="concurrency-1"),
+        pytest.param({"limits": {"viewer_query_concurrency_total": "8"}}, id="concurrency-2"),
+        pytest.param({"limits": {"viewer_query_concurrency_per_reader": 17}}, id="concurrency-3"),
         pytest.param({"limits": {"max_html_bytes": 1}}, id="limits-0"),
         pytest.param({"limits": {"form_response_max_bytes": 10}}, id="limits-1"),
         pytest.param({"limits": {"form_response_max_bytes": 204801}}, id="limits-2"),
@@ -497,6 +506,27 @@ def test_every_editable_artifacts_key_reaches_the_form():
     from app.api.admin import _ARTIFACTS_EDITABLE_TOP_KEYS, _PARTIAL_SECTION_LEAVES
 
     assert _ARTIFACTS_EDITABLE_TOP_KEYS <= {path[0] for path in _PARTIAL_SECTION_LEAVES["artifacts"]}
+
+
+def test_saved_viewer_query_concurrency_is_read_by_the_next_refresh(seeded_app, monkeypatch):
+    from src.artifacts.live_data import _viewer_query_concurrency
+
+    assert _viewer_query_concurrency() == (4, 8)
+    r = _post(seeded_app, {"limits": {"viewer_query_concurrency_per_reader": 2, "viewer_query_concurrency_total": 64}})
+    assert r.status_code == 200, r.text
+    assert _viewer_query_concurrency() == (2, 64)
+    r = _post(seeded_app, {"limits": {"viewer_query_concurrency_total": None}})
+    assert r.status_code == 200, r.text
+    assert _viewer_query_concurrency() == (2, 8)
+    from app import instance_config
+
+    monkeypatch.setattr(
+        instance_config,
+        "_instance_config",
+        {"artifacts": {"limits": {"viewer_query_concurrency_total": None, "max_rows_per_query": None}}},
+    )
+    assert _viewer_query_concurrency() == (4, 8)
+    assert instance_config.artifacts_limits()["max_rows_per_query"] == 5000
 
 
 def test_a_saved_form_response_cap_is_used_by_the_next_call_without_a_restart(seeded_app):

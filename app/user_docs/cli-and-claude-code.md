@@ -284,7 +284,7 @@ and comment marks inside one another. The same applies to
 `agnes push` skips a `CLAUDE.local.md` file over the server's size limit
 with a warning, including in quiet mode; session uploads continue. The
 default is 1 MiB. An admin can change the **CLAUDE.local.md upload limit** in
-[Server configuration](/admin/server-config) without restarting. Reduce the
+[Instance settings](/admin/server-config) without restarting. Reduce the
 file or agree a larger limit with your admin; the last accepted notes stay
 on the server until a smaller file is uploaded.
 
@@ -306,7 +306,7 @@ check is refused, and the message says why. What to do instead:
   `SUM(CASE WHEN month = 1 THEN amount END) AS jan … GROUP BY customer`.
 - **Queries that run too long** stop with a timeout error. Server queries
   have a default execution limit of 600 seconds; an admin can change it in
-  [Server configuration](/admin/server-config) without restarting. Remote
+  [Instance settings](/admin/server-config) without restarting. Remote
   sources may apply a shorter limit. Preparing the query is outside this
   execution limit. Narrow the data or split the work
   before retrying.

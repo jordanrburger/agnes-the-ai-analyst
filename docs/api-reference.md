@@ -71,6 +71,7 @@ are the unit of curation and user-facing discovery.
 |---|---|---|---|
 | `GET` | `/api/admin/registry` | — | List all registered tables (includes extended-doc + column fields) |
 | `GET` | `/api/admin/tables/overview` | — | Everything the admin page `/admin/tables` adds to the registry list: per-table packages, reach and last sync, source project names, connected source types, pending semantic drafts and the switches the page branches on |
+| `GET` | `/api/admin/data-sources/overview` | — | Every source card on the admin page `/admin/data-sources`: connections and derived sources with their pipeline strip (tables, sync, semantic layer, who it feeds) and next step |
 | `GET` | `/api/v2/catalog` | — | Public-facing catalog (same data, no admin fields) |
 | `POST` | `/api/admin/register-table` | see §3.3 | Register a new table |
 | `POST` | `/api/admin/register-table/precheck` | see §3.3 | Validate a registration payload without committing |
@@ -4832,6 +4833,7 @@ and listed:
   "applied": 2, "stale": 0, "unknown": 0, "conflicts": 0,
   "comments_added": 1, "attachments_added": 0, "attachments_removed": 0,
   "rejected": 1,
+  "ignored_changes": [],
   "rejected_changes": [
     {
       "index": 1,
@@ -4870,8 +4872,20 @@ and listed:
   flag or without: bad JSON, a wrong or missing `contract_version`,
   `changes` not a list, `per_change_results` not a JSON boolean (`400
   invalid_payload`), auth (`401`/`503`) and size (`413`). `409
-  apply_conflict` is unchanged and carries `rejected` and
-  `rejected_changes` too.
+  apply_conflict` is unchanged and carries `rejected`,
+  `rejected_changes` and `ignored_changes` too.
+- The same answer carries `ignored_changes`: every valid change that applied
+  nothing because the report would not take it (below). Each entry has
+  `index`, the change's `issue_id`, its `issue_key` as received, trimmed
+  (`null` when the change had none), `reason` and `linked_key`. `reason` is
+  `other_ticket` (the report is linked to the key in `linked_key`) or
+  `resolved_unlinked` (the report was resolved here while it had no key;
+  `linked_key` is `null`). Such a change is also counted in `stale` and
+  leaves `ok` alone. Re-sending it changes nothing while the report stays as
+  it is, so a sender should surface it to a person rather than retry, and
+  treat an unknown `reason` the same way. For `other_ticket`, an unlink lets
+  the next filing or push link the report again; a `resolved_unlinked` report
+  has no way back. An instance older than this list does not send it.
 - Deploy order does not matter. An instance older than the flag ignores an
   envelope key it does not know and answers `400` for the whole batch as
   before, which the sender already treats as "nothing landed". A sender that
@@ -4888,7 +4902,8 @@ The first key a report is linked to stays its key. A change whose `issue_key`
 differs from the report's `external_key` applies nothing, removals included,
 and is counted `stale`, so a second ticket raised for the same report (a
 duplicate filing) cannot take it over while replies keep going to the first.
-Each such change is logged with the issue id and both keys. A change without
+Each such change is logged with the issue id and both keys, and, with
+per-change results, listed in `ignored_changes` as `other_ticket`. A change without
 `issue_key`, or for a report with no key, behaves as before, and an unlink
 clears the key so that the next filing or push links the report again. The
 same applies when the tracker changes a ticket's key (a project key rename,
@@ -4900,7 +4915,8 @@ nothing, removals included, and is counted `stale`: the report is not linked,
 reopened or stripped of its note, and the ticket's later replies do not
 reach it. The usual case is an admin resolving a report while it was being
 filed, but a lost filing answer or a resolve after an unlink ends the same
-way. Each such change is logged with the issue id. A report with no key that
+way. Each such change is logged with the issue id, and, with per-change
+results, listed in `ignored_changes` as `resolved_unlinked`. A report with no key that
 is still open is linked by the change as before.
 
 The way back is `POST /api/admin/issues/{id}/unlink-external` (`agnes admin

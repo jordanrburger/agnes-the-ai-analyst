@@ -914,10 +914,38 @@ declares a higher `max_rows` return more:
 | refreshes per artifact per day, all readers and both modes combined (`max_refreshes_per_day`) | 500 |
 | filtered runs per artifact per hour (`max_filtered_runs_per_hour`) | 60 |
 | per-reader results kept inspectable per query (`viewer_results_per_query`, 1 to 50) | 5 |
+| queries one reader's refresh runs at once (`viewer_query_concurrency_per_reader`, 1 to 16) | 4 |
+| queries all readers' refreshes run at once in one server process (`viewer_query_concurrency_total`, 1 to 64) | 8 |
 | filtered runs per data identity per hour, all artifacts (`max_filtered_runs_per_identity_per_hour`) | 300 |
 | filtered results one artifact may keep cached (`max_filtered_cache_bytes_per_artifact`) | 32 MiB |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
 | cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
+
+**Parallel per-reader refresh.** A per-reader (`viewer` mode) refresh runs
+its queries in parallel, under two caps. `viewer_query_concurrency_per_reader`
+bounds one reader across everything they refresh at once (two reports open
+side by side share it), and never exceeds one fewer than the per-user
+concurrent-scan limit the running process enforces
+(`api.scan.max_concurrent_per_user`, read when the process starts), so a
+reader's own scans keep a slot. With that limit at 1 there is no slot to
+spare: a refresh then runs one query at a time and uses the reader's only
+slot. A query waiting for a slot re-checks both caps at least once a second,
+so a raised cap lets it run without waiting for another query to finish.
+`viewer_query_concurrency_total` bounds every reader together in one server
+process, so ten readers opening a 16-query report run at most that many
+queries, not 40. A query that finds no free slot waits; if none frees up
+within `query_timeout_s` it does not run, and that query alone reports the
+server as busy, keeping its last good rows the way any transient failure
+does. Neither cap covers shared-mode refreshes or filtered runs.
+
+Both are editable in `/admin/server-config` (Integrations, advanced) or with
+`agnes admin config apply`, and are read on every refresh: a save applies to
+the next query that asks for a slot, with no restart. Raising them trades
+memory and CPU for speed: each running query holds its result, and a
+BigQuery or DuckDB scan its working set, in the one server process, so raise
+`viewer_query_concurrency_total` together with the machine's memory and
+cores, and lower it if the server stalls or runs out of memory under many
+readers.
 
 How the query timeout binds depends on where the statement runs. A local or
 materialized read is interrupted inside DuckDB. A policied BigQuery `remote`
@@ -5085,13 +5113,16 @@ a paused delivery is visible only on `/admin/server-config` and in
 
 All limits live under `artifacts.limits.*` (and
 `artifacts.design_systems.*`) in `instance.yaml` (the `artifacts:`
-section). Seven of them are also editable in `/admin/server-config` (or
+section). Nine of them are also editable in `/admin/server-config` (or
 `agnes admin config apply`) and are read on every call, so a save applies
 without a restart: `form_response_max_bytes` (1024 to 204800),
 `max_rows_per_query` (1 to 50000, the code ceiling on a query's own
 `max_rows`), `max_result_bytes` (65536 to 33554432),
-`viewer_results_per_query` (1 to 50) and the three `max_filtered_*` caps
-(0 disables). `max_result_bytes` stops at 32 MiB because every read
+`viewer_results_per_query` (1 to 50),
+`viewer_query_concurrency_per_reader` (1 to 16),
+`viewer_query_concurrency_total` (1 to 64; see
+[Parallel per-reader refresh](#live-data)) and the three `max_filtered_*`
+caps (0 disables). `max_result_bytes` stops at 32 MiB because every read
 parses a result whole in server memory (about four to five times its
 size) and a per-reader result is also held in the coordination cache,
 once for the latest run and once per retained result. 32 MiB fits

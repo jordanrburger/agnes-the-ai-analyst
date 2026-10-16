@@ -174,16 +174,21 @@ const agnes = {
 }
 
 const designSystemInstead = {
-  select: 'field.SelectField or MultiComboboxField',
-  input: 'TextInput, field.CheckboxField or field.SwitchField',
-  button: 'Button or ButtonInline',
-  table: 'Table, or the IndexBody pattern',
-  textarea: 'Textarea',
+  select: 'field.SelectField or MultiComboboxField from @keboola/design',
+  input: 'TextInput, field.CheckboxField or field.SwitchField from @keboola/design',
+  button: 'Button or ButtonInline from @keboola/design',
+  table: 'Table from @keboola/design, or the IndexBody pattern',
+  textarea: 'Textarea from @keboola/design',
+  a: 'Link from @tanstack/react-router for an in-app path, Link from @keboola/design for an external URL (it opens a new tab)',
+  label: 'Label from @keboola/design',
+  details: 'Collapsible or CollapsiblePanel from @keboola/design',
+  kbd: 'Kbd from @keboola/design',
+  hr: 'Separator from @keboola/design',
 }
 
 const nativeElements = Object.entries(designSystemInstead).map(([tag, replacement]) => ({
   selector: `JSXOpeningElement[name.name='${tag}']`,
-  message: `Use ${replacement} from @keboola/design (in web/src/features) or a web/src/patterns archetype instead of a native <${tag}> (.claude/rules/frontend-patterns.md).`,
+  message: `Use ${replacement} (in web/src/features) or a web/src/patterns archetype instead of a native <${tag}> (.claude/rules/frontend-patterns.md).`,
 }))
 
 const pageCssMessage =
