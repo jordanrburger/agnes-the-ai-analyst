@@ -345,6 +345,8 @@ def test_inbox_write_failure_keeps_delivery_pending_and_retry_is_idempotent(worl
 
 
 def test_deferred_retries_count_against_the_daily_wake_cap(world, pg_engine, monkeypatch):
+    import sqlalchemy as sa
+
     from src.personal_agent.batches import sweep
 
     settings = setting_overrides(monkeypatch)
@@ -358,8 +360,9 @@ def test_deferred_retries_count_against_the_daily_wake_cap(world, pg_engine, mon
     assert len(rows(pg_engine, "SELECT * FROM personal_agent_wake_starts")) == 1
 
     now = datetime.now(UTC)
-    same_day = min(now + timedelta(minutes=30), now.replace(hour=23, minute=59, second=59, microsecond=0))
-    assert sweep(same_day) == 0
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE personal_agent_batches SET retry_at = :now"), {"now": now})
+    assert sweep(now + timedelta(seconds=1)) == 0
     assert rows(pg_engine, "SELECT state FROM personal_agent_batches")[0]["state"] == "deferred"
 
 
