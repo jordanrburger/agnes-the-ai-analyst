@@ -88,6 +88,15 @@ def test_quarantined_failure_does_not_fail_but_others_do(pytester: pytest.Pytest
     result.stdout.fnmatch_lines(["*quarantined tests*", "*test_fails: failed, not gating*"])
 
 
+def test_a_quarantined_setup_error_still_fails(pytester: pytest.Pytester):
+    _project(pytester, _today() + timedelta(days=5))
+    pytester.makepyfile(
+        test_flaky="import pytest\n\n@pytest.fixture\ndef broken():\n    raise RuntimeError('setup')\n\ndef test_fails(broken):\n    pass\n"
+    )
+    result = pytester.runpytest_inprocess("-p", "no:cacheprovider")
+    result.assert_outcomes(errors=1)
+
+
 def test_expired_entry_stops_quarantining(pytester: pytest.Pytester):
     _project(pytester, _today() - timedelta(days=1))
     result = pytester.runpytest_inprocess("-p", "no:cacheprovider")

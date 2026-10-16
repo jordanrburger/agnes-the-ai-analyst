@@ -291,11 +291,11 @@ reds. Quarantine keeps it running and visible without letting it gate.
 - **When to quarantine:** only a test shown flaky by evidence (it failed and passed
   on the same commit, in logs you link in the issue) and whose fix is not in the
   current PR. A test that is red every time is broken: fix or revert, never quarantine.
-- **Expiry:** at most 30 days, 14 by default. An expired entry stops quarantining
+- **Expiry:** at most 30 days; an entry without `expires` gets `added` plus 14 days. An expired entry stops quarantining
   (the test gates again) and `tests/test_quarantine.py` fails until the test is fixed
   and the entry removed, or the entry is renewed with a new reason.
-- **Who fixes:** the CI owner triages the linked issue and assigns it; an entry
-  without an open issue is refused by the guard.
+- **Who fixes:** the CI owner triages the linked issue and assigns it; the guard
+  refuses an entry with no linked issue, and closing the issue is the owner's cue to remove the entry.
 - **vitest:** not covered; a flaky vitest test is listed in the linked issue and
   retried by hand until the owner decides.
 ## Sync-map

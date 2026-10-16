@@ -4,7 +4,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -12,6 +12,7 @@ import pytest
 QUARANTINE_PATH = Path(__file__).resolve().parents[2] / "tests" / "quarantine.json"
 GATING_EVENTS = frozenset({"pull_request", "merge_group"})
 WASXFAIL_PREFIX = "quarantined"
+DEFAULT_DAYS = 14
 
 
 @dataclass(frozen=True)
@@ -33,17 +34,20 @@ class Entry:
 def load(path: Path = QUARANTINE_PATH) -> list[Entry]:
     data = json.loads(path.read_text(encoding="utf-8"))
     owner = data["default_owner"]
-    return [
-        Entry(
-            test=raw["test"],
-            reason=raw["reason"],
-            owner=raw.get("owner", owner),
-            added=date.fromisoformat(raw["added"]),
-            expires=date.fromisoformat(raw["expires"]),
-            issue=raw["issue"],
-        )
-        for raw in data["entries"]
-    ]
+    return [_entry(raw, owner) for raw in data["entries"]]
+
+
+def _entry(raw: dict[str, str], owner: str) -> Entry:
+    added = date.fromisoformat(raw["added"])
+    expires = date.fromisoformat(raw["expires"]) if "expires" in raw else added + timedelta(days=DEFAULT_DAYS)
+    return Entry(
+        test=raw["test"],
+        reason=raw["reason"],
+        owner=raw.get("owner", owner),
+        added=added,
+        expires=expires,
+        issue=raw["issue"],
+    )
 
 
 def gating_run() -> bool:
@@ -78,7 +82,7 @@ class QuarantinePlugin:
         outcome = yield
         report = outcome.get_result()
         entry = self._entry_for(item.nodeid)
-        if entry is None or report.outcome != "failed":
+        if entry is None or report.when != "call" or report.outcome != "failed":
             return
         report.outcome = "skipped"
         report.wasxfail = (
@@ -91,6 +95,8 @@ class QuarantinePlugin:
             return
         if getattr(report, "wasxfail", "").startswith(WASXFAIL_PREFIX):
             self.outcomes[report.nodeid] = (entry, "failed, not gating")
+        elif report.skipped:
+            self.outcomes[report.nodeid] = (entry, "skipped")
         elif report.when == "call" and report.passed and report.nodeid not in self.outcomes:
             self.outcomes[report.nodeid] = (entry, "passed")
 
