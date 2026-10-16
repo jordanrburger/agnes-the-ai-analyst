@@ -47,6 +47,15 @@ import { humanError } from '../../api/errorMessages'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { CompactDropZone } from './CompactDropZone'
 import { DeploymentsSection } from './deployments'
+import {
+  FILES_CACHE_CUSTOM,
+  FILES_CACHE_OPTIONS,
+  FILES_CACHE_TTL_MAX_SECONDS,
+  FILES_CACHE_UNIT_OPTIONS,
+  filesCacheChoice,
+  filesCacheCustomDefaults,
+  filesCacheSecondsToSave,
+} from './cacheTtl'
 import { FilesUnavailableNotice } from './FilesUnavailableNotice'
 import { useFilesQuery } from './useFilesQuery'
 import { UsageSection } from './usage'
@@ -844,8 +853,6 @@ function bytesLabel(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`
 }
 
-const FILES_CACHE_TTL_MAX_SECONDS = 86400
-
 export function FilesSection({
   api,
   app,
@@ -923,21 +930,40 @@ export function FilesSection({
             disableSubmitUntilDirty: true,
             fields: [
               {
-                kind: 'number',
-                name: 'files_cache_ttl_s',
-                label: 'Cache files for (seconds)',
+                kind: 'select',
+                name: 'files_cache_choice',
+                label: 'Let browsers keep files for',
                 required: true,
-                min: 0,
+                options: FILES_CACHE_OPTIONS,
+                help: 'Off means a browser asks for the file again every time. A longer time lets it reuse its copy without asking, so a replaced file can look old for that long.',
+              },
+              {
+                kind: 'number',
+                name: 'files_cache_custom_value',
+                label: 'Custom time',
+                required: true,
+                min: 1,
                 max: FILES_CACHE_TTL_MAX_SECONDS,
-                help: `0 keeps every file live — the browser always checks back before using a cached copy. A higher value (up to ${FILES_CACHE_TTL_MAX_SECONDS}, one day) lets the browser reuse a file without asking, for that many seconds after it last fetched it.`,
+                help: 'Up to 24 hours (1,440 minutes or 86,400 seconds).',
+                visibleWhen: (values) => values.files_cache_choice === FILES_CACHE_CUSTOM,
+              },
+              {
+                kind: 'select',
+                name: 'files_cache_custom_unit',
+                label: 'Unit',
+                required: true,
+                options: FILES_CACHE_UNIT_OPTIONS,
+                visibleWhen: (values) => values.files_cache_choice === FILES_CACHE_CUSTOM,
               },
             ],
-            values: { files_cache_ttl_s: app.files_cache_ttl_s ?? 0 },
+            values: {
+              files_cache_choice: filesCacheChoice(app.files_cache_ttl_s ?? 0),
+              files_cache_custom_value: filesCacheCustomDefaults(app.files_cache_ttl_s ?? 0).value,
+              files_cache_custom_unit: filesCacheCustomDefaults(app.files_cache_ttl_s ?? 0).unit,
+            },
             onSubmit: async (values) => {
-              const seconds =
-                typeof values.files_cache_ttl_s === 'number' ? values.files_cache_ttl_s : 0
               await client.patch(app.slug, {
-                files_cache_ttl_s: seconds,
+                files_cache_ttl_s: filesCacheSecondsToSave(values),
                 confirm_broad_share: false,
               })
               toast('Saved', 'success')

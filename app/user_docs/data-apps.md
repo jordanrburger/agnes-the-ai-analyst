@@ -197,6 +197,12 @@ display inline; the other kinds download rather than open, so an uploaded
 file can never run as a page. Ask {{ brand }} to set this up when you build
 the app ("let editors upload a cover image").
 
+By default a browser asks {{ brand }} for an app's file again every time, so a
+replaced file shows up at once. In the **Files** section of the app's page you
+can let browsers keep files for a while instead: pick a time from 10 minutes to
+2 hours, or choose **Custom** and enter minutes or seconds, up to 24 hours. A
+longer time saves requests, but a file you replace can look old for that long.
+
 App files work once your admin has set up a file store, which is done once in
 [Server configuration](/admin/server-config) under Data apps (see the
 [admin guide](/documentation/admin-guide)). Until then the Files section and
