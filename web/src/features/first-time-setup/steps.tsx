@@ -1,5 +1,5 @@
 import { FormGroup, Label, Select, TextInput } from '@keboola/design'
-import { Note } from '../../patterns'
+import { AppLink, Note } from '../../patterns'
 import type { DataSource, SourceSettings } from './api'
 
 export const DEFAULT_SOURCE: SourceSettings = {
@@ -93,7 +93,7 @@ export function DataSourceStep({
       </FormGroup>
       <Note tone="neutral">
         Need to load files instead? There's no CSV connector — skip this step and upload documents
-        into a Collection in the <a href="/library">Library</a> once you're signed in.
+        into a Collection in the <AppLink href="/library">Library</AppLink> once you're signed in.
       </Note>
       {value.dataSource === 'keboola' ? (
         <>

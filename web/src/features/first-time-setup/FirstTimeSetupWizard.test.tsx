@@ -1,3 +1,9 @@
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ConfirmationRequired, SetupSessionExpired, type FirstTimeSetupApi } from './api'
@@ -10,6 +16,18 @@ function fakeClient(overrides: Partial<FirstTimeSetupApi> = {}): FirstTimeSetupA
     startSync: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   }
+}
+
+async function renderWizard(client: FirstTimeSetupApi) {
+  const rootRoute = createRootRoute({
+    component: () => <FirstTimeSetupWizard brand="Agnes" client={client} />,
+  })
+  const router = createRouter({
+    routeTree: rootRoute,
+    history: createMemoryHistory({ initialEntries: ['/first-time-setup'] }),
+  })
+  render(<RouterProvider router={router} />)
+  await screen.findByRole('heading', { name: 'Setup Agnes' })
 }
 
 function type(label: string, value: string) {
@@ -29,9 +47,9 @@ function fillKeboola() {
 }
 
 describe('FirstTimeSetupWizard', () => {
-  it('refuses a short password without calling the API', () => {
+  it('refuses a short password without calling the API', async () => {
     const client = fakeClient()
-    render(<FirstTimeSetupWizard brand="Agnes" client={client} />)
+    await renderWizard(client)
     type('Email', 'ada@example.com')
     type('Password', 'short')
     fireEvent.click(screen.getByRole('button', { name: 'Create Admin Account' }))
@@ -41,7 +59,7 @@ describe('FirstTimeSetupWizard', () => {
 
   it('walks admin → source → tables → sync with the bootstrap token', async () => {
     const client = fakeClient()
-    render(<FirstTimeSetupWizard brand="Agnes" client={client} />)
+    await renderWizard(client)
     await createAdmin()
     expect(client.createAdmin).toHaveBeenCalledWith('ada@example.com', 'longenough')
 
@@ -63,7 +81,7 @@ describe('FirstTimeSetupWizard', () => {
 
   it('skipping the source goes straight to the sync step', async () => {
     const client = fakeClient()
-    render(<FirstTimeSetupWizard brand="Agnes" client={client} />)
+    await renderWizard(client)
     await createAdmin()
     fireEvent.click(screen.getByRole('button', { name: 'Skip (configure later)' }))
     expect(screen.getByRole('heading', { name: 'Almost Done' })).toBeTruthy()
@@ -77,7 +95,7 @@ describe('FirstTimeSetupWizard', () => {
         new ConfirmationRequired('confirm_connection_change', 'Tables will move.'),
       )
       .mockResolvedValueOnce(undefined)
-    render(<FirstTimeSetupWizard brand="Agnes" client={fakeClient({ configure })} />)
+    await renderWizard(fakeClient({ configure }))
     await createAdmin()
     fillKeboola()
     fireEvent.click(screen.getByRole('button', { name: 'Configure Data Source' }))
@@ -91,7 +109,7 @@ describe('FirstTimeSetupWizard', () => {
 
   it('tells the user to start over when the token expired', async () => {
     const configure = vi.fn().mockRejectedValue(new SetupSessionExpired())
-    render(<FirstTimeSetupWizard brand="Agnes" client={fakeClient({ configure })} />)
+    await renderWizard(fakeClient({ configure }))
     await createAdmin()
     fillKeboola()
     fireEvent.click(screen.getByRole('button', { name: 'Configure Data Source' }))

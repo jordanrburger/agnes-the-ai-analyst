@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { Note, PanelStepsIndicator } from '../../patterns'
+import { AppLink, Note, PanelStepsIndicator } from '../../patterns'
 import { ConfirmationRequired, type FirstTimeSetupApi, type SourceSettings } from './api'
 import {
   AdminStep,
@@ -178,7 +178,7 @@ export function FirstTimeSetupWizard({ brand, client }: Props) {
             <Note tone="neutral">Sync started! Sign in with the admin account you created.</Note>
             <div>
               <Button asChild>
-                <a href="/login">Sign in to {brand}</a>
+                <AppLink href="/login">Sign in to {brand}</AppLink>
               </Button>
             </div>
           </>

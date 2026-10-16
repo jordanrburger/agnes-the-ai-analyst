@@ -29574,11 +29574,7 @@ export interface paths {
         };
         /**
          * Setup Wizard
-         * @description First-time setup wizard. Redirects to login if users already exist.
-         *
-         *     Counts users through the repo factory, not a raw ``_get_db`` connection:
-         *     on a Postgres instance the users live in PG, so a raw DuckDB count returned
-         *     0 and the wizard stayed open forever even on a fully-provisioned instance.
+         * @description First-time setup wizard. Redirects to login once the instance is initialized.
          */
         get: operations["setup_wizard_first_time_setup_get"];
         put?: never;

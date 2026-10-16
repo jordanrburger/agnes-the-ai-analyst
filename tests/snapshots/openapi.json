@@ -164601,7 +164601,7 @@
     },
     "/first-time-setup": {
       "get": {
-        "description": "First-time setup wizard. Redirects to login if users already exist.\n\nCounts users through the repo factory, not a raw ``_get_db`` connection:\non a Postgres instance the users live in PG, so a raw DuckDB count returned\n0 and the wizard stayed open forever even on a fully-provisioned instance.",
+        "description": "First-time setup wizard. Redirects to login once the instance is initialized.",
         "operationId": "setup_wizard_first_time_setup_get",
         "responses": {
           "200": {
