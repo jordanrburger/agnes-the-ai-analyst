@@ -1635,7 +1635,7 @@ That shape assumes `api_post` delegates to a `_request` helper; if it doesn't, c
   - `from cli.commands.decision import decision_app` beside the certification request import (line 102);
   - `app.add_typer(decision_app, name="decision", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)` beside the `memory` registration (line 584).
 
-- [ ] **Step 4: Run it against a local server.** Start the API with `uvicorn app.main:app` on a Postgres-backed local instance with the switch on (see the `local-chat-ui` skill). Then run `agnes decision record --title "Travel policy" --statement "Economy under 6 hours." --domain <id>` followed by `agnes decision list`.
+- [ ] **Step 4: Run it against a local server.** Start the API with `uvicorn app.main:app` on a Postgres-backed local instance with the switch on (see the `verify-agnes-app` skill). Then run `agnes decision record --title "Travel policy" --statement "Economy under 6 hours." --domain <id>` followed by `agnes decision list`.
 Expected: the decision prints as `[binding]`. `agnes decision show nope` prints the not-found hint and exits 1.
 
 - [ ] **Step 5: Commit**

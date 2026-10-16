@@ -244,6 +244,25 @@ tr.is-checked:hover,
   margin-top: 8px;
 }
 
+.index-page .page-header--plain .page-header__subtitle {
+  min-height: 2lh;
+}
+
+.index-page .page-header--plain .page-header__subtitle--text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.index-page .page-header--plain.page-header--with-actions {
+  flex-wrap: nowrap;
+}
+
+.index-page .page-header--plain.page-header--with-actions .page-header__main {
+  flex: 1 1 auto;
+}
+
 .detail-page > .page-header--plain {
   margin-bottom: 32px;
   padding-bottom: 0;
@@ -435,7 +454,9 @@ tr.is-checked:hover,
   max-width: none;
 }
 
-:where(#agnes-spa) :is(.pattern-section, .detail-page__open, .data-table, .ds-table) .state-panel {
+:where(#agnes-spa)
+  :is(.pattern-section, .detail-page__open, .builder-section, .data-table, .ds-table)
+  .state-panel {
   margin: 0;
   padding: 4px 0;
   border: 0;
@@ -558,7 +579,8 @@ svg[class~='tw:text-warning'] {
   color: var(--ds-text-secondary);
 }
 
-.pattern-section__body .note--neutral {
+.pattern-section__body .note--neutral,
+.builder-section__body .note--neutral {
   border-color: transparent;
   background: var(--ds-surface-sunken);
 }
@@ -812,6 +834,14 @@ tr.is-expired,
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.form-page--narrow {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 592px;
+  margin: 48px auto;
+  padding: 0 16px;
 }
 
 .url-tabs__panel {
@@ -3628,6 +3658,118 @@ p.connection__result {
   border-top: 1px solid var(--ds-border-light);
 }
 
+.tree-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tree-picker__crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.tree-picker__crumbs li + li::before {
+  content: '/';
+  margin-right: 4px;
+  color: var(--ds-text-muted);
+}
+
+.tree-picker__crumbs [aria-current] {
+  font-weight: 600;
+}
+
+.tree-picker__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tree-picker__search {
+  flex: 1;
+}
+
+.tree-picker__rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--ds-border-light);
+  border-radius: var(--ds-radius-md);
+}
+
+.tree-picker__row + .tree-picker__row {
+  border-top: 1px solid var(--ds-border-light);
+}
+
+.tree-picker__line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 12px;
+}
+
+.tree-picker__gap {
+  width: 16px;
+  flex: none;
+}
+
+.tree-picker__name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tree-picker__meta {
+  font-size: 13px;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+
+.tree-picker__badges,
+.tree-picker__extra {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tree-picker__error {
+  margin: 0;
+  padding: 0 12px 8px 36px;
+  font-size: 13px;
+  color: var(--ds-accent-danger-ink);
+}
+
+.tree-picker__found {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--ds-text-muted);
+}
+
+.tree-picker__empty {
+  margin: 0;
+  padding: 12px 0;
+  color: var(--ds-text-muted);
+}
+
+.related-chips__more {
+  cursor: pointer;
+  background: none;
+  color: var(--ds-text-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+}
+
 .detail-page[data-variant='showcase'] .ds-table :is(th, td).num {
   font-family: inherit;
   font-variant-numeric: tabular-nums;
@@ -4801,14 +4943,14 @@ button.resource-chip:active {
   color: revert-layer;
 }
 
-[role='group'] > button[aria-pressed='true'][data-state='on'] {
+[role='group'] > button:is([aria-pressed='true'], [aria-checked='true'])[data-state='on'] {
   background: var(--ds-state-selected-bg);
   border-color: var(--ds-primary);
   color: var(--ds-state-selected-ink);
   box-shadow: inset 0 0 0 1px var(--ds-primary);
 }
 
-[role='group'] > button[aria-pressed='true'][data-state='on']::before {
+[role='group'] > button:is([aria-pressed='true'], [aria-checked='true'])[data-state='on']::before {
   content: '\2713';
   margin-right: 0.35em;
   font-weight: 700;

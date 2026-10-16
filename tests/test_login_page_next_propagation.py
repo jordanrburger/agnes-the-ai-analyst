@@ -55,7 +55,7 @@ def apps_on(monkeypatch):
 
 
 def test_login_page_app_origin_next_survives_into_provider_link(web_client, apps_on):
-    resp = web_client.get("/login", params={"next": APP_ORIGIN})
+    resp = web_client.get("/_legacy/login", params={"next": APP_ORIGIN})
     assert resp.status_code == 200
     expected = f'href="/login/password?next={quote(APP_ORIGIN, safe="")}"'
     assert expected in resp.text, resp.text
@@ -63,7 +63,7 @@ def test_login_page_app_origin_next_survives_into_provider_link(web_client, apps
 
 def test_login_page_relative_next_survives_into_provider_link(web_client, apps_on):
     """Regression: the existing same-origin-path contract must not break."""
-    resp = web_client.get("/login", params={"next": "/catalog"})
+    resp = web_client.get("/_legacy/login", params={"next": "/catalog"})
     assert resp.status_code == 200
     expected = f'href="/login/password?next={quote("/catalog", safe="")}"'
     assert expected in resp.text, resp.text
@@ -74,7 +74,7 @@ def test_login_page_relative_next_survives_into_provider_link(web_client, apps_o
     ["//evil.example/", "http://evil.example/", "javascript:alert(1)", "dashboard", ""],
 )
 def test_login_page_hostile_next_is_blanked(web_client, apps_on, hostile):
-    resp = web_client.get("/login", params={"next": hostile})
+    resp = web_client.get("/_legacy/login", params={"next": hostile})
     assert resp.status_code == 200
     assert 'href="/login/password?next=' not in resp.text, resp.text
     assert 'href="/login/password"' in resp.text, resp.text
@@ -83,7 +83,7 @@ def test_login_page_hostile_next_is_blanked(web_client, apps_on, hostile):
 def test_login_page_app_origin_next_blanked_when_data_apps_disabled(web_client, monkeypatch):
     monkeypatch.delenv("AGNES_DATA_APPS_ENABLED", raising=False)
     monkeypatch.delenv("AGNES_DATA_APPS_SUBDOMAIN_BASE", raising=False)
-    resp = web_client.get("/login", params={"next": APP_ORIGIN})
+    resp = web_client.get("/_legacy/login", params={"next": APP_ORIGIN})
     assert resp.status_code == 200
     assert 'href="/login/password?next=' not in resp.text, resp.text
     assert 'href="/login/password"' in resp.text, resp.text
@@ -103,13 +103,13 @@ def test_login_password_page_renders_app_origin_next(web_client, apps_on):
     below drives the real POST), so the warning has been earned out and the
     name no longer has to carry it.
     """
-    resp = web_client.get("/login/password", params={"next": APP_ORIGIN})
+    resp = web_client.get("/_legacy/login/password", params={"next": APP_ORIGIN})
     assert resp.status_code == 200
     assert f'name="next" value="{APP_ORIGIN}"' in resp.text, resp.text
 
 
 def test_login_password_page_relative_next_survives_into_hidden_field(web_client, apps_on):
-    resp = web_client.get("/login/password", params={"next": "/catalog"})
+    resp = web_client.get("/_legacy/login/password", params={"next": "/catalog"})
     assert resp.status_code == 200
     assert 'name="next" value="/catalog"' in resp.text, resp.text
 
@@ -119,7 +119,7 @@ def test_login_password_page_relative_next_survives_into_hidden_field(web_client
     ["//evil.example/", "http://evil.example/", "javascript:alert(1)", "dashboard", ""],
 )
 def test_login_password_page_hostile_next_is_blanked(web_client, apps_on, hostile):
-    resp = web_client.get("/login/password", params={"next": hostile})
+    resp = web_client.get("/_legacy/login/password", params={"next": hostile})
     assert resp.status_code == 200
     assert 'name="next" value=""' in resp.text, resp.text
 

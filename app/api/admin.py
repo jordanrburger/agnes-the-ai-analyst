@@ -41,6 +41,7 @@ from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
+from app.services.admin_tables_overview import AdminTablesOverview, build_admin_tables_overview
 from app.services.sharepoint_crawl_watch import OVERDUE_HOURS_MAX, OVERDUE_HOURS_MIN
 from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
@@ -1162,9 +1163,6 @@ _ARTIFACTS_EDITABLE_CHAT_KEYS: frozenset[str] = frozenset({"enabled", "selection
 
 _ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS: frozenset[str] = frozenset({"endpoint_url", "region"})
 
-#: The one `artifacts.limits` leaf an admin edits at runtime: the byte cap on a
-#: reader's answer to an artifact's form. Read per call (`service()` rebuilds
-#: from `artifacts_limits()`), so a save applies to the next answer.
 _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
     {
         "form_response_max_bytes",
@@ -1172,8 +1170,12 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_filtered_runs_per_identity_per_hour",
         "max_filtered_cache_bytes_per_artifact",
         "viewer_results_per_query",
+        "max_rows_per_query",
+        "max_result_bytes",
     }
 )
+
+_ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 33554432)
 
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
@@ -1231,7 +1233,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
-                "artifacts.chat.enabled, artifacts.chat.selection_images, artifacts.limits.form_response_max_bytes, "
+                "artifacts.chat.enabled, artifacts.chat.selection_images, the live-data and form artifacts.limits.*, "
                 "artifacts.external_access, artifacts.reports.* "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
@@ -1401,8 +1403,26 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 detail=(
                     f"artifacts.limits.{extra[0]} cannot be changed here; only form_response_max_bytes, "
                     "max_filtered_runs_per_hour, max_filtered_runs_per_identity_per_hour and "
-                    "max_filtered_cache_bytes_per_artifact and viewer_results_per_query are."
+                    "max_filtered_cache_bytes_per_artifact, viewer_results_per_query, max_rows_per_query "
+                    "and max_result_bytes are."
                 ),
+            )
+        from src.artifacts.queries import HARD_MAX_ROWS
+
+        rows = limits.get("max_rows_per_query")
+        if rows is not None and (isinstance(rows, bool) or not isinstance(rows, int) or not 1 <= rows <= HARD_MAX_ROWS):
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.limits.max_rows_per_query must be an integer from 1 to {HARD_MAX_ROWS}",
+            )
+        low, high = _ARTIFACTS_MAX_RESULT_BYTES_RANGE
+        result_bytes = limits.get("max_result_bytes")
+        if result_bytes is not None and (
+            isinstance(result_bytes, bool) or not isinstance(result_bytes, int) or not low <= result_bytes <= high
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.limits.max_result_bytes must be an integer from {low} to {high}",
             )
         kept = limits.get("viewer_results_per_query")
         if kept is not None and (isinstance(kept, bool) or not isinstance(kept, int) or not 1 <= kept <= 50):
@@ -2785,7 +2805,9 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.object_store.endpoint_url/region (how the artifact "
         "store is reached; its key pair is a separate vault secret) and "
         "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
-        "artifacts.limits.max_filtered_* caps on reader-filtered runs and "
+        "artifacts.limits.max_filtered_* caps on reader-filtered runs, "
+        "artifacts.limits.viewer_results_per_query, artifacts.limits.max_rows_per_query "
+        "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
@@ -2831,6 +2853,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_filtered_runs_per_identity_per_hour"),
         ("limits", "max_filtered_cache_bytes_per_artifact"),
         ("limits", "viewer_results_per_query"),
+        ("limits", "max_rows_per_query"),
+        ("limits", "max_result_bytes"),
         ("reports", "recommended_design_system"),
         ("reports", "recommended_content_system"),
         ("follows", "max_per_user"),
@@ -3185,8 +3209,7 @@ assert not _UNCLASSIFIED_SECTIONS, (
 # forcing the operator to discover them via the JSON-patch textarea or
 # hitting a runtime error first. The smoke fixture below
 # (data_source.bigquery.billing_project) proves the renderer wiring works
-# end-to-end so subagents 2-4 only have to add registry entries — they
-# don't need to touch admin_server_config.html.
+# end-to-end.
 def _flag_default(section: str, key: str, fallback: bool) -> bool:
     """The default the switch registry declares for a flag-backed field.
 
@@ -3855,7 +3878,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "claude-haiku-5-5",
             "hint": (
-                "The model a new personal artifact agent is pinned to. An existing agent keeps the model it is pinned to. Read when an agent is provisioned and on every wake, so a save applies without a restart."
+                "The model every personal artifact agent uses for its background wakes; chat with the agent uses the instance default model. Read on every wake, so a save applies without a restart."
             ),
         },
         "autonomous_budget_usd": {
@@ -3913,16 +3936,49 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 4,
             "hint": ("Most wakes running at the same time on the instance. Read on every sweep."),
         },
-        "max_messages_per_day": {
-            "kind": "int",
-            "default": 10,
-            "hint": ("Most messages one person's personal agent delivers in a UTC day. Read on every delivery."),
-        },
         "rules_max_chars": {
             "kind": "int",
             "default": 4000,
             "hint": (
                 "Most characters of standing rules one person may keep for their personal agent. Read on every rule change."
+            ),
+        },
+        "default_digest_time": {
+            "kind": "string",
+            "default": "08:00",
+            "hint": (
+                "Local time, HH:MM, of the daily digest for everyone who has not chosen their own. An invalid value falls back to 08:00. Read on every digest sweep, so a save applies without a restart."
+            ),
+        },
+        "default_timezone": {
+            "kind": "string",
+            "default": "UTC",
+            "hint": (
+                "IANA time zone, e.g. Europe/Prague, of the daily digest for everyone who has not chosen their own. An invalid value falls back to UTC. Read on every digest sweep, so a save applies without a restart."
+            ),
+        },
+        "include_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Group names whose members get the personal artifact agent. Empty means everyone. Names are case-insensitive; a name with no matching group is ignored. Read on every call."
+            ),
+        },
+        "exclude_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Group names whose members do not get the personal artifact agent. Empty means nobody is excluded. Read on every call."
+            ),
+        },
+        "group_precedence": {
+            "kind": "select",
+            "options": ["exclude", "include"],
+            "default": _switch_default_path(("personal_agent", "group_precedence"), "exclude"),
+            "hint": (
+                "Which list wins for a person in both: exclude (default) keeps them out; include lets membership of an include group override the exclusion. With an empty include list exclusions always apply. Read on every call."
             ),
         },
     },
@@ -4345,6 +4401,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Recent per-reader results of each query that stay inspectable by id (1 to 50). Read per call."
                     ),
                 },
+                "max_rows_per_query": {
+                    "kind": "int",
+                    "default": 5000,
+                    "hint": (
+                        "Most rows one live-data query of an artifact returns (1 to 50000). A query's own "
+                        "max_rows is clamped to it. Read per call."
+                    ),
+                },
+                "max_result_bytes": {
+                    "kind": "int",
+                    "default": 5242880,
+                    "hint": (
+                        "Largest stored live-data result, in bytes (65536 to 33554432). A larger result is "
+                        "refused as result_too_large. Read per call."
+                    ),
+                },
                 "max_filtered_runs_per_hour": {
                     "kind": "int",
                     "default": 60,
@@ -4489,6 +4561,41 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "topics so they stay stable; a cold refit starts from scratch so early "
                         "topics cannot lock in. Clamped 1-3650. Read on every fit, no restart."
                     ),
+                },
+            },
+        },
+        "failure_issues": {
+            "kind": "object",
+            "hint": (
+                "Files recurring tool failures and capability gaps as issue reports in "
+                "/admin/issues, mirrored to the support tracker when one is configured. A daily "
+                "job, no LLM calls. Nothing happens until `enabled` above is on too."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "failure_issues", "enabled"), False),
+                    "hint": "Off by default. The scheduler registers the daily job within about a minute of turning this on.",
+                },
+                "min_conversations": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Failing conversations about one tool or gap, within the window, before an issue is filed. Clamped 1-10000.",
+                },
+                "min_users": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": "Distinct users among those conversations before an issue is filed. Clamped 1-1000.",
+                },
+                "window_days": {
+                    "kind": "int",
+                    "default": 14,
+                    "hint": "How many days back a run looks for failing conversations. Clamped 1-365.",
+                },
+                "max_sessions_per_update": {
+                    "kind": "int",
+                    "default": 25,
+                    "hint": "Most conversation links one issue or comment lists; the rest are counted. Clamped 1-200.",
                 },
             },
         },
@@ -5687,9 +5794,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": "Favicon href — static path, data: URI, or absolute URL.",
         },
         # Operator-injected HTML/JS blocks rendered into base.html.
-        # `kind: array` renders as a JSON textarea in the admin UI
-        # (per admin_server_config.html:702-708 — arrays fall back to
-        # the JSON path); the hint documents the per-item shape so the
+        # The hint documents the per-item shape so the
         # operator knows what to paste. Resolved by
         # `app/instance_config.py::get_custom_scripts()`.
         "custom_scripts": {
@@ -6570,10 +6675,9 @@ def _strip_redacted_sentinels(value: Any, key_hint: str = "") -> Any:
     Symmetric with `_redact`: the GET handler masks secret-keyed children
     inside nested objects so the form never shows cleartext, and this
     function is the write-side counterpart that ensures the placeholder
-    doesn't make a round-trip back into the overlay. Defense-in-depth
-    alongside the client-side `scrubRedactedSecrets` in
-    `admin_server_config.html` — an API caller (CLI / script) that forgets
-    to scrub still can't corrupt secrets via this endpoint.
+    doesn't make a round-trip back into the overlay, so an API caller
+    (CLI / script) that forgets to scrub can't corrupt secrets via this
+    endpoint.
     """
     if isinstance(value, dict):
         out: dict[str, Any] = {}
@@ -10025,6 +10129,12 @@ def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
 # Bound automatic dashboard reads across tabs without changing the contract
 # of ordinary CLI/UI/MCP reads. Polls opt into fast rejection and retry.
 _registry_read_lock = threading.Lock()
+
+
+@router.get("/tables/overview", response_model=AdminTablesOverview)
+def get_admin_tables_overview(user: dict = Depends(require_admin)):
+    """Typed read model for the /admin/tables page: per-table delivery (packages, reach, last sync), source project names, connected source types, pending semantic drafts and the switches the page branches on."""
+    return build_admin_tables_overview()
 
 
 @router.get("/registry", response_model=RegistryListResponse, response_model_exclude_unset=True)
@@ -16629,11 +16739,17 @@ class StoreSubmissionAdminItem(BaseModel):
     version_no: int | None = None
 
 
+class StoreSubmitterItem(BaseModel):
+    submitter_id: str
+    submitter_email: str | None = None
+
+
 class StoreSubmissionsListResponse(BaseModel):
     items: list[StoreSubmissionAdminItem]
     total: int
     limit: int
     skip: int
+    submitters: list[StoreSubmitterItem] = []
 
 
 @router.get("/store/submissions", response_model=StoreSubmissionsListResponse)
@@ -16643,6 +16759,7 @@ async def admin_list_store_submissions(
     type: str | None = None,
     name: str | None = None,
     version: str | None = None,
+    q: str | None = None,
     sort: str | None = None,
     order: str | None = None,
     limit: int = 100,
@@ -16653,43 +16770,34 @@ async def admin_list_store_submissions(
     """List flea-market guardrail submissions newest-first.
 
     All filters AND together. ``status`` is comma-separated
-    (e.g. ``blocked_inline,blocked_llm``). ``submitter`` matches
-    ``submitter_id`` exactly. ``type`` is one of ``skill`` / ``agent`` /
-    ``plugin``. ``name`` and ``version`` are case-insensitive substrings.
-    ``limit`` clamped to [1, 500].
+    (e.g. ``blocked_inline,blocked_llm``); ``archived`` and ``deleted`` are
+    lifecycle states and combine with the verdict statuses as alternatives.
+    ``submitter`` matches ``submitter_id`` exactly. ``type`` is a
+    comma-separated list of ``skill`` / ``agent`` / ``plugin``. ``name`` and
+    ``version`` are case-insensitive substrings; ``q`` matches the name,
+    version or submitter email. ``limit`` clamped to [1, 500].
     """
 
-    statuses = None
-    if status:
-        statuses = [s.strip() for s in status.split(",") if s.strip()]
-    if type and type not in {"skill", "agent", "plugin"}:
+    statuses = [s.strip() for s in (status or "").split(",") if s.strip()]
+    lifecycles = [s for s in statuses if s in {"archived", "deleted"}]
+    statuses = [s for s in statuses if s not in {"archived", "deleted"}]
+    types = [t.strip() for t in (type or "").split(",") if t.strip()]
+    if any(t not in {"skill", "agent", "plugin"} for t in types):
         raise HTTPException(status_code=400, detail="invalid_type")
     limit = max(1, min(int(limit), 500))
     skip = max(0, int(skip))
 
-    # v36+ chip routing: 'archived' / 'deleted' tokens in ?status=
-    # are LIFECYCLE filters, not verdict filters. The repo handles the
-    # JOIN-on-entity logic for archived; submission terminal marker
-    # for deleted. Verdict tokens (approved, blocked_*, pending_*,
-    # overridden, review_error) pass through unchanged.
-    lifecycle = None
-    if statuses == ["archived"]:
-        lifecycle = "archived"
-        statuses = None
-    elif statuses == ["deleted"]:
-        lifecycle = "deleted"
-        statuses = None
-
     try:
         items, total = store_submissions_repo().list_for_admin(
-            status=statuses,
+            status=statuses or None,
             submitter_id=submitter or None,
-            type_=type or None,
+            types=types or None,
             name_substr=name or None,
             version_substr=version or None,
+            query=(q or "").strip() or None,
             sort_by=sort or None,
             sort_order=order or None,
-            lifecycle=lifecycle,
+            lifecycle=lifecycles or None,
             limit=limit,
             skip=skip,
         )
@@ -16700,7 +16808,13 @@ async def admin_list_store_submissions(
         if msg.startswith("invalid_sort_key"):
             raise HTTPException(status_code=400, detail="invalid_sort_key")
         raise
-    return {"items": items, "total": total, "limit": limit, "skip": skip}
+    return {
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "skip": skip,
+        "submitters": store_submissions_repo().list_submitters(),
+    }
 
 
 class ModerationVerificationRequestItem(BaseModel):

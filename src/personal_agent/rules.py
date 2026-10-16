@@ -3,7 +3,8 @@ from __future__ import annotations
 from typing import Any
 from uuid import uuid4
 
-from src.personal_agent.settings import feature_enabled, setting
+from src.personal_agent.audience import audience_decision, refusal_code
+from src.personal_agent.settings import setting
 
 HUMAN_SURFACES = frozenset({"web", "slack_dm", "slack_thread", "teams_dm"})
 UNATTENDED_RUN_KINDS = ("schedule", "webhook", "delegation", "event", "api")
@@ -27,8 +28,7 @@ def owner_turn(user: dict[str, Any], session_id: str | None) -> dict[str, str]:
         personal_agents_repo,
     )
 
-    if not feature_enabled():
-        raise RuleRefused("personal_artifact_agent_disabled", 409)
+    _require_available(user)
     if not session_id:
         raise RuleRefused("rules_need_a_chat_turn")
     user_id = str(user["id"])
@@ -66,6 +66,12 @@ def owner_turn(user: dict[str, Any], session_id: str | None) -> dict[str, str]:
                 return {"agent_id": agent_id, "turn_id": turn.turn_id, "source_message_id": turn.message_id}
             break
     raise RuleRefused("human_turn_required")
+
+
+def _require_available(user: dict[str, Any]) -> None:
+    eligible, reason = audience_decision(str(user["id"]))
+    if not eligible:
+        raise RuleRefused(refusal_code(reason), 409)
 
 
 def _refusal_status(code: str) -> int:
@@ -115,8 +121,7 @@ def confirm_rule(user: dict[str, Any], rule_id: str) -> dict[str, Any]:
     from src.repositories import personal_agent_rules_repo
     from src.repositories.personal_agent_rules_pg import RuleRefusal
 
-    if not feature_enabled():
-        raise RuleRefused("personal_artifact_agent_disabled", 409)
+    _require_available(user)
     try:
         return personal_agent_rules_repo().confirm(str(user["id"]), str(rule_id), int(setting("rules_max_chars")))
     except RuleRefusal as exc:
@@ -126,7 +131,6 @@ def confirm_rule(user: dict[str, Any], rule_id: str) -> dict[str, Any]:
 def reject_rule(user: dict[str, Any], rule_id: str) -> None:
     from src.repositories import personal_agent_rules_repo
 
-    if not feature_enabled():
-        raise RuleRefused("personal_artifact_agent_disabled", 409)
+    _require_available(user)
     if not personal_agent_rules_repo().reject(str(user["id"]), str(rule_id)):
         raise RuleRefused("rule_not_found", 404)

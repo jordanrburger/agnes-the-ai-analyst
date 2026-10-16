@@ -400,7 +400,7 @@ A person's own interest in an Artifact, created by interacting with it (creating
 _Avoid_: Subscribe, bookmark
 
 **Personal agent**:
-The agent profile each person owns for watching their own Artifact events: it is provisioned when they first follow something, can never be shared, and tells them in Agnes only when a change matters to them. Not the person's default agent, and not a Watch, which only delivers.
+The agent profile each person owns for watching their own Artifact events: it is provisioned when they first follow something, can never be shared, and tells them in Agnes only when a change matters to them. An admin may offer it to members of some groups only. Not the person's default agent, and not a Watch, which only delivers.
 _Avoid_: Assistant, bot, notifier
 
 **Wake**:
@@ -408,7 +408,7 @@ One autonomous run of a Personal agent over a batch of the person's Artifact eve
 _Avoid_: Poll, tick, scan
 
 **Digest**:
-The one Notification a Personal agent sends each local day: what it parked for the person and a count of the changes it judged not worth a message. It is composed without a model call, delivered at the person's own digest time, and its entries are checked against what the person can read each time it is opened. Not a Notification about a single event, and not an Admin queue notification.
+The one Notification a Personal agent sends each local day: what it parked for the person and a count of the changes it judged not worth a message. It is composed without a model call, delivered at the person's digest time (the instance default until they choose their own), and its entries are checked against what the person can read each time it is opened. Not a Notification about a single event, and not an Admin queue notification.
 _Avoid_: Summary, report, newsletter, roundup
 
 **Instruction Artifact**:

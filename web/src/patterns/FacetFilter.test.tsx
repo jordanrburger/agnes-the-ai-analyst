@@ -804,6 +804,57 @@ describe('FacetFilter options', () => {
     expect(labels).toEqual(['Finance1'])
   })
 
+  it('shows a value by its display text in the menu and the chip, and keeps the id selected', () => {
+    const names: Record<string, string> = { u1: 'Ada Lovelace', u2: 'Bo Diddley' }
+    const byUser: Facet<{ user: string }>[] = [
+      { key: 'user', label: 'User', values: (r) => [r.user], display: (v) => names[v] ?? v },
+    ]
+    const onChange = vi.fn()
+    render(
+      <>
+        <FacetFilter
+          label="Filter"
+          facets={byUser}
+          rows={[{ user: 'u2' }, { user: 'u1' }]}
+          selection={{}}
+          onChange={onChange}
+        />
+        <FacetChips facets={byUser} selection={{ user: ['u1'] }} onChange={() => undefined} />
+      </>,
+    )
+    expect(screen.getByRole('button', { name: /Edit filter — User: Ada Lovelace/ })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    const labels = screen.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)
+    expect(labels).toEqual(['Ada Lovelace', 'Bo Diddley'])
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Bo Diddley' }))
+    expect(onChange).toHaveBeenCalledWith({ user: ['u2'] })
+  })
+
+  it('adds the id to a display text two values share, in the menu and the chip', () => {
+    const names: Record<string, string> = { u1: 'Alex Smith', u2: 'Alex Smith' }
+    const byUser: Facet<{ user: string }>[] = [
+      { key: 'user', label: 'User', values: (r) => [r.user], display: (v) => names[v] ?? v },
+    ]
+    render(
+      <>
+        <FacetFilter
+          label="Filter"
+          facets={byUser}
+          rows={[{ user: 'u1' }, { user: 'u2' }]}
+          selection={{}}
+          onChange={() => undefined}
+        />
+        <FacetChips facets={byUser} selection={{ user: ['u1', 'u2'] }} onChange={() => undefined} />
+      </>,
+    )
+    expect(
+      screen.getByRole('button', { name: /User: Alex Smith \(u1\), Alex Smith \(u2\)/ }),
+    ).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    const labels = screen.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)
+    expect(labels).toEqual(['Alex Smith (u1)', 'Alex Smith (u2)'])
+  })
+
   it('moves focus into the menu when it opens and back to Filter when Escape closes it', async () => {
     const user = userEvent.setup()
     render(<Harness />)

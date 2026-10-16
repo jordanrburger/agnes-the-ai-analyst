@@ -129,6 +129,7 @@ class DeterministicFacets:
     tools_used: tuple[str, ...]
     tool_count_by_name: dict[str, int]
     tool_error_count: int
+    tool_error_count_by_name: dict[str, int]
     last_message_role: str | None
     assistant_responded_after_last_tool: bool
     final_assistant_message_complete: bool
@@ -230,6 +231,7 @@ def compute_deterministic(record: ConversationRecord) -> DeterministicFacets:
         tools_used=tuple(sorted(counts)),
         tool_count_by_name=dict(counts),
         tool_error_count=record.tool_error_count,
+        tool_error_count_by_name=dict(record.tool_error_count_by_name or {}),
         last_message_role=last_role,
         assistant_responded_after_last_tool=responded_after_tool,
         final_assistant_message_complete=final_complete,

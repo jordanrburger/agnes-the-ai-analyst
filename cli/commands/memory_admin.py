@@ -508,6 +508,13 @@ def memory_pipeline(
     typer.echo("embeddings: on" if embeddings["available"] else f"embeddings: {embeddings['fallback']} fallback")
     for kind, count in sorted(body["signals"]["by_kind"].items()):
         typer.echo(f"signals {kind}: {count}")
+    captures = body["captures"]
+    typer.echo(
+        f"signal references: found={captures['refs']}  stored={captures['stored']}  "
+        f"pending={captures['pending']}  abandoned={captures['abandoned']}"
+    )
+    for reason, count in sorted(captures["dropped"].items()):
+        typer.echo(f"dropped {reason}: {count}")
     for row in body["judgement"]:
         typer.echo(
             f"judged {row['signal_kind']}: as-is={row['approved_as_is']}  edited={row['approved_edited']}  "

@@ -18,7 +18,9 @@ SWEEP_BATCH_LIMIT = 100
 PROVISION_SWEEP_LIMIT = 50
 STRANDED_AFTER = timedelta(minutes=5)
 STRANDED_RETRY = timedelta(minutes=15)
+BUDGET_RETRY = timedelta(minutes=15)
 TERMINAL_DISPOSITIONS = frozenset({"messaged", "digest", "unimportant", "inaccessible"})
+MAX_UNDECIDED_WAKES = 2
 
 
 @dataclass
@@ -41,11 +43,6 @@ class RunSummary:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
-def next_period_start(now: datetime) -> datetime:
-    year, month = (now.year + 1, 1) if now.month == 12 else (now.year, now.month + 1)
-    return datetime(year, month, 1, tzinfo=UTC)
-
-
 def day_start(now: datetime) -> datetime:
     return datetime(now.year, now.month, now.day, tzinfo=UTC)
 
@@ -61,6 +58,22 @@ def _judged(user_id: str) -> dict[str, Any] | None:
 
 def _covered(intent: dict[str, Any]) -> list[int]:
     return [int(p) for p in (intent["payload"].get("event_positions") or [])]
+
+
+def _overlapping_messages(
+    intents: list[dict[str, Any]], dispositions: dict[int, str], members: set[int]
+) -> list[dict[str, Any]]:
+    messaged = {position for position, value in dispositions.items() if value == "messaged"}
+    overlapping: list[dict[str, Any]] = []
+    for intent in intents:
+        if intent["kind"] != "message":
+            continue
+        positions = {position for position in _covered(intent) if position in members}
+        if positions & messaged:
+            overlapping.append(intent)
+        else:
+            messaged |= positions
+    return overlapping
 
 
 def live_reason(user_id: str) -> str | None:
@@ -82,6 +95,7 @@ def finalize(
     summary: RunSummary,
     now: datetime | None = None,
 ) -> str:
+    from src.personal_agent.notices import hasten_on
     from src.personal_agent.owner_reads import deps_still_valid
     from src.repositories import personal_agent_batches_repo, personal_agent_digests_repo
     from src.repositories.agent_runs_pg import close_run_on
@@ -108,6 +122,10 @@ def finalize(
     for position in members:
         if prior.get(position) in TERMINAL_DISPOSITIONS:
             dispositions[position] = prior[position]
+    overlapping = _overlapping_messages(final, dispositions, set(members))
+    overlapping_ids = {intent["id"] for intent in overlapping}
+    final = [intent for intent in final if intent["id"] not in overlapping_ids]
+    dropped = dropped + overlapping
     for intent in sorted(final, key=lambda i: i["kind"] != "message"):
         if intent["kind"] not in ("message", "digest"):
             continue
@@ -115,15 +133,29 @@ def finalize(
             if position in members and position not in dispositions:
                 dispositions[position] = "messaged" if intent["kind"] == "message" else "digest"
     for intent in dropped:
-        if inactive is not None or intent["kind"] not in ("message", "digest"):
+        if inactive is not None or intent["kind"] not in ("message", "digest") or intent["id"] in overlapping_ids:
             continue
         for position in _covered(intent):
             if position in members and position not in dispositions:
                 dispositions[position] = "inaccessible"
+    for intent in overlapping:
+        for position in _covered(intent):
+            if position in members and position not in dispositions:
+                dispositions[position] = "unfinished"
     for position in members:
         dispositions.setdefault(position, uncovered.get(position, "unfinished"))
 
     unfinished = [p for p, value in dispositions.items() if value == "unfinished"]
+    undecided_wakes = int(batch.get("undecided_wakes") or 0)
+    open_before = sum(1 for position in members if prior.get(position) not in TERMINAL_DISPOSITIONS)
+    if len(unfinished) < open_before:
+        undecided_wakes = 0
+    elif unfinished and deferral is None:
+        undecided_wakes += 1
+    if unfinished and deferral is None and undecided_wakes >= MAX_UNDECIDED_WAKES:
+        for position in unfinished:
+            dispositions[position] = "unimportant"
+        unfinished = []
     state = "deferred" if unfinished else "done"
     effective = deferral or Deferral("caps", moment + timedelta(minutes=int(setting("batch_window_minutes"))))
     run_status = "failed" if summary.error else "succeeded"
@@ -166,6 +198,7 @@ def finalize(
                     deps=intent["deps"],
                 )
         personal_agent_digests_repo().record_dispositions(conn, user_id, batch_id, dispositions)
+        hasten_on(conn, user_id, [p for p, value in dispositions.items() if value != "messaged"], moment)
         counts: dict[str, int] = {}
         for value in dispositions.values():
             counts[value] = counts.get(value, 0) + 1
@@ -197,6 +230,7 @@ def finalize(
             retry_at=effective.retry_at if unfinished else None,
             defer_reason=effective.reason if unfinished else None,
             now=moment,
+            undecided_wakes=undecided_wakes,
         )
         if not unfinished:
             repo.advance_checkpoint(conn, user_id, int(batch["to_position"]))
@@ -234,6 +268,8 @@ def _wake_allowed(user_id: str, now: datetime) -> bool:
 
 def _claim_for(user_id: str, checkpoint: int, now: datetime) -> bool:
     from src.artifacts.feed import authorized_feed
+    from src.personal_agent import spend
+    from src.personal_agent.notices import agent_events
     from src.repositories import personal_agent_batches_repo
 
     repo = personal_agent_batches_repo()
@@ -243,7 +279,7 @@ def _claim_for(user_id: str, checkpoint: int, now: datetime) -> bool:
     if judged is None:
         return False
     feed = authorized_feed(judged, after=checkpoint, limit=FEED_LIMIT)
-    events = feed["events"]
+    events = agent_events(user_id, feed["events"])
     if not events:
         if int(feed["next_after"]) > checkpoint:
             repo.advance_checkpoint_direct(user_id, int(feed["next_after"]))
@@ -256,13 +292,19 @@ def _claim_for(user_id: str, checkpoint: int, now: datetime) -> bool:
     if not _wake_allowed(user_id, now):
         return False
     batch_id = f"pab_{uuid4().hex}"
+    admitted = spend.admits(user_id)
     if not repo.claim(
         batch_id,
         user_id,
         checkpoint,
         int(feed["next_after"]),
         [int(event["position"]) for event in events],
+        retry_at=None if admitted else now + BUDGET_RETRY,
+        defer_reason=None if admitted else "budget",
     ):
+        return False
+    if not admitted:
+        spend.notify_exhausted(user_id, now)
         return False
     claimed = repo.get(batch_id)
     if claimed is not None:
@@ -271,34 +313,56 @@ def _claim_for(user_id: str, checkpoint: int, now: datetime) -> bool:
 
 
 def _provision_missing(now: datetime) -> None:
-    from src.personal_agent.provisioning import enqueue_provision
+    from src.personal_agent.audience import audience_filter
+    from src.personal_agent.provisioning import enqueue_provision, repair_instructions
     from src.repositories import artifact_follows_repo
 
+    repair_instructions()
     try:
-        enqueue_provision(artifact_follows_repo().users_missing_personal_agent(now=now, limit=PROVISION_SWEEP_LIMIT))
+        rule = audience_filter()
+        enqueue_provision(
+            artifact_follows_repo().users_missing_personal_agent(
+                now=now,
+                limit=PROVISION_SWEEP_LIMIT,
+                include_groups=rule.include,
+                exclude_groups=rule.exclude,
+                include_wins=rule.include_wins,
+            )
+        )
     except Exception:
         log.warning("personal agent: could not find people missing an agent", exc_info=True)
 
 
 def sweep(now: datetime | None = None) -> int:
     from src.personal_agent import spend
+    from src.personal_agent.notices import run_fallback
     from src.repositories import personal_agent_batches_repo, personal_agents_repo
 
+    moment = now or datetime.now(UTC)
+    try:
+        run_fallback(moment)
+    except Exception:
+        log.warning("personal agent: fallback notices failed", exc_info=True)
     if not feature_enabled():
         return 0
-    moment = now or datetime.now(UTC)
     spend.sweep_stale_reservations(moment)
     repo = personal_agent_batches_repo()
+    repo.clamp_retry("budget", moment + BUDGET_RETRY)
     started = 0
     for batch in repo.stranded(moment - STRANDED_AFTER, SWEEP_BATCH_LIMIT):
         repo.defer(batch["id"], retry_at=moment + STRANDED_RETRY, reason="wake_failed")
     for batch in repo.deferred_ready(moment, SWEEP_BATCH_LIMIT):
-        if live_reason(str(batch["user_id"])) is not None:
+        owner = str(batch["user_id"])
+        if live_reason(owner) is not None:
             continue
-        if not _under_daily_cap(str(batch["user_id"]), moment):
+        if not _under_daily_cap(owner, moment):
             continue
         if repo.in_flight_count() >= int(setting("instance_concurrency")):
             break
+        if not spend.admits(owner):
+            if repo.postpone(batch["id"], retry_at=moment + BUDGET_RETRY, reason="budget"):
+                spend.notify_exhausted(owner, moment)
+            continue
         if repo.reopen(batch["id"]):
             enqueue_wake(batch)
             started += 1

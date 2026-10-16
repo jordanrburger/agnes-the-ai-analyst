@@ -4,16 +4,23 @@ import logging
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from uuid import uuid4
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
+from src.personal_agent.audience import personal_agent_eligible
 from src.personal_agent.owner_reads import deps_readable_by
-from src.personal_agent.settings import feature_enabled
+from src.personal_agent.settings import (
+    feature_enabled,
+    instance_digest_time,
+    instance_timezone,
+    valid_digest_time,
+    valid_timezone,
+)
 
 log = logging.getLogger(__name__)
 
 DIGEST_JOB_KIND = "personal-agent-digest"
-DEFAULT_TIME = "08:00"
-DEFAULT_ZONE = "UTC"
+PERSONAL = "personal"
+INSTANCE_DEFAULT = "instance_default"
 PAGE_PATH = "/me/personal-agent"
 THREAD_KINDS = frozenset({"comment", "mention"})
 SKIPPED_DISPOSITIONS = ("unimportant",)
@@ -28,20 +35,32 @@ def digest_enabled() -> bool:
     return feature_enabled() and bool(switch_value("personal_agent_digest"))
 
 
-def _zone(name: str | None) -> tuple[ZoneInfo, str]:
-    wanted = (name or "").strip() or DEFAULT_ZONE
-    try:
-        return ZoneInfo(wanted), wanted
-    except (ZoneInfoNotFoundError, ValueError, OSError):
-        return ZoneInfo(DEFAULT_ZONE), DEFAULT_ZONE
+def instance_schedule() -> tuple[str, str]:
+    return instance_digest_time(), instance_timezone()
 
 
-def _wall_time(text: str | None) -> time:
-    try:
-        hour, minute = (text or DEFAULT_TIME).split(":")
-        return time(int(hour), int(minute))
-    except (ValueError, TypeError):
-        return time(8, 0)
+def effective_schedule(row: dict[str, Any], instance: tuple[str, str] | None = None) -> dict[str, str]:
+    default_time, default_zone = instance or instance_schedule()
+    own_time = row.get("digest_local_time")
+    own_zone = row.get("timezone")
+    time_is_own = valid_digest_time(own_time)
+    zone_is_own = valid_timezone(own_zone)
+    return {
+        "digest_local_time": str(own_time) if time_is_own else default_time,
+        "digest_local_time_source": PERSONAL if time_is_own else INSTANCE_DEFAULT,
+        "timezone": str(own_zone).strip() if zone_is_own else default_zone,
+        "timezone_source": PERSONAL if zone_is_own else INSTANCE_DEFAULT,
+    }
+
+
+def _wall_time(text: str) -> time:
+    hour, minute = text.split(":")
+    return time(int(hour), int(minute))
+
+
+def _is_due(schedule: dict[str, str], now: datetime) -> tuple[bool, date]:
+    local = now.astimezone(ZoneInfo(schedule["timezone"]))
+    return local.replace(tzinfo=None).time() >= _wall_time(schedule["digest_local_time"]), local.date()
 
 
 def due_users(now: datetime) -> list[tuple[str, date, str]]:
@@ -51,15 +70,14 @@ def due_users(now: datetime) -> list[tuple[str, date, str]]:
         return []
     repo = personal_agent_digests_repo()
     done = repo.digested_since(now.astimezone(UTC).date() - timedelta(days=DIGEST_LOOKBACK_DAYS))
+    instance = instance_schedule()
     due: list[tuple[str, date, str]] = []
     for row in repo.schedule_inputs():
-        zone, zone_name = _zone(row.get("timezone"))
-        local = now.astimezone(zone)
+        schedule = effective_schedule(row, instance)
         user_id = str(row["user_id"])
-        if (user_id, local.date()) in done:
-            continue
-        if local.replace(tzinfo=None).time() >= _wall_time(row.get("digest_local_time")):
-            due.append((user_id, local.date(), zone_name))
+        reached, local_date = _is_due(schedule, now)
+        if reached and (user_id, local_date) not in done:
+            due.append((user_id, local_date, schedule["timezone"]))
     return due
 
 
@@ -98,6 +116,8 @@ def enqueue_due(now: datetime | None = None) -> int:
     moment = now or datetime.now(UTC)
     queued = 0
     for user_id, local_date, zone in due_users(moment):
+        if not personal_agent_eligible(user_id):
+            continue
         job = jobs_repo().enqueue(
             DIGEST_JOB_KIND,
             {"user_id": user_id, "local_date": local_date.isoformat(), "timezone": zone},
@@ -119,10 +139,13 @@ def run_digest_job(payload: dict, claim: Any, now: datetime | None = None) -> di
         local_date = date.fromisoformat(str(payload.get("local_date")))
     except ValueError:
         return {"skipped": "bad_date"}
-    zone, zone_name = _zone(personal_agent_settings_repo().get(user_id).get("timezone"))
-    if (now or datetime.now(UTC)).astimezone(zone).date() != local_date:
+    schedule = effective_schedule(personal_agent_settings_repo().get(user_id))
+    reached, today = _is_due(schedule, now or datetime.now(UTC))
+    if today != local_date:
         return {"skipped": "stale_date"}
-    result = claim_digest(user_id, local_date, zone_name, claim.lease_token)
+    if not reached:
+        return {"skipped": "not_due"}
+    result = claim_digest(user_id, local_date, schedule["timezone"], claim.lease_token)
     digest = result["digest"]
     if digest["state"] in ("ready", "composing"):
         outbox = personal_agent_digests_repo().outbox_for_digest(digest["id"])

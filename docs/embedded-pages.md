@@ -51,9 +51,7 @@ its toasts.
 `html[data-embedded]` so the full page never changes, and a small script:
 
 - A link to the same page, or to a page in the same `section`, stays in the
-  pane and keeps `embedded=1`. The store submissions list, a submission's
-  detail and a store entry form one section, so a moderator moves between them
-  without leaving the pane. A link back to the page the frame came from keeps
+  pane and keeps `embedded=1`. A link back to the page the frame came from keeps
   that page's filters. Every other link, and every link that is not `http(s)`
   after parsing, is left to the browser or opens in the main window
   (`target="_top"`), so the pane never becomes a second browser.
@@ -148,32 +146,6 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
   ancestor on the same origin still satisfies it. Its `message` listeners check
   `event.source` against its own frames, so the Inbox cannot spoof them.
 
-### Store submissions (`store-submissions`)
-
-- **Route:** `/admin/store/submissions`
-- **Who can open it:** admins (`require_admin`).
-- **Actions:** none on the list itself. Filters are a `GET` form and links.
-- **Links out:** a row and its name open the submission detail in the pane.
-  "Store lint" and every other page open in the main window.
-- **Reviewed:** 2026-10-07. Hash, size, findings and model are hidden in the
-  pane so name, version and status stay visible; the detail page shows the
-  findings. A test pins which columns those are.
-
-### Store submission detail (`store-submission-detail`)
-
-- **Route:** `/admin/store/submissions/{submission_id}`
-- **Who can open it:** admins (`require_admin`).
-- **Actions:** override and publish, rescan, retry and delete are `fetch`
-  calls to `/api/admin/store/*` behind `require_admin` and
-  `CsrfOriginMiddleware`; confirmations use the page's own modal. "Download
-  bundle" is a link, so it downloads from the main window.
-- **Links out:** the "Back to all submissions" link is hidden in the pane,
-  since each submission now has its own Inbox notification; links to sibling
-  submissions and "Manage this skill" stay in the pane. The page's section
-  cards lose their frame in the pane. After a delete the pane returns to the
-  list.
-- **Reviewed:** 2026-10-07.
-
 ### Corporate memory (`corporate-memory`)
 
 - **Route:** `/admin/corporate-memory`
@@ -193,8 +165,9 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
 - **Actions:** add to my agents, restore a version, delete (owner), and the
   quarantine banner's details. All are `fetch` calls to `/api/store/*` and
   `/api/marketplace/*` behind owner or admin checks and `CsrfOriginMiddleware`.
-- **Links out:** "Open submission detail" (admins only) stays in the pane. The
-  marketplace and an entry's inner skill and agent pages open in the main
+- **Links out:** "Open submission detail" (admins only) opens in the main
+  window, since the submission pages render in React and are no longer framed.
+  The marketplace and an entry's inner skill and agent pages open in the main
   window. After a delete the main window goes to the marketplace.
 - **Reviewed:** 2026-10-07.
 

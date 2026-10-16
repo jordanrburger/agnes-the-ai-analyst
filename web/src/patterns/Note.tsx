@@ -121,7 +121,7 @@ function listTone(items: NoteItem[]): NoteItem['tone'] {
 function NoteList({ id, heading, dismissLabel, items, children }: NoteListProps) {
   const tone = listTone(items)
   const root = useRef<HTMLDivElement>(null)
-  const dismissing = useRef<{ id: string; index: number } | null>(null)
+  const dismissing = useRef<{ id: string; index: number; last: boolean } | null>(null)
 
   useLayoutEffect(() => {
     const pending = dismissing.current
@@ -130,11 +130,26 @@ function NoteList({ id, heading, dismissLabel, items, children }: NoteListProps)
     dismissing.current = null
     const active = document.activeElement
     if (active && active !== document.body && !el.contains(active)) return
+    if (pending.last) {
+      focusNextOutside(el)
+      return
+    }
     const rows = el.querySelectorAll<HTMLElement>('.note__item')
     const row = rows[pending.index] ?? rows[pending.index - 1]
     const target = row?.querySelector<HTMLElement>(FOCUSABLE) ?? el
     target.focus()
   }, [items])
+
+  useLayoutEffect(() => {
+    const el = root.current
+    return () => {
+      const pending = dismissing.current
+      if (!pending?.last || !el) return
+      const active = document.activeElement
+      if (active && active !== document.body && !el.contains(active)) return
+      focusNextOutside(el)
+    }
+  }, [])
 
   return (
     <div className={`note note--${tone} note--list`} id={id} ref={root} tabIndex={-1}>
@@ -157,8 +172,7 @@ function NoteList({ id, heading, dismissLabel, items, children }: NoteListProps)
                     label={item.dismissLabel ?? dismissLabel ?? 'Dismiss'}
                     hint={item.dismissHint}
                     onClick={() => {
-                      dismissing.current = { id: item.id, index }
-                      if (items.length === 1 && root.current) focusNextOutside(root.current)
+                      dismissing.current = { id: item.id, index, last: items.length === 1 }
                       onDismiss()
                     }}
                   />
