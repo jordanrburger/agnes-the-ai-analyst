@@ -295,6 +295,13 @@ def test_only_the_exact_mapped_key_grants_admin(repo, admin_id):
     _apply_groups(repo, "u1", "okta_sync", ADDED_BY, ["okta:00gadm"], "okta:00gADM")
     assert ("Admin", "okta_sync") not in _memberships("u1")
 
+    from src.repositories import user_groups_repo
+
+    _user("u2", "u2@example.com")
+    user_groups_repo().ensure("okta:00gHAND", description="hand made", created_by="admin")
+    _apply_groups(repo, "u2", "okta_sync", ADDED_BY, ["okta:00gHAND"], "okta:00gHAND")
+    assert _memberships("u2") == set()
+
 
 @pytest.mark.parametrize("held_through", ["admin", "google_sync", "system_seed"])
 def test_admin_held_through_another_source_is_never_touched(repo, admin_id, held_through):

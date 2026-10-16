@@ -9,7 +9,6 @@ from app.auth.group_sources.types import (
     AdminGroupReport,
     ExternalGroup,
     FetchResult,
-    Groups,
     Unavailable,
     UserGone,
 )
@@ -32,10 +31,6 @@ def owned_ensure(source: str, added_by: str) -> EnsureGroup:
         return row
 
     return ensure
-
-
-def _admin_group_id(result: Groups, admin_key: str | None, user_id: str) -> str | None:
-    return mapped_admin_group_id((group.key for group in result.groups), admin_key, user_id)
 
 
 def mapped_admin_group_id(keys: Iterable[str], admin_key: str | None, user_id: str) -> str | None:
@@ -86,15 +81,17 @@ def apply_fetch(
     groups = user_groups_repo()
     ensure_group = ensure or owned_ensure(source, added_by)
     group_ids: list[str] = []
+    applied_keys: list[str] = []
     relabel: list[tuple[str, str]] = []
     for group in result.groups:
         row = ensure_group(group)
         if row is None:
             continue
+        applied_keys.append(group.key)
         if row.get("created_by") == added_by and (row.get("description") or "") != group.label:
             relabel.append((row["id"], group.label))
         group_ids.append(row["id"])
-    admin_id = _admin_group_id(result, admin_key, user_id)
+    admin_id = mapped_admin_group_id(applied_keys, admin_key, user_id)
     if admin_id is not None:
         group_ids.append(admin_id)
     if not repo.apply_snapshot(user_id, source, group_ids, fetch_started_at, added_by):

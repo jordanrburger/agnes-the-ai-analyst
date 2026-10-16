@@ -242,3 +242,9 @@ def test_member_of_the_mapped_entra_group_gets_admin_and_an_unset_mapping_maps_n
     tenant.set_groups("oid-alice", [("g-finance", "finance@example.com", "Finance")])
     assert _refresh(alice) == "applied"
     assert set(_groups(alice["id"])) == {"entra:g-finance"}
+
+    from app.auth.group_sources import entra
+
+    entra.note_sign_in(alice["id"], {"oid": "oid-alice-elsewhere", "tid": "other-tenant"}, alice["email"])
+    assert microsoft_group_sync.mirror_user_groups(alice["id"], alice["email"], "token", "", adopt_legacy=False).applied
+    assert "Admin" not in _groups(alice["id"])

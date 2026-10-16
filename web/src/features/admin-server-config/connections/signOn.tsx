@@ -453,7 +453,7 @@ function withAdminGroup(
       ok: false,
       text: `${text} The admin group ${admin.id} cannot be read, so nobody gets Admin from it. ${admin.hint}`,
     }
-  const who = admin.login_is_member ? `${login} would be an admin.` : `${login} is not in it.`
+  const who = admin.login_is_member ? `${login} is in it.` : `${login} is not in it.`
   return { ok: true, text: `${text} Admin group ${admin.name || admin.id}: ${who}` }
 }
 

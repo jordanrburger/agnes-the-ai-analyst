@@ -298,15 +298,15 @@ def apply_user_groups(user_id: str, email: str, access_token: str, conn) -> Sync
 
 
 def _mapped_admin_group_id(user_id: str, fetched_groups: list[dict[str, str]]) -> str | None:
-    from app.auth.group_sources import entra_config
+    from app.auth.group_sources import entra, entra_config
     from app.auth.group_sources.apply import mapped_admin_group_id
 
-    cfg = entra_config.load()
-    if not (cfg.enabled and cfg.admin_group):
+    admin_key = entra.admin_key_for_sign_in(user_id)
+    if admin_key is None:
         return None
-    source_prefix = cfg.group_prefix.strip().lower()
+    source_prefix = entra_config.load().group_prefix.strip().lower()
     keys = (entra_group_name(g["id"]) for g in fetched_groups if _group_label(g).startswith(source_prefix))
-    return mapped_admin_group_id(keys, entra_group_name(cfg.admin_group), user_id)
+    return mapped_admin_group_id(keys, admin_key, user_id)
 
 
 def mirror_user_groups(user_id: str, email: str, access_token: str, prefix: str, *, adopt_legacy: bool) -> SyncResult:
