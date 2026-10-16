@@ -1,0 +1,11 @@
+{
+  "apply": [
+    "0331_data_app_files_deployments",
+    "0332_data_app_deploy_approval",
+    "0333_data_app_deployment_notes",
+    "0334_data_app_usage",
+    "0335_data_app_collaborators",
+    "0336_data_apps_files_cache_ttl"
+  ],
+  "stamp": "0337_session_taxonomy"
+}

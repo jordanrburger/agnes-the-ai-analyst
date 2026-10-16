@@ -1,7 +1,7 @@
 """session analysis: durable taxonomy nodes, events and conversation paths
 
-Revision ID: 0331_session_taxonomy
-Revises: 0330_pa_notices
+Revision ID: 0337_session_taxonomy
+Revises: 0336_data_apps_files_cache_ttl
 Create Date: 2026-10-15
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0331_session_taxonomy"
-down_revision: str | Sequence[str] | None = "0330_pa_notices"
+revision: str = "0337_session_taxonomy"
+down_revision: str | Sequence[str] | None = "0336_data_apps_files_cache_ttl"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
