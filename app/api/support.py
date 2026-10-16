@@ -96,6 +96,7 @@ from sqlalchemy.exc import IntegrityError
 from app import support_config
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
+    IGNORED_CHANGE_REASONS,
     ISSUE_STATUSES,
     TRACKER_ATTACHMENT_ID_RE,
     WIRE_AUTHOR_KINDS,
@@ -563,7 +564,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             unknown += 1
         else:
             stale += 1
-            if result["reason"] != "stale":
+            if result["reason"] in IGNORED_CHANGE_REASONS:
                 ignored.append(
                     {
                         "index": index,
