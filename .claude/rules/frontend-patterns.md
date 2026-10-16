@@ -184,8 +184,11 @@ design-system `Select` is not a list filter. The filter bars already in
 
 Inside `web/src/features/`, a page's parts are built from `@keboola/design`
 components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
-`Table`) — never a native `<select>`, `<input>`, `<button>`, `<table>` or
-`<textarea>`, never a `.css` import, never a new `stylesheets` entry in
+`Table`, `Label`, `Collapsible`, `Kbd`, `Separator`) — never a native
+`<select>`, `<input>`, `<button>`, `<table>`, `<textarea>`, `<label>`,
+`<details>`, `<kbd>` or `<hr>`. A link is the router's `Link` for an in-app
+path and the design-system `Link` only for an external URL (it opens a new
+tab), never a native `<a>`. Never a `.css` import, never a new `stylesheets` entry in
 `web/pages/`. ESLint and `web/src/design-system-baseline.test.ts`
 enforce this; `web/design-system-baseline.json` holds the pages that predate
 the rule and only shrinks.
