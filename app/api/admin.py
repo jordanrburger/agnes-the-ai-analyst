@@ -5467,6 +5467,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "metric entries in an Artifact are not published or verified."
             ),
         },
+        "agnes_features": {
+            "kind": "bool",
+            "default": _flag_default("features", "agnes_features", False),
+            "hint": (
+                "Agnes features: the pages that explain what Agnes can do and what is "
+                "new, reached from the Help menu, plus their API (/api/agnes-features*). "
+                "OFF by default. Off: the pages and the API answer 404."
+            ),
+        },
         "chat_stream_block_sealing": {
             "kind": "bool",
             "default": _flag_default("features", "chat_stream_block_sealing", True),
