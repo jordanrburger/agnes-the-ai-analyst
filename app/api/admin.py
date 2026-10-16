@@ -2029,8 +2029,10 @@ def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail=f"jira.{key} must be {shape[1]}")
 
 
-_GROUP_SOURCES_OKTA_KEYS = frozenset({"enabled", "domain", "client_id", "group_prefix", "groups", "membership_mode"})
-_GROUP_SOURCES_ENTRA_KEYS = frozenset({"enabled", "tenant_id", "client_id", "group_prefix"})
+_GROUP_SOURCES_OKTA_KEYS = frozenset(
+    {"enabled", "domain", "client_id", "group_prefix", "groups", "membership_mode", "admin_group"}
+)
+_GROUP_SOURCES_ENTRA_KEYS = frozenset({"enabled", "tenant_id", "client_id", "group_prefix", "admin_group"})
 _GROUP_SOURCES_KEYS = {"okta": _GROUP_SOURCES_OKTA_KEYS, "entra": _GROUP_SOURCES_ENTRA_KEYS}
 _GROUP_SOURCES_SECRET_HINT = {
     "okta": "the signing key is managed with `agnes admin group-source okta new-key`",
@@ -2050,6 +2052,7 @@ def _group_source_expected(source: str) -> dict[str, Any]:
             "group_prefix": stored.group_prefix,
             "groups": stored.groups,
             "membership_mode": stored.membership_mode,
+            "admin_group": stored.admin_group,
         }
     from app.auth.group_sources import entra_config
 
@@ -2059,6 +2062,7 @@ def _group_source_expected(source: str) -> dict[str, Any]:
         "tenant_id": stored.tenant_id,
         "client_id": stored.client_id,
         "group_prefix": stored.group_prefix,
+        "admin_group": stored.admin_group,
     }
 
 
@@ -2071,7 +2075,7 @@ def _group_source_value_matches(source: str, key: str, value: Any, expected: Any
         return isinstance(value, list | str) and okta_config.parse_groups(value) == expected
     if value is None or isinstance(value, str):
         text_value = (value or "").strip()
-        lowered = key in ("domain", "tenant_id") or (source == "entra" and key == "client_id")
+        lowered = key in ("domain", "tenant_id") or (source == "entra" and key in ("client_id", "admin_group"))
         return (text_value.lower() if lowered else text_value) == expected
     return False
 

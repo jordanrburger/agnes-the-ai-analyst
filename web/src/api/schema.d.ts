@@ -3619,7 +3619,7 @@ export interface paths {
         get?: never;
         /**
          * Put Entra Config
-         * @description Save the directory (tenant) ID, application (client) ID and optional group prefix. Changing the tenant or client ID turns the source off.
+         * @description Save the directory (tenant) ID, application (client) ID, optional group prefix and optional admin group. Changing the tenant or client ID turns the source off. `admin_group` is an Entra group object ID (a GUID): its members, nested groups included, get the Admin role (a membership the source writes and removes with the group's); changing it does not turn the source off and takes effect at each person's next refresh. An omitted `admin_group` stays as it is; an empty one clears it.
          */
         put: operations["put_entra_config_api_admin_group_sources_entra_config_put"];
         post?: never;
@@ -3739,7 +3739,7 @@ export interface paths {
         get?: never;
         /**
          * Put Okta Config
-         * @description Save the Okta domain, client ID, group prefix, membership mode and optional fallback group IDs. Changing the domain, client ID, mode or group IDs turns the source off. Mode `group` discovers groups by prefix and reads their members; `user` (the default) reads each user's groups. Omitted `groups` and `membership_mode` stay as they are.
+         * @description Save the Okta domain, client ID, group prefix, membership mode, optional fallback group IDs and optional admin group. Changing the domain, client ID, mode or group IDs turns the source off. Mode `group` discovers groups by prefix and reads their members; `user` (the default) reads each user's groups. `admin_group` is an Okta group ID: its members get the Admin role (a membership the source writes and removes with the group's); changing it does not turn the source off and takes effect at each person's next refresh. Omitted `groups`, `membership_mode` and `admin_group` stay as they are; an empty `admin_group` clears it.
          */
         put: operations["put_okta_config_api_admin_group_sources_okta_config_put"];
         post?: never;
@@ -32099,6 +32099,23 @@ export interface components {
              */
             revoked_grants: number;
         };
+        /** AdminGroupReport */
+        AdminGroupReport: {
+            /** Error Code */
+            error_code: string;
+            /** Hint */
+            hint: string;
+            /** Id */
+            id: string;
+            /** Login Is Member */
+            login_is_member: boolean;
+            /** Member Count */
+            member_count: number | null;
+            /** Name */
+            name: string;
+            /** Readable */
+            readable: boolean | null;
+        };
         /**
          * AdminInitialWorkspaceResponse
          * @description Admin-facing view; surfaces sync state + has_token (no secret leak).
@@ -40032,6 +40049,8 @@ export interface components {
         };
         /** EntraConfigBody */
         EntraConfigBody: {
+            /** Admin Group */
+            admin_group?: string | null;
             /** Client Id */
             client_id: string;
             /**
@@ -40049,6 +40068,8 @@ export interface components {
         };
         /** EntraSourceStatus */
         EntraSourceStatus: {
+            /** Admin Group */
+            admin_group: string;
             /** Bound Users */
             bound_users: number;
             /** Client Id */
@@ -40109,6 +40130,7 @@ export interface components {
         };
         /** EntraTestResult */
         EntraTestResult: {
+            admin_group?: components["schemas"]["AdminGroupReport"] | null;
             /** Enabled */
             enabled: boolean;
             /** Entra User Id */
@@ -46495,6 +46517,8 @@ export interface components {
         };
         /** OktaConfigBody */
         OktaConfigBody: {
+            /** Admin Group */
+            admin_group?: string | null;
             /** Client Id */
             client_id: string;
             /** Domain */
@@ -46524,6 +46548,8 @@ export interface components {
         };
         /** OktaSourceStatus */
         OktaSourceStatus: {
+            /** Admin Group */
+            admin_group: string;
             /** Bound Users */
             bound_users: number;
             /** Client Id */
@@ -46594,6 +46620,7 @@ export interface components {
         };
         /** OktaTestResult */
         OktaTestResult: {
+            admin_group?: components["schemas"]["AdminGroupReport"] | null;
             /**
              * Discovery Path
              * @default
