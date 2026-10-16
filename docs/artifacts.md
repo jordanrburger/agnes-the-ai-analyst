@@ -2139,11 +2139,23 @@ at once for a mention or a share. At most one batch is open per person, at most
 `max_wakes_per_day` start per UTC day and `instance_concurrency` run at once.
 The batch records its exact event positions; a filtered position is covered too,
 so the checkpoint never stalls on an event the person cannot see. The
-`personal-agent-wake` job then runs a bounded Messages loop with the agent's
-pinned model (default `claude-haiku-5-5`, SDK retries off): no session, no
-workspace, no sandbox. At most `max_model_calls` model calls, `max_tool_calls`
-tool calls and `wake_deadline_seconds` seconds; what is left over is
-`unfinished` and the batch is deferred with a `retry_at`.
+`personal-agent-wake` job then runs a bounded Messages loop with the
+`personal_agent.model` setting (default `claude-haiku-5-5`, SDK retries off): no
+session, no workspace, no sandbox. The agent profile is provisioned without a
+model pin, so a chat with it uses the instance default; a model the owner pins
+later applies to chat only and never blocks a wake. At most `max_model_calls`
+model calls, `max_tool_calls` tool calls and `wake_deadline_seconds` seconds;
+what is left over is `unfinished` and the batch is deferred with a `retry_at`.
+A wake that defers this way without deciding any further member is undecided
+(`undecided_wakes`, reset by a wake that decides something); the second
+consecutive undecided wake records what is still `unfinished` as `unimportant`
+and closes the batch, so one batch the model cannot decide never blocks newer
+events, and the person sees those changes counted in the digest, where a missed
+one can be reported. The prompt also lists the agent's own messages to the owner
+from the last seven days (at most ten, newest first: artifact title, text, event
+ids, sent time), fenced as untrusted, each kept only while its dependencies are
+still readable by the owner (the notes rule), and trimmed oldest first to half
+the input bound, so the agent mentions only what is new.
 
 **What the agent can do.** Its tools are server functions, all evaluated as the
 owner with the admin flag removed and re-checked on every call: `artifact_get`,
@@ -2163,9 +2175,13 @@ intents to `final` or `dropped` (a dependency on an artifact or thread the owner
 can no longer read drops it), the outbox, digest and note rows, the agent run
 (`trigger_kind` `event`, shown with cost under the agent's runs) and the
 checkpoint, which advances only when no member is `unfinished`. A retry of a
-crashed wake takes over with its new lease and reuses semantic keys (message: the
-artifact and sorted event ids; note: the artifact; digest: the event), so it never
-duplicates a message. Notes whose artifact is no longer readable leave later
+crashed wake takes over with its new lease and drops every intent an earlier wake
+of the batch staged, so their events are judged again; a re-staged intent reuses
+its semantic key (message: the artifact and sorted event ids; note: the artifact;
+digest: the event), so it never duplicates a message. Within one wake, a message
+intent that names an event an earlier message intent of the batch already covers
+is dropped and its other events stay `unfinished` for the next wake, so an event
+is messaged at most once. Notes whose artifact is no longer readable leave later
 prompts.
 
 **Delivery.** `personal-agent-deliver` rechecks switch, pause, account and every

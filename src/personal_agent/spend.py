@@ -93,18 +93,12 @@ def mark_unknown(attempt_id: str) -> None:
     personal_agent_spend_repo().mark_unknown(attempt_id)
 
 
-def pinned_model(user_id: str) -> str:
-    from src.repositories import agents_repo, personal_agents_repo
-
-    binding = personal_agents_repo().get(user_id)
-    agent = agents_repo().get_by_id(str(binding["agent_id"])) if binding is not None else None
-    return str((agent or {}).get("model") or setting("model"))
+def wake_model() -> str:
+    return str(setting("model"))
 
 
 def admission_bound(user_id: str, model: str | None = None) -> Decimal:
-    return upper_bound_usd(
-        model or pinned_model(user_id), int(setting("max_input_tokens")), int(setting("max_output_tokens"))
-    )
+    return upper_bound_usd(model or wake_model(), int(setting("max_input_tokens")), int(setting("max_output_tokens")))
 
 
 def month_state(user_id: str, model: str | None = None) -> dict[str, Any]:

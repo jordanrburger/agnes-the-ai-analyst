@@ -59,6 +59,55 @@ def test_checkpoint_advances_only_when_all_members_terminal(world, pg_engine, mo
     assert _checkpoint(pg_engine) == batch["to_position"]
 
 
+def test_second_undecided_wake_closes_the_batch_as_unimportant(world, pg_engine, monkeypatch):
+    from src.personal_agent.batches import sweep
+
+    settings = setting_overrides(monkeypatch)
+    settings["max_model_calls"] = 1
+    pub = make_artifact(world)
+    share_event(pg_engine, pub["id"])
+    batch = claim_batch()
+
+    install_client(monkeypatch, [reply(tool("artifact_get", "t1", artifact_id=pub["id"]))])
+    assert run(batch, lease="lease_1")["state"] == "deferred"
+    assert sweep(datetime.now(UTC) + timedelta(hours=1)) == 1
+    install_client(monkeypatch, [reply(tool("artifact_get", "t1", artifact_id=pub["id"]))])
+
+    assert run(batch, job="job_2", lease="lease_2")["state"] == "done"
+    done = rows(pg_engine, "SELECT * FROM personal_agent_batches")[0]
+    assert set(done["dispositions"].values()) == {"unimportant"}
+    assert _checkpoint(pg_engine) == batch["to_position"]
+
+
+def test_an_event_already_messaged_in_the_wake_is_not_messaged_again(world, pg_engine, monkeypatch):
+    first = make_artifact(world, "First")
+    first_event = share_event(pg_engine, first["id"])
+    second_event = share_event(pg_engine, first["id"])
+    batch = claim_batch()
+    install_client(
+        monkeypatch,
+        [
+            reply(
+                tool("message_owner", "t1", artifact_id=first["id"], event_ids=[first_event], text="One"),
+                tool(
+                    "message_owner",
+                    "t2",
+                    artifact_id=first["id"],
+                    event_ids=[first_event, second_event],
+                    text="Both",
+                ),
+            ),
+            reply(text("done")),
+        ],
+    )
+
+    assert run(batch)["state"] == "deferred"
+
+    assert [o["text"] for o in rows(pg_engine, "SELECT text FROM personal_agent_outbox")] == ["One"]
+    held = rows(pg_engine, "SELECT dispositions FROM personal_agent_batches")[0]
+    assert sorted(held["dispositions"].values()) == ["messaged", "unfinished"]
+
+
 def test_one_open_batch_per_person(world, pg_engine):
     from src.repositories import personal_agent_batches_repo
 

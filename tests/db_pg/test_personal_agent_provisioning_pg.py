@@ -36,7 +36,7 @@ def test_provisioning_is_idempotent_and_keeps_pause(tmp_path, monkeypatch, pg_en
     assert agent["owner_user_id"] == "owner1"
     assert agent["memory_write_mode"] == "off"
     assert agent["is_default"] is False
-    assert agent["model"] == "claude-haiku-5-5"
+    assert agent["model"] is None
     assert agent["system_prompt"] == AGENT_INSTRUCTIONS
     agents_repo().update(first["agent_id"], system_prompt=" ")
     assert repair_instructions() == 1
