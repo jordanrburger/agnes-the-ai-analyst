@@ -58,7 +58,7 @@ def open_issue(repo: str) -> int | None:
             "--state",
             "open",
             "--search",
-            f'"{TITLE}" in:title',
+            f"{TITLE} in:title",
             "--json",
             "number,title",
         )
