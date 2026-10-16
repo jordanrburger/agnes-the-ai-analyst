@@ -248,6 +248,7 @@ class TestPolicyApi:
                     "limit": {"type": "integer"},
                     "channel": {"type": "string"},
                     "priority": {"type": "string", "enum": ["low", "high"]},
+                    "level": {"enum": [1, 2]},
                     "labels": {"type": "array", "items": {"type": "string"}},
                 },
             },
@@ -274,6 +275,13 @@ class TestPolicyApi:
             assert resp.json()["detail"]["code"] == "action_argument_type_mismatch", resp.text
         good = {"limit": {"fixed": 5}, "channel": {"allowed": ["C1", "C2"]}, "priority": {"fixed": "high"}}
         assert put(good).status_code == 200
+        assert put({"limit": {"fixed": 5.0}}).status_code == 200
+        assert put({"level": {"fixed": 1.0}}).status_code == 200
+        assert put({"level": {"fixed": True}}).status_code == 422
+        from src.agent_action_policy import argument_violation
+
+        assert argument_violation({"limit": {"fixed": 5.0}}, {"limit": 5}) is None
+        assert argument_violation({"limit": {"fixed": 1}}, {"limit": True}) is not None
 
     def test_the_action_tools_list_shows_reachable_tools_to_the_owner_only(self, tmp_path, monkeypatch, pg_engine):
         from app.auth.jwt import create_access_token

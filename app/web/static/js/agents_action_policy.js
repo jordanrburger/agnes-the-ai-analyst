@@ -84,6 +84,12 @@
 
   function rawOf(v) { return String(v); }
 
+  function encode(spec, kind, v) {
+    return kind === 'enum' ? String(spec.enum.indexOf(v)) : rawOf(v);
+  }
+
+  function optionLabel(v) { return typeof v === 'string' ? JSON.stringify(v) : rawOf(v); }
+
   function buildTool(tool, saved) {
     var props = (tool.input_schema && tool.input_schema.properties) || null;
     var args = [];
@@ -97,8 +103,8 @@
         var rule = savedRules[name];
         if (kind && rule && ruleFits(props[name], kind, rule)) {
           drafts[name] = rule.fixed !== undefined
-            ? { mode: 'fixed', fixed: rawOf(rule.fixed), allowed: [] }
-            : { mode: 'allowed', fixed: '', allowed: rule.allowed.map(rawOf) };
+            ? { mode: 'fixed', fixed: encode(props[name], kind, rule.fixed), allowed: [] }
+            : { mode: 'allowed', fixed: '', allowed: rule.allowed.map(function (v) { return encode(props[name], kind, v); }) };
         } else if (kind) {
           drafts[name] = { mode: 'none', fixed: '', allowed: [] };
           if (rule) kept[name] = rule;
@@ -147,6 +153,18 @@
     });
   }
 
+  function reloadTools(a) {
+    if (!S || S.state !== 'ready' || S.agent.id !== a.id) return Promise.resolve();
+    var g = gen;
+    var pending;
+    try { pending = compose(); } catch (_e) { pending = S.policy; }
+    return api(agentUrl('/action-tools')).then(function (res) {
+      if (g !== gen || !S) return;
+      S.view = buildState(pending, (res && res.tools) || []);
+      refresh();
+    }).catch(function () {});
+  }
+
   function close() {
     gen += 1;
     S = null;
@@ -165,8 +183,8 @@
 
   function valueInputHtml(arg, attrs, current) {
     if (arg.kind === 'enum') {
-      return '<select ' + attrs + '>' + arg.spec.enum.map(function (v) {
-        return optionHtml(rawOf(v), rawOf(v), current === rawOf(v));
+      return '<select ' + attrs + '>' + arg.spec.enum.map(function (v, i) {
+        return optionHtml(String(i), optionLabel(v), current === String(i));
       }).join('') + '</select>';
     }
     if (arg.kind === 'boolean') {
@@ -183,10 +201,10 @@
   function allowedInputHtml(arg, base, draft) {
     if (arg.kind === 'enum' || arg.kind === 'boolean') {
       var options = arg.kind === 'boolean' ? [true, false] : arg.spec.enum;
-      return '<div class="ag-row-desc">' + options.map(function (v) {
-        var raw = rawOf(v);
+      return '<div class="ag-row-desc">' + options.map(function (v, i) {
+        var raw = arg.kind === 'boolean' ? rawOf(v) : String(i);
         return '<label class="ag-sch-en"><input type="checkbox" ' + base + ' data-ap-opt="' + esc(raw) + '"' +
-          (draft.allowed.indexOf(raw) >= 0 ? ' checked' : '') + '> ' + esc(raw) + '</label>';
+          (draft.allowed.indexOf(raw) >= 0 ? ' checked' : '') + '> ' + esc(optionLabel(v)) + '</label>';
       }).join(' ') + '</div>';
     }
     return '<textarea rows="3" ' + base + ' data-ap-list placeholder="One value per line">' +
@@ -307,7 +325,12 @@
 
   function refresh() {
     var host = document.querySelector('[data-ap-body]');
-    if (host && S) host.innerHTML = body();
+    if (host && S) {
+      host.innerHTML = body();
+      if (S.busy) {
+        Array.prototype.forEach.call(host.querySelectorAll('input,select,textarea,button'), function (el) { el.disabled = true; });
+      }
+    }
     var sec = document.querySelector('[data-sec="' + KEY + '"]');
     var sum = sec && sec.querySelector('.ag-sec-sum');
     if (sum) sum.textContent = summary();
@@ -326,9 +349,9 @@
       if (raw.trim() === '' || !isFinite(n) || (arg.kind === 'integer' && Math.floor(n) !== n)) throw new Error(arg.name + ': enter a ' + (arg.kind === 'integer' ? 'whole number' : 'number'));
       return n;
     }
-    var hit = arg.spec.enum.filter(function (o) { return rawOf(o) === raw; });
-    if (!hit.length) throw new Error(arg.name + ': choose one of the listed values');
-    return hit[0];
+    var idx = Number(raw);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= arg.spec.enum.length) throw new Error(arg.name + ': choose one of the listed values');
+    return arg.spec.enum[idx];
   }
 
   function compose() {
@@ -352,7 +375,7 @@
         }
         var lines = (arg.kind === 'enum' || arg.kind === 'boolean')
           ? d.allowed
-          : d.allowed.map(function (s) { return s.trim(); }).filter(Boolean);
+          : d.allowed.filter(function (s) { return s !== ''; });
         if (!lines.length) throw new Error(model.tool.name + ' / ' + arg.name + ': give at least one allowed value');
         rules[arg.name] = { allowed: lines.map(function (raw) { return typed(arg, raw); }) };
       });
@@ -402,7 +425,7 @@
 
   function onChange(ev) {
     var el = ev.target;
-    if (!S || !S.view || !el.hasAttribute || !el.hasAttribute('data-ap-tool')) return;
+    if (!S || S.busy || !S.view || !el.hasAttribute || !el.hasAttribute('data-ap-tool')) return;
     clearMessages();
     if (el.hasAttribute('data-ap-toggle')) {
       S.view.on[el.getAttribute('data-ap-tool')] = !!el.checked;
@@ -416,7 +439,7 @@
       draft.mode = el.value;
       var arg = model.args.filter(function (x) { return x.name === el.getAttribute('data-ap-arg'); })[0];
       if (draft.mode === 'fixed' && draft.fixed === '' && (arg.kind === 'boolean' || arg.kind === 'enum')) {
-        draft.fixed = arg.kind === 'boolean' ? 'true' : rawOf(arg.spec.enum[0]);
+        draft.fixed = arg.kind === 'boolean' ? 'true' : '0';
       }
       refresh();
     } else if (el.hasAttribute('data-ap-fixed')) {
@@ -430,7 +453,7 @@
 
   function onInput(ev) {
     var el = ev.target;
-    if (!S || !S.view || !el.hasAttribute || !el.hasAttribute('data-ap-tool')) return;
+    if (!S || S.busy || !S.view || !el.hasAttribute || !el.hasAttribute('data-ap-tool')) return;
     var model = modelOf(el);
     var draft = model && model.drafts[el.getAttribute('data-ap-arg')];
     if (!draft) return;
@@ -446,6 +469,7 @@
     KEY: KEY,
     open: open,
     close: close,
+    reloadTools: reloadTools,
     sectionsHtml: sectionsHtml
   };
 })(window, document);
