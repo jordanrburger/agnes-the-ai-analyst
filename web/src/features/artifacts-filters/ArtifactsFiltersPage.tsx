@@ -24,7 +24,7 @@ import {
 import { appliedCount, applyFacets, type FacetSelection } from '../../patterns/facets'
 import { plural } from './format'
 import { T } from './styles'
-import type { ArtifactPatch, ArtifactRowData, FacetQuery } from './types'
+import type { ArtifactRowData, FacetQuery } from './types'
 import {
   KEYS,
   NEW_REPORT_PATH,
@@ -33,15 +33,12 @@ import {
   isNoDefaultChannel,
   type FiltersApi,
 } from './api'
-import { ArtifactDrawer } from './ArtifactDrawer'
 import {
   ArtifactCard,
   readerUrl,
   toggleCheck,
   columns,
   ownerName,
-  type DetailsFocus,
-  type FocusRequest,
   type RowContext,
 } from './columns'
 import {
@@ -118,7 +115,6 @@ const NARROW_QUERY = '(max-width: 760px)'
 const COMPACT_TABLE_MAX = 1100
 const DOCK_MIN = 1100
 const DRAWER_WIDTH = 400
-const SHARING_QUERIES = new Set(['shares', 'share-groups', 'people'])
 const AUTO_PAGES = 4
 const RENDER_STEP = 50
 const EXAMPLES_NOTES: Partial<Record<Place, string>> = {
@@ -223,7 +219,6 @@ export function ArtifactsFiltersPage({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const width = useWidth(rootRef)
   const compactTable = width !== null && width < COMPACT_TABLE_MAX
-  const docked = (width === null || width >= DOCK_MIN) && Boolean(search.sel)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const place = placeOf(search)
   const selectedTags = tagsOf(search)
@@ -321,6 +316,13 @@ export function ArtifactsFiltersPage({
   const isDesignSystems = place === 'design-systems'
   const isContentSystems = place === 'content-systems'
   const isLibrary = isDesignSystems || isContentSystems
+  const docked = (width === null || width >= DOCK_MIN) && isLibrary && Boolean(search.sel)
+  const legacySel = !isLibrary ? search.sel : undefined
+  const legacyBack = encodeURIComponent(searchHref({ ...search, sel: undefined }))
+  useEffect(() => {
+    if (legacySel)
+      window.location.replace(`/artifacts/${encodeURIComponent(legacySel)}?return=${legacyBack}`)
+  }, [legacySel, legacyBack])
   const list = useInfiniteQuery({
     queryKey: KEYS.list(query),
     queryFn: ({ pageParam }) => api.list({ ...query, offset: pageParam }),
@@ -559,11 +561,6 @@ export function ArtifactsFiltersPage({
   const [watchDialogOpen, setWatchDialogOpen] = useState(false)
   const [pendingWatches, setPendingWatches] = useState<ArtifactRowData[]>([])
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEYS.all })
-  const refreshAfterSharing = () =>
-    queryClient.invalidateQueries({
-      queryKey: KEYS.all,
-      predicate: (query) => !SHARING_QUERIES.has(String(query.queryKey[1])),
-    })
   const fail = (error: unknown) => {
     if (isNoDefaultChannel(error)) setNeedsChannel(true)
     else toast.error(readableError(error))
@@ -611,12 +608,6 @@ export function ArtifactsFiltersPage({
       return refresh()
     },
   })
-  const settings = useMutation({
-    mutationFn: ({ row, body }: { row: ArtifactRowData; body: ArtifactPatch }) =>
-      api.patch(row.id, body),
-    onSuccess: () => refresh(),
-    onError: fail,
-  })
   const setStatus = useMutation({
     mutationFn: ({ row, status }: { row: ArtifactRowData; status: 'final' | 'draft' }) =>
       api.patch(row.id, { status }),
@@ -639,9 +630,8 @@ export function ArtifactsFiltersPage({
   })
   const restore = useMutation({
     mutationFn: (row: ArtifactRowData) => api.restore(row.id),
-    onSuccess: (_d, row) => {
+    onSuccess: () => {
       toast.success('Restored as a draft')
-      if (place === 'trash' && search.sel === row.id) patch({ sel: undefined })
       return refresh()
     },
     onError: fail,
@@ -667,35 +657,9 @@ export function ArtifactsFiltersPage({
   }, [scopeKey])
   const [reveal, setReveal] = useState({ key: scopeKey, count: RENDER_STEP })
   const shownCount = reveal.key === scopeKey ? reveal.count : RENDER_STEP
-  const [focusRequest, setFocusRequest] = useState<FocusRequest | undefined>()
-  const focusSeq = useRef(0)
-  const selectedFromList =
-    search.sel && !isLibrary ? loaded.find((r) => r.id === search.sel) : undefined
-  const one = useQuery({
-    queryKey: KEYS.one(search.sel ?? ''),
-    queryFn: () => api.one(search.sel ?? ''),
-    enabled: Boolean(search.sel) && !isLibrary && !selectedFromList && !list.isPending,
-  })
-  const selectedRow = selectedFromList ?? one.data ?? null
-  const versions = useQuery({
-    queryKey: KEYS.versions(search.sel ?? ''),
-    queryFn: () => api.versions(search.sel ?? ''),
-    enabled: Boolean(selectedRow),
-    staleTime: 30_000,
-  })
-  const showDetails = (row: ArtifactRowData, focus?: DetailsFocus) => {
-    if (focus) {
-      focusSeq.current += 1
-      setFocusRequest({ focus, seq: focusSeq.current, id: row.id })
-    }
-    patch({ sel: row.id })
-  }
-  const focusDrawerOnOpen = useRef(false)
-  focusDrawerOnOpen.current = docked && focusRequest?.focus !== 'tags'
   useEffect(() => {
     if (search.sel) {
       lastOpened.current = search.sel
-      if (focusDrawerOnOpen.current) drawerRef.current?.focus({ preventScroll: true })
       return
     }
     const id = lastOpened.current
@@ -708,45 +672,10 @@ export function ArtifactsFiltersPage({
       searchRef.current
     target?.focus({ preventScroll: true })
   }, [search.sel])
-  const detailsHref = (row: ArtifactRowData) => searchHref({ ...search, sel: row.id })
-  const settingsHref = (row: ArtifactRowData) =>
+  const detailsHref = (row: ArtifactRowData, hash?: string) =>
     `/artifacts/${encodeURIComponent(row.id)}?return=${encodeURIComponent(
-      searchHref({ ...search, sel: row.id }),
-    )}`
-  const rename = useMutation({
-    mutationFn: ({ row, title }: { row: ArtifactRowData; title: string }) =>
-      api.rename(row.id, title),
-    onSuccess: () => {
-      toast.success('Renamed')
-      return refresh()
-    },
-    onError: fail,
-  })
-  const editTags = useMutation({
-    scope: { id: 'artifact-tags' },
-    mutationFn: ({
-      row,
-      add,
-      remove,
-    }: {
-      row: ArtifactRowData
-      add?: string[]
-      remove?: string[]
-    }) => api.setTags(row.id, { add, remove }),
-    onSuccess: (_d, { row, remove }) => {
-      const removed = remove?.[0]
-      if (removed)
-        toast.success(`Removed tag “${removed}”`, {
-          id: `tags-${row.id}`,
-          action: {
-            label: 'Undo',
-            onClick: () => editTags.mutate({ row, add: [removed] }),
-          },
-        })
-      return refresh()
-    },
-    onError: fail,
-  })
+      searchHref({ ...search, sel: undefined }),
+    )}${hash ? `#${hash}` : ''}`
   const bulk = useMutation({
     mutationFn: async ({
       action,
@@ -831,8 +760,6 @@ export function ArtifactsFiltersPage({
             : undefined,
       })
       const doneIds = new Set(done.map((row) => row.id))
-      const leaves = action === 'restore' || (action === 'trash' && place !== 'trash')
-      if (leaves && search.sel && doneIds.has(search.sel)) patch({ sel: undefined })
       if (done.length > 0)
         setChecked((prev) => new Set([...prev].filter((id) => !doneIds.has(id) && failed > 0)))
       return refresh()
@@ -859,7 +786,6 @@ export function ArtifactsFiltersPage({
     me,
     activeTags: selectedTags,
     show: (property) => shows(display, property),
-    selectedId: search.sel,
     checked,
     onCheck: (row, on) =>
       setChecked((prev) => {
@@ -868,9 +794,7 @@ export function ArtifactsFiltersPage({
         else next.delete(row.id)
         return next
       }),
-    onShowDetails: showDetails,
     detailsHref,
-    settingsHref,
     watchPendingId: watch.isPending ? (watch.variables?.id ?? null) : null,
     onWatch: (row) => {
       if (!watch.isPending) watch.mutate(row)
@@ -1091,9 +1015,8 @@ export function ArtifactsFiltersPage({
           if (checked.size > 0) return toggleCheck(row, ctx)
           const url = readerUrl(row)
           if (url) window.open(url, '_blank', 'noopener,noreferrer')
-          else showDetails(row)
+          else window.location.assign(detailsHref(row))
         }}
-        selectedKey={search.sel}
         footer={footer}
         groups={groupRows(drawn, display.group, me, [...selectedTags, ...tags.map((t) => t.tag)])}
       />
@@ -1245,14 +1168,12 @@ export function ArtifactsFiltersPage({
 
   const contentSystemOpen = isContentSystems && Boolean(search.sel)
   const designSystemOpen = isDesignSystems && Boolean(search.sel)
-  const drawerOpen = Boolean(search.sel)
+  const drawerOpen = designSystemOpen || contentSystemOpen
   const drawerLabel = designSystemOpen
     ? 'Design system'
-    : !contentSystemOpen
-      ? 'Artifact details'
-      : selectedContentSystem?.content_kind === 'style'
-        ? 'Writing style'
-        : 'Document type'
+    : selectedContentSystem?.content_kind === 'style'
+      ? 'Writing style'
+      : 'Document type'
   const renderDrawer = (inSheet: boolean) =>
     designSystemOpen ? (
       selectedDesignSystem ? (
@@ -1311,54 +1232,6 @@ export function ArtifactsFiltersPage({
           }
         />
       )
-    ) : drawerOpen && selectedRow ? (
-      <ArtifactDrawer
-        inSheet={inSheet}
-        row={selectedRow}
-        me={me}
-        focusRequest={focusRequest}
-        onFocusHandled={() => setFocusRequest(undefined)}
-        api={api}
-        versions={versions.data?.data}
-        tagCounts={tags}
-        settingsHref={settingsHref(selectedRow)}
-        busy={watch.isPending}
-        patching={settings.isPending}
-        onPatch={(body) => settings.mutate({ row: selectedRow, body })}
-        onClose={() => patch({ sel: undefined })}
-        onWatch={() => watch.mutate(selectedRow)}
-        onCopyLink={() => copyLink(selectedRow)}
-        onRename={(title) => rename.mutate({ row: selectedRow, title })}
-        statusPending={
-          setStatus.isPending && setStatus.variables?.row.id === selectedRow.id
-            ? setStatus.variables.status
-            : undefined
-        }
-        onSetStatus={(status) => {
-          if (!setStatus.isPending) setStatus.mutate({ row: selectedRow, status })
-        }}
-        onSetTags={({ add, remove }) => editTags.mutateAsync({ row: selectedRow, add, remove })}
-        onSharingChanged={refreshAfterSharing}
-        onTrash={() => trash.mutate(selectedRow)}
-        onRestore={() => restore.mutate(selectedRow)}
-      />
-    ) : drawerOpen && (one.isPending || list.isPending) ? (
-      <StateView state="loading" message="Loading details…" />
-    ) : drawerOpen ? (
-      <StateView
-        state="not_found"
-        message="This artifact is not in the list you can see."
-        action={
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            onClick={() => patch({ sel: undefined })}
-          >
-            Close
-          </Button>
-        }
-      />
     ) : null
 
   const bulkBar =

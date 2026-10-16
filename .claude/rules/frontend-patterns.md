@@ -118,7 +118,7 @@ A list splits its controls by job, one control per job, in this order:
 3. **Display** (`DisplayMenu`, `IndexPage` `display`): how results look, never which records. Layout, Ordering (sort lives only here), Grouping, fields shown.
 4. **Act**: in the page header, never the toolbar. The same header rule holds on every page type: at most one `secondaryAction`, then `primaryAction`, then the ⋯ `menu`. Several things to create become one `New` menu (`PrimaryActionButton` with `menu`). The free-form `PageHeader` `actions` slot and hand-built `h1.page-title` heads are frozen by `web/src/patterns/header-actions-guard.test.ts`; a list title's count goes in `PageHeader` `count`, an explainer button in `help` (it explains the page in a dialog; a docs link goes in the ⋯ `menu`).
 
-Show only what the list needs; a short list may have only search. The list state (view, search, filters, ordering) lives in the URL. The legacy `IndexPage` `filter` slot and `ExclusiveFacetFilter` are frozen by `web/src/patterns/list-toolbar-guard.test.ts` and `list-toolbar-baseline.json` (it only shrinks). The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`; the reasoning is D22 in `frontend-decisions.md`.
+A list beside the record it opens (`SplitView`) keeps the same jobs in `ListPaneHeader`: views as a `ToggleGroup` under the title, the search under the views, Filter and Display as icon actions beside the title. Show only what the list needs; a short list may have only search. The list state (view, search, filters, ordering) lives in the URL. The legacy `IndexPage` `filter` slot and `ExclusiveFacetFilter` are frozen by `web/src/patterns/list-toolbar-guard.test.ts` and `list-toolbar-baseline.json` (it only shrinks). The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`; the reasoning is D22 in `frontend-decisions.md`.
 
 `IndexPage` and `IndexSection` own list search: a page passes
 `search={{ label, value, onChange, searchText: (row) => string | string[] }}` and
@@ -147,6 +147,25 @@ component next to the route. The catalogue row is enforced by
 Storybook*). Changing an
 existing archetype re-verifies every page already built on it in the same
 change, since every consumer shares the one implementation.
+
+## A detail page says each thing once
+
+The full reasoning is D30 and D31 in `frontend-decisions.md`; the short form:
+
+- **Status once.** The header states it, and only when it isn't healthy; one `Note` explains it with the fix; sections and rows don't restate it (a row the note already covers shows only its dot and a muted time).
+- **No fact twice.** The header's one meta line is the summary (status, whose, who can use it, how many schedules); the sections below hold the detail and never repeat that line as prose. A description lives in one place, as the lead paragraph under the header, with no heading of its own.
+- **Actors get `ActorHeader`.** A record with a face and a live state (an agent) puts `ActorHeader` on top of one column (at most 640px wide); other records use `DetailPage` `header`. No eyebrow that repeats the status or the owner. Who can use the record is also its own one-line section (groups as small `ResourceChip` `kind="group"` chips, with Share).
+- **Notes with fixes.** Pass `actions` (the first is the fix) and `onDismiss`; `Note` draws the white fix button, the text actions and the ×. The heading says what happened; names and times go in the body. Several problems go in one note as a list (`items`), one row and one fix each; the × shows on hover or focus.
+- **Surfaces by role.** Open sections separated by space; a tint means something needs you; grey holds authored text; no border inside an open column or on a tint.
+- **Rows of activity** (runs, schedules, events) are `ActivityList`: the whole row opens it, one right edge, the time on the right; `table` for things with the same fields (schedules), `compact` for a short list under a row.
+- **Status by urgency.** Needs you, then failed, then running, then ready; a run in progress shows beside a more urgent status, never instead of it.
+- **A feed of runs or events** is `ActivityList` `layout="feed"` (D36): sticky period headers, one `ListRow` per event, consecutive identical items folded into one danger row, a listbox with one Tab stop and ↑/↓. Never a page's own grouping, fold or period code.
+- **A time or a date** is formatted by `web/src/patterns/moment.ts` (D35): `momentText`, `relativeAgo`, `periodLabel`, `groupByPeriod`; never `toLocaleTimeString`, `toLocaleDateString` or `Intl.DateTimeFormat` outside the patterns (`ux-dates.test.ts` enforces it).
+- **A panel beside the content** is `SidePanel` `docked` (D37): one header row (section `tabs` on the left, a `bar` of actions, Close), a fixed header over a scrolling body; on a phone the same props open the overlay sheet.
+- **A clickable row** (a run, an event, a schedule, a search result) is `ListRow` (D34): grows with its content, hover, selected and focus cover the whole row; never a `Button` with row content (one line, 36px at most) or a native `<button>`. An action such as Run now is its `action`, beside the row, never inside it. `list-row-guard.test.ts` rejects a `<Button` whose class names a row in features and routes; its baseline may only shrink.
+- **Status as a dot and a word** is `StatusMark`, with its words from `statusWords.ts` (D32): never a hand-drawn dot, a page's own colour map, a status glyph imported outside `web/src/patterns` or a new word for a state that already has one; map a run with `runStatus(status, report_kind)`.
+- **Empty sections** fold into one line ("No schedules · Add schedule", "Works with nothing yet · Attach data or skills"); the add action is there only for someone who can change it, and the section is left out when there is nothing to say and nothing to add.
+- **No machine values.** Cron, ids, slugs and ISO times go through a formatter and show raw only on hover; times are in the reader's clock.
 
 ## Filters come from the patterns
 

@@ -101,23 +101,6 @@ export const WithFooter: Story = {
   },
 }
 
-export const CustomResults: Story = {
-  render: () => (
-    <IndexResults<Dataset>
-      rows={DATASETS.slice(0, 3)}
-      state="ready"
-      messages={{ loading: 'Loading…', empty: 'No datasets.' }}
-      results={(rows) => (
-        <ul>
-          {rows.map((d) => (
-            <li key={d.id}>{d.name}</li>
-          ))}
-        </ul>
-      )}
-    />
-  ),
-}
-
 export const CustomResultsLoading: Story = {
   render: () => (
     <IndexResults<Dataset>
@@ -147,4 +130,21 @@ export const Failed: Story = {
 
 export const Blocked: Story = {
   args: { rows: undefined, state: 'blocked' },
+}
+
+export const CustomResults: Story = {
+  render: (args) => (
+    <IndexResults<Dataset>
+      messages={args.messages}
+      rows={DATASETS.slice(0, 3)}
+      state="ready"
+      results={(rows) => (
+        <ul>
+          {rows.map((d) => (
+            <li key={d.id}>{d.name}</li>
+          ))}
+        </ul>
+      )}
+    />
+  ),
 }

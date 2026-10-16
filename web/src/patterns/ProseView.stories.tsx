@@ -247,7 +247,7 @@ export const TypedBlocks: Story = {
 }
 
 export const ProseDocumentInDetailSection: Story = {
-  render: () => <ProseDocument blocks={DOC_BLOCKS} toc />,
+  render: () => <ProseDocument blocks={DOC_BLOCKS} />,
 }
 
 export const ProseHtmlInDetailSection: Story = {
