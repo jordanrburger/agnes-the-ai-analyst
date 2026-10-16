@@ -96,7 +96,14 @@ def test_agent_principal_prefers_the_caller_driving_the_turn():
 
 def test_features_carry_the_rail_gates():
     ctx = build_auth_context({"id": "u1", "email": "a@example.com"})
-    assert set(ctx.features) == {"can_chat", "can_agent_profiles", "can_news", "password_auth", "data_apps"}
+    assert set(ctx.features) == {
+        "can_chat",
+        "can_agent_profiles",
+        "can_news",
+        "can_agnes_features",
+        "password_auth",
+        "data_apps",
+    }
 
 
 def test_is_user_admin_failure_logs_a_warning(caplog, monkeypatch):

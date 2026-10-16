@@ -1296,6 +1296,12 @@ def get_onboarding_enabled() -> bool:
     return bool(switch_value("onboarding"))
 
 
+def get_agnes_features_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agnes_features"))
+
+
 def get_agent_profiles_enabled() -> bool:
     """Whether the Agent profiles surface (``/agents`` builder, the
     ``/api/v1/agents*`` management + runtime API, and the ``agnes agent`` /

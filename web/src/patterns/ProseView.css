@@ -334,7 +334,14 @@
 }
 
 .prose-view__diagram-canvas {
+  width: max-content;
   min-width: 40rem;
+}
+
+.prose-view__diagram-canvas svg {
+  flex: none;
+  max-width: none;
+  --line: var(--ds-text-secondary) !important;
 }
 
 .prose-view__divider {
