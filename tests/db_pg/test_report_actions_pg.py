@@ -864,20 +864,15 @@ def test_another_reader_cannot_answer_and_a_stale_approval_cannot_be_used(dispat
     assert action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"] is None
 
 
-def test_secret_arguments_are_masked_in_what_is_shown_but_the_approved_call_keeps_them(dispatch_env):
-    from src.artifacts import action_dispatch
-
+def test_a_call_carrying_a_credential_argument_is_refused_and_nothing_is_registered(dispatch_env):
     env = dispatch_env
-    secret = {**LINEAR_ARGS, "api_token": "s3cr3t", "nested": {"password": "hunter2", "note": "ok"}}
-    admitted = _admit(env, arguments=secret)
-    assert admitted.kind == "register"
-    shown = admitted.external_call["arguments"]
-    assert shown["api_token"] == "(hidden)" and shown["nested"] == {"password": "(hidden)", "note": "ok"}
-    assert "s3cr3t" not in str(admitted.external_call) and "hunter2" not in str(admitted.external_call)
-    row = env["dispatches"].get_by_approval(env["session_id"], "appr-1")
-    assert row["arguments"]["api_token"] == "s3cr3t"
-    assert row["args_hash"] == action_dispatch.normalize_arguments(secret).digest
-    assert "s3cr3t" not in str(action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"])
+    for secret in (
+        {**LINEAR_ARGS, "api_token": "s3cr3t"},
+        {**LINEAR_ARGS, "nested": [{"password": "hunter2"}]},
+    ):
+        assert _admit(env, arguments=secret).kind == "refuse"
+    assert env["dispatches"].open_for_run(env["run_id"]) is None
+    assert _admit(env).kind == "register"
 
 
 def test_a_tool_without_an_explicit_read_only_classification_counts_as_mutating():

@@ -100,17 +100,15 @@ SECRET_NAME = re.compile(
 )
 
 
-def mask_secrets(value: Any) -> Any:
-    from app.chat.approval_actions import MASKED
-
+def contains_secret(value: Any) -> bool:
     if isinstance(value, dict):
-        return {
-            name: (MASKED if SECRET_NAME.search(name) and item is not None else mask_secrets(item))
+        return any(
+            (SECRET_NAME.search(name) is not None and item is not None) or contains_secret(item)
             for name, item in value.items()
-        }
+        )
     if isinstance(value, list):
-        return [mask_secrets(item) for item in value]
-    return value
+        return any(contains_secret(item) for item in value)
+    return False
 
 
 def is_mutating(tool: dict[str, Any]) -> bool:
@@ -195,6 +193,8 @@ def admit(session_id: str, frame: dict[str, Any], generation: int) -> Admission:
         return _refuse_admission(f"The call cannot be approved: {exc}.")
     if not is_mutating(tool):
         return Admission("allow_read")
+    if contains_secret(normalized.value):
+        return _refuse_admission("The call carries a credential as an argument; connections supply their own.")
     if len(normalized.canonical.encode("utf-8")) > call_max_bytes():
         return _refuse_admission("The call is too large to show in full, so it cannot be approved.")
     if argument_violation(constraints, normalized.value):
@@ -203,7 +203,7 @@ def admit(session_id: str, frame: dict[str, Any], generation: int) -> Admission:
         "source": source.get("name") or source["id"],
         "tool": tool["exposed_name"],
         "tool_id": tool["tool_id"],
-        "arguments": mask_secrets(normalized.value),
+        "arguments": normalized.value,
         "args_hash": normalized.digest,
     }
     outcome, row = _repo().register_pending(

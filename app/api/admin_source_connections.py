@@ -201,6 +201,7 @@ _TOOL_UPSERT_FIELDS = (
     "input_schema",
     "description",
     "mutating",
+    "read_only_hint",
     "pii_fields",
     "rate_limit_pm",
     "schedule",
