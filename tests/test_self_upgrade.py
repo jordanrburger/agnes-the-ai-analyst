@@ -456,6 +456,17 @@ def test_windows_packaged_app_redirected_uv_tool_venv_is_uv_tool(monkeypatch):
 
 
 @pytest.mark.no_routing_override
+def test_windows_literal_uv_tool_prefix_is_uv_tool_when_realpath_follows_the_redirect(monkeypatch):
+    from cli.commands import self_upgrade as su
+
+    literal = _WIN_UV_TOOL_ROOT + "\\agnes-the-ai-analyst"
+    _as_windows_with_uv_tool_root(monkeypatch, literal)
+    redirected = {literal: _WIN_PACKAGED_ROAMING + "\\uv\\tools\\agnes-the-ai-analyst"}
+    monkeypatch.setattr("cli.commands.self_upgrade.os.path.realpath", lambda p: redirected.get(p, p))
+    assert su._classify_install_method() == ("uv-tool", {})
+
+
+@pytest.mark.no_routing_override
 @pytest.mark.parametrize(
     "prefix",
     ["C:\\work\\project\\.venv", _WIN_PACKAGED_ROAMING + "\\project\\.venv"],

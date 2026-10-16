@@ -372,6 +372,8 @@ def _python_is_uv_tool_install() -> bool:
         return True
     if sys.platform != "win32":
         return False
+    if _windows_path_is_within(sys.prefix, str(uv_tool_root)):
+        return True
     unredirected = _msix_unredirected_path(
         sys.prefix,
         local_appdata=os.environ.get("LOCALAPPDATA", ""),
