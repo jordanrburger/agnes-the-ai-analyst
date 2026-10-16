@@ -166,11 +166,15 @@ def _broad_local_run(config: pytest.Config) -> str | None:
     return f"`{arg}` collects the whole suite"
 
 
-def pytest_configure(config: pytest.Config) -> None:
+def pytest_sessionstart(session: pytest.Session) -> None:
     from scripts.ci import quarantine
 
+    config = session.config
     if quarantine.gating_run() or config.getoption("--quarantine"):
         config.pluginmanager.register(quarantine.QuarantinePlugin(quarantine.load()), "agnes-quarantine")
+
+
+def pytest_configure(config: pytest.Config) -> None:
     if hasattr(config, "workerinput") or _running_in_ci() or config.getoption("--broad-local"):
         return
     if config.getoption("collectonly"):
