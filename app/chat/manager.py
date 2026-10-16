@@ -3116,7 +3116,6 @@ class ChatManager:
         if live is None:
             return
         entries = list(live.sinks)
-        live.sinks.clear()
         for entry in entries:
             try:
                 await entry.sink.send_json(
@@ -3132,6 +3131,7 @@ class ChatManager:
                 await entry.sink.close()
             except Exception:
                 logger.debug("closing a revoked sink failed for %s", chat_id)
+            await self.detach_sink(chat_id, entry.sink)
 
     def _is_main_conversation_id(self, chat_id: str) -> bool:
         from app.chat.agent_conversations import is_main_conversation
