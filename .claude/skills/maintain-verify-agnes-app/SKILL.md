@@ -79,9 +79,11 @@ comments in scripts, nothing that ships in the image, no CHANGELOG fragment.
       than hope.
    2. Evidence survives every cleanup: check it is listed by
       `scripts/cleanup.sh`, do not assume.
-   3. Nothing a drive started outlives it: `preview_stop` or kill the
-      background launch, `scripts/cleanup.sh`, then `lsof -nP -iTCP:9100
-      -iTCP:55100 -sTCP:LISTEN` prints nothing. Never kill by process name.
+   3. Nothing a drive started outlives it: `preview_stop` every preview you
+      started (`agnes-verify`, `agnes-verify-chat`, and `kai-engine-stub` on
+      port 3000), `scripts/cleanup.sh`, then `lsof -nP -iTCP:9100
+      -iTCP:55100 -iTCP:3000 -sTCP:LISTEN` prints nothing. Never kill by
+      process name.
 
    A Doctor failure caused by a stale helper is drift: fix it within edit
    scope and retry once, restarting only what the fix invalidated, before

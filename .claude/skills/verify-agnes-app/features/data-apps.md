@@ -29,8 +29,11 @@ Preconditions:
   answers `data_apps.enabled cannot be changed here`, and adding it to the
   run's base `instance.yaml` is not read until a restart. Launch in the
   background instead of through `preview_start`:
-  `AGNES_DATA_APPS_ENABLED=true AGNES_VERIFY_SKIP_WEB_BUILD=1 nohup .claude/skills/verify-agnes-app/scripts/launch.sh >"$TMPDIR/agnes-verify-9100/launch.log" 2>&1 &`
-  (skip the build only when a bundle exists), then poll `/api/health`.
+  `mkdir -p "$TMPDIR/agnes-verify-9100" && AGNES_DATA_APPS_ENABLED=true AGNES_VERIFY_SKIP_WEB_BUILD=1 nohup .claude/skills/verify-agnes-app/scripts/launch.sh >"$TMPDIR/agnes-verify-9100/launch.log" 2>&1 &`
+  (the `mkdir` is needed on a fresh run: the shell opens the log before
+  `launch.sh` creates the run dir; skip the build only when a bundle exists),
+  then poll `/api/health`. Stop it with `scripts/cleanup.sh`, which kills the
+  PID in `uvicorn.pid`.
 - `doctor: OK`, and `curl http://127.0.0.1:9100/api/data-apps` answers `[]`
   (without the switch it answers `{"detail":"data_apps_disabled"}`).
 - A group to share with, for example `cli admin group create verify-team`.

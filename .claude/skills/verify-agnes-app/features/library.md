@@ -25,7 +25,8 @@ use.
 Preconditions:
 
 - `doctor: OK`. A fresh instance has no Knowledge rows and five built-in
-  plugins under Capabilities, four of them already in the stack.
+  plugins under Capabilities, three of them already in the stack
+  (`Agents use it: 3`).
 
 - **List.** `cli library list` prints `Knowledge: 0   Capabilities: 5` and a
   `Plugins (5)` section; `agnes-analyst` and `agnes-operator` read
