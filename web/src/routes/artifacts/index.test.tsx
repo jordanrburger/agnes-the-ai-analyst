@@ -352,9 +352,9 @@ describe('ArtifactsFiltersPage', () => {
       },
     })
     await screen.findByText('Rough notes')
-    await user.click(screen.getAllByRole('link', { name: /^Design systems/ })[0] as HTMLElement)
-    await waitFor(() => expect(history.location.search).toContain('view=design-systems'))
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Design systems')
+    await user.click(screen.getAllByRole('link', { name: /^Systems/ })[0] as HTMLElement)
+    await waitFor(() => expect(history.location.search).toContain('view=systems'))
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Systems')
     await user.click(await screen.findByRole('link', { name: 'Executive Report' }))
     await waitFor(() => expect(history.location.search).toContain('sel=exec-report'))
     const details = await screen.findByRole('complementary', { name: 'Design system' })
@@ -364,7 +364,8 @@ describe('ArtifactsFiltersPage', () => {
       expect(link).toHaveAttribute('href', 'https://artifacts.example.com/ds/exec-report')
     await user.click(within(details).getByRole('button', { name: 'Close details' }))
     await waitFor(() => expect(history.location.search).not.toContain('sel='))
-    await user.click(screen.getByRole('button', { name: 'New design system' }))
+    await user.click(screen.getByRole('button', { name: 'New' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'New design system' }))
     expect(await screen.findByText(/agnes design-system create/)).toBeInTheDocument()
     await user.type(await screen.findByLabelText('Name'), 'Board pack')
     expect(screen.getByLabelText('Short name for links')).toHaveValue('board-pack')
@@ -597,7 +598,7 @@ describe('ArtifactsFiltersPage', () => {
     open.mockRestore()
   })
 
-  it('lists content systems in their own tab, document types before writing styles', async () => {
+  it('lists design systems, then document types, then writing styles on the Systems tab', async () => {
     const user = userEvent.setup()
     const { history } = mount({
       'GET /api/content-systems': () =>
@@ -644,8 +645,8 @@ describe('ArtifactsFiltersPage', () => {
         }),
     })
     await screen.findByText('Rough notes')
-    await user.click(screen.getByRole('link', { name: /Content systems/ }))
-    await waitFor(() => expect(history.location.search).toContain('view=content-systems'))
+    await user.click(screen.getByRole('link', { name: /^Systems/ }))
+    await waitFor(() => expect(history.location.search).toContain('view=systems'))
     const report = await screen.findByRole('link', { name: 'Data report' })
     expect(
       screen
@@ -664,12 +665,13 @@ describe('ArtifactsFiltersPage', () => {
       await within(dialog).findByRole('combobox', { name: 'Document type' }),
     ).toHaveTextContent('Data report')
     await user.keyboard('{Escape}')
-    expect(screen.queryByRole('button', { name: 'Add worked examples' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Add content system' }))
+    expect(screen.queryByRole('button', { name: 'Add examples' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'New' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Add content system' }))
     expect(await screen.findByRole('dialog', { name: 'Add content system' })).toBeInTheDocument()
   }, 20_000)
 
-  it('the content systems tab lists every content system, past one page', async () => {
+  it('an old content systems link opens the Systems tab and lists every content system, past one page', async () => {
     const rows = Array.from({ length: 250 }, (_, i) => ({
       ref: `store/system-${i}@1`,
       kind: 'store',
@@ -695,7 +697,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(await screen.findByText('System 249')).toBeInTheDocument()
   })
 
-  it('an admin imports the worked examples from the content systems tab', async () => {
+  it('an admin imports the worked examples from the Systems tab', async () => {
     const user = userEvent.setup()
     let imports = 0
     mount(
@@ -714,7 +716,8 @@ describe('ArtifactsFiltersPage', () => {
       '/artifacts?view=content-systems',
       true,
     )
-    await user.click(await screen.findByRole('button', { name: 'Add worked examples' }))
+    await user.click(await screen.findByRole('button', { name: 'Add examples' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Add worked examples' }))
     await waitFor(() => expect(imports).toBe(1))
   })
 
@@ -908,7 +911,7 @@ describe('ArtifactsFiltersPage', () => {
       'aria-current',
       'page',
     )
-    expect(within(tabs).getByRole('link', { name: 'Design systems' })).toBeInTheDocument()
+    expect(within(tabs).getByRole('link', { name: 'Systems' })).toBeInTheDocument()
     expect(within(tabs).getByRole('link', { name: 'Trash' })).toBeInTheDocument()
     expect(screen.queryByRole('complementary', { name: 'Artifacts sections' })).toBeNull()
     await user.click(within(tabs).getByRole('link', { name: 'Watching' }))

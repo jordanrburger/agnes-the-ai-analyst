@@ -35,7 +35,7 @@ function palette(swatches: Swatches): string[] {
 
 const FONTS_STYLESHEET = '/static/artifacts/fonts/fonts.css'
 
-function useDesignSystemFonts(links: readonly string[] = []) {
+export function useDesignSystemFonts(links: readonly string[] = []) {
   const hrefs = JSON.stringify([FONTS_STYLESHEET, ...links])
   useEffect(() => {
     const loaded = new Set(
@@ -181,14 +181,14 @@ export function designSystemChatPrompt(row: DesignSystemRow): string {
 }
 
 function designSystemHref(row: DesignSystemRow): string {
-  return `/artifacts?view=design-systems&sel=${encodeURIComponent(designSystemKey(row))}`
+  return `/artifacts?view=systems&sel=${encodeURIComponent(designSystemKey(row))}`
 }
 
 function plainClick(event: MouseEvent<HTMLElement>): boolean {
   return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
 }
 
-function DesignSystemCard({
+export function DesignSystemCard({
   row,
   selected,
   onSelect,

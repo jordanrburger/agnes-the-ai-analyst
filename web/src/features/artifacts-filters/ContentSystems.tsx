@@ -45,7 +45,7 @@ export function contentSystemHref(row: ContentSystemRow): string {
   return `/artifacts/content-systems/${row.kind === 'starter' ? contentSystemKey(row) : row.ref}`
 }
 
-const isStyle = (row: ContentSystemRow) => row.content_kind === 'style'
+export const isStyle = (row: ContentSystemRow) => row.content_kind === 'style'
 
 export function contentSystemChatPrompt(row: ContentSystemRow): string {
   return isStyle(row)
@@ -57,7 +57,7 @@ function plainClick(event: MouseEvent<HTMLElement>): boolean {
   return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
 }
 
-function ContentSystemCard({
+export function ContentSystemCard({
   row,
   selected,
   onSelect,
@@ -226,7 +226,7 @@ export function withLinks(
     parts.push(
       <a
         key={match.index}
-        href={`/artifacts?view=content-systems&sel=${encodeURIComponent(contentSystemKey(target))}`}
+        href={`/artifacts?view=systems&sel=${encodeURIComponent(contentSystemKey(target))}`}
         onClick={(event) => {
           if (!plainClick(event)) return
           event.preventDefault()
@@ -389,7 +389,7 @@ const LAYERS = [
   },
   {
     title: 'Design system',
-    href: '/artifacts?view=design-systems',
+    href: '/artifacts?view=systems',
     text: 'How it looks: colours, fonts and components.',
     example: 'Executive report: navy and gold, serif headings.',
   },

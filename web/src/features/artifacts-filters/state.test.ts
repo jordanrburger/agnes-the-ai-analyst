@@ -75,12 +75,23 @@ describe('validateSearch', () => {
     expect(validateSearch({ v: 'v123', view: 'mine' })).toEqual({ view: 'mine', v: 'v123' })
   })
 
-  it('treats design systems as a place with only a search', () => {
-    expect(validateSearch({ view: 'design-systems', q: 'memo', owner: 'You', live: '1' })).toEqual({
-      view: 'design-systems',
+  it('treats systems as a place with only a search', () => {
+    expect(validateSearch({ view: 'systems', q: 'memo', owner: 'You', live: '1' })).toEqual({
+      view: 'systems',
       q: 'memo',
     })
-    expect(placeOf({ view: 'design-systems' })).toBe('design-systems')
+    expect(placeOf({ view: 'systems' })).toBe('systems')
+  })
+
+  it('opens old design and content system links on the Systems tab', () => {
+    expect(validateSearch({ view: 'design-systems', sel: 'brand' })).toEqual({
+      view: 'systems',
+      sel: 'brand',
+    })
+    expect(validateSearch({ view: 'content-systems', q: 'report' })).toEqual({
+      view: 'systems',
+      q: 'report',
+    })
   })
 
   it('treats tags as a filter of several values, matching all of them unless asked for any', () => {
@@ -262,11 +273,11 @@ describe('display layout', () => {
   })
 })
 
-describe('content systems tab', () => {
-  it('keeps only a search on the content systems tab, like design systems', async () => {
+describe('systems tab', () => {
+  it('keeps only a search on the systems tab', async () => {
     const { validateSearch, placeOf } = await import('./state')
-    const search = validateSearch({ view: 'content-systems', q: 'report', state: 'Final' })
-    expect(search).toEqual({ view: 'content-systems', q: 'report' })
-    expect(placeOf(search)).toBe('content-systems')
+    const search = validateSearch({ view: 'systems', q: 'report', state: 'Final' })
+    expect(search).toEqual({ view: 'systems', q: 'report' })
+    expect(placeOf(search)).toBe('systems')
   })
 })

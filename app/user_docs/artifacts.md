@@ -47,7 +47,7 @@ There are four ways in:
 
 A **design system** gives an artifact your organization's colours, fonts and
 components. Browse the available ones at
-[Design systems](/artifacts?view=design-systems). Each card shows the
+[Systems](/artifacts?view=systems), under **Design systems**. Each card shows the
 system's colours and a type sample. Select one to see its details beside the list, a prompt to give your agent, **Use in new artifact**
 and its style guide. A new version keeps the design
 system of the version it was based on; change it, or remove it, only when
@@ -96,9 +96,9 @@ agnes content-system check agnes/plain-language@1 --markdown report.md --languag
 agnes artifact create --markdown report.md --content-system agnes/data-report@2 --writing-style agnes/plain-language@1
 ```
 
-Browse them all under [Content systems](/artifacts?view=content-systems), a
-tab of the Artifacts page, in two groups: **Document types** and **Writing
-styles**. The ⓘ beside the title explains how the three choices fit together.
+Browse them all under [Systems](/artifacts?view=systems), a
+tab of the Artifacts page, in the **Document types** and **Writing
+styles** groups below the design systems. The ⓘ beside the title explains how the three choices fit together.
 Each card says when to use it. Select one to see its details beside the list:
 what it is for, what it is a good fit and not a fit for, a document type's
 outline or a writing style's limits, **Copy chat prompt** to ask your agent for
@@ -111,15 +111,15 @@ and what to use instead, before-and-after examples and its checklist, and for a
 built-in style the same article written in that style. When an administrator has
 imported the worked examples, a document type's page also links **Open the
 example artifact**, and a style's page links the showcase article opened on that
-style. Administrators add them with **Add worked examples** on the
-Content systems tab; importing never overwrites an example someone changed.
+style. Administrators add them with **Add examples › Add worked examples** on the
+Systems tab; importing never overwrites an example someone changed.
 
 To add your own, choose **Add content system**. A content system is best
 written with an AI agent (Claude Code, Codex or the {{ brand }} chat): describe
 whether you want a document type or a writing style and who reads the result, and the agent drafts it following the
 `artifact-content-systems` skill, checks it, and publishes it to the Store. The
-panel has a ready prompt to copy. Likewise, **New design system** on the
-[Design systems](/artifacts?view=design-systems) tab leads with a prompt for
+panel has a ready prompt to copy. Likewise, **New › New design system** on the
+[Systems](/artifacts?view=systems) tab leads with a prompt for
 building one with an agent, and still offers an empty design system if you
 prefer to start from scratch.
 
@@ -669,8 +669,8 @@ several tags appears under each of them, and tags are ordered as in your
 choices in this browser, and **Reset to default** brings back the usual view.
 **New artifact** opens a dialog to upload an HTML or Markdown file or paste
 Markdown, with who can open the link, a document type, a writing style and a
-design system. Publishing opens the new artifact. On the Design systems tab,
-**New design system** creates a design system instead.
+design system. Publishing opens the new artifact. On the Systems tab,
+**New › New design system** creates a design system instead.
 
 **What can artifacts do?** (the ⓘ button) shows six situations, each with a
 prompt to copy and hand your assistant. When All I can see or My

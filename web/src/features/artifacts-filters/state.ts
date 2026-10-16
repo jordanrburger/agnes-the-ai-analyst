@@ -3,23 +3,18 @@ import type { ArtifactRowData, ListQuery } from './types'
 
 export type Scope = 'all' | 'mine' | 'shared' | 'instance'
 export type Sort = 'updated' | 'created' | 'title' | 'opens' | 'relevance'
-export type Place =
-  | 'all'
-  | 'mine'
-  | 'shared'
-  | 'watching'
-  | 'trash'
-  | 'instance'
-  | 'design-systems'
-  | 'content-systems'
+export type Place = 'all' | 'mine' | 'shared' | 'watching' | 'trash' | 'instance' | 'systems'
 
-export const DESIGN_SYSTEMS_VIEW = 'design-systems'
-export const CONTENT_SYSTEMS_VIEW = 'content-systems'
-const LIBRARY_VIEWS = [DESIGN_SYSTEMS_VIEW, CONTENT_SYSTEMS_VIEW] as const
-type LibraryView = (typeof LIBRARY_VIEWS)[number]
+export const SYSTEMS_VIEW = 'systems'
+const LEGACY_SYSTEMS_VIEWS = ['design-systems', 'content-systems'] as const
+type LibraryView = typeof SYSTEMS_VIEW
 
 export function isLibraryView(view: unknown): view is LibraryView {
-  return LIBRARY_VIEWS.some((v) => v === view)
+  return view === SYSTEMS_VIEW
+}
+
+function isSystemsView(view: unknown): boolean {
+  return view === SYSTEMS_VIEW || LEGACY_SYSTEMS_VIEWS.some((v) => v === view)
 }
 
 export const FACET_KEYS = [
@@ -54,8 +49,7 @@ export const PLACE_TITLES: Record<Place, string> = {
   watching: 'Watching',
   trash: 'Trash',
   instance: 'All on instance',
-  'design-systems': 'Design systems',
-  'content-systems': 'Content systems',
+  systems: 'Systems',
 }
 
 export const PLACE_DESCRIPTIONS: Record<Place, string> = {
@@ -65,10 +59,8 @@ export const PLACE_DESCRIPTIONS: Record<Place, string> = {
   watching: 'Artifacts you hear about when they get a new version or a comment.',
   trash: 'Artifacts moved to trash. Restoring one brings it back as a draft.',
   instance: 'Every artifact on this instance, private ones included. Only admins see this.',
-  'design-systems':
-    'A design system gives artifacts a consistent look: colours, type and components, with a style guide.',
-  'content-systems':
-    'How a document is composed and written: document types give the outline, writing styles shape the sentences.',
+  systems:
+    'How artifacts look and read: design systems give colours, type and components; document types give the outline; writing styles shape the sentences.',
 }
 
 export const SORT_LABELS: Record<Sort, string> = {
@@ -152,10 +144,10 @@ export function ownerIdsToNames(
 }
 
 export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
-  if (isLibraryView(raw.view)) {
+  if (isSystemsView(raw.view)) {
     const q = text(raw.q)
     const sel = text(raw.sel)
-    return { view: raw.view, ...(q ? { q } : {}), ...(sel ? { sel } : {}) }
+    return { view: SYSTEMS_VIEW, ...(q ? { q } : {}), ...(sel ? { sel } : {}) }
   }
   const out: FiltersSearch = {}
   const view = SCOPES.find((s) => s === raw.view)
@@ -234,8 +226,7 @@ export function placeSearch(place: Place): FiltersSearch {
     case 'mine':
     case 'shared':
     case 'instance':
-    case 'design-systems':
-    case 'content-systems':
+    case 'systems':
       return { view: place }
     case 'watching':
       return { watching: true }
