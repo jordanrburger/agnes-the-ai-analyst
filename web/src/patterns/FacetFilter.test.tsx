@@ -99,9 +99,7 @@ describe('FacetFilter', () => {
     expect(menu.getAttribute('data-single-cat')).toBe('shared')
     expect(menu.querySelector('.fbar-cat.is-single')?.getAttribute('data-cat')).toBe('shared')
     expect(menu.querySelectorAll('.fbar-cat.is-single')).toHaveLength(1)
-    expect(document.activeElement).toBe(
-      menu.querySelector('.fbar-cat.is-single [role=checkbox]'),
-    )
+    expect(document.activeElement).toBe(menu.querySelector('.fbar-cat.is-single [role=checkbox]'))
   })
 
   it('keeps a selected value its rows no longer carry, so the chip still edits it', () => {
