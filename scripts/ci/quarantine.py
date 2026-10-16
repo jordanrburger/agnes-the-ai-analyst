@@ -95,6 +95,8 @@ class QuarantinePlugin:
             return
         if getattr(report, "wasxfail", "").startswith(WASXFAIL_PREFIX):
             self.outcomes[report.nodeid] = (entry, "failed, not gating")
+        elif report.failed:
+            self.outcomes[report.nodeid] = (entry, f"{report.when} failed, gating")
         elif report.skipped:
             self.outcomes[report.nodeid] = (entry, "skipped")
         elif report.when == "call" and report.passed and report.nodeid not in self.outcomes:
