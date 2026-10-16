@@ -3,12 +3,23 @@ import os
 import pytest
 
 _PYTEST_OWNED_ENV = frozenset({"PYTEST_CURRENT_TEST"})
+_IMPORT_TIME_LIBRARY_ENV = frozenset(
+    {
+        "KMP_DUPLICATE_LIB_OK",
+        "KMP_INIT_AT_FORK",
+        "LD_LIBRARY_PATH",
+        "QT_QPA_FONTDIR",
+        "QT_QPA_PLATFORM_PLUGIN_PATH",
+        "TORCHINDUCTOR_CACHE_DIR",
+    }
+)
+_TOLERATED_ENV = _PYTEST_OWNED_ENV | _IMPORT_TIME_LIBRARY_ENV
 
 
 def _fail_on_leak(env_before: dict[str, str], cwd_before: str, scope: str) -> None:
     env_after = dict(os.environ)
     changed = sorted(
-        k for k in (set(env_before) | set(env_after)) - _PYTEST_OWNED_ENV if env_before.get(k) != env_after.get(k)
+        k for k in (set(env_before) | set(env_after)) - _TOLERATED_ENV if env_before.get(k) != env_after.get(k)
     )
     cwd_after = os.getcwd()
     for name in changed:

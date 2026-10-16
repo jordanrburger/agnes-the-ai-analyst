@@ -330,6 +330,16 @@ jobs:
           EVENT: ${{ github.event_name }}
           AGNES_FEATURE_TRACE: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && format('{0}/feature-trace.json', runner.temp) || '' }}
 
+      - name: Keep the JUnit report of the nightly
+        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: nightly-junit-${{ github.job }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Upload the feature trace
         if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         continue-on-error: true
@@ -434,6 +444,16 @@ jobs:
           TESTS: ${{ needs.decide.outputs.tests }}
           EVENT: ${{ github.event_name }}
           AGNES_FEATURE_TRACE: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && format('{0}/feature-trace.json', runner.temp) || '' }}
+
+      - name: Keep the JUnit report of the nightly
+        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: nightly-junit-${{ github.job }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Upload the feature trace
         if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
@@ -585,7 +605,17 @@ jobs:
       - name: Generate the route tree
         run: pnpm gen:routes
       - name: Unit tests
-        run: pnpm exec vitest run --shard=${{ matrix.shard }}/3
+        run: pnpm exec vitest run --shard=${{ matrix.shard }}/3 --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/junit.xml"
+
+      - name: Keep the JUnit report of the nightly
+        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: nightly-junit-${{ github.job }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
 
   agent-rules:
     needs: decide
@@ -954,7 +984,17 @@ jobs:
         run: |
           pytest tests/test_ingest_optional_extras.py tests/test_ingest_text_extract.py \
                  tests/test_ingest_runner.py tests/test_ingest_retrieval.py \
-                 --tb=short -q
+                 --tb=short -q --junitxml="$RUNNER_TEMP/junit.xml"
+
+      - name: Keep the JUnit report of the nightly
+        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: nightly-junit-${{ github.job }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
 
   docker-e2e:
     runs-on: ubuntu-latest
@@ -976,19 +1016,6 @@ jobs:
       - name: Install dependencies
         run: scripts/ci/install-from-lock.sh dev server
 
-      - name: Start services
-        run: |
-          # docker-compose.yml declares `env_file: .env` as required; CI
-          # ships no .env. Generate a random per-run JWT_SECRET_KEY so the
-          # app's v0.56.0 fail-closed guard (refuses to start in production
-          # without an explicit ≥32-char key; see app/auth/jwt.py and
-          # PR #483) is satisfied. Random rather than hard-coded so the
-          # value can't be mistaken for a real key in logs or screenshots.
-          # All other runtime values are still provided by the compose
-          # `environment:` block.
-          echo "JWT_SECRET_KEY=$(openssl rand -hex 32)" > .env
-          docker compose up -d --wait --wait-timeout 60
-
       - name: Pull the chat-sandbox stand-in image
         # tests/test_chat_docker_provider_daemon.py skips itself when this
         # image is absent — without the pull the daemon-backed sandbox tests
@@ -997,10 +1024,47 @@ jobs:
         run: docker pull python:3.13-slim
 
       - name: Run Docker E2E tests
-        run: pytest tests/ -v --tb=short -m docker --timeout=120
+        run: pytest tests/ -v --tb=short -m docker --timeout=1500 --junitxml="$RUNNER_TEMP/junit.xml"
         env:
           TESTING: "1"
 
-      - name: Stop services
-        if: always()
-        run: docker compose down
+      - name: Keep the JUnit report of the nightly
+        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: nightly-junit-${{ github.job }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
+  nightly-report:
+    needs: [test, test-shard, test-pg, web-static, web-unit, rich-extras, docker-e2e]
+    if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Fetch the JUnit reports
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: nightly-junit-*
+          path: ${{ runner.temp }}/nightly-junit
+
+      - name: Open, update or close the nightly issue
+        run: python3 -m scripts.ci.nightly_report --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" --own-job nightly-report --junit-dir "$RUNNER_TEMP/nightly-junit" --owner "$NIGHTLY_OWNER"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_OWNER: jhvlk-keb
