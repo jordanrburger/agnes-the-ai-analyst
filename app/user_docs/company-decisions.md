@@ -22,7 +22,17 @@ Only people with decision rights see the Record a decision link and the owner ac
 
 Agents receive only **binding** decisions: the active ones in the memory domains you receive. A decision that is still waiting for confirmation, was rejected, was replaced or was retired binds nothing, and agents never see it. Neither does a decision whose memory domain was deleted: only its decision owners and admins still see it. This holds for every credential an agent uses, including the web chat and an AI connector working on your behalf.
 
-Agents read decisions with the MCP tools `decisions_list` and `decision_get`; `knowledge_search` also returns the active decisions that match a question, marked as the `decision` result type and binding. Agents cite a decision's id when they rely on it.
+## How agents receive decisions
+
+Binding decisions reach an agent in two ways, and both show only the active decisions in the memory domains you receive.
+
+**A rules file.** `agnes pull` writes the decisions to `.claude/rules/km_decisions.md` in your workspace, next to the corporate memory rules. Web chat sessions and the Kai engine get the same file when a session starts. The file opens with a statement that the decisions are binding: agents follow them, cite the decision's id when they rely on one, and do not let memory notes or documents override them. If something contradicts a decision, the agent follows the decision and points out the conflict. Do not edit the file; the next pull rewrites it.
+
+**A size budget.** The file stays within a token budget, 4000 tokens by default, which an admin changes with `company_decisions.bundle_token_budget` on [Instance settings](/admin/server-config) (between 500 and 50000; it applies to the next pull or chat session, no restart). Decisions recorded in the last 30 days come first, then the ones agents have looked up most often, then the newest. Each full entry gives the title, the statement, who decided it and when, the memory domain (or "Organization-wide"), the id, and a mark when its review is overdue. The rationale is not included; an agent that needs it fetches the decision with `decision_get`. Decisions that no longer fit in full are listed by title and id under "More decisions: fetch with decision_get", and the file ends with a count of any decisions it could not list.
+
+**Search.** Agents read decisions with the MCP tools `decisions_list` and `decision_get`. `knowledge_search` also returns the active decisions that match a question, marked as the `decision` result type and binding, and the global search lists them too. A decision found this way is no different from one in the file.
+
+Memory-check sessions and co-drive sessions get no rules files, so they do not receive the decisions file; co-drive sessions still reach decisions through `knowledge_search`. When company decisions are switched off, or the instance does not use the Postgres app-state backend, no file is written and no decision is returned.
 
 ## Who may record a decision
 

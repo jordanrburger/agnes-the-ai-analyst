@@ -54,6 +54,7 @@ gwWorkspace -> stateDisk "Per-user workspace and session directories" "File"
 gwWorkspace -> apiWorkspaceTemplates "Renders the workspace CLAUDE.md; reads the initial workspace template" "in-process"
 gwWorkspace -> apiMarketplaceServer "Packages the caller's filtered marketplace for the sandbox" "in-process"
 gwWorkspace -> apiKnowledgeApi "Corporate memory as .claude/rules/km_*.md" "in-process"
+gwWorkspace -> apiDecisions "Active company decisions as .claude/rules/km_decisions.md" "in-process"
 gwWorkspace -> appState "Agent rows for the spawn-time profile and scope" "SQL"
 
 gwFileIntake -> wkConvert "Converts a deck to PDF with LibreOffice" "in-process"
