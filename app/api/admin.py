@@ -5422,6 +5422,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "its content intact."
             ),
         },
+        "agnes_features": {
+            "kind": "bool",
+            "default": _flag_default("features", "agnes_features", False),
+            "hint": (
+                "Agnes features: the product pages that explain what Agnes can "
+                "do and the timeline of what is new, reached from the Help "
+                "menu, plus /api/agnes-features*. OFF by default. OFF: the pages "
+                "and the API answer 404 and Help keeps pointing at the "
+                "documentation and the changelog. Read on every request."
+            ),
+        },
         "knowledge_digests_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "knowledge_digests_enabled", False),
