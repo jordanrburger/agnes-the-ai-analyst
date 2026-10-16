@@ -1225,6 +1225,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_follow_remove",
     "artifact_events",
     "personal_agent_settings",
+    "personal_agent_settings_update",
     "personal_agent_status",
     "personal_agent_rules",
     "personal_agent_digests",
@@ -10905,14 +10906,30 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, title="Read Or Update Personal Agent Settings")
-    async def personal_agent_settings(
+    @tool(read_only=True, title="Read Personal Agent Settings")
+    async def personal_agent_settings() -> dict:
+        """Read your personal artifact agent settings without changing them.
+
+        The result carries ``auto_follow``, ``paused`` and ``pause_reason``
+        (``user`` or ``budget``), the effective ``digest_local_time`` and
+        ``timezone``, and for each a ``*_source`` of ``personal`` or
+        ``instance_default``. To change a setting, call
+        ``personal_agent_settings_update``. Mirrors ``GET
+        /api/me/personal-agent/settings`` and ``agnes artifact follow settings``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/me/personal-agent/settings", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Change Personal Agent Settings")
+    async def personal_agent_settings_update(
         auto_follow: bool | None = None,
         digest_local_time: str | None = None,
         timezone: str | None = None,
         paused: bool | None = None,
     ) -> dict:
-        """Read your personal artifact agent settings, or change them by passing any field.
+        """Change your personal artifact agent settings; pass only the fields to change.
 
         Args:
             auto_follow:       Follow artifacts automatically from your interaction (default on).
@@ -10920,11 +10937,10 @@ def register_foundation_tools(
             timezone:          IANA time zone name, e.g. ``Europe/Prague``; ``"default"`` goes back to the instance default.
             paused:            ``true`` pauses the agent's autonomous wakes, ``false`` resumes them.
 
-        With no argument it only reads; the result carries ``paused`` and
-        ``pause_reason`` (``user`` or ``budget``), the effective
-        ``digest_local_time`` and ``timezone``, and for each a ``*_source`` of
-        ``personal`` or ``instance_default``. Mirrors ``GET|PATCH
-        /api/me/personal-agent/settings`` and ``agnes artifact follow settings``.
+        At least one field is required; to only read the settings, call
+        ``personal_agent_settings``. Returns the settings after the change, in
+        the same shape. Mirrors ``PATCH /api/me/personal-agent/settings`` and
+        ``agnes artifact follow settings``.
         """
         changes: dict[str, Any] = {
             name: None if isinstance(value, str) and value.strip().lower() == "default" else value
@@ -10936,13 +10952,15 @@ def register_foundation_tools(
             )
             if value is not None
         }
+        if not changes:
+            raise ValueError(
+                "personal_agent_settings_update needs at least one field to change; "
+                "call personal_agent_settings to read the current settings"
+            )
         async with httpx.AsyncClient() as c:
-            if changes:
-                r = await c.patch(
-                    f"{base_url}/api/me/personal-agent/settings", json=changes, headers=headers_fn(), timeout=30
-                )
-            else:
-                r = await c.get(f"{base_url}/api/me/personal-agent/settings", headers=headers_fn(), timeout=30)
+            r = await c.patch(
+                f"{base_url}/api/me/personal-agent/settings", json=changes, headers=headers_fn(), timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

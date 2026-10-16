@@ -77,14 +77,15 @@ class PersonalAgentsPgRepository:
             rows = conn.execute(sa.text("SELECT user_id FROM personal_agents WHERE state = 'active' ORDER BY user_id"))
             return [str(row[0]) for row in rows]
 
-    def fill_blank_agent_prompts(self, prompt: str) -> int:
+    def refresh_agent_prompts(self, prompt: str, previous: tuple[str, ...] = ()) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
                     "UPDATE agents SET system_prompt = :prompt, updated_at = CURRENT_TIMESTAMP "
                     "WHERE id IN (SELECT agent_id FROM personal_agents) "
-                    "AND (system_prompt IS NULL OR btrim(system_prompt) = '')"
+                    "AND (system_prompt IS NULL OR btrim(system_prompt) = '' "
+                    "OR system_prompt = ANY(CAST(:previous AS TEXT[])))"
                 ),
-                {"prompt": prompt},
+                {"prompt": prompt, "previous": [text for text in previous if text != prompt]},
             )
             return int(result.rowcount or 0)

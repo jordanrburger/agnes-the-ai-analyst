@@ -2093,7 +2093,8 @@ Surfaces: `GET|POST /api/me/artifact-follows`, `DELETE
 `GET|PATCH /api/me/personal-agent/settings`; CLI `agnes artifact follow
 list|add|remove|settings` and `agnes artifact events`; MCP `artifact_follow_list`,
 `artifact_follow_add`, `artifact_follow_remove`, `artifact_events`,
-`personal_agent_settings`. Audit: `artifact.follow.add`,
+`personal_agent_settings` (read only, no approval in chat) and
+`personal_agent_settings_update` (changes, approved in chat). Audit: `artifact.follow.add`,
 `artifact.follow.remove`, `personal_agent.settings.update`.
 
 ## Personal artifact agent
@@ -2105,9 +2106,11 @@ job the first time a follow is made. It watches the person's event feed and tell
 them in Agnes when something matters. Its profile carries short standing
 instructions (`AGENT_INSTRUCTIONS` in `src/personal_agent/provisioning.py`) so a
 chat with it can change the digest time, time zone, pause and automatic
-following through `personal_agent_settings`; every `personal-agent-sweep` fills
-them into a personal agent whose instructions are empty and never overwrites
-instructions the owner wrote. Same switch as follows
+following through `personal_agent_settings_update` and read them through
+`personal_agent_settings`; every `personal-agent-sweep` fills them into a
+personal agent whose instructions are empty or still an earlier version of the
+shipped text (`PREVIOUS_AGENT_INSTRUCTIONS`), and never overwrites instructions
+the owner wrote. Same switch as follows
 (`personal_artifact_agent`); decision record
 [ADR 0013](adr/0013-personal-agent-autonomous-wakes.md).
 
