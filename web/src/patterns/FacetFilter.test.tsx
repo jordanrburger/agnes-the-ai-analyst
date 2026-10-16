@@ -427,13 +427,30 @@ describe('FacetFilter — fixed vocabulary and single choice', () => {
     const [first, second] = screen.getAllByRole('radio')
     expect(document.activeElement).toBe(first)
     expect(changes).toEqual([])
-    // held: the radio group moves focus a tick after the keydown
     await user.keyboard('{ArrowDown>}')
     await waitFor(() => expect(document.activeElement).toBe(second))
     await user.keyboard('{/ArrowDown}')
-    expect(changes.at(-1)).toEqual({ age: [second?.getAttribute('value')] })
+    expect(changes.at(-1)).toEqual({ age: ['This week'] })
     await user.keyboard('{ArrowLeft}')
     expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Edited/ }))
+  })
+
+  it('keeps the picked value when the arrows land on its radio', async () => {
+    const user = userEvent.setup()
+    const changes: FacetSelection[] = []
+    render(<FixedHarness onChange={(next) => changes.push(next)} />)
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    await user.click(screen.getByRole('button', { name: /^Edited/ }))
+    await user.click(screen.getByRole('radio', { name: /Today/ }))
+    await user.keyboard('{ArrowLeft}{ArrowRight}')
+    const today = screen.getByRole('radio', { name: /Today/ })
+    expect(document.activeElement).not.toBe(today)
+    const from = document.activeElement
+    await user.keyboard('{ArrowUp>}')
+    await waitFor(() => expect(document.activeElement).not.toBe(from))
+    await user.keyboard('{/ArrowUp}')
+    expect(document.activeElement).toBe(today)
+    expect(changes).toEqual([{ age: ['Today'] }])
   })
 })
 

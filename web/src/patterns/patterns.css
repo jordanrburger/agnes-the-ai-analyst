@@ -1123,8 +1123,6 @@ tr.is-expired,
 .fbar-menu__opt:hover {
   background: var(--ds-state-hover);
 }
-/* RadioGroup.Item wraps its label in a column and a title span; flatten them
-   so text and count sit in the option row like the checkbox options. */
 .fbar-menu__radios {
   gap: 0;
 }

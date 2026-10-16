@@ -135,12 +135,8 @@ function placeSubmenu(menu: HTMLElement | null, pop: HTMLElement | null) {
 }
 
 const BOX = '[role=checkbox], [role=radio]'
-/** What an opened category focuses first: its search field, else its first option. */
 const POP_FOCUS = `input, ${BOX}`
 
-/** Focus an option without picking it.
-    - A radio item clicks itself when focused while an arrow key is down.
-    - The `quiet` mark tells its click handler that click is not a pick. */
 function focusQuietly(el: HTMLElement | null | undefined) {
   if (!el) return
   el.dataset.quiet = ''
@@ -203,6 +199,7 @@ function CatOptions({
   onFilter,
 }: CatOptionsProps) {
   const [q, setQ] = useState('')
+  const arrowFocus = useRef(false)
   const needle = q.trim()
   const searchable = options.length > QUICK_FILTER_THRESHOLD
   const hit = (v: string) => matchesAllTerms(display(v), needle)
@@ -277,9 +274,15 @@ function CatOptions({
               className={optClass(v)}
               key={v}
               value={v}
+              onFocus={() => {
+                arrowFocus.current = true
+                queueMicrotask(() => {
+                  arrowFocus.current = false
+                })
+              }}
               onClick={(e) => {
                 if (e.currentTarget.dataset.quiet !== undefined) e.preventDefault()
-                else if (picked.includes(v)) onToggle(v)
+                else if (!arrowFocus.current && picked.includes(v)) onToggle(v)
               }}
             >
               <span className="fbar-menu__opt-text">{display(v)}</span>
@@ -389,7 +392,6 @@ export function FacetFilter<T>({
   }, [openCat])
 
   const onMenuKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    // A radio group's own roving focus already moved (and picked) on this arrow.
     if (event.defaultPrevented) return
     const menuNode = menuEl.current
     const target = event.target as HTMLElement
