@@ -42,7 +42,8 @@ def test_quarantine_list_is_current_and_names_real_tests():
             problems.append(f"{label}: file no longer exists")
             continue
         name = quarantine.function_name(entry.test)
-        if name and f"def {name.split('::')[-1]}(" not in path.read_text(encoding="utf-8"):
+        source = path.read_text(encoding="utf-8")
+        if name and f"def {name}(" not in source and f"class {name}" not in source:
             problems.append(f"{label}: test no longer exists")
     assert not problems, "\n".join(problems)
 
