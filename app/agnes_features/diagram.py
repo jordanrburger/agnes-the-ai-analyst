@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import textwrap
 from dataclasses import dataclass
 
 
@@ -96,6 +97,17 @@ def mermaid_source(d: Diagram) -> str:
     return NATURAL_WIDTH_INIT + "\n" + _mermaid_body(d)
 
 
+DETAIL_WIDTH = 26
+
+
+def _wrap_detail(label: str) -> str:
+    head, sep, rest = label.partition(" (")
+    if not sep:
+        return label
+    lines = textwrap.wrap("(" + rest, DETAIL_WIDTH, break_long_words=False)
+    return "<br/>".join([head, *lines])
+
+
 def _mermaid_body(d: Diagram) -> str:
     ids = {n: f"n{i + 1}" for i, n in enumerate(d.nodes)}
     if d.kind == "sequence":
@@ -109,7 +121,7 @@ def _mermaid_body(d: Diagram) -> str:
     out = [f"flowchart {direction}"]
     for n in d.nodes:
         label = mm_text(n)
-        label = re.sub(r"\s+\(", "<br/>(", label, count=1)
+        label = _wrap_detail(label)
         shape = ('(["', '"])') if short_name(n) == "agnes" else ('["', '"]')
         out.append(f"    {ids[n]}{shape[0]}{label}{shape[1]}")
     for a, b, label in d.edges:

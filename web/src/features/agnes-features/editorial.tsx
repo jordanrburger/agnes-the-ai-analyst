@@ -23,11 +23,14 @@ const HERO_TITLE: CSSProperties = {
 const READING: CSSProperties = { maxWidth: '760px' }
 const LEAD: CSSProperties = { maxWidth: '46ch', textWrap: 'pretty' }
 export const CARD_LINK =
-  'tw:flex tw:flex-col tw:gap-3 tw:rounded-xl tw:border tw:border-border tw:bg-card tw:p-5 tw:text-foreground tw:no-underline tw:transition-colors tw:hover:border-primary tw:hover:bg-muted/50 tw:focus-visible:ring-2 tw:focus-visible:ring-ring'
+  'editorial-card editorial-card--link tw:flex tw:flex-col tw:gap-3 tw:p-5 tw:text-foreground tw:no-underline'
 
 export function iconTile(Icon: FeatureIcon) {
   return (
-    <span className="tw:flex tw:size-10 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:bg-primary/10 tw:text-primary">
+    <span
+      className="tw:flex tw:size-10 tw:shrink-0 tw:items-center tw:justify-center tw:bg-primary/10 tw:text-primary"
+      style={{ borderRadius: 'var(--ds-radius-md)' }}
+    >
       <Icon aria-hidden className="tw:size-5" />
     </span>
   )
@@ -55,7 +58,10 @@ export function Hero({
   meta?: ReactNode
 }) {
   return (
-    <header className="tw:flex tw:flex-col tw:gap-4 tw:rounded-2xl tw:bg-primary/10 tw:p-8">
+    <header
+      className="tw:flex tw:flex-col tw:gap-4 tw:bg-primary/10 tw:p-8"
+      style={{ borderRadius: 'var(--ds-radius-xl)' }}
+    >
       <p className="tw:text-sm tw:font-semibold tw:uppercase tw:tracking-widest tw:text-primary">
         {eyebrow}
       </p>
@@ -93,7 +99,9 @@ export function Section({
 }) {
   return (
     <section
+      id={id}
       className="tw:flex tw:flex-col tw:gap-4"
+      style={SCROLL_MARGIN}
       aria-labelledby={id ? `${id}-title` : undefined}
     >
       <div className="tw:flex tw:flex-wrap tw:items-baseline tw:justify-between tw:gap-x-4 tw:gap-y-1">
@@ -123,10 +131,7 @@ export function TrustCards({ points }: { points: FeaturePage['trust_points'] }) 
   return (
     <ul className="tw:list-none tw:gap-4 tw:p-0" style={AUTO_FILL('15rem', 'auto-fit')}>
       {points.map((point, index) => (
-        <li
-          key={point.title}
-          className="tw:flex tw:flex-col tw:gap-2 tw:rounded-xl tw:border tw:border-border tw:bg-card tw:p-5"
-        >
+        <li key={point.title} className="editorial-card tw:flex tw:flex-col tw:gap-2 tw:p-5">
           <div className="tw:flex tw:items-start tw:justify-between tw:gap-3">
             <h3 className="tw:text-lg tw:font-semibold tw:text-foreground">{point.title}</h3>
             {iconTile(trustIcon(index))}
@@ -211,7 +216,8 @@ export function BuilderBand({
 }) {
   return (
     <aside
-      className="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-4 tw:rounded-2xl tw:bg-muted/50 tw:p-6"
+      className="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-4 tw:bg-muted/50 tw:p-6"
+      style={{ borderRadius: 'var(--ds-radius-xl)' }}
       aria-label={label}
     >
       <div className="tw:flex tw:flex-col tw:gap-1" style={READING}>
@@ -248,7 +254,7 @@ export function FramedScreenshot({
 }) {
   return (
     <figure className="tw:m-0 tw:flex tw:flex-col tw:gap-2" style={{ maxWidth: '960px' }}>
-      <div className="tw:flex tw:flex-col tw:overflow-hidden tw:rounded-xl tw:border tw:border-border tw:bg-card tw:shadow-md">
+      <div className="editorial-card tw:flex tw:flex-col tw:overflow-hidden">
         <div
           className="tw:flex tw:items-center tw:gap-1.5 tw:border-b tw:border-border tw:bg-muted/50 tw:px-3 tw:py-2"
           aria-hidden

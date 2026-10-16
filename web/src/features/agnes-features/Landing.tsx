@@ -2,7 +2,7 @@ import { TooltipProvider } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { AppLink, formatTimestamp } from '../../patterns'
 import { DiagramFigure } from '../../patterns/ProseBlocks'
-import { ProseBlock } from '../../patterns/ProseView'
+import { ProseBlock, useScrollToHash } from '../../patterns/ProseView'
 import { capabilityChip, plainText, stripHeadingIds } from './blocks'
 import {
   BuilderBand,
@@ -165,6 +165,13 @@ export function Landing({ data }: { data: FeatureOverview }) {
   const { detail, diagram } = intro(page)
   const builders = data.pages.find((entry) => entry.slug === BUILDERS_SLUG)
   const sections = page.sections.filter((section) => !HIDDEN_SECTIONS.has(section.id))
+  const anchors = [
+    ...sections.map((section) => section.id),
+    ...sections.flatMap((section) =>
+      section.id === 'can-do' ? cardGroups(section).map((group) => group.id) : [],
+    ),
+  ].join('|')
+  useScrollToHash(anchors)
   const body: ReactNode[] = []
   for (const section of sections) {
     body.push(<SectionView key={section.id} section={section} />)

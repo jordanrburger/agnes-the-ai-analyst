@@ -1,5 +1,5 @@
 import { Badge, Button, DIAGRAM_LANGUAGES, Markdown, Modal } from '@keboola/design'
-import { useCallback, useEffect, useRef, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { ExpandableImage } from './ExpandableImage'
 import './patterns.css'
 import './ProseView.css'
@@ -120,14 +120,33 @@ function viewBoxSize(svg: SVGSVGElement): { width: number; height: number } | nu
     : null
 }
 
-export function diagramSvg(root: ParentNode): SVGSVGElement | null {
+function diagramSvg(root: ParentNode): SVGSVGElement | null {
   for (const svg of root.querySelectorAll('svg')) {
     if (svg.hasAttribute('viewBox') && !svg.closest('button')) return svg
   }
   return null
 }
 
-export function keepNaturalSize(root: ParentNode): void {
+const HEX_IN_RGB = /rgb\((#[0-9a-fA-F]{3,8})(?:\s*\/\s*([\d.]+))?\)/g
+
+function repairColors(text: string): string {
+  return text.replace(HEX_IN_RGB, (_match, hex: string, alpha?: string) =>
+    alpha === undefined
+      ? hex
+      : `color-mix(in srgb, ${hex} ${Math.round(Number(alpha) * 100)}%, transparent)`,
+  )
+}
+
+function repairSvgColors(svg: SVGSVGElement): void {
+  const style = svg.getAttribute('style')
+  if (style && repairColors(style) !== style) svg.setAttribute('style', repairColors(style))
+  for (const element of svg.querySelectorAll('style')) {
+    const css = element.textContent ?? ''
+    if (repairColors(css) !== css) element.textContent = repairColors(css)
+  }
+}
+
+function keepNaturalSize(root: ParentNode): void {
   const svg = diagramSvg(root)
   const size = svg && viewBoxSize(svg)
   if (!svg || !size) return
@@ -136,18 +155,24 @@ export function keepNaturalSize(root: ParentNode): void {
   if (svg.getAttribute('width') !== width) svg.setAttribute('width', width)
   if (svg.getAttribute('height') !== height) svg.setAttribute('height', height)
   svg.style.removeProperty('max-width')
+  repairSvgColors(svg)
 }
 
-function useNaturalSize(ref: RefObject<HTMLElement | null>): void {
+function useNaturalSize(ref: RefObject<HTMLElement | null>): boolean {
+  const [ready, setReady] = useState(false)
   useEffect(() => {
     const element = ref.current
     if (!element) return
-    const apply = () => keepNaturalSize(element)
+    const apply = () => {
+      keepNaturalSize(element)
+      setReady(diagramSvg(element) !== null)
+    }
     apply()
     const observer = new MutationObserver(apply)
     observer.observe(element, { childList: true, subtree: true })
     return () => observer.disconnect()
   }, [ref])
+  return ready
 }
 
 export function DiagramFigure({
@@ -158,7 +183,7 @@ export function DiagramFigure({
 }: Omit<ProseDiagramBlock, 'kind'>) {
   const lang = DIAGRAM_LANGUAGES.includes(language) ? language : 'mermaid'
   const canvasRef = useRef<HTMLDivElement>(null)
-  useNaturalSize(canvasRef)
+  const ready = useNaturalSize(canvasRef)
   const name = title?.trim() || caption?.trim() || 'Diagram'
   const mountFullSize = useCallback((host: HTMLDivElement | null) => {
     const svg = canvasRef.current && diagramSvg(canvasRef.current)
@@ -175,7 +200,7 @@ export function DiagramFigure({
         {caption && <span>{caption}</span>}
         <Modal>
           <Modal.Trigger asChild>
-            <Button variant="secondary" size="small">
+            <Button variant="secondary" size="small" disabled={!ready}>
               Open full size
             </Button>
           </Modal.Trigger>
