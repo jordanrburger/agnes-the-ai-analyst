@@ -70,6 +70,7 @@ from app.chat.profile_context import (
     render_profile_context,
 )
 from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, get_profile
+from app.chat.record_sources import attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
 from app.chat.session_status import read_session_status, status_channel
@@ -2697,6 +2698,7 @@ def _message_sources(
     ).to_dict()
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user, read_scope_for_request(user))
+    attach_record_sources(sources, user, getattr(m, "session_id", None))
     # The artifacts this answer was built from (#2983) — from the row's own
     # tool record, resolved for THIS reader under the agent read rule; a
     # no-op (no lookup) for a turn that read no artifact. `artifact_cache`

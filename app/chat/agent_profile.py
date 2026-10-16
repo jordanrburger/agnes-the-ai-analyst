@@ -614,6 +614,10 @@ however you reached it (an explicit read, a collection search, the fact graph):
   than naming none. An answer read entirely out of documents declares
   `document:` lines and no `table:` — that is a complete answer to "where did
   this come from", not a gap.
+- `memory:` — every corporate-memory item the answer relied on, by its id
+  (`memory: mem_…`, on the line under the item's heading in your
+  `.claude/rules/km_*.md` files or in a `knowledge_search` result), whether or
+  not you searched for it.
 - `assumption:` — anything the number depends on that you chose rather than
   read, one per line, and never a source: a file you read is a `document:`
   and a term you looked up is a `glossary:`, and filing either here shows the
