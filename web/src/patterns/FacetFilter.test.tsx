@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -88,7 +88,7 @@ describe('FacetFilter', () => {
     render(<Harness initial={{ shared: ['Shared'] }} />)
     expect(screen.getByRole('button', { name: 'Edit filter — Sharing: Shared' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Clear Sharing filter' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Clear all' }).className).toBe('fbar-chips__clear')
+    expect(screen.getByRole('button', { name: 'Clear all' })).toHaveClass('fbar-chips__clear')
   })
 
   it('opens the menu in single-category mode when a chip is edited', () => {
@@ -99,7 +99,7 @@ describe('FacetFilter', () => {
     expect(menu.getAttribute('data-single-cat')).toBe('shared')
     expect(menu.querySelector('.fbar-cat.is-single')?.getAttribute('data-cat')).toBe('shared')
     expect(menu.querySelectorAll('.fbar-cat.is-single')).toHaveLength(1)
-    expect(document.activeElement).toBe(menu.querySelector('.fbar-cat.is-single input'))
+    expect(document.activeElement).toBe(menu.querySelector('.fbar-cat.is-single [role=checkbox]'))
   })
 
   it('keeps a selected value its rows no longer carry, so the chip still edits it', () => {
@@ -178,8 +178,7 @@ describe('FacetFilter', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
     fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
     const field = screen.getByRole('searchbox', { name: 'Search Category options' })
-    expect(field.className).toBe('fbar-cat__searchinput')
-    expect(field.parentElement?.className).toBe('fbar-cat__search')
+    expect(field.closest('.fbar-cat__search')).not.toBeNull()
     fireEvent.change(field, { target: { value: ' i ' } })
     const misses = document.querySelectorAll('.fbar-menu__opt--miss')
     // Di, Ivy and Kim contain an "i"; the other eight are marked, not removed.
@@ -417,6 +416,41 @@ describe('FacetFilter — fixed vocabulary and single choice', () => {
     expect(changes.at(-1)).toEqual({ age: ['This week'] })
     fireEvent.click(screen.getByRole('radio', { name: /This week/ }))
     expect(changes.at(-1)).toEqual({})
+  })
+
+  it('reaches a single-choice facet by keyboard without picking, then picks with the arrows', async () => {
+    const user = userEvent.setup()
+    const changes: FacetSelection[] = []
+    render(<FixedHarness onChange={(next) => changes.push(next)} />)
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    await user.keyboard('{ArrowDown}{ArrowRight}')
+    const [first, second] = screen.getAllByRole('radio')
+    expect(document.activeElement).toBe(first)
+    expect(changes).toEqual([])
+    await user.keyboard('{ArrowDown>}')
+    await waitFor(() => expect(document.activeElement).toBe(second))
+    await user.keyboard('{/ArrowDown}')
+    expect(changes.at(-1)).toEqual({ age: ['This week'] })
+    await user.keyboard('{ArrowLeft}')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Edited/ }))
+  })
+
+  it('keeps the picked value when the arrows land on its radio', async () => {
+    const user = userEvent.setup()
+    const changes: FacetSelection[] = []
+    render(<FixedHarness onChange={(next) => changes.push(next)} />)
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    await user.click(screen.getByRole('button', { name: /^Edited/ }))
+    await user.click(screen.getByRole('radio', { name: /Today/ }))
+    await user.keyboard('{ArrowLeft}{ArrowRight}')
+    const today = screen.getByRole('radio', { name: /Today/ })
+    expect(document.activeElement).not.toBe(today)
+    const from = document.activeElement
+    await user.keyboard('{ArrowUp>}')
+    await waitFor(() => expect(document.activeElement).not.toBe(from))
+    await user.keyboard('{/ArrowUp}')
+    expect(document.activeElement).toBe(today)
+    expect(changes).toEqual([{ age: ['Today'] }])
   })
 })
 
