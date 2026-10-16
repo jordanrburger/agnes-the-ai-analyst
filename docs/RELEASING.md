@@ -1074,7 +1074,7 @@ One-time setup, by a person with access to the chosen Keboola project:
 2. Create a Storage API token that is not the master token, with write access to that bucket only and nothing else.
 3. Run `gh secret set KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN` and paste the token when prompted.
 4. Run `gh variable set KEBOOLA_CI_TEST_RESULTS_API_URL` (the stack URL, `https://connection.<stack>.keboola.com`; only a GCP-hosted stack is supported) and `gh variable set KEBOOLA_CI_TEST_RESULTS_BUCKET` (the bucket id).
-5. Verify without writing rows: `KEBOOLA_STORAGE_TOKEN=... KEBOOLA_API_URL=... KEBOOLA_BUCKET=... python3 scripts/ci/test_results_upload.py --check`, with the token read from your password manager into the variable, never typed into shared history. It checks the token, the bucket and its write permission, and reports each table as existing or to be created. Add `--create-tables` to create the three empty tables now, which also proves the token can create them (no rows are written).
+5. Verify without writing rows: `KEBOOLA_STORAGE_TOKEN=... KEBOOLA_API_URL=... KEBOOLA_BUCKET=... python3 scripts/ci/test_results_upload.py --check`, with the token read from your password manager into the variable, never typed into shared history. It checks the token, the bucket and its write permission, and reports each table as existing or to be created. Add `--create-tables` to create the four empty tables now, which also proves the token can create them (no rows are written).
 
 ### Selection data: coverage map, flakiness score, shadow recall
 
