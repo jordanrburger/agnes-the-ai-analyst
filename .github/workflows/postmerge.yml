@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  OWNER: ${{ vars.POSTMERGE_OWNER || 'jhvlk-keb' }}
+  OWNER: ${{ vars.POSTMERGE_OWNER }}
   DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || (vars.POSTMERGE_LIVE == 'true' && 'false' || 'true') }}
 
 jobs:

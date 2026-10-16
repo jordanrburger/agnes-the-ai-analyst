@@ -1,9 +1,13 @@
+import json
+
 from scripts.ci.postmerge_bisect import (
     bisect_first_bad,
     failing_twice,
     group_by_culprit,
     is_quarantined,
     parse_summary_failures,
+    quarantine_owner,
+    read_quarantine,
     run_covers_full_suite,
     split_flaky,
 )
@@ -93,11 +97,29 @@ FAILED tests/test_c.py::outside
     assert parse_summary_failures(log) == ["tests/test_a.py::test_one[x y]", "tests/test_b.py"]
 
 
-def test_quarantine_matches_by_node_id_and_by_file():
-    quarantine = ["tests/test_a.py::test_one", "tests/test_b.py"]
+def test_quarantine_matches_node_id_prefix_or_file_and_skips_expired_entries(tmp_path):
+    path = tmp_path / "quarantine.json"
+    path.write_text(
+        json.dumps(
+            {
+                "default_owner": "someone",
+                "entries": [
+                    {"test": "tests/test_a.py::test_one", "expires": "2026-12-01"},
+                    {"test": "tests/test_b.py", "expires": "2026-12-01"},
+                    {"test": "tests/test_c.py::Klass", "expires": "2026-12-01"},
+                    {"test": "tests/test_old.py", "expires": "2026-01-01"},
+                ],
+            }
+        )
+    )
+    quarantine = read_quarantine(path, "2026-10-16")
     assert is_quarantined("tests/test_a.py::test_one", quarantine)
     assert is_quarantined("tests/test_b.py::anything", quarantine)
+    assert is_quarantined("tests/test_c.py::Klass::test_x", quarantine)
     assert not is_quarantined("tests/test_a.py::test_two", quarantine)
+    assert not is_quarantined("tests/test_old.py::test_x", quarantine)
+    assert quarantine_owner(path) == "someone"
+    assert read_quarantine(tmp_path / "absent.json", "2026-10-16") == []
 
 
 def test_only_a_run_with_every_shard_green_counts_as_the_full_suite():

@@ -396,8 +396,8 @@ on a red result a triage job (`scripts/ci/postmerge_bisect.py`):
 
 1. reads the failing node ids from the failed shards' logs;
 2. re-runs them on the head; a test that passes the second time is flaky, is
-   reported and never bisected; a test listed in `scripts/ci/quarantine.txt`
-   (one node id or file per line, optional) is skipped;
+   reported and never bisected; a test matched by an unexpired entry of
+   `tests/quarantine.json` (optional; node id, node-id prefix or file) is skipped;
 3. finds the newest commit before the head with a full green run and bisects
    the first-parent history between the two, running only the failing tests at
    each step (each step retries once before it counts as a failure);
@@ -410,8 +410,8 @@ opens or updates the single issue `[post-merge] main red`; a later green run
 closes it. Nothing is merged automatically, at most 4 revert PRs open per day,
 and a release-cut PR is never reverted by the bot.
 
-Configuration is repository variables, not code: `POSTMERGE_OWNER` (default
-`jhvlk-keb`) is the one owner value; `POSTMERGE_LIVE=true` turns scheduled runs
+Configuration is repository variables, not code: `POSTMERGE_OWNER` (default:
+`default_owner` of `tests/quarantine.json`, else `jhvlk-keb`) is the one owner value; `POSTMERGE_LIVE=true` turns scheduled runs
 from dry run (print only, in the job summary) to live. A manual dispatch has its
 own `dry_run` input, true by default. A PR opened with `GITHUB_TOKEN` does not
 start `pull_request` CI; set the secret `POSTMERGE_BOT_TOKEN` (a fine-grained

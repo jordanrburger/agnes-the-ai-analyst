@@ -20,6 +20,8 @@ DESCRIPTION = (
 )
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CI_WORKFLOW = "ci.yml"
+DEFAULT_OWNER = "jhvlk-keb"
+QUARANTINE_FILE = "tests/quarantine.json"
 ISSUE_TITLE = "[post-merge] main red"
 REVERT_BRANCH_PREFIX = "revert/"
 LOOKBACK_COMMITS = 120
@@ -64,16 +66,23 @@ def parse_summary_failures(log: str) -> list[str]:
     return found
 
 
-def read_quarantine(path: Path) -> list[str]:
+def _load_quarantine(path: Path) -> dict:
     if not path.is_file():
-        return []
-    lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
-    return [line for line in lines if line and not line.startswith("#")]
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def read_quarantine(path: Path, today: str) -> list[str]:
+    entries = _load_quarantine(path).get("entries", [])
+    return [e["test"] for e in entries if not e.get("expires") or e["expires"] >= today]
+
+
+def quarantine_owner(path: Path) -> str:
+    return _load_quarantine(path).get("default_owner") or DEFAULT_OWNER
 
 
 def is_quarantined(node_id: str, quarantine: Iterable[str]) -> bool:
-    path = node_id.split("::", 1)[0]
-    return any(entry == node_id or entry == path or node_id.startswith(entry + "::") for entry in quarantine)
+    return any(node_id.startswith(entry) for entry in quarantine)
 
 
 def split_flaky(run_at: RunAt, sha: str, tests: list[str]) -> tuple[list[str], list[str]]:
@@ -335,7 +344,7 @@ def empty_result(bad: str, run_url: str) -> dict[str, object]:
 def cmd_triage(args: argparse.Namespace) -> int:
     gh = Github(args.repo)
     sizes = expected_matrix_sizes((REPO_ROOT / ".github/workflows" / CI_WORKFLOW).read_text(encoding="utf-8"))
-    quarantine = read_quarantine(REPO_ROOT / args.quarantine)
+    quarantine = read_quarantine(REPO_ROOT / args.quarantine, _today())
     result = empty_result(args.bad, f"https://github.com/{args.repo}/actions/runs/{args.run_id}")
     result["run_id"] = args.run_id
     failed, unattributed = collect_failures(args.repo, args.run_id)
@@ -510,6 +519,7 @@ def find_open_issue(repo: str) -> int | None:
 
 
 def cmd_act(args: argparse.Namespace) -> int:
+    args.owner = args.owner or quarantine_owner(REPO_ROOT / QUARANTINE_FILE)
     result_path = Path(args.result)
     if result_path.is_file():
         result = json.loads(result_path.read_text(encoding="utf-8"))
@@ -611,13 +621,13 @@ def build_parser() -> argparse.ArgumentParser:
     triage.add_argument("--bad", required=True)
     triage.add_argument("--run-id", type=int, required=True)
     triage.add_argument("--out", required=True)
-    triage.add_argument("--quarantine", default="scripts/ci/quarantine.txt")
+    triage.add_argument("--quarantine", default=QUARANTINE_FILE)
     triage.add_argument("--lookback", type=int, default=LOOKBACK_COMMITS)
     triage.set_defaults(func=cmd_triage)
     act = sub.add_parser("act")
     act.add_argument("--repo", required=True)
     act.add_argument("--result", required=True)
-    act.add_argument("--owner", required=True)
+    act.add_argument("--owner", default="")
     act.add_argument("--bad", required=True)
     act.add_argument("--run-url", default="")
     act.add_argument("--dry-run", action="store_true")
