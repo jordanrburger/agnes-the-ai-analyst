@@ -27,8 +27,7 @@
  * Messages out: `pub-ready`, `pub-select` ({exact, prefix, suffix}),
  * `pub-open` (a highlight was clicked), `pub-anchored` (which thread ids
  * actually matched this rendering), `pub-scroll` (offset, so the parent can
- * tell whether swapping in a new version would yank the reader),
- * `pub-dirty` (whether a form field in the document holds reader input).
+ * tell whether swapping in a new version would yank the reader).
  * Messages in: `pub-anchors` (the quotes to highlight).
  */
 (function () {
@@ -479,11 +478,6 @@
   document.addEventListener("input", reportDirty, true);
   document.addEventListener("change", reportDirty, true);
   document.addEventListener("reset", function () { window.setTimeout(reportDirty, 0); }, true);
-  document.addEventListener("agnes:responded", function () {
-    if (!lastDirty) { return; }
-    lastDirty = false;
-    post({ type: "pub-dirty", dirty: false });
-  }, true);
 
   window.addEventListener("message", function (event) {
     /* The parent is the only sender that can reach this frame, and the frame
