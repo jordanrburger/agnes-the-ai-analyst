@@ -507,7 +507,7 @@ def test_the_aggregate_routes_stay_exempt():
         assert READ_POSTURE[route].startswith("exempt:"), f"{route} carries only aggregates"
 
 
-def test_the_estimate_never_quotes_under_a_real_conversations_cost(seeded_app, monkeypatch):
+def test_the_estimate_quotes_a_backlog_above_its_measured_cost(seeded_app, monkeypatch):
     """The estimate must err HIGH, in both directions it can be wrong.
 
     Input has no token cap, only `MAX_TRANSCRIPT_CHARS`, and chars-to-tokens
@@ -525,7 +525,7 @@ def test_the_estimate_never_quotes_under_a_real_conversations_cost(seeded_app, m
     observed_p90_output = 1700
     assert min(mod._EST_OUTPUT_TOKENS, mod._EST_SIGNALS_OUTPUT_TOKENS) >= observed_p90_output, (
         f"real facet replies reached {observed_p90_output} output tokens at the 90th percentile "
-        "(thinking included) — the quote would land under the bill"
+        "(thinking included) — a backlog priced below that would land under the bill"
     )
 
     observed_max_input = 2943
