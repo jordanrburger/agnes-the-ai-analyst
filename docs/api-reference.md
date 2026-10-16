@@ -70,6 +70,7 @@ are the unit of curation and user-facing discovery.
 | Method | Path | Body | Purpose |
 |---|---|---|---|
 | `GET` | `/api/admin/registry` | — | List all registered tables (includes extended-doc + column fields) |
+| `GET` | `/api/admin/tables/overview` | — | Everything the admin page `/admin/tables` adds to the registry list: per-table packages, reach and last sync, source project names, connected source types, pending semantic drafts and the switches the page branches on |
 | `GET` | `/api/v2/catalog` | — | Public-facing catalog (same data, no admin fields) |
 | `POST` | `/api/admin/register-table` | see §3.3 | Register a new table |
 | `POST` | `/api/admin/register-table/precheck` | see §3.3 | Validate a registration payload without committing |
@@ -4994,12 +4995,12 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/me/artifact-watch-channels — the caller's reusable delivery channels (≤ `artifacts.limits.max_watch_channels_per_user`, default 20). `POST {name, target_kind: url|agent, url?, agent?, instruction? (≤4000), deliver_to: agnes|telegram|slack, digest_minutes: 0-1440 (default 15)}` → `201`; a `url` channel's `secret` is shown once and is the signing key (verify with `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`); an `agent` channel needs agent profiles on (`409 agent_profiles_disabled`) and an agent the caller may run (own slug/id or a shared agent's id, `404` otherwise), and `deliver_to` must be a surface the caller has linked (`409 surface_unavailable`). `GET` returns `{data, surfaces: {agnes, telegram, slack}, max_channels}`.
 - /api/me/artifact-watch-channels/{channel_id} — `PATCH {name?, instruction?, deliver_to?, digest_minutes?, active?}` (`active: true` also clears the failure streak); `DELETE` removes the channel and every watch using it. `channel_id` may be the channel's name.
 - /api/me/artifact-watch-channels/{channel_id}/test — `POST`: a url channel gets one signed `artifacts.changed` POST with `test: true` now (`{ok, status_code, error, duration_ms}`); an agent channel runs the agent once with a test notice (`{ok, job_id, run_id}`) and relays its answer like a real one. Never counts toward auto-disable.
-- /api/me/artifact-follows — the caller's follow list. `GET` returns `{follows: [{artifact_id, title, url, source, state, expires_at}], count, limit, skipped}`; `skipped` holds automatic follows refused at the cap (`artifacts.follows.max_per_user`, default 500). Artifacts the caller can no longer read are left out. `POST {artifact}` (id or share id; `404 artifact_not_found` when unreadable) follows by hand and clears an earlier unfollow (`409 follow_limit_reached` at the cap). Every `/api/me/artifact-follows`, `/api/me/artifact-events` and `/api/me/personal-agent/settings` route answers `409 personal_artifact_agent_disabled` while the `personal_artifact_agent` switch is off and `403 follow_requires_user_credential` to an agent credential, reads included. Audited `artifact.follow.add`. CLI `agnes artifact follow list|add`, MCP `artifact_follow_list` / `artifact_follow_add`.
+- /api/me/artifact-follows — the caller's follow list. `GET` returns `{follows: [{artifact_id, title, url, source, state, expires_at}], count, limit, skipped}`; `skipped` holds automatic follows refused at the cap (`artifacts.follows.max_per_user`, default 500). Artifacts the caller can no longer read are left out. `POST {artifact}` (id or share id; `404 artifact_not_found` when unreadable) follows by hand and clears an earlier unfollow (`409 follow_limit_reached` at the cap). Every `/api/me/artifact-follows`, `/api/me/artifact-events` and `/api/me/personal-agent/settings` route answers `409 personal_artifact_agent_disabled` while the `personal_artifact_agent` switch is off, `409 personal_artifact_agent_not_available` (`reason: "audience"`) to a person outside the groups set by `personal_agent.include_groups` / `exclude_groups`, and `403 follow_requires_user_credential` to an agent credential, reads included. Audited `artifact.follow.add`. CLI `agnes artifact follow list|add`, MCP `artifact_follow_list` / `artifact_follow_add`.
 - /api/me/artifact-follows/{artifact_id} — `DELETE` unfollows (`204`): undelivered events for the artifact are cancelled and automatic following stays off for it until a manual follow. Audited `artifact.follow.remove`. CLI `agnes artifact follow remove`, MCP `artifact_follow_remove`.
 - /api/me/artifact-events — `GET ?after=&limit=` (`limit` 1-200, default 50): events on artifacts the caller follows plus mentions and shares addressed to them, after the `after` cursor, as `{events: [{event_id, position, kind, audience, artifact_id, artifact_title, artifact_url, actor_user_id, actor_agent_id, thread_id, comment_id, detail, created_at}], next_after}`. Access is re-checked at read time: the caller's own actions, events on an artifact they can no longer read and comment or mention events on a thread they cannot see are dropped, and `next_after` still advances so a fully filtered page is not read twice. CLI `agnes artifact events`, MCP `artifact_events`.
-- /api/me/personal-agent/settings — `GET` the caller's `{auto_follow, digest_local_time, timezone, backfill_state, backfill_done_at, paused, pause_reason}` (`pause_reason` is `user` or `budget`); `PATCH {auto_follow?, digest_local_time? (HH:MM), timezone? (IANA name), paused?}` (`paused` pauses or resumes the agent's autonomous wakes; a month's budget cap pauses it on its own and `paused: false` does not override that) (`400 invalid_digest_time`, `400 invalid_timezone`). Audited `personal_agent.settings.update`. CLI `agnes artifact follow settings [--pause|--resume]`, MCP `personal_agent_settings`.
+- /api/me/personal-agent/settings — `GET` the caller's `{auto_follow, digest_local_time, digest_local_time_source, timezone, timezone_source, backfill_state, backfill_done_at, paused, pause_reason}` (`pause_reason` is `user` or `budget`; `digest_local_time` and `timezone` are the effective values and each `*_source` is `personal` or `instance_default`, the live `personal_agent.default_digest_time` / `default_timezone`); `PATCH {auto_follow?, digest_local_time? (HH:MM, null = instance default), timezone? (IANA name, null = instance default), paused?}` (`paused` pauses or resumes the agent's autonomous wakes; a month's budget cap pauses it on its own and `paused: false` does not override that) (`400 invalid_digest_time`, `400 invalid_timezone`). Audited `personal_agent.settings.update`. CLI `agnes artifact follow settings [--pause|--resume]`, MCP `personal_agent_settings`.
 - /api/me/personal-agent — `GET` the caller's personal artifact agent: `{provisioned, agent_id, state, pause_reason, checkpoint_position, spend: {period, cap_usd, settled_usd, outstanding_usd, unknown_count, remaining_usd, exhausted}, rules, batches: [{id, state, defer_reason, retry_at, created_at, finished_at, events, dispositions: {messaged|digest|unimportant|inaccessible|unfinished: n}, run_id}], pending_digest_items, missed_reports}` (the latest 10 wakes; `pending_digest_items` are parked items waiting for the next digest). Same gates as the settings route. CLI `agnes personal-agent runs`, MCP `personal_agent_status`.
-- /api/me/personal-agent/digests — `GET ?limit=` (1-30, default 7): the caller's latest daily digests as `[{id, local_date, timezone, state (ready|delivered), created_at, delivered_at, items: [{id, event_id, summary, created_at, artifact_id, artifact_title, artifact_url}], skipped: [{event_id, kind, created_at, reported, artifact_id, artifact_title, artifact_url}], unavailable_count}]`. A digest is composed once per local date at `digest_local_time` in the caller's `timezone` (UTC until set) without a model call. Access is rechecked on every read: an item, skipped change or comment thread the caller can no longer see is only counted in `unavailable_count`. Same gates as the settings route. CLI `agnes personal-agent digests`, MCP `personal_agent_digests`.
+- /api/me/personal-agent/digests — `GET ?limit=` (1-30, default 7): the caller's latest daily digests as `[{id, local_date, timezone, state (ready|delivered), created_at, delivered_at, items: [{id, event_id, summary, created_at, artifact_id, artifact_title, artifact_url}], skipped: [{event_id, kind, created_at, reported, artifact_id, artifact_title, artifact_url}], unavailable_count}]`. A digest is composed once per local date at the caller's effective `digest_local_time` in their effective `timezone` (the instance defaults until set) without a model call. Access is rechecked on every read: an item, skipped change or comment thread the caller can no longer see is only counted in `unavailable_count`. Same gates as the settings route. CLI `agnes personal-agent digests`, MCP `personal_agent_digests`.
 - /api/me/personal-agent/digests/{digest_id} — `GET` one digest (`404 digest_not_found` for another person's or an unknown id). CLI `agnes personal-agent digests ID`, MCP `personal_agent_digests`.
 - /api/me/personal-agent/missed — `POST {event_id}` (`201`) reports a change the agent judged unimportant as one the caller wanted to hear about: `{event_id, reported_at, already_reported}`. `404 event_not_found` unless the event is one of the caller's own recorded dispositions; one report per event. Counted in `GET /api/me/personal-agent` as `missed_reports`. Audited `personal_agent.missed.report`. CLI `agnes personal-agent missed EVENT_ID`, MCP `personal_agent_report_missed`.
 - /api/me/personal-agent/rules — `GET` the caller's active standing rules and the changes proposed to them `[{id, version, text, source_message_id, created_at, state: active|proposed, action: set|remove, replaces}]`; `POST {text, replaces?}` (`202`) proposes one or a replacement; it takes effect only after `POST /api/me/personal-agent/rules/{rule_id}/confirmation`. The write is refused unless the request is made from the caller's own open human turn in a chat with their personal agent (`403 rules_need_a_chat_turn`, `403 not_your_personal_agent`, `403 human_turn_required`), `400 rules_too_long` past `personal_agent.rules_max_chars`, `400 too_many_pending_rules` at 20 waiting proposals, `404 rule_not_found`; the rule's `source_message_id` is the turn's human message, set by the server. Audited `personal_agent.rule.set` (the text is not recorded). CLI `agnes personal-agent rules` (read), MCP `personal_agent_rules` and `personal_agent_rule_set` (which only proposes).
@@ -5725,6 +5726,13 @@ CLI: `agnes admin knowledge packaging run|status`. MCP:
 ### `/api/auth` — Authentication
 
 - /api/auth/exchange-setup-token
+- /api/auth/login-options — public, unauthenticated. What the signed-out
+  `/login`, `/login/email` and `/login/password` pages show: the sign-in
+  providers `auth.providers` allows and are configured (label, link,
+  variant), the operator attribution, logo and hidden feature cards, the
+  message for an OAuth callback `error` code, and `next` when it is a
+  same-site path (otherwise dropped, also from the provider links).
+  `allowed_domains` is filled only when email-link sign-in is offered.
 
 ### `/api/auth/keboola` — Keboola multi-project login (select mode)
 
@@ -7602,8 +7610,8 @@ and `credential` kind (`session` | `user_pat` | `stack_pat` | `agent_pat`, from
 this route: `get_current_user` refuses it 401 before a body is produced,
 matching `/api/library`'s ruling, so `agent_pat` documents the wire enum, not
 an observed response) — with what this instance offers them: the rail's own
-feature flags (`can_chat`, `can_agent_profiles`, `can_news`, `password_auth`,
-`data_apps` — the SAME predicates the web chrome evaluates, `can_chat`
+feature flags (`can_chat`, `can_agent_profiles`, `can_news`, `can_agnes_features`,
+`password_auth`, `data_apps` — the SAME predicates the web chrome evaluates, `can_chat`
 through the rail's own `_compute_can_chat` (chat enabled AND an explicit
 `chat` grant), so a client never lights up a surface the web hides and the
 route refuses), `brand.name` / `brand.short` (the mid-sentence form, `get_instance_brand_short`), `instance.id` / `instance.web_url` (the configured
@@ -8394,6 +8402,17 @@ reference text; nothing in it depends on who asks and no secret is in it. Any
 authenticated user.
 
 - /api/setup-advanced
+
+### `/api/setup/install` — CLI install page data (public)
+
+What the `/setup` page shows: this server's URL, the release version (`null`
+on a development build), the CLI profile name suggested for a second instance,
+whether the caller is signed in and, for a signed-in caller only, the setup
+script the page copies for Claude Code (the admin override from
+`/admin/initial-workspace` when one is set). The script carries no token.
+No authentication required; a signed-out caller gets `script: null`.
+
+- /api/setup/install
 
 ### `/api/slack` — Slack integration
 
@@ -9470,6 +9489,12 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
   in the admin-authored news item the page pins on top when that feature is
   enabled — no parity claim with the page's rendered content, product
   changelog only.
+
+### `/api/agnes-features` — Agnes features pages
+
+- /api/agnes-features — the overview of what Agnes can do: the overview page as typed blocks, a summary of every feature page (`pages`), the newest major entries of the timeline (`highlights`) and the edition metadata. Any authenticated user; `404 feature_disabled` while the `agnes_features` switch is off. Each capability carries its editorial `status` and `maturity` plus `availability` for the caller (`on`, `off_admin`, `off_operator`, `not_on_this_instance`), resolved on every request, or `null` when the card has no capability key.
+- /api/agnes-features/news — the timeline of what changed, newest first, with the `edition` it comes from (`coverage_start`, `reviewed_through_date`, `reviewed_through_commit`) and the `themes` entries filter by. Entries marked `audience: admin` are an editorial filter, not an authorization boundary. The formal changelog stays at `/api/whats-new`.
+- /api/agnes-features/{slug} — one feature page: a header, sections with explicit ids and blocks (`prose`, `capabilities`, `diagram`, `screenshot`, `divider`) discriminated by `type`, and `previous`/`next`. The slug comes from the bundled content only; `overview` and `news` are not pages and answer `404 page_not_found`.
 
 ### Config surface & marketplace plugin controls (admin)
 

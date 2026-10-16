@@ -27,7 +27,6 @@ fi
 
 # Scope every selector by the unique form action — disambiguates Sign In
 # from the sibling Forgot Password and Sign Up forms in login_email.html.
-# The form action is asserted to remain stable by tests/test_login_form_action.py.
 LOGIN_FORM='form[action="/auth/password/login/web"]'
 
 echo "→ sign in as ${E2E_USER_EMAIL}"

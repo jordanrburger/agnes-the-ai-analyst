@@ -1172,6 +1172,9 @@ EXEMPT_REASONS: frozenset[str] = frozenset(
 )
 
 READ_POSTURE: dict[str, str] = {
+    "GET /api/agnes-features": "exempt:static",
+    "GET /api/agnes-features/news": "exempt:static",
+    "GET /api/agnes-features/{slug}": "exempt:static",
     # -- app.api.access --
     "GET /api/admin/access-overview": "exempt:ui_support",
     "GET /api/admin/ui-previews/{key}/feedback": "ui_preview.feedback_read",
@@ -1201,6 +1204,7 @@ READ_POSTURE: dict[str, str] = {
     # GET /api/admin/sharepoint/extraction/runs below.
     "GET /api/admin/knowledge-packaging/status": "exempt:noise",
     "GET /api/admin/registry": "exempt:ui_support",
+    "GET /api/admin/tables/overview": "exempt:ui_support",
     # RBAC-reviewer finding on #1979 (was `exempt:ui_support`): the response
     # carries profiler-derived `samples` — real row values, potentially PII
     # (the endpoint even has a `pii` flag per column) — the same class of
@@ -1716,6 +1720,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/documentation/api-reference": "exempt:static",
     "GET /api/documentation/{slug}": "exempt:static",
     "GET /api/setup-advanced": "exempt:static",
+    "GET /api/setup/install": "exempt:static",
+    "GET /api/auth/login-options": "exempt:static",
     "GET /api/mcp-connect": "exempt:ui_support",
     # -- app.api.glossary --
     "GET /api/glossary": "exempt:ui_support",
@@ -2004,6 +2010,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /auth/password/change": "exempt:ui_support",
     "GET /auth/password/reset": "exempt:ui_support",
     "GET /auth/password/setup": "exempt:ui_support",
+    "GET /_legacy/auth/password/change": "exempt:ui_support",
+    "GET /_legacy/auth/password/reset": "exempt:ui_support",
+    "GET /_legacy/auth/password/setup": "exempt:ui_support",
     # -- app.auth.providers.sso --
     "GET /auth/sso/callback": "exempt:ui_support",
     "GET /auth/sso/login": "exempt:ui_support",
@@ -2037,6 +2046,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/adoption": "exempt:ui_support",
     "GET /_legacy/admin/telemetry": "exempt:ui_support",
     "GET /_legacy/admin/ontology": "exempt:ui_support",
+    "GET /_legacy/admin/tables": "exempt:ui_support",
+    "GET /_legacy/admin/activity": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/sessions": "exempt:ui_support",
@@ -2098,7 +2109,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
     "GET /admin/server-config": "exempt:ui_support",
-    "GET /admin/server-config/classic": "exempt:ui_support",
     "GET /admin/server-config/history": "exempt:ui_support",
     "GET /admin/server-config/{area}": "exempt:ui_support",
     "GET /admin/session-analysis": "exempt:ui_support",
@@ -2109,9 +2119,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/store/lint": "exempt:ui_support",
     "GET /admin/store/submissions": "exempt:ui_support",
     "GET /_legacy/admin/store/submissions": "exempt:ui_support",
+    "GET /_legacy/admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /_legacy/admin/data-packages/new": "exempt:ui_support",
     "GET /_legacy/admin/data-packages/{package_id}/edit": "exempt:ui_support",
+    "GET /_legacy/admin/mcp-sources/new": "exempt:ui_support",
     "GET /_legacy/admin/mcp-sources/{source_id}": "exempt:ui_support",
+    "GET /_legacy/admin/linked-apps": "exempt:ui_support",
     "GET /_legacy/admin/users": "exempt:ui_support",
     "GET /_legacy/admin/users/{user_id}": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
@@ -2155,6 +2168,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /documentation/api": "exempt:ui_support",
     "GET /_legacy/documentation/api": "exempt:ui_support",
     "GET /documentation": "exempt:static",
+    "GET /features": "exempt:static",
+    "GET /features/whats-new": "exempt:static",
+    "GET /features/{slug}": "exempt:static",
     "GET /documentation/{slug}": "exempt:static",
     "GET /first-time-setup": "exempt:ui_support",
     "GET /home": "exempt:ui_support",
@@ -2250,6 +2266,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/news": "exempt:ui_support",
     "GET /privacy": "exempt:ui_support",
     "GET /_legacy/privacy": "exempt:ui_support",
+    "GET /_legacy/login": "exempt:ui_support",
+    "GET /_legacy/login/email": "exempt:ui_support",
+    "GET /_legacy/login/password": "exempt:ui_support",
+    "GET /_legacy/auth/logout": "exempt:ui_support",
     "GET /profile/sessions": "exempt:ui_support",
     "GET /profile/sessions/{filename}": "session_download",
     "GET /semantic-layer": "exempt:ui_support",
@@ -2262,6 +2282,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /semantic-layer/{slug}": "exempt:ui_support",
     "GET /semantic-layer/{slug}/{_splat:path}": "exempt:ui_support",
     "GET /setup": "exempt:ui_support",
+    "GET /_legacy/setup": "exempt:ui_support",
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",
     "GET /slack/bind": "exempt:ui_support",
@@ -3142,7 +3163,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_follow_add": "artifact.follow.add",
     "artifact_follow_remove": "artifact.follow.remove",
     "artifact_events": "exempt:self",
-    "personal_agent_settings": "personal_agent.settings.update",
+    "personal_agent_settings": "exempt:self",
+    "personal_agent_settings_update": "personal_agent.settings.update",
     "personal_agent_status": "exempt:self",
     "personal_agent_rules": "exempt:self",
     "personal_agent_digests": "exempt:self",

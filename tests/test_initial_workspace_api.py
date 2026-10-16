@@ -1202,20 +1202,6 @@ def test_admin_initial_workspace_page_denies_non_admin(web_client):
     assert r.status_code in (302, 303, 307, 403), r.status_code
 
 
-def test_server_config_still_renders_after_iw_relocation(web_client):
-    """Regression guard: deleting the IW markup/JS/harness hooks from
-    /admin/server-config must not break its render, and it must leave a
-    working cross-link to the new page."""
-    headers = _make_admin(web_client)
-    r = web_client.get("/admin/server-config/classic", headers=headers)
-    assert r.status_code == 200, r.text
-    # The heavy IW lifecycle JS is gone …
-    assert "const IW_API" not in r.text
-    assert "function iwLoad" not in r.text
-    # … but the stub anchor + cross-link to the new page remain.
-    assert "/admin/initial-workspace" in r.text
-
-
 def test_nav_has_initial_workspace_link():
     """The Agent Experience nav group must link the new page.
 

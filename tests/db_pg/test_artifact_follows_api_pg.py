@@ -174,6 +174,25 @@ def test_feature_off_answers_409(env, switch):
         assert r.json()["detail"]["error"] == "personal_artifact_agent_disabled"
 
 
+def test_person_outside_the_audience_answers_409_not_available(env, monkeypatch):
+    from src.repositories import user_group_members_repo, user_groups_repo
+    from tests.db_pg._personal_agent_wake_util import setting_overrides
+
+    pilot = user_groups_repo().create(name="Pilot", created_by="admin1")
+    user_group_members_repo().add_member(OWNER_ID, pilot["id"], source="admin", added_by="admin1")
+    setting_overrides(monkeypatch)["include_groups"] = ["Pilot"]
+    pub = _create(env)
+
+    for path in ("/api/me/artifact-follows", "/api/me/artifact-events", "/api/me/personal-agent"):
+        r = env["c"].get(path, headers=env["reader"])
+        assert r.status_code == 409, path
+        assert r.json()["detail"]["error"] == "personal_artifact_agent_not_available"
+        assert r.json()["detail"]["reason"] == "audience"
+    refused = env["c"].post("/api/me/artifact-follows", json={"artifact": pub["id"]}, headers=env["reader"])
+    assert refused.status_code == 409
+    assert env["c"].get("/api/me/artifact-follows", headers=env["owner"]).status_code == 200
+
+
 def test_feed_does_not_show_hidden_thread_to_admin_follower(env, pg_engine):
     from src.artifacts.service import service
 
@@ -210,3 +229,24 @@ def test_missed_report_only_for_own_events(env, pg_engine):
     assert (first.status_code, first.json()["already_reported"]) == (201, False)
     assert again.json()["already_reported"] is True
     assert c.get("/api/me/personal-agent", headers=env["reader"]).json()["missed_reports"] == 1
+
+
+def test_digest_schedule_inherits_the_instance_default_until_set_and_resets_with_null(env, monkeypatch):
+    from tests.db_pg._personal_agent_wake_util import setting_overrides
+
+    setting_overrides(monkeypatch).update(default_digest_time="07:15", default_timezone="Europe/Prague")
+    c, path = env["c"], "/api/me/personal-agent/settings"
+
+    inherited = c.get(path, headers=env["reader"]).json()
+    assert (inherited["digest_local_time"], inherited["digest_local_time_source"]) == ("07:15", "instance_default")
+    assert (inherited["timezone"], inherited["timezone_source"]) == ("Europe/Prague", "instance_default")
+
+    own = c.patch(path, json={"digest_local_time": "11:00"}, headers=env["reader"]).json()
+    assert (own["digest_local_time"], own["digest_local_time_source"]) == ("11:00", "personal")
+    assert own["timezone_source"] == "instance_default"
+
+    bad = c.patch(path, json={"digest_local_time": "24:00"}, headers=env["reader"])
+    assert (bad.status_code, bad.json()["detail"]["error"]) == (400, "invalid_digest_time")
+
+    reset = c.patch(path, json={"digest_local_time": None}, headers=env["reader"]).json()
+    assert (reset["digest_local_time"], reset["digest_local_time_source"]) == ("07:15", "instance_default")

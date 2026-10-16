@@ -56,7 +56,7 @@
      or _path.startswith('/admin/data-packages'))
    ) or _path.startswith('/admin/linked-apps') %}
 {% set _from_admin = request.query_params.get('from') == 'admin' %}
-{% set _admin_page = (_path == '/admin' or _path.startswith('/admin/')) and (_from_admin or not _builder_page) %}
+{% set _admin_page = ((_path == '/admin' or _path.startswith('/admin/')) and (_from_admin or not _builder_page)) or (_path == '/inbox' and _from_admin and session.user.is_admin) %}
 {# A third PRESENTATION of this exact same DOM: `.rail-topbar` lays every zone
    out in a 56px horizontal bar across the top of the page instead of a 240px
    (or icon-mode-collapsed) column down the left edge. One class on this `<nav>`, the server
@@ -348,12 +348,28 @@
             <kbd class="rail-i-kbd rail-i-kbd--hover" aria-hidden="true" data-search-shortcut>⌘K</kbd>
         </button>
     {% endset %}
+    {% set _inbox_row %}
+        {% if can_notifications %}
+        {% set _on_notifications = _path == '/inbox' %}
+        <a class="rail-i {% if _on_notifications %}on{% endif %}" href="{{ '/inbox?from=admin' if _admin_mode else '/inbox' }}" id="nav-notifications"{% if _on_notifications %} aria-current="page"{% endif %}
+           aria-label="{{ _bell.label or 'Inbox' }}">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M10 20.5a2 2 0 0 0 4 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <span class="rail-i-label">Inbox</span>
+            {% if _bell.needs_you %}
+            <span class="rail-i-attn{% if not _bell.needs_you_new %} is-quiet{% endif %}{% if _bell.needs_you > 99 %} is-wide{% endif %}" data-rail-badge="notifications" aria-hidden="true">{{ _bell.needs_you if _bell.needs_you < 100 else '99+' }}</span>
+            {% elif _bell.updates_unread %}
+            <span class="rail-i-dot" data-rail-dot="notifications" aria-hidden="true"></span>
+            {% endif %}
+        </a>
+        {% endif %}
+    {% endset %}
     {% if _admin_mode %}
     <div class="rail-nav rail-nav-top">
         <a class="rail-i rail-exit" id="rail-back" href="{{ _home }}" data-rail-back>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span class="rail-i-label">Exit admin</span>
         </a>
+        {{ _inbox_row }}
         {{ _search_row }}
     </div>
     {% set admin_nav_placement = 'rail' %}
@@ -392,6 +408,7 @@
             <kbd class="rail-i-kbd rail-i-kbd--hover" aria-hidden="true" data-shortcut-key="new-chat">⇧⌘O</kbd>
         </a>
         {% endif %}
+        {{ _inbox_row }}
         {{ _search_row }}
         {% if can_chat %}
         {# Chats — the way to /chats while the rail is COLLAPSED, and only then.
@@ -1046,21 +1063,6 @@
                 <a class="app-user-menu-item has-ico" role="menuitem" href="{{ url_for('auth.logout') }}">{{ _mi('logout') }}<span>Logout</span></a>
             </div>
         </div>
-            {% if can_notifications %}
-            {% set _on_notifications = _path == '/inbox' %}
-            <a class="rail-i rail-bell {% if _on_notifications %}on{% endif %}" href="/inbox" id="nav-notifications"{% if _on_notifications %} aria-current="page"{% endif %}
-               aria-label="{{ _bell.label or 'Inbox' }}">
-                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M10 20.5a2 2 0 0 0 4 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-                <span class="rail-i-label">Inbox</span>
-                <span class="rail-icon-tip" aria-hidden="true">Inbox</span>
-                {% if _bell.needs_you %}
-                <span class="rail-i-attn{% if not _bell.needs_you_new %} is-quiet{% endif %}{% if _bell.needs_you > 99 %} is-wide{% endif %}" data-rail-badge="notifications" aria-hidden="true">{{ _bell.needs_you if _bell.needs_you < 100 else '99+' }}</span>
-                {% endif %}
-                {% if _bell.updates_unread %}
-                <span class="rail-i-dot" data-rail-dot="notifications" aria-hidden="true"></span>
-                {% endif %}
-            </a>
-            {% endif %}
             <div class="rail-help" id="railHelpMenu">
                 <button type="button" class="rail-i rail-help-trigger" id="railHelpTrigger"
                         aria-haspopup="menu" aria-expanded="false"
@@ -1087,10 +1089,17 @@
                 <a class="rail-help-item has-ico {% if _path == '/how-it-works' %}is-active{% endif %}"
                    role="menuitem" href="/how-it-works">{{ _mi('compass') }}<span>How {{ instance_brand_short }} works</span></a>
                 <a class="rail-help-item has-ico" role="menuitem" id="nav-connect" href="/how-it-works#connect">{{ _mi('plug') }}<span>Take {{ instance_brand_short }} to your tools</span></a>
+                {% if can_agnes_features %}
+                <a class="rail-help-item has-ico {% if _path == '/features' or (_path.startswith('/features/') and not _path.startswith('/features/whats-new')) %}is-active{% endif %}"
+                   role="menuitem" href="/features">{{ _mi('book') }}<span>Agnes features</span></a>
+                <a class="rail-help-item has-ico {% if _path.startswith('/features/whats-new') %}is-active{% endif %}"
+                   role="menuitem" href="/features/whats-new">{{ _mi('sparkle') }}<span>What’s new</span></a>
+                {% else %}
                 <a class="rail-help-item has-ico {% if _path.startswith('/documentation') and not _path.startswith('/documentation/api') %}is-active{% endif %}"
                    role="menuitem" href="/documentation">{{ _mi('book') }}<span>Documentation</span></a>
                 <a class="rail-help-item has-ico {% if _path.startswith('/whats-new') %}is-active{% endif %}"
                    role="menuitem" href="/whats-new">{{ _mi('sparkle') }}<span>What’s new</span></a>
+                {% endif %}
                 {% if can_news %}
                 <a class="rail-help-item has-ico {% if _path.startswith('/news') %}is-active{% endif %}"
                    role="menuitem" href="/news">{{ _mi('news') }}<span>News</span></a>
@@ -1134,9 +1143,10 @@
 {% if can_user_memory %}{{ _sp('What Agnes remembers', '/me/memories', 'Account', 'memory facts about me remembered') }}{% endif %}
 {{ _sp('Take ' ~ instance_brand_short ~ ' to your tools', '/how-it-works#connect', 'Help', 'mcp cli claude code connect integrate') }}
 {{ _sp('How ' ~ instance_brand_short ~ ' works', '/how-it-works', 'Help', 'tour guide onboarding') }}
+{% if can_agnes_features %}{{ _sp('Agnes features', '/features', 'Help', 'features product tour overview what can agnes do') }}{% endif %}
 {{ _sp('Documentation', '/documentation', 'Help', 'help docs guide manual') }}
 {{ _sp('API docs', '/documentation/api', 'Help', 'swagger redoc reference') }}
-{{ _sp('What’s new', '/whats-new', 'Help', 'changelog release notes') }}
+{% if can_agnes_features %}{{ _sp('What’s new', '/features/whats-new', 'Help', 'timeline news changes updates') }}{{ _sp('Formal changelog', '/whats-new', 'Help', 'changelog release notes versions') }}{% else %}{{ _sp('What’s new', '/whats-new', 'Help', 'changelog release notes') }}{% endif %}
 {% if can_news %}{{ _sp('News', '/news', 'Help', 'announcements') }}{% endif %}
 {% if can_report_issue %}{{ _sp('My reports', '/me/issues', 'Help', 'issues bugs problems') }}{% endif %}
 {% if session.user.is_admin and 'member' not in dev_preview_on %}

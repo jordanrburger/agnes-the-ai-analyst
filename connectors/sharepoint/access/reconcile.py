@@ -13,6 +13,7 @@ from connectors.sharepoint.drive_paths import connection_collection_ids
 from connectors.sharepoint.graph_batch import batch_get
 from connectors.sharepoint.settings import resolve_sharepoint_settings
 from src.sharepoint_access import read_model
+from src.sharepoint_access.connection_removal import prune_removed_connections
 from src.sharepoint_access.settings import FAILED_RETRY_BACKOFF, AccessSettings, access_settings
 from src.sharepoint_access.store_types import UnverifiedBinding
 
@@ -102,6 +103,7 @@ def run_dispatch() -> dict[str, Any]:
     from connectors.sharepoint.access.acl_refresh import due_cutoff
     from src.repositories import sharepoint_drive_sync_repo
 
+    removed = prune_removed_connections()
     repo = sharepoint_drive_sync_repo()
     now = datetime.now(UTC)
     settings = access_settings()
@@ -130,7 +132,13 @@ def run_dispatch() -> dict[str, Any]:
             )
     sync_webhook_plumbing(sorted({str(row["connection_id"]) for row in rows}), document_mode=document_mode)
     walk_triggers = [i.trigger for i in intents if i.trigger]
-    return {"drives": len(rows), "intents": len(intents), "failed": failed, "walk_triggers": walk_triggers}
+    return {
+        "drives": len(rows),
+        "intents": len(intents),
+        "failed": failed,
+        "walk_triggers": walk_triggers,
+        "removed_connections": removed,
+    }
 
 
 async def _bind_orphans(connection_id: str, drive_id: str) -> int:

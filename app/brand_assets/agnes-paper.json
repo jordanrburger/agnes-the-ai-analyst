@@ -40,6 +40,7 @@
       "mutedForeground": "185 193 216",
       "secondary": "26 32 56",
       "secondaryForeground": "243 246 255",
+      "accent": "23 46 54",
       "accentForeground": "56 175 128",
       "border": "40 50 85",
       "input": "40 50 85",

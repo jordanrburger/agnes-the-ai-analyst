@@ -80,9 +80,14 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
     assert fields["external_access"]["default"] == "allow"
     assert fields["external_access"]["env_locked"] is False
     assert set(fields["object_store"]["fields"]) == {"endpoint_url", "region"}
-    concurrency = {"viewer_query_concurrency_per_reader", "viewer_query_concurrency_total"}
-    assert concurrency <= set(fields["limits"]["fields"])
-    assert {fields["limits"]["fields"][key]["kind"] for key in concurrency} == {"int"}
+    live_data_caps = {
+        "max_rows_per_query",
+        "max_result_bytes",
+        "viewer_query_concurrency_per_reader",
+        "viewer_query_concurrency_total",
+    }
+    assert live_data_caps <= set(fields["limits"]["fields"])
+    assert {fields["limits"]["fields"][key]["kind"] for key in live_data_caps} == {"int"}
     assert set(fields["chat"]["fields"]) == {"enabled", "selection_images"}
     assert fields["chat"]["fields"]["enabled"]["default"] is False
     assert fields["chat"]["fields"]["selection_images"]["kind"] == "int"
@@ -196,6 +201,9 @@ def test_saving_usage_telemetry_resumes_a_paused_flush(seeded_app, monkeypatch):
         pytest.param({"limits": {"form_response_max_bytes": "4096"}}, id="limits-3"),
         pytest.param({"limits": {"form_response_max_bytes": True}}, id="limits-4"),
         pytest.param({"limits": None}, id="limits-5"),
+        pytest.param({"limits": {"max_rows_per_query": 50001}}, id="limits-6"),
+        pytest.param({"limits": {"max_rows_per_query": 0}}, id="limits-7"),
+        pytest.param({"limits": {"max_result_bytes": 33554433}}, id="limits-8"),
     ],
 )
 def test_an_invalid_artifacts_value_is_refused_and_nothing_is_written(seeded_app, patch):
@@ -517,6 +525,10 @@ def test_a_saved_form_response_cap_is_used_by_the_next_call_without_a_restart(se
     assert r.status_code == 200, r.text
     assert artifacts_limits()["form_response_max_bytes"] == 4096
     assert _overlay(seeded_app)["artifacts"]["limits"] == {"form_response_max_bytes": 4096}
+    r = _post(seeded_app, {"limits": {"max_rows_per_query": 50000, "max_result_bytes": 33554432}})
+    assert r.status_code == 200, r.text
+    assert artifacts_limits()["max_rows_per_query"] == 50000
+    assert artifacts_limits()["max_result_bytes"] == 33554432
 
 
 @pytest.fixture

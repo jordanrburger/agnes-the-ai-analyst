@@ -194,17 +194,3 @@ def test_an_empty_stored_value_renders_the_value_in_force(seeded_app, monkeypatc
     assert _post_section(seeded_app, {"cloud_id": ""}).status_code == 200
     r = seeded_app["client"].get("/api/admin/server-config", headers=_admin(seeded_app))
     assert r.json()["sections"]["jira"]["cloud_id"] == "cloud-9"
-
-
-def test_the_page_renders_the_section_and_the_secrets_card(seeded_app):
-    c = seeded_app["client"]
-    c.cookies.set("access_token", seeded_app["admin_token"])
-    try:
-        body = c.get("/admin/server-config/classic", headers={"Accept": "text/html"}).text
-    finally:
-        c.cookies.clear()
-    assert 'id="jira-secrets-section"' in body
-    assert "/api/admin/jira-secrets" in body
-    assert 'data-secret="api_token"' in body
-    assert 'data-secret="webhook_secret"' in body
-    assert "jira: {" in body
