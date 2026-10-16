@@ -1180,6 +1180,9 @@ EXEMPT_REASONS: frozenset[str] = frozenset(
 )
 
 READ_POSTURE: dict[str, str] = {
+    "GET /api/agnes-features": "exempt:static",
+    "GET /api/agnes-features/news": "exempt:static",
+    "GET /api/agnes-features/{slug}": "exempt:static",
     # -- app.api.access --
     "GET /api/admin/access-overview": "exempt:ui_support",
     "GET /api/admin/ui-previews/{key}/feedback": "ui_preview.feedback_read",
@@ -2178,6 +2181,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /documentation/api": "exempt:ui_support",
     "GET /_legacy/documentation/api": "exempt:ui_support",
     "GET /documentation": "exempt:static",
+    "GET /features": "exempt:static",
+    "GET /features/whats-new": "exempt:static",
+    "GET /features/{slug}": "exempt:static",
     "GET /documentation/{slug}": "exempt:static",
     "GET /first-time-setup": "exempt:ui_support",
     "GET /home": "exempt:ui_support",

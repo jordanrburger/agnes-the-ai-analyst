@@ -681,6 +681,7 @@ from app.api.agent_triggers import router as agent_triggers_router
 from app.api.agent_voice import router as agent_voice_router
 from app.api.agent_webhooks import router as agent_webhooks_router
 from app.api.agents_admin import router as agents_admin_router
+from app.api.agnes_features import router as agnes_features_router
 from app.api.artifact_actions import router as artifact_actions_router
 from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_decisions import router as artifact_decisions_router
@@ -3816,6 +3817,7 @@ def create_app() -> FastAPI:
     app.include_router(news_router)
     app.include_router(news_reader_router)
     app.include_router(whats_new_router)
+    app.include_router(agnes_features_router)
     app.include_router(cowork_user_router)
     app.include_router(cowork_auth_router)
     app.include_router(mcp_connect_router)

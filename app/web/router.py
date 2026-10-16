@@ -37,6 +37,7 @@ from app.instance_config import (
     FEATURE_FLAGS,
     feature_enabled,
     get_agent_profiles_enabled,
+    get_agnes_features_enabled,
     get_company_decisions_enabled,
     get_contribute_skill_enabled,
     get_custom_scripts,
@@ -4937,6 +4938,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # in _build_context so the palette on a _chrome_ctx page agrees with
         # the palette everywhere else.
         "can_news": get_news_enabled(),
+        "can_agnes_features": get_agnes_features_enabled(),
         "can_knowledge_digests": get_knowledge_digests_ui_enabled(),
         "can_contribute_skill": get_contribute_skill_enabled(),
         # The Moderation & Trust hub, retired on the same pattern: its three

@@ -123,6 +123,14 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; the user guide index linked from the rail's account menu"
     ),
+    "/features": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; Agnes features overview reached from the Help menu"
+    ),
+    "/features/whats-new": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; the what-is-new timeline reached from the Help menu"
+    ),
     "/store/examples": (
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; the submission examples linked from the Flea Market upload flow"

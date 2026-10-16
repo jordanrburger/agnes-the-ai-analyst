@@ -207,13 +207,14 @@ export function IndexSection<T>({
             </>
           )}
           {body.results ? (
-            <IndexResults
-              {...body}
-              rows={rows}
-              state={belowTable ? 'ready' : state}
-              onClear={onClear}
-              footer={footerNode}
-            />
+            <>
+              {groupHead && <GroupHeadTable {...groupHead} />}
+              {belowTable ? (
+                footerNode
+              ) : (
+                <IndexResults {...body} rows={rows} state={state} onClear={onClear} />
+              )}
+            </>
           ) : (
             <IndexBody
               {...body}
