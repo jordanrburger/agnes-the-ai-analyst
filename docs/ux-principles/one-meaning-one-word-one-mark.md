@@ -12,10 +12,9 @@
 
 **Enforcement:**
 
-- spa: review only (`agnes-reviewer-ui` and the frontend rules). Use the status pattern and vocabulary the catalogue in `web/src/patterns/README.md` and `.claude/rules/frontend-decisions.md` name at the time of the change; a state with no name yet is a pattern change, not a local word.
+- spa: `StatusMark` with the words in `web/src/patterns/statusWords.ts` implements the rule (decision D32 in `.claude/rules/frontend-decisions.md`). The guard `web/src/patterns/status-glyph-guard.test.ts` fails a route or feature that imports a status glyph itself. A state with no word yet is a question for the person who owns the patterns, never a local word. The rest is review (`agnes-reviewer-ui`).
 - jinja: review only. A Jinja page keeps its current status markup until it is ported to React.
 
 **Known gaps:**
 
-- No guard recognises a locally written status word, colour or icon.
-- A status written as plain coloured text, or a `Badge` variant picked for one page, is not detected.
+- No guard recognises a status word written as plain text, a colour picked for a state, or a `Badge` used for a state instead of a category; review catches them.

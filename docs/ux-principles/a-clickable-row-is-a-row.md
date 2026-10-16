@@ -12,9 +12,9 @@
 
 **Enforcement:**
 
-- spa: review only (`agnes-reviewer-ui`). Use the row and card-link patterns the catalogue in `web/src/patterns/README.md` lists.
+- spa: a row in a list is a `ListRow` (decision D34), a card is an `IndexCardLink` with `onRowActivate`. The guard `web/src/patterns/list-row-guard.test.ts` fails a `Button` whose class names a row in a route or feature. The rest is review (`agnes-reviewer-ui`).
 - jinja: review only.
 
 **Known gaps:**
 
-- No guard detects a button or anchor styled as a row.
+- A `<div onClick>`, a hand-styled anchor, or a `Button` whose class does not name a row escapes the guard and is caught in review.

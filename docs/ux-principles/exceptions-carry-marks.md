@@ -12,10 +12,10 @@
 
 **Enforcement:**
 
-- spa: review only (`agnes-reviewer-ui`). The mark itself comes from the shared status pattern the catalogue names.
+- spa: `StatusMark` passed `quiet` in a list draws nothing for a settled row (decision D32), so a list built on it follows the rule. Whether a list passes `quiet` is review only (`agnes-reviewer-ui`).
 - jinja: review only.
 
 **Known gaps:**
 
-- No guard detects a mark on every row.
+- No guard detects a list that leaves out `quiet` or marks every row some other way.
 - Which states count as settled for a given collection is a judgement the reviewer makes from the page's purpose.

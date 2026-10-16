@@ -36,9 +36,8 @@ under review, every time:
 6. `web/ux-exemptions.json`: files exempted from a guard, with the reason. An
    exempted file is not a finding for that rule.
 
-When this file and the catalogue disagree, the catalogue wins. Example: the
-catalogue row "A status on a record" names the status pattern in force; if it
-says a `Badge` in a table column, a `Badge` there is correct.
+When this file and the catalogue disagree, the catalogue wins, and a decision
+(`D<n>`) wins over an older catalogue row it replaces.
 
 ## What you review
 
@@ -99,13 +98,14 @@ the replacement is whatever the catalogue and rules say today.
 4. **Native interactive elements** (`<button>`, `<select>`, `<input>`,
    `<table>`, `<textarea>`, `<a>` styled as a button) in routes or features,
    including hand-styled links where the catalogue has a link or row pattern.
-5. **Status.** A status shown some other way than the catalogue's "A status on
-   a record" row says; a second status vocabulary (a new word or colour for a
-   state another screen already names; grep the neighbouring features for the
-   words they use); a status icon, colour or `Badge` variant picked locally
-   for one page. Principle: `one-meaning-one-word-one-mark`.
+5. **Status.** A state shown some other way than `StatusMark` with its words
+   from `statusWords.ts` (D32): a word that is not in that vocabulary, a run
+   mapped by hand instead of `runStatus`, a `Badge` or coloured text used for a
+   state (a `Badge` is for a category or kind), a status colour picked locally.
+   Principle: `one-meaning-one-word-one-mark`.
 6. **Time.** Dates or times formatted locally instead of through the shared
-   formatter (`toLocaleString`, `Intl.*`, a hand-written "N days ago", a
+   formatters, `Timestamp` for a record's own time (D28) and `moment.ts` for
+   times in rows and feeds (D35) (`toLocaleString`, `Intl.*`, a hand-written "N days ago", a
    locally named `formatDate`), including ones the dates guard cannot
    recognise by name. A clock or date shown in a different format from the rest
    of the app.
@@ -118,12 +118,13 @@ the replacement is whatever the catalogue and rules say today.
    menu; several creates collapsed into one New menu; no free-form actions
    slot, no hand-built page title heads; the count and help in their slots.
 9. **Rows that open something.** A clickable row or card built as a `Button`,
-   a `<div onClick>` or a hand-styled anchor instead of the row and card
-   patterns the catalogue lists for opening a record. A row's actions belong in
+   a `<div onClick>` or a hand-styled anchor instead of `ListRow` in a list
+   (D34) or `IndexCardLink` with `onRowActivate` for cards and tables. A row's actions belong in
    the row actions pattern. Principle: `a-clickable-row-is-a-row`.
 10. **Exceptions carry marks.** A settled row (healthy, done, default) that
     shouts: a badge, icon or colour on every row where only the exceptions need
-    one. A row whose state is the common case should look quiet. Principle:
+    one, or a list `StatusMark` without `quiet` (D32). A row whose state is the
+    common case should look quiet. Principle:
     `exceptions-carry-marks`; mind its "Not for".
 11. **Tinted surfaces have no border.** A background-tinted surface (alert,
     callout, chip, tinted card) that also draws a border.

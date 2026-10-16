@@ -44,16 +44,17 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
    An approved pattern or extension is its own PR with a story, a catalogue
    row, a line in the rules where a rule applies, and a guard where the rule
    can be checked.
-5. **Status.** Show a status only the way the catalogue's "A status on a
-   record" row says, with the words neighbouring screens already use for that
-   state. Never invent a
+5. **Status.** Show a state only with `StatusMark` and the words in
+   `web/src/patterns/statusWords.ts` (D32); map a run with `runStatus`, pass
+   `quiet` in a list. A `Badge` is for a category or kind, never a state. Never invent a
    word, a colour or an icon for a state; if the state you need has no name
    yet, ask the person (step 4). One meaning, one word, one mark.
-6. **Time.** Show every point in time through the shared moment formatter or
-   `Timestamp` pattern the catalogue names. Never `toLocaleString`,
+6. **Time.** Show one record's own time with `Timestamp` (D28) and a time in
+   a row, feed or period header with `web/src/patterns/moment.ts` (D35). Never `toLocaleString`,
    `Intl.DateTimeFormat` or a hand-written "N days ago".
-7. **Rows are rows.** A clickable row uses the row pattern (or the card-link
-   pattern for cards), never a `Button` or a hand-styled anchor. Settled rows
+7. **Rows are rows.** A clickable row in a list is a `ListRow` (D34), a card
+   an `IndexCardLink` with `onRowActivate`, never a `Button` or a hand-styled
+   anchor. Settled rows
    stay quiet; only exceptions carry a mark.
 8. **Design-system components as shipped.** `@keboola/design` components are
    used for the job they were made for, with their own variants, and are never
