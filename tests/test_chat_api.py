@@ -2542,13 +2542,11 @@ def test_a_reload_resolves_each_artifact_once_per_request(api_client: TestClient
 
 def test_the_reload_projection_runs_off_the_event_loop():
     """`_message_rows` runs a verdict pass plus repository lookups per row."""
-    import pathlib
+    import inspect
 
-    src = (pathlib.Path(__file__).resolve().parents[1] / "app" / "api" / "chat.py").read_text(encoding="utf-8")
-    body = src[src.index("async def list_messages(") : src.index("async def archive_session(")]
-    assert body.count("await asyncio.to_thread(") >= 3 and "_message_rows(" not in body.replace(
-        "asyncio.to_thread(\n            _message_rows,", ""
-    ).replace("asyncio.to_thread(_message_rows,", ""), "every _message_rows call in the route goes through to_thread"
+    from app.api.chat import list_messages
+
+    assert not inspect.iscoroutinefunction(list_messages), "FastAPI runs a sync route in its threadpool"
 
 
 def test_the_strip_window_is_the_newest_slice_like_the_live_path():
