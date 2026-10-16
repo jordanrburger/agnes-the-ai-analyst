@@ -333,9 +333,11 @@ if [[ -f plan.json ]]; then "$CAPACITY_GUARD" release plan.json; fi
 - `reserve` checks every VM of this module the plan creates, replaces or
   resizes. It recognises the module by its call's `source`
   (`…/infra/modules/customer-instance`), and names any other VM in the plan
-  and leaves it unchecked. It also leaves unchecked a VM in a project the
-  same plan creates: a new project holds no VM to lose, and GCE cannot hold
-  capacity in a project that does not exist yet. A VM
+  and leaves it unchecked. It also leaves unchecked a VM the plan only
+  creates, replacing none, in a project not known at plan time, such as one
+  the same plan creates: there is no VM to lose, and GCE cannot hold capacity
+  in a project it cannot name. It refuses a replacement or resize in such a
+  project. A VM
   pointing at a reservation must find it with the planned machine type. For
   a VM without one, `reserve` creates a temporary reservation
   `agnes-capacity-guard-<plan id>-<n>` of the VM's shape, which the new VM
