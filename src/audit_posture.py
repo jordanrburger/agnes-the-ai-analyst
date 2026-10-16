@@ -1240,6 +1240,7 @@ READ_POSTURE: dict[str, str] = {
     # Same fold the /admin/data-sources template inlines at render time, for
     # the page's own repaint — no data content, secrets, or other users' data.
     "GET /api/admin/source-pipelines": "exempt:ui_support",
+    "GET /api/admin/data-sources/overview": "exempt:ui_support",
     "GET /api/admin/store/submissions": "exempt:ui_support",
     "GET /api/admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /api/admin/store/submissions/{submission_id}/bundle.zip": "store.submission.bundle_downloaded",
@@ -2065,6 +2066,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/telemetry": "exempt:ui_support",
     "GET /_legacy/admin/ontology": "exempt:ui_support",
     "GET /_legacy/admin/tables": "exempt:ui_support",
+    "GET /_legacy/admin/data-sources": "exempt:ui_support",
     "GET /_legacy/admin/activity": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/adoption/users/{user_id}": "exempt:ui_support",

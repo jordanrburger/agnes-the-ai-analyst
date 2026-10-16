@@ -3018,6 +3018,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/data-sources/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data Sources Overview
+         * @description Every source card with its pipeline cells, typed for the SPA.
+         *
+         *     - Same fold as ``/source-pipelines`` (``_source_inventory``), over the one connection read it made.
+         *     - Derived sources (no connection row) come last, as on the Jinja page.
+         *     - Plain ``def``: every call below is blocking I/O, so it runs in the thread pool.
+         */
+        get: operations["get_data_sources_overview_api_admin_data_sources_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/data-sources/{source_type}/tables": {
         parameters: {
             query?: never;
@@ -3630,7 +3654,7 @@ export interface paths {
         get?: never;
         /**
          * Put Entra Config
-         * @description Save the directory (tenant) ID, application (client) ID and optional group prefix. Changing the tenant or client ID turns the source off.
+         * @description Save the directory (tenant) ID, application (client) ID, optional group prefix and optional admin group. Changing the tenant or client ID turns the source off. `admin_group` is an Entra group object ID (a GUID): its members, nested groups included, get the Admin role (a membership the source writes and removes with the group's); changing it does not turn the source off and takes effect at each person's next refresh. An omitted `admin_group` stays as it is; an empty one clears it.
          */
         put: operations["put_entra_config_api_admin_group_sources_entra_config_put"];
         post?: never;
@@ -3750,7 +3774,7 @@ export interface paths {
         get?: never;
         /**
          * Put Okta Config
-         * @description Save the Okta domain, client ID, group prefix, membership mode and optional fallback group IDs. Changing the domain, client ID, mode or group IDs turns the source off. Mode `group` discovers groups by prefix and reads their members; `user` (the default) reads each user's groups. Omitted `groups` and `membership_mode` stay as they are.
+         * @description Save the Okta domain, client ID, group prefix, membership mode, optional fallback group IDs and optional admin group. Changing the domain, client ID, mode or group IDs turns the source off. Mode `group` discovers groups by prefix and reads their members; `user` (the default) reads each user's groups. `admin_group` is an Okta group ID: its members get the Admin role (a membership the source writes and removes with the group's); changing it does not turn the source off and takes effect at each person's next refresh. Omitted `groups`, `membership_mode` and `admin_group` stay as they are; an empty `admin_group` clears it.
          */
         put: operations["put_okta_config_api_admin_group_sources_okta_config_put"];
         post?: never;
@@ -32327,6 +32351,23 @@ export interface components {
              */
             revoked_grants: number;
         };
+        /** AdminGroupReport */
+        AdminGroupReport: {
+            /** Error Code */
+            error_code: string;
+            /** Hint */
+            hint: string;
+            /** Id */
+            id: string;
+            /** Login Is Member */
+            login_is_member: boolean;
+            /** Member Count */
+            member_count: number | null;
+            /** Name */
+            name: string;
+            /** Readable */
+            readable: boolean | null;
+        };
         /**
          * AdminInitialWorkspaceResponse
          * @description Admin-facing view; surfaces sync state + has_token (no secret leak).
@@ -39380,6 +39421,44 @@ export interface components {
             /** Remote Allowed */
             remote_allowed?: boolean | null;
         };
+        /**
+         * DataSourceCard
+         * @description One card on /admin/data-sources: a connection row or a derived source.
+         */
+        DataSourceCard: {
+            cost?: components["schemas"]["SourceCostCell"] | null;
+            /** Derived */
+            derived: boolean;
+            feeds?: components["schemas"]["SourceFeedsCell"] | null;
+            file_source?: components["schemas"]["SourceFileCell"] | null;
+            /** Id */
+            id: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Name */
+            name: string;
+            semantic?: components["schemas"]["SourceSemanticCell"] | null;
+            /** Settings Href */
+            settings_href?: string | null;
+            /** Settings Label */
+            settings_label?: string | null;
+            /** Source Type */
+            source_type: string;
+            /** Subtitle */
+            subtitle?: string | null;
+            sync?: components["schemas"]["SourceSyncCell"] | null;
+            tables?: components["schemas"]["SourceTablesCell"] | null;
+        };
+        /**
+         * DataSourcesOverview
+         * @description Every source on this instance, connection rows first, derived ones last.
+         */
+        DataSourcesOverview: {
+            /** Can Store Secrets */
+            can_store_secrets: boolean;
+            /** Sources */
+            sources: components["schemas"]["DataSourceCard"][];
+        };
         /** DatasetDraft */
         DatasetDraft: {
             /**
@@ -40575,6 +40654,8 @@ export interface components {
         };
         /** EntraConfigBody */
         EntraConfigBody: {
+            /** Admin Group */
+            admin_group?: string | null;
             /** Client Id */
             client_id: string;
             /**
@@ -40592,6 +40673,8 @@ export interface components {
         };
         /** EntraSourceStatus */
         EntraSourceStatus: {
+            /** Admin Group */
+            admin_group: string;
             /** Bound Users */
             bound_users: number;
             /** Client Id */
@@ -40652,6 +40735,7 @@ export interface components {
         };
         /** EntraTestResult */
         EntraTestResult: {
+            admin_group?: components["schemas"]["AdminGroupReport"] | null;
             /** Enabled */
             enabled: boolean;
             /** Entra User Id */
@@ -47038,6 +47122,8 @@ export interface components {
         };
         /** OktaConfigBody */
         OktaConfigBody: {
+            /** Admin Group */
+            admin_group?: string | null;
             /** Client Id */
             client_id: string;
             /** Domain */
@@ -47067,6 +47153,8 @@ export interface components {
         };
         /** OktaSourceStatus */
         OktaSourceStatus: {
+            /** Admin Group */
+            admin_group: string;
             /** Bound Users */
             bound_users: number;
             /** Client Id */
@@ -47137,6 +47225,7 @@ export interface components {
         };
         /** OktaTestResult */
         OktaTestResult: {
+            admin_group?: components["schemas"]["AdminGroupReport"] | null;
             /**
              * Discovery Path
              * @default
@@ -52882,6 +52971,18 @@ export interface components {
              */
             title: string;
         };
+        /**
+         * SourceCostCell
+         * @description BigQuery / Snowflake / Databricks query caps, as the operator wrote them.
+         */
+        SourceCostCell: {
+            /** Materialize */
+            materialize: string;
+            /** Scan */
+            scan: string;
+            /** Title */
+            title?: string | null;
+        };
         /** SourceCredentialStatus */
         SourceCredentialStatus: {
             /** Connected */
@@ -52911,6 +53012,52 @@ export interface components {
             state?: string | null;
             /** Tools */
             tools: components["schemas"]["SourceToolDTO"][];
+        };
+        /**
+         * SourceFeedsCell
+         * @description Packages holding a source's tables and who they reach (``people`` -1 = everyone).
+         */
+        SourceFeedsCell: {
+            /** Groups */
+            groups: number;
+            next?: components["schemas"]["SourceNextStep"] | null;
+            /** Packages */
+            packages: number;
+            /** People */
+            people: number;
+        };
+        /**
+         * SourceFileCell
+         * @description SharePoint status inputs; the full cell stays on ``/source-pipelines``.
+         */
+        SourceFileCell: {
+            /** Certificate Status */
+            certificate_status: string | null;
+            /** Collections No Group */
+            collections_no_group: number;
+            /** Crawl Status */
+            crawl_status: string | null;
+        };
+        /**
+         * SourceNextStep
+         * @description The one move that gets a source's data to a person.
+         */
+        SourceNextStep: {
+            /** Cta */
+            cta: string;
+            /** Href */
+            href: string;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "package" | "share" | "people";
+            /** Text */
+            text: string;
+            /** Verify Cta */
+            verify_cta?: string | null;
+            /** Verify Href */
+            verify_href?: string | null;
         };
         /** SourceRequest */
         SourceRequest: {
@@ -52949,6 +53096,48 @@ export interface components {
              * @constant
              */
             status: "unavailable";
+        };
+        /**
+         * SourceSemanticCell
+         * @description Keboola-only: the master token and what the Metastore imported.
+         */
+        SourceSemanticCell: {
+            /** Metrics */
+            metrics: number;
+            /** Terms */
+            terms: number;
+            /** Token */
+            token: boolean;
+        };
+        /**
+         * SourceSyncCell
+         * @description The freshest sync across a source's tables.
+         */
+        SourceSyncCell: {
+            /** Age Minutes */
+            age_minutes: number | null;
+            /** Errors */
+            errors: number;
+            /** Last Sync */
+            last_sync: string | null;
+            /** Title */
+            title?: string | null;
+        };
+        /**
+         * SourceTablesCell
+         * @description Registered tables attributed to one source.
+         */
+        SourceTablesCell: {
+            /** Basis */
+            basis: string;
+            /** Count */
+            count: number;
+            /** Distributable */
+            distributable: number;
+            /** Unlinked */
+            unlinked: number;
+            /** Unpackaged */
+            unpackaged: number;
         };
         /** SourceToolDTO */
         SourceToolDTO: {
@@ -62558,6 +62747,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_sources_overview_api_admin_data_sources_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataSourcesOverview"];
+                };
             };
             /** @description Not authenticated */
             401: {

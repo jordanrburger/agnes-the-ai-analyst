@@ -1,6 +1,6 @@
-import { Badge, Link } from '@keboola/design'
+import { Badge } from '@keboola/design'
 import type { MouseEvent } from 'react'
-import { Timestamp, type Column } from '../../patterns'
+import { AppLink, Timestamp, type Column } from '../../patterns'
 import { approverLabel, attentionLabel, stateBadge } from './state'
 import type { MetricRow } from './types'
 import { metricPath } from './url'
@@ -33,7 +33,7 @@ export function metricColumns(
       id: 'metric',
       header: 'Metric',
       cell: (row) => (
-        <Link
+        <AppLink
           href={metricPath(row.id) + (fromChat ? `?from_chat=${encodeURIComponent(fromChat)}` : '')}
           onClick={(event) => {
             if (!isPlainClick(event)) return
@@ -42,7 +42,7 @@ export function metricColumns(
           }}
         >
           {metricTitle(row)}
-        </Link>
+        </AppLink>
       ),
     },
     {
