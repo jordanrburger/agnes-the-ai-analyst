@@ -382,7 +382,7 @@ signal backs* (`unbacked_evidence` on `GET /api/memory/pipeline`), from this que
 ```sql
 SELECT p.id, p.subject, p.status, p.support_distinct_users
 FROM improvement_proposals p
-WHERE p.status IN ('drafted', 'evaluating', 'unverified', 'verified')
+WHERE p.target_kind = 'memory' AND p.status IN ('drafted', 'evaluating', 'unverified', 'verified')
   AND EXISTS (
     SELECT 1 FROM improvement_proposal_evidence e
     WHERE e.proposal_id = p.id AND e.evidence_kind = 'signal' AND e.withdrawn_at IS NULL
