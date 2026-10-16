@@ -1,5 +1,4 @@
-import { Link } from '@keboola/design'
-import { StateView } from '../../patterns'
+import { AppLink, StateView } from '../../patterns'
 import { BuilderItem } from '../../patterns/BuilderShell'
 import type { PackagePreview } from './api'
 import type { Details, Listing } from './Sections'
@@ -60,9 +59,9 @@ export function Preview({ type, pkg, details, listing, owner }: PreviewProps) {
                   </ul>
                 )}
                 {!component.ok && (
-                  <Link href={`/store/examples#${component.type}`}>
+                  <AppLink href={`/store/examples#${component.type}`}>
                     See {component.type} example
-                  </Link>
+                  </AppLink>
                 )}
               </li>
             ))}

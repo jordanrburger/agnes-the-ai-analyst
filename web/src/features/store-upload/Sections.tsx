@@ -1,4 +1,4 @@
-import { FormGroup, Label, Link, RadioGroup, Select, TextInput, Textarea } from '@keboola/design'
+import { FormGroup, Label, RadioGroup, Select, TextInput, Textarea } from '@keboola/design'
 import { AppLink, Note, StateView } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
 import type { GuardrailThresholds } from './api'
@@ -128,7 +128,7 @@ function LintNote({ lint }: { lint: LintState }) {
         {lint.findings.map((finding, index) => (
           <li key={index}>
             <strong>{finding.severity}</strong> {finding.message}{' '}
-            {finding.docUrl && <Link href={finding.docUrl}>Guideline →</Link>}
+            {finding.docUrl && <AppLink href={finding.docUrl}>Guideline →</AppLink>}
           </li>
         ))}
       </ul>
