@@ -2775,11 +2775,14 @@ link**; the created thread and reply carry `url`. A link grants no access.
   page's frame, which opens `…/embed?c=<code>&ask=1` in ask mode — see
   *Security model* below for what that mode adds; a code carries its
   purpose, so a compare code can never open ask mode.
-  *Local stack:* the bundled e2e stack serves the reader host through Caddy
-  with `tls internal` (a self-signed certificate — see
-  `tests/e2e/artifacts/Caddyfile`), so the frames stay blank until the
-  browser trusts Caddy's local CA, or until you open `https://hub.localhost`
-  once and accept the certificate.
+  *Local stack:* a reader host named `localhost` or `*.localhost` takes its
+  scheme and port from `server.public_url` (`artifacts_origin()` in
+  `app/instance_config.py`), so with `server.public_url:
+  http://127.0.0.1:9100` the frames, the sign-in handoff and every reader
+  link use `http://<host>:9100`. Any other host is always `https://<host>`
+  with no port. `*.localhost` resolves to the browser's own machine
+  (RFC 6761) and can hold no public certificate, so a deployed instance whose
+  readers use their own browsers never has a reason to name one.
 - The retention cap (`max_live_versions` 50) never evicts silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
   scripts running, inside a sandboxed same-host iframe

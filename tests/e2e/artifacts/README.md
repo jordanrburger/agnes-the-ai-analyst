@@ -28,15 +28,11 @@ file built for neither, so this directory gets its own:
   gateway, so the app's HMAC-shaped credentials resolve exactly the way a
   GCS S3-interop key pair would in production.
 - `Caddyfile` — `tls internal` (Caddy-managed, self-signed) termination for
-  `hub.localhost` on port 443 ONLY. The instance handoff redirects the
-  browser to a hardcoded `https://<host>/_handoff` with no port (the same
-  shape `reader_urls()` builds for production, where the reader host really
-  is served on 443 behind TLS) — without a real listener there,
-  `test_instance_handoff_round_trip` cannot follow that redirect. Every
-  other test in the suite talks to the app directly over plain HTTP and
-  does not need this. Requires port 443 free on the host; comment the
-  `caddy` service out (and accept that one test skipping/failing) if it
-  isn't.
+  `hub.localhost` on port 443. Optional: a reader host named `*.localhost`
+  takes its scheme and port from `server.public_url`
+  (`app.instance_config.artifacts_origin`), so the handoff and every reader
+  link point at `http://hub.localhost:<port>` and the suite talks to the app
+  over plain HTTP. Comment the `caddy` service out if port 443 is taken.
 
 ## `hub.localhost`
 

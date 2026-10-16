@@ -198,6 +198,7 @@ export interface ArtifactSettings {
   public_links: boolean
   default_visibility: 'instance' | 'public'
   host: string | null
+  origin?: string | null
 }
 
 export function ArtifactsFiltersPage({
@@ -964,7 +965,7 @@ export function ArtifactsFiltersPage({
           narrow={narrow}
           guide={guide}
           note={place === 'all' ? undefined : EXAMPLES_NOTES[place]}
-          host={instanceSettings?.host}
+          origin={instanceSettings?.origin}
         />
       )
     if (ready === 'ready' && total === 0) {
@@ -1415,7 +1416,7 @@ export function ArtifactsFiltersPage({
                   <ArtifactExamplesButton
                     narrow={narrow}
                     guide={guide}
-                    host={instanceSettings?.host}
+                    origin={instanceSettings?.origin}
                   />
                 )
               }

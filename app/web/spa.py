@@ -1176,13 +1176,14 @@ def _has_password(user_id: str) -> bool:
 
 
 def _artifact_settings() -> dict[str, Any]:
-    from app.instance_config import artifacts_config
+    from app.instance_config import artifacts_config, artifacts_origin
 
     cfg = artifacts_config() or {}
     return {
         "public_links": cfg.get("external_access") != "deny",
         "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
         "host": cfg.get("host") or None,
+        "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
     }
 
 

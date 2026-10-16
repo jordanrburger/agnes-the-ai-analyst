@@ -10237,8 +10237,9 @@ def _chat_artifact_reader_origin() -> str:
         return ""
     if not cfg.get("enabled"):
         return ""
-    host = str(cfg.get("host") or "").strip().lower().rstrip(".")
-    return f"https://{host}" if host else ""
+    from app.instance_config import artifacts_origin
+
+    return artifacts_origin(str(cfg.get("host") or ""))
 
 
 def _web_journey_metrics_enabled() -> bool:
@@ -11898,7 +11899,7 @@ def artifacts_handoff(
 
     from app.artifacts.reader_auth import HANDOFF_CODE_TTL_SECONDS, reader_level
     from app.coordination.factory import coordination
-    from app.instance_config import artifacts_config
+    from app.instance_config import artifacts_config, artifacts_origin
     from src.artifacts.secrets import handoff_key, new_handoff_code
 
     config = artifacts_config()
@@ -11986,7 +11987,7 @@ def artifacts_handoff(
         _json.dumps(ticket_payload),
         ttl_s=HANDOFF_CODE_TTL_SECONDS,
     )
-    return RedirectResponse(url=f"https://{host}/_handoff?c={quote(code, safe='')}", status_code=302)
+    return RedirectResponse(url=f"{artifacts_origin(host)}/_handoff?c={quote(code, safe='')}", status_code=302)
 
 
 # ---------------------------------------------------------------------------

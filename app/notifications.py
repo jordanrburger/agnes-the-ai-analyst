@@ -99,7 +99,7 @@ def inbox_reason(kind: str) -> str:
     return _DEFAULT_REASON
 
 
-def _agnes_https_origins() -> set[str]:
+def _agnes_origins() -> set[str]:
     origins: set[str] = set()
     try:
         from app.artifacts.headers import main_origin
@@ -110,11 +110,11 @@ def _agnes_https_origins() -> set[str]:
     except Exception:
         logger.debug("inbox: main origin unavailable", exc_info=True)
     try:
-        from app.instance_config import artifacts_config
+        from app.instance_config import artifacts_origin
 
-        host = str(artifacts_config().get("host") or "").strip().lower()
-        if host:
-            origins.add(f"https://{host}")
+        reader_origin = artifacts_origin()
+        if reader_origin:
+            origins.add(reader_origin)
     except Exception:
         logger.debug("inbox: artifacts host unavailable", exc_info=True)
     return origins
@@ -132,10 +132,10 @@ def safe_inbox_url(url: Any) -> str | None:
         port = parts.port
     except ValueError:
         return None
-    if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.password is not None:
+    if parts.scheme not in ("https", "http") or not parts.hostname or parts.username is not None or parts.password is not None:
         return None
-    origin = f"https://{parts.hostname.lower()}" + (f":{port}" if port else "")
-    return url if origin in _agnes_https_origins() else None
+    origin = f"{parts.scheme}://{parts.hostname.lower()}" + (f":{port}" if port else "")
+    return url if origin in _agnes_origins() else None
 
 
 def clip_text(value: Any, limit: int) -> str | None:
