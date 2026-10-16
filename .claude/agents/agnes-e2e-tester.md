@@ -106,8 +106,8 @@ Automated: `.venv/bin/pytest tests/ -k "slack" -q`, then the gated
 round-trip `tests/e2e/test_slack_roundtrip.py`.
 
 Live workspace, manual (needs the app installed from
-`services/slack_bot/manifest.yaml`; secrets via env or `/admin` →
-Slack secrets vault, resolution is env > vault):
+`services/slack_bot/manifest.yaml`; secrets only from the `/admin` →
+Slack secrets vault, there is no environment-variable path):
 - [ ] DM the bot → magic-link binding flow completes, Slack user bound to Agnes user.
 - [ ] @mention in a channel → reply lands in the thread, session visible in `/admin/chat`.
 - [ ] `/agnes` slash command responds within Slack's 3 s ACK window.
