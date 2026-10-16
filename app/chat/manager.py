@@ -1493,6 +1493,7 @@ class ChatManager:
         # ``chat_sessions.relay_protocol_version`` column, kept around as
         # belt-and-suspenders (AC-G-resume-legacy).
         self._known_protocol_sessions: set[str] = set()
+        self._revocation_checked: dict[str, float] = {}
         # Per-chat_id session lock (Critical-1 fix, wave-2F task 5
         # hardening) — one per chat_id, created on first use. Guards
         # attach()'s ENTIRE ACTIVE/PAUSED/takeover/resume-from-row/spawn
@@ -3097,7 +3098,40 @@ class ChatManager:
         )
 
     async def _refuse_revoked_main_conversation(self, chat_id: str) -> None:
-        await refuse_revoked_main_conversation(self._repo, chat_id)
+        try:
+            await refuse_revoked_main_conversation(self._repo, chat_id)
+        except RuntimeError:
+            await self.evict_main_conversation_sinks(chat_id)
+            raise
+
+    async def _evict_if_main_revoked(self, chat_id: str) -> None:
+        from app.chat.agent_conversations import is_main_conversation, main_conversation_runnable
+
+        session = await asyncio.to_thread(self._repo.get_session, chat_id)
+        if is_main_conversation(session) and not await asyncio.to_thread(main_conversation_runnable, session):
+            await self.evict_main_conversation_sinks(chat_id)
+
+    async def evict_main_conversation_sinks(self, chat_id: str) -> None:
+        live = self._live.get(chat_id)
+        if live is None:
+            return
+        entries = list(live.sinks)
+        live.sinks.clear()
+        for entry in entries:
+            try:
+                await entry.sink.send_json(
+                    {
+                        "type": "error",
+                        "kind": "agent_access",
+                        "message": "You no longer have access to this agent.",
+                    }
+                )
+            except Exception:
+                logger.debug("revocation notice not delivered for %s", chat_id)
+            try:
+                await entry.sink.close()
+            except Exception:
+                logger.debug("closing a revoked sink failed for %s", chat_id)
 
     def _is_main_conversation_id(self, chat_id: str) -> bool:
         from app.chat.agent_conversations import is_main_conversation
@@ -9950,6 +9984,7 @@ class ChatManager:
         self._forget_profile(chat_id)
         self._session_preview_skills.pop(chat_id, None)
         self._known_protocol_sessions.discard(chat_id)
+        self._revocation_checked.pop(chat_id, None)
         # Revoke any broker tickets for this session so the rows don't linger
         # in the DB until TTL expiry (the raw values only ever lived in the
         # now-torn-down sandbox relay's memory, so this is hygiene, not a
@@ -10612,15 +10647,22 @@ class ChatManager:
                 continue
             if live.state not in (SessionState.ACTIVE, SessionState.IDLE):
                 continue
+            if live.sinks and now_mono - self._revocation_checked.get(chat_id, 0.0) >= 60.0:
+                self._revocation_checked[chat_id] = now_mono
+                await self._evict_if_main_revoked(chat_id)
             # Active-time cap: accumulator + current active segment.
             active_total = live.active_seconds_accum
             if live.state == SessionState.ACTIVE:
                 active_total += now_mono - live.active_since
-            if active_total > max_active and live.turn_in_flight and self._is_main_conversation_id(chat_id):
-                if now_mono - live.turn_started_mono <= max_active:
-                    self._mark_segment_due(chat_id)
-                    continue
-            if active_total > max_active:
+            over_cap_main_turn = (
+                active_total > max_active
+                and live.turn_in_flight
+                and now_mono - live.turn_started_mono <= max_active
+                and self._is_main_conversation_id(chat_id)
+            )
+            if over_cap_main_turn:
+                self._mark_segment_due(chat_id)
+            elif active_total > max_active:
                 # Hard ceiling — ALWAYS kill, never pause, regardless of
                 # on_detach. active_seconds_accum survives pause/resume by
                 # design, so pausing here would re-trip on the next sweep

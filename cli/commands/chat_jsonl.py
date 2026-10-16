@@ -2663,6 +2663,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
     guard.claim()
     signal_state.startup_exit = None
     messages, truncated = cap_messages(body.get("messages", []))
+    truncated = truncated or body.get("next_cursor") is not None
     out.write(
         session_record(
             session_id,

@@ -2396,6 +2396,9 @@ async def reissue_ticket(
     if s is None or (s.user_email != user["email"] and not is_participant):
         raise HTTPException(404)
     if is_main_conversation(s) and not await asyncio.to_thread(main_conversation_runnable, s):
+        revoked_mgr = getattr(request.app.state, "chat_manager", None)
+        if revoked_mgr is not None:
+            await revoked_mgr.evict_main_conversation_sinks(chat_id)
         raise HTTPException(404)
     ticket = _issue_ticket(chat_id, user["email"])
     log_safe(user_id=user["id"], action="chat.session.ticket", resource=f"session:{chat_id}")

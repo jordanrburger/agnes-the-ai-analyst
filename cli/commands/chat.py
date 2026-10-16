@@ -1435,6 +1435,11 @@ _RECENT_HISTORY_LIMIT = 50
 
 
 def _is_conversation_capability_miss(resp: Any) -> bool:
+    if resp.status_code == 501:
+        try:
+            return resp.json().get("error") == "requires_postgres_backend"
+        except Exception:
+            return False
     if resp.status_code in (404, 405):
         try:
             detail = resp.json().get("detail")
