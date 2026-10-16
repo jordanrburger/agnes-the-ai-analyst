@@ -1,6 +1,6 @@
 import { Button, Sheet } from '@keboola/design'
 import { X } from '@keboola/design/icons'
-import { useContext, useRef, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { InlineSidePanelContext, usePaneHost } from './PaneHost'
 import { spaPortalContainer } from './spaPortalContainer'
@@ -70,6 +70,18 @@ export function SidePanel({
       document.activeElement instanceof HTMLElement ? document.activeElement : null
   }
   wasOpenRef.current = open
+  const overPage = open && !inline && !contained
+  useEffect(() => {
+    if (!overPage) return
+    const root = document.documentElement
+    const count = Number(root.dataset.sidePanelOpen ?? 0) + 1
+    root.dataset.sidePanelOpen = String(count)
+    return () => {
+      const left = Number(root.dataset.sidePanelOpen ?? 1) - 1
+      if (left > 0) root.dataset.sidePanelOpen = String(left)
+      else delete root.dataset.sidePanelOpen
+    }
+  }, [overPage])
 
   if (inline) {
     if (!open) return null
@@ -108,6 +120,7 @@ export function SidePanel({
           )
         : null}
       <Sheet.Content
+        data-side-panel
         side="right"
         container={contained ? (host.element ?? undefined) : spaPortalContainer()}
         hideOverlay={contained}
