@@ -54393,6 +54393,71 @@
         "title": "QuestionAnswerBody",
         "type": "object"
       },
+      "RailConversationOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "title": "Agent Name",
+            "type": "string"
+          },
+          "agent_post_seq": {
+            "title": "Agent Post Seq",
+            "type": "integer"
+          },
+          "agent_slug": {
+            "title": "Agent Slug",
+            "type": "string"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "is_personal_agent": {
+            "title": "Is Personal Agent",
+            "type": "boolean"
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message At"
+          },
+          "read_seq": {
+            "title": "Read Seq",
+            "type": "integer"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "unread": {
+            "title": "Unread",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "agent_id",
+          "agent_slug",
+          "agent_name",
+          "is_default",
+          "is_personal_agent",
+          "agent_post_seq",
+          "read_seq",
+          "unread"
+        ],
+        "title": "RailConversationOut",
+        "type": "object"
+      },
       "RateRequest": {
         "properties": {
           "vote": {
@@ -79820,7 +79885,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -153602,6 +153667,66 @@
         "summary": "Set Password",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/v1/agent-conversations": {
+      "get": {
+        "description": "The caller's main conversations, one per agent they can still run, with the unread marker.",
+        "operationId": "list_agent_conversations_api_v1_agent_conversations_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RailConversationOut"
+                  },
+                  "title": "Response List Agent Conversations Api V1 Agent Conversations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Conversations",
+        "tags": [
+          "agent-conversations"
         ]
       }
     },

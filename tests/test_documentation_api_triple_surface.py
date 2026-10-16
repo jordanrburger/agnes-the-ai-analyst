@@ -916,7 +916,7 @@ _AGENT_CONVERSATION_REASON = (
     "(ensure/read/mark-read). The CLI reaches the ensure route through "
     "`agnes chat <slug>`, which resumes the conversation and streams every "
     "turn over the session routes; the unread marker is a web-rail control "
-    "with no CLI verb. No MCP analogue by design: the conversation is a "
+    "with no CLI verb, and so is the rail listing of the caller's main conversations. No MCP analogue by design: the conversation is a "
     "person-to-agent surface whose turns are an open SSE stream, not a "
     "request/response tool call an MCP client can await"
 )
@@ -2578,6 +2578,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/sessions": _AGENT_SESSION_REASON,
     "/api/v1/agents/{agent_id}/conversation": _AGENT_CONVERSATION_REASON,
     "/api/v1/agents/{agent_id}/conversation/read": _AGENT_CONVERSATION_REASON,
+    "/api/v1/agent-conversations": _AGENT_CONVERSATION_REASON,
     "/api/v1/agents/{slug}/webhooks": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/webhooks/{webhook_id}": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/schedules": _AGENT_SCHEDULES_REASON,

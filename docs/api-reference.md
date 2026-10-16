@@ -9499,8 +9499,11 @@ One main conversation per person and agent, behind the `agent_conversations` swi
 
 `POST /api/v1/agents/{agent_id}/conversation/read` — `{seq}` → the conversation body. Moves `read_seq` forward to `seq` (never backward, never past `agent_post_seq`); `unread` is `agent_post_seq > read_seq`.
 
+`GET /api/v1/agent-conversations` — `[{session_id, agent_id, agent_slug, agent_name, is_default, last_message_at, agent_post_seq, read_seq, unread}]`. The caller's main conversations, newest activity first, one per agent the caller can still run (a deleted agent or one no longer shared drops out). Same access rules as the routes above. Never creates a conversation. This is what the web rail's Agents section reads.
+
 Covered by the path list:
 
+- /api/v1/agent-conversations
 - /api/v1/agents/{agent_id}/conversation
 - /api/v1/agents/{agent_id}/conversation/read
 

@@ -546,6 +546,12 @@
            untouched by this. #}
         <div class="rail-history-panel" id="rail-history-panel">
             <div class="rail-history-body" id="rail-history-body">
+                {% if can_agent_conversations %}
+                <section class="rail-chatsec rail-agentsec" id="rail-agents" hidden>
+                    <div class="rail-chatsec-hd"><h2 class="rail-chatsec-title"><span class="rail-agentsec-label">Agents</span></h2><a class="rail-history-all" href="/agents"{% if _path.startswith('/agents') %} aria-current="page"{% endif %}>View all</a></div>
+                    <ul id="agent-conversation-list" class="cloud-chat-list" role="list" aria-label="Agents"></ul>
+                </section>
+                {% endif %}
                 <section class="rail-chatsec" id="rail-chats">
                     <div class="rail-chatsec-hd"><h2 class="rail-chatsec-title"><button type="button" class="rail-chatsec-toggle" id="rail-chats-toggle" aria-expanded="true" aria-controls="rail-chats-body">Chats<svg class="rail-chatsec-chev" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></h2><a class="rail-history-all" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %}>View all</a></div>
                     <script>try{if(localStorage.getItem('agnes.rail.chats.collapsed')==='1'){document.getElementById('rail-chats').classList.add('is-collapsed');document.getElementById('rail-chats-toggle').setAttribute('aria-expanded','false');}}catch(e){}</script>
@@ -1061,7 +1067,7 @@
                 <div class="app-user-menu-sep" role="separator"></div>
                 <a class="app-user-menu-item has-ico {% if _path.startswith('/me/activity') %}is-active{% endif %}" role="menuitem" href="/me/activity">{{ _mi('activity') }}<span>Activity center</span></a>
                 {% if can_artifacts %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/artifact-watches') %}is-active{% endif %}" role="menuitem" href="/me/artifact-watches">{{ _mi('eye') }}<span>My watches</span></a>{% endif %}
-                {% if can_personal_agent %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/personal-agent') %}is-active{% endif %}" role="menuitem" href="/me/personal-agent">{{ _mi('activity') }}<span>Your artifact agent</span></a>{% endif %}
+                {% if can_personal_agent %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/personal-agent') %}is-active{% endif %}" role="menuitem" href="{% if personal_agent_conversation_agent_id %}/chat?agent={{ personal_agent_conversation_agent_id | urlencode }}{% else %}/me/personal-agent{% endif %}">{{ _mi('activity') }}<span>Your artifact agent</span></a>{% endif %}
                 {% if can_report_issue %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/issues') %}is-active{% endif %}" role="menuitem" href="/me/issues">{{ _mi('inbox') }}<span>My reports</span></a>{% endif %}
                 <div class="app-user-menu-sep" role="separator"></div>
                 {% with theme_toggle_icon=_mi('sun') %}{% include "_theme_toggle.html" %}{% endwith %}
@@ -1313,6 +1319,7 @@
 <script src="{{ static_url('js/chat_session_status.js') }}" defer></script>
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
 <script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
+{% if can_agent_conversations %}<script src="{{ static_url('js/components/rail_agents.js') }}" defer></script>{% endif %}
 <script src="{{ static_url('js/rail_history.js') }}" defer></script>
 {# No topbar-specific history module. In the bar the conversation history is
    not on screen at all: "Chats" sits inside the "…" menu and simply

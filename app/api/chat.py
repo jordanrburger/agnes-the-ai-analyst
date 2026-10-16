@@ -785,6 +785,7 @@ def _session_row(
         # it was simply never projected onto the wire.
         "agent_id": s.agent_id,
         "agent_label": _agent_label(s.agent_id, agent_label_cache),
+        "agent_thread": getattr(s, "agent_thread", None),
         # Pin state for the history panel's Pinned group. `pinned_at` is
         # also exposed so a client can order pins itself; the repo already
         # returns pinned-first, so the flag alone is enough for the rail.

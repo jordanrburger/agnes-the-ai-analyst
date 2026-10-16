@@ -179,6 +179,8 @@
   // never flashes open on load.
   railSectionsSync();
 
+  if (window.railAgents) window.railAgents.reload();
+
   if (document.body.classList.contains("chat-page-body")) return;
 
   // Looked up here, NOT hoisted to the top of the IIFE. It used to be a
@@ -323,7 +325,9 @@
     // vanish when the server's empty-session sweep caught up. Same rule as
     // chat.js's `_showsInRail`; `undefined` (a server that does not project
     // the count) keeps the row.
-    const shown = sessions.filter((s) => s.message_count !== 0);
+    const shown = sessions.filter(
+      (s) => s.message_count !== 0 && !(window.railAgents && s.agent_thread === "main"),
+    );
     const pinned = pinnedList ? shown.filter((s) => s.pinned) : [];
     const dated = (pinnedList ? shown.filter((s) => !s.pinned) : shown).filter(
       // Conversations the caller never started — a scheduled run, or one agent

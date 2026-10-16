@@ -14,6 +14,7 @@ from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.agent_conversations import conversation_view, require_conversations_enabled
 from app.chat.manager import get_current_chat_manager
 from app.resource_types import ResourceType
+from src.personal_agent.provisioning import is_personal_agent
 from src.repositories import agent_conversation_repo, agents_repo
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
 
@@ -39,6 +40,19 @@ class ConversationOut(BaseModel):
     segment_started_at: datetime | None = None
 
 
+class RailConversationOut(BaseModel):
+    session_id: str
+    agent_id: str
+    agent_slug: str
+    agent_name: str
+    is_default: bool
+    is_personal_agent: bool
+    last_message_at: datetime | None = None
+    agent_post_seq: int
+    read_seq: int
+    unread: bool
+
+
 class EnsuredConversationOut(ConversationOut):
     created: bool
 
@@ -59,6 +73,46 @@ def _conversation_agent(
     if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
     return user, agent
+
+
+def _conversation_caller(
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> dict:
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=403, detail={"code": "agent_runtime_requires_owner_credential"})
+    if agent_id_from_request(request) is not None:
+        raise HTTPException(status_code=403, detail={"code": "agent_pat_not_allowed"})
+    if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
+        raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
+    return user
+
+
+@router.get("/agent-conversations", response_model=list[RailConversationOut])
+def list_agent_conversations(user: dict = Depends(_conversation_caller)) -> list[dict]:
+    """The caller's main conversations, one per agent they can still run, with the unread marker."""
+    agents = agents_repo()
+    rows: list[dict] = []
+    for session, unread in agent_conversation_repo().list_main_for_user(user["email"]):
+        agent = agents.get_runnable_by_slug(user["id"], session.agent_id) if session.agent_id else None
+        if agent is None or agent.get("deleted_at") is not None:
+            continue
+        rows.append(
+            {
+                "session_id": session.id,
+                "agent_id": agent["id"],
+                "agent_slug": agent["slug"],
+                "agent_name": agent["name"],
+                "is_default": bool(agent.get("is_default")),
+                "is_personal_agent": is_personal_agent(agent["id"]),
+                "last_message_at": session.last_message_at,
+                "agent_post_seq": session.thread_agent_post_seq,
+                "read_seq": session.thread_read_seq,
+                "unread": unread,
+            }
+        )
+    return rows
 
 
 @router.get("/agents/{agent_id}/conversation", response_model=ConversationOut)

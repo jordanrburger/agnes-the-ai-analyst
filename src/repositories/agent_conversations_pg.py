@@ -69,6 +69,23 @@ class AgentConversationPgRepository:
             )
         return _row_to_session(row) if row else None
 
+    def list_main_for_user(self, user_email: str) -> list[tuple[ChatSession, bool]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions "
+                        "WHERE user_email = :user_email AND agent_thread = 'main' "
+                        "ORDER BY last_message_at DESC NULLS LAST, started_at DESC"
+                    ),
+                    {"user_email": user_email},
+                )
+                .mappings()
+                .all()
+            )
+        sessions = [_row_to_session(row) for row in rows]
+        return [(s, s.thread_agent_post_seq > s.thread_read_seq) for s in sessions]
+
     def ensure_main(
         self,
         *,
