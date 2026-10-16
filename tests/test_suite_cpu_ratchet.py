@@ -29,10 +29,10 @@ def test_parametrised_and_class_tests_are_counted_by_width():
     assert functions_of(SOURCE) == {"test_widths": 3, "TestGroup::test_method": 1}
 
 
-def test_a_recorded_test_costs_its_timing_and_an_unrecorded_one_the_estimate():
+def test_a_recorded_case_costs_its_timing_and_every_other_case_the_estimate():
     totals = recorded_seconds({"tests/a.py::test_widths[1]": 0.25, "tests/a.py::test_widths[2]": 0.75})
     cost = file_cost("tests/a.py", SOURCE, totals)
-    assert cost == 1.0 + UNRECORDED_TEST_SECONDS
+    assert cost == 1.0 + 2 * UNRECORDED_TEST_SECONDS
 
 
 def test_growth_past_the_budget_counts_unless_the_file_names_an_exception():

@@ -23,7 +23,7 @@ EXCEPTION_NAMES = (
     "frozen_pair_contract",
     "whole_surface_sweep",
 )
-TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*test_[A-Za-z0-9_]+\.py$")
+TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*(test_[A-Za-z0-9_]+|[A-Za-z0-9_]+_test)\.py$")
 SHA = re.compile(r"^[0-9a-f]{7,40}$")
 
 
@@ -70,24 +70,30 @@ def defined_tests(source: str) -> dict[str, int]:
     return found
 
 
-def recorded_seconds(durations: dict[str, float]) -> dict[str, float]:
-    totals: dict[str, float] = defaultdict(float)
-    for node_id, seconds in durations.items():
-        totals[node_id.split("[", 1)[0]] += seconds
-    return totals
+def recorded_seconds(durations: dict[str, float]) -> dict[str, tuple[float, int]]:
+    seconds: dict[str, float] = defaultdict(float)
+    cases: dict[str, int] = defaultdict(int)
+    for node_id, recorded in durations.items():
+        function_id = node_id.split("[", 1)[0]
+        seconds[function_id] += recorded
+        cases[function_id] += 1
+    return {function_id: (seconds[function_id], cases[function_id]) for function_id in seconds}
 
 
-def file_cost(path: str, source: str, totals: dict[str, float]) -> float:
+def file_cost(path: str, source: str, totals: dict[str, tuple[float, int]]) -> float:
     cost = 0.0
     for name, width in defined_tests(source).items():
-        node_id = f"{path}::{name}"
-        cost += totals[node_id] if node_id in totals else UNRECORDED_TEST_SECONDS * width
+        seconds, cases = totals.get(f"{path}::{name}", (0.0, 0))
+        cost += seconds + max(0, width - cases) * UNRECORDED_TEST_SECONDS
     return cost
 
 
-def load_durations(ref: str) -> dict[str, float]:
-    text = git("show", f"{ref}:{DURATIONS}", check=False)
-    return recorded_seconds(json.loads(text)) if text else {}
+def load_durations(*refs: str) -> dict[str, tuple[float, int]]:
+    merged: dict[str, float] = {}
+    for ref in refs:
+        text = git("show", f"{ref}:{DURATIONS}", check=False)
+        merged.update(json.loads(text) if text else {})
+    return recorded_seconds(merged)
 
 
 def show(ref: str, path: str) -> str:
@@ -102,10 +108,10 @@ def changed_test_files(base: str, head: str) -> list[str]:
 
 def growth(base: str, head: str) -> tuple[dict[str, float], str]:
     merge_base = git("merge-base", base, head).strip()
-    before, after = load_durations(merge_base), load_durations(head)
+    timings = load_durations(merge_base, head)
     per_file: dict[str, float] = {}
     for path in changed_test_files(base, head):
-        delta = file_cost(path, show(head, path), after) - file_cost(path, show(merge_base, path), before)
+        delta = file_cost(path, show(head, path), timings) - file_cost(path, show(merge_base, path), timings)
         if delta:
             per_file[path] = delta
     return per_file, merge_base
