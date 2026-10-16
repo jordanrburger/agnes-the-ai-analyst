@@ -756,6 +756,7 @@ from app.api.knowledge_digests import router as knowledge_digests_router
 from app.api.knowledge_search import router as knowledge_search_router  # K2: unified search
 from app.api.library import router as library_router
 from app.api.llms_txt import router as llms_txt_router
+from app.api.login_options import router as login_options_router
 from app.api.marketplace import router as marketplace_router
 from app.api.marketplaces import router as marketplaces_router
 from app.api.mcp_builder import router as mcp_builder_router  # MCP-source builder turns
@@ -3708,6 +3709,7 @@ def create_app() -> FastAPI:
     # /llms.txt: root-level, unauthenticated setup doc — must precede web_router's catch-all.
     app.include_router(llms_txt_router)
     app.include_router(cli_auth_router)
+    app.include_router(login_options_router)
     app.include_router(tokens_router)
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)

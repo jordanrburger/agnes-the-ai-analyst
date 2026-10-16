@@ -23,6 +23,7 @@ def test_provisioning_is_idempotent_and_keeps_pause(tmp_path, monkeypatch, pg_en
     _make_owner_and_group()
     from src.personal_agent.provisioning import (
         AGENT_INSTRUCTIONS,
+        PREVIOUS_AGENT_INSTRUCTIONS,
         ensure_personal_agent,
         repair_instructions,
         run_provision_job,
@@ -41,6 +42,12 @@ def test_provisioning_is_idempotent_and_keeps_pause(tmp_path, monkeypatch, pg_en
     agents_repo().update(first["agent_id"], system_prompt=" ")
     assert repair_instructions() == 1
     assert agents_repo().get_by_id(first["agent_id"])["system_prompt"] == AGENT_INSTRUCTIONS
+    assert repair_instructions() == 0
+    agents_repo().update(first["agent_id"], system_prompt=PREVIOUS_AGENT_INSTRUCTIONS[-1])
+    assert repair_instructions() == 1
+    assert agents_repo().get_by_id(first["agent_id"])["system_prompt"] == AGENT_INSTRUCTIONS
+    agents_repo().update(first["agent_id"], system_prompt=PREVIOUS_AGENT_INSTRUCTIONS[-1] + " Be brief.")
+    assert repair_instructions() == 0
     agents_repo().update(first["agent_id"], system_prompt="My own words.")
     assert repair_instructions() == 0
     assert agents_repo().get_by_id(first["agent_id"])["system_prompt"] == "My own words."

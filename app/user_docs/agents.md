@@ -399,7 +399,8 @@ time zone on the same page (clear a field to go back to the instance default),
 with `agnes artifact follow settings --digest-time 11:00 --timezone
 Europe/Prague` (`default` instead of a value goes back to the instance default),
 or just tell your agent in a chat, for example "send me the digest at 11": it
-changes the setting after you approve the change. The same works for following:
+changes the setting after you approve the change. Asking what your settings are,
+such as "what is my digest time?", needs no approval. The same works for following:
 "stop following the Q3 pricing artifact" makes the agent find it, ask which one
 you mean if several match, and unfollow it after you approve; it is not followed
 again automatically until you follow it again.

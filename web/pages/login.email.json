@@ -1,7 +1,30 @@
 {
   "path": "/login/email",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Sign in with email link",
+    "chrome": "bare",
+    "admin": false,
+    "public": true,
+    "redirect": "email_login",
+    "guard": "email_login"
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/login/email",
+    "flipped": "2026-10-15",
+    "heads": {
+      "jinja": [
+        "app/web/templates/login_magic_link.html"
+      ],
+      "react": [
+        "web/src/routes/login/email.tsx",
+        "web/src/features/login/"
+      ]
+    },
+    "shared": []
   },
   "gate": {
     "maxDiffRatio": 0.001,

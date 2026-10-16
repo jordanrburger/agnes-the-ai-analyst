@@ -30,7 +30,13 @@ function PasswordSetupRoute() {
     id: 'setup',
     title: 'Your account',
     fields: [
-      { kind: 'readonly', name: 'email', label: 'Email', value: setup.email },
+      {
+        kind: 'readonly',
+        name: 'email',
+        label: 'Email',
+        value: setup.email,
+        autoComplete: 'username',
+      },
       { kind: 'text', name: 'name', label: 'Your Name (optional)', placeholder: 'John Doe' },
       {
         kind: 'secret',
