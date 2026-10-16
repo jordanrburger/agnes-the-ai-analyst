@@ -418,6 +418,56 @@ summary says so. The summary also names the selector, the selection size
 (files and test ids) and its share of the recorded runtime. Merge queue
 entries and pushes are not affected by this variable.
 
+### The merge queue's test set
+
+By default a `merge_group` run runs the full suite, as it always has. The
+repository variable `MERGE_QUEUE_SCOPE` switches it:
+
+| Value | A merge-queue entry runs |
+|---|---|
+| unset, empty or anything but `selected` | the full suite (the docs lane for a markdown-only entry); a push to `main` is skipped only when the queue's run of that SHA succeeded |
+| `selected` | the pull-request selector's selection of the entry's own diff, with base re-check and CQ+ |
+
+Set it with `gh variable set MERGE_QUEUE_SCOPE --body selected`; delete it
+(`gh variable delete MERGE_QUEUE_SCOPE`) and the next queue run runs the full
+suite again. No code change, no ruleset edit. Revert order if the queue starts
+letting breakage through: delete the variable first, then fix the rules.
+
+With `selected`, `decide` calls `scripts/ci/ci_scope.py --queue-scope selected
+--cq-plus-percent N --coverage-map <map>` on the entry's diff
+(`merge_group.base_sha`..`head_sha`), which is the selection a pull request gets
+under `PR_SELECTION=coverage` (`scripts/ci/coverage_select.py`, the latest
+`coverage-map` artifact of `main`, the rule layer alone when there is none; the
+selector in use is not read from `PR_SELECTION`). A full-suite trigger from
+`scripts/ci/selection_rules.json` or an unclassifiable diff still runs the full
+suite. `docker-build`, `lock-check`, the web jobs and `queue-guards` are
+unchanged. The rest of this section applies to `selected` only:
+
+- **Failing selected test.** The shards of a selected run finish (no fail-fast,
+  `--maxfail` 11) and keep their JUnit report as `queue-junit-*`. `base-recheck`
+  collects the failing node ids and re-runs them on `merge_group.base_sha`
+  with that commit's own lockfile: at most 10 tests, a 12 minute step, one
+  rerun per test. The entry passes only if every failing test also fails there;
+  the job summary lists them. A new test file, a collection error, a timeout, a
+  missing report or more than 10 failures is the entry's, and `test` fails as
+  before. A full-scope run keeps fail-fast and the immediate ejection.
+- **CQ+.** A hash of the head SHA (`MERGE_QUEUE_CQ_PLUS_PERCENT`, default `10`)
+  picks entries that also run the full suite in `cq-plus-shard` and
+  `cq-plus-pg`: `continue-on-error`, outside `test`'s `needs`, so they never
+  hold or eject an entry. Their JUnit reports are `ci-results-cq-plus-shard-N`
+  and `ci-results-cq-plus-pg-N`, so telemetry tells them from the gate's
+  `test-shard` / `test-pg`. A failure there is a test the selection missed:
+  read it, then add the path rule that would have selected it
+  (`scripts/ci/selection_recall.py`).
+- **Push to `main`.** `decide` skips the run (`scope=tested`) when a merge-queue
+  run of the same SHA finished its `test` job green, whatever its scope
+  (`scripts/ci/queue_gate_passed.py`). The full suite on `main` is therefore the
+  post-merge run, not the queue; turn `selected` on only when that run exists
+  (the hourly post-merge run). A bypass merge has no queue run and still runs
+  the full suite on its push. A queue run that selected a subset has fewer than
+  12 `test-shard` and 22 `test-pg` jobs, so a check that counts full matrices
+  never takes it for a full run.
+
 ### Post-merge: tag + Release
 
 Merging the cut PR to `main` triggers `release.yml`'s ordinary push-to-main
