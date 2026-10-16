@@ -9,7 +9,6 @@ from app.api.data_apps import (
     _feature_gate,
     _get_row_or_404,
     _require_app_editor,
-    _require_owner_or_admin,
 )
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential
 from app.auth.session_principal import PRINCIPAL_TYPES
@@ -115,17 +114,17 @@ def list_data_app_collaborators(slug: str, user: dict = Depends(get_current_user
 def set_data_app_collaborators(
     slug: str, payload: SetCollaboratorsRequest, user: dict = Depends(get_current_user)
 ):
-    """Replace the app's collaborators with the listed users and groups — owner or Admin only.
+    """Replace the app's collaborators with the listed users and groups — owner, Admin or a collaborator.
 
-    A collaborator can change the app (deploy, settings, secrets, files, tables) but never delete it,
-    change who it is shared with, or manage collaborators. On an app whose data identity is ``owner`` its
+    A collaborator can change the app (deploy, settings, secrets, files, tables), share it and manage
+    collaborators, but never delete it. On an app whose data identity is ``owner`` its
     code runs with the owner's data access, so adding a collaborator needs ``confirm_owner_data_access``
     (409 ``collaborator_needs_confirmation`` otherwise).
     """
     _feature_gate()
     _refuse_restricted(user)
     row = _get_row_or_404(slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     if row.get("is_draft"):
         raise HTTPException(status_code=400, detail="draft_has_no_collaborators")
     wanted: list[tuple[str, str]] = []

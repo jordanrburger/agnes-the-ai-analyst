@@ -422,7 +422,7 @@ A hosted web app that runs next to the data, deployed from a git repository, or 
 _Avoid_: Data app (in the interface), dashboard (as the name of the thing)
 
 **Collaborator**:
-A person or a group an App's owner lets change the App too: deploy it, edit its settings, secrets, files and tables, and see its logs and usage. A Collaborator can open the App without a separate share, but cannot delete it, change who it is shared with or add other Collaborators; the owner and Admins keep those. Not a Viewer, who can only open the App. Adding one to an App that reads data as its owner needs the owner's confirmation, because their code then runs with the owner's data access.
+A person or a group an App's owner lets change the App too: deploy it, edit its settings, secrets, files and tables, and see its logs and usage. A Collaborator can open the App without a separate share, and can share it and add other Collaborators, but cannot delete it; deleting stays with the owner and Admins. Not a Viewer, who can only open the App. Adding one to an App that reads data as its owner needs the owner's confirmation, because their code then runs with the owner's data access.
 _Avoid_: Editor (that is the Artifact role), co-owner, contributor, member
 
 **App table**:

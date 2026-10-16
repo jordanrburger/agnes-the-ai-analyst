@@ -8874,8 +8874,8 @@ def register_foundation_tools(
     ) -> dict:
         """Let people or groups change a data app too — app owner or Admin only.
 
-        A collaborator can deploy, edit settings, secrets, files and tables, but never delete the app,
-        change who it is shared with or manage collaborators.
+        A collaborator can deploy, edit settings, secrets, files and tables, share it and manage collaborators,
+        but never delete the app.
 
         Args:
             slug: The app's slug.

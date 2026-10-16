@@ -1,4 +1,4 @@
-import { TextInput } from '@keboola/design'
+import { Link, TextInput } from '@keboola/design'
 import { IconButton } from '../../patterns/IconButton'
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -84,9 +84,7 @@ export function useDataAppHeaderActions(
 
   const secondaryAction = app.reachable ? (
     <IconButton asChild variant="secondary" label="Open the app in a new tab">
-      <a href={app.url} target="_blank" rel="noopener noreferrer">
-        Open ↗
-      </a>
+      <Link href={app.url}>Open ↗</Link>
     </IconButton>
   ) : undefined
   const copyLinkItem: OverflowMenuItem = {
@@ -102,29 +100,28 @@ export function useDataAppHeaderActions(
 
   const canOwn = app.my_role === undefined || app.my_role === 'owner' || app.my_role === 'admin'
   const shareItem: OverflowMenuItem = { label: 'Share…', onSelect: () => setSharing(true) }
-  const shareDialog =
-    sharing && canOwn ? (
-      <ShareDialog
-        api={api}
-        request={{ resourceType: 'data_app', resourceId: app.slug, title: app.name }}
-        onClose={() => setSharing(false)}
-        onDeclinesSeen={() => undefined}
-        extra={app.is_draft ? undefined : <CollaboratorsEditor api={api} slug={app.slug} />}
-        onSaved={() => {
-          setSharing(false)
-          void invalidate()
-          for (const queryKey of SHARING_QUERY_KEYS(slug)) {
-            void queryClient.invalidateQueries({ queryKey })
-          }
-        }}
-      />
-    ) : null
-  const openShare = canOwn ? () => setSharing(true) : undefined
+  const shareDialog = sharing ? (
+    <ShareDialog
+      api={api}
+      request={{ resourceType: 'data_app', resourceId: app.slug, title: app.name }}
+      onClose={() => setSharing(false)}
+      onDeclinesSeen={() => undefined}
+      extra={app.is_draft ? undefined : <CollaboratorsEditor api={api} slug={app.slug} />}
+      onSaved={() => {
+        setSharing(false)
+        void invalidate()
+        for (const queryKey of SHARING_QUERY_KEYS(slug)) {
+          void queryClient.invalidateQueries({ queryKey })
+        }
+      }}
+    />
+  ) : null
+  const openShare = () => setSharing(true)
   if (app.kind !== 'hosted') {
     return {
       secondaryAction,
       openShare,
-      menu: canOwn ? [shareItem, copyLinkItem] : [copyLinkItem],
+      menu: [shareItem, copyLinkItem],
       dialog: shareDialog,
     }
   }
@@ -185,7 +182,7 @@ export function useDataAppHeaderActions(
     secondaryAction,
     openShare,
     menu: [
-      ...(canOwn ? [shareItem] : []),
+      shareItem,
       copyLinkItem,
       ...(app.state === 'stopped'
         ? []

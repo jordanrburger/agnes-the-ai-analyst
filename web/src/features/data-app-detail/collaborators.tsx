@@ -82,7 +82,7 @@ export function CollaboratorsEditor({ api, slug }: { api: ApiClient; slug: strin
       </h3>
       <p className="tw:m-0 tw:text-xs" style={{ color: 'var(--ds-text-muted)' }}>
         Collaborators can open the app and change it: deploy, settings, secrets, files and tables.
-        They cannot delete it, change who it is shared with or add other collaborators.
+        They can also share it and add other collaborators, but cannot delete it.
       </p>
       {list.isError && <p className="tw:m-0 tw:text-sm">The can-edit list could not be loaded.</p>}
       <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">

@@ -72,21 +72,35 @@ def test_edit_matrix(env):
         assert (secrets.status_code == 200) == (who in _EDITORS), (who, secrets.text)
 
 
-def test_collaborator_cannot_delete_share_or_manage_collaborators(env):
+def test_collaborator_can_share_and_manage_collaborators_but_not_delete(env):
     client, tokens = env["client"], env["tokens"]
     for who in ("collab1", "groupie1"):
         assert client.delete("/api/data-apps/cms", headers=_auth(tokens[who])).status_code == 403
         share = client.put("/api/sharing/data_app/cms", json={"group_ids": []}, headers=_auth(tokens[who]))
-        assert share.status_code == 404
-        add = client.put(
-            "/api/data-apps/cms/collaborators",
-            json={"principals": [{"type": "user", "id": "stranger1@test.local"}], "confirm_owner_data_access": True},
-            headers=_auth(tokens[who]),
+        assert share.status_code == 200
+        current = client.get("/api/data-apps/cms/collaborators", headers=_auth(tokens[who]))
+        assert current.status_code == 200
+        principals = [{"type": row["type"], "id": row["id"]} for row in current.json()["collaborators"]]
+        assert (
+            client.put(
+                "/api/data-apps/cms/collaborators",
+                json={"principals": principals, "confirm_owner_data_access": True},
+                headers=_auth(tokens[who]),
+            ).status_code
+            == 200
         )
-        assert add.status_code == 403
-        assert client.get("/api/data-apps/cms/collaborators", headers=_auth(tokens[who])).status_code == 200
-    assert client.get("/api/data-apps/cms/collaborators", headers=_auth(tokens["viewer1"])).status_code == 403
-    assert client.get("/api/data-apps/cms/collaborators", headers=_auth(tokens["stranger1"])).status_code == 403
+    for who in ("viewer1", "stranger1"):
+        assert client.get("/api/data-apps/cms/collaborators", headers=_auth(tokens[who])).status_code == 403
+        assert (
+            client.put(
+                "/api/data-apps/cms/collaborators", json={"principals": []}, headers=_auth(tokens[who])
+            ).status_code
+            == 403
+        )
+        assert (
+            client.put("/api/sharing/data_app/cms", json={"group_ids": []}, headers=_auth(tokens[who])).status_code
+            == 404
+        )
 
 
 def test_roles_are_reported(env):

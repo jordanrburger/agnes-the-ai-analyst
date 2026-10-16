@@ -1517,10 +1517,10 @@ def collaborators_add(
     ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Let people or groups change the app too (owner/Admin only).
+    """Let people or groups change the app too (owner, Admin or a collaborator).
 
-    A collaborator can deploy, edit settings, secrets, files and tables, but never delete the app,
-    change who it is shared with or manage collaborators.
+    A collaborator can deploy, edit settings, secrets, files and tables, share it and manage collaborators,
+    but never delete the app.
     """
     if not user and not group:
         typer.echo("Give at least one --user or --group.", err=True)

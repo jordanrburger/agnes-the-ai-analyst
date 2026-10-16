@@ -308,9 +308,9 @@ always. Postgres-backed instances only (A3 ratchet); see
 Besides the owner, an app can name **collaborators**: users or groups
 (`data_app_collaborators`, PG-only, set with `PUT /api/data-apps/{slug}/collaborators`,
 `agnes app collaborators`, MCP `data_app_collaborator_*`). A collaborator
-can open the app and do everything the owner can except delete it, change who
-it is shared with (the `data_app` grants) and manage collaborators; those stay
-owner/Admin. One definition decides it: `can_edit_data_app` in
+can open the app and do everything the owner can except delete it, which stays
+owner/Admin; they can also change who it is shared with (the `data_app` grants)
+and manage other collaborators. One definition decides it: `can_edit_data_app` in
 `app/auth/data_app_viewer.py` (owner, Admin, a direct user collaborator, or a
 member of a collaborator group), used by `_require_app_editor` on every
 control-plane route and by the git surface for pushes; `_require_owner_or_admin`

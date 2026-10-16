@@ -1,3 +1,4 @@
+import { Link } from '@keboola/design'
 import {
   Timestamp,
   parseTimestamp,
@@ -48,9 +49,9 @@ export function appFacts(app: DataAppDetail): PageHeaderFact[] {
     label: 'URL',
     wide: true,
     value: app.reachable ? (
-      <a href={app.url} target="_blank" rel="noopener noreferrer" title={app.url}>
+      <Link href={app.url} title={app.url}>
         {app.url} ↗
-      </a>
+      </Link>
     ) : (
       <code title={app.url}>{app.url}</code>
     ),

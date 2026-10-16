@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, Link } from '@keboola/design'
 import {
   Building2,
   ExternalLink,
@@ -14,7 +14,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
-import { OverflowMenu, SidePanel, Timestamp, type OverflowMenuItem } from '../../patterns'
+import { AppLink, OverflowMenu, SidePanel, Timestamp, type OverflowMenuItem } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { STATUS_INK } from '../../theme/status-ink'
 import { dataAppDetailApi } from '../data-app-detail/api'
@@ -171,26 +171,20 @@ export function AppDetailsPanel({
             )}
             {row.reachable && (
               <Button asChild variant="invisible" size="icon">
-                <a
-                  href={row.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={`Open ${row.name}`}
-                  title="Open"
-                >
+                <Link href={row.url} aria-label={`Open ${row.name}`} title="Open">
                   <ExternalLink aria-hidden size={ICON} />
-                </a>
+                </Link>
               </Button>
             )}
             <OverflowMenu label={`More actions for ${row.name}`} items={menu} />
             <Button asChild variant="invisible" size="icon">
-              <a
+              <AppLink
                 href={`/apps/detail/${row.slug}`}
                 aria-label={canManage ? 'Open the settings page' : 'Open the app page'}
                 title={canManage ? 'Settings page' : 'App page'}
               >
                 <Maximize2 aria-hidden size={ICON} />
-              </a>
+              </AppLink>
             </Button>
           </div>
 
@@ -216,7 +210,9 @@ export function AppDetailsPanel({
             {row.effective_description || (
               <>
                 No description yet.{' '}
-                {canManage && hosted && <a href={`/apps/detail/${row.slug}`}>Add one</a>}
+                {canManage && hosted && (
+                  <AppLink href={`/apps/detail/${row.slug}`}>Add one</AppLink>
+                )}
               </>
             )}
           </p>
@@ -278,18 +274,18 @@ export function AppDetailsPanel({
                 </ul>
               )}
               {canManage && (
-                <a className="tw:text-sm" href={`/apps/detail/${row.slug}#deployments`}>
+                <AppLink className="tw:text-sm" href={`/apps/detail/${row.slug}#deployments`}>
                   All deployments and changes
-                </a>
+                </AppLink>
               )}
             </section>
           )}
 
           <div style={SECTION_STYLE}>
             <Button asChild variant="secondary">
-              <a href={`/apps/detail/${row.slug}`}>
+              <AppLink href={`/apps/detail/${row.slug}`}>
                 {canManage && hosted ? 'Open settings page' : 'Open app page'}
-              </a>
+              </AppLink>
             </Button>
             {canManage && hosted && (
               <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">

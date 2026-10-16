@@ -117,8 +117,8 @@ open** only lets people use the app; **Can edit** lets them build it.
 | Deploy, stop, roll back, read logs | yes | yes | yes | no |
 | Settings, variables, secrets, files, tables | yes | yes | yes | no |
 | Delete the app | yes | yes | no | no |
-| Change who can open it | yes | yes | no | no |
-| Add or remove collaborators | yes | yes | no | no |
+| Change who can open it | yes | yes | yes | no |
+| Add or remove collaborators | yes | yes | yes | no |
 
 A collaborator's name does not replace the owner's: the app still belongs to
 its owner, who is shown as the owner. Apps you collaborate on appear under
@@ -358,7 +358,7 @@ agnes app tables list <slug>                    # the app's own tables
 agnes app files ls <slug>                       # the files the app stores
 agnes app files put <slug> logo.png --as brand/logo.png
 agnes app files rm <slug> brand/logo.png        # owner, collaborator or admin
-agnes app collaborators add <slug> --user ana@example.com   # owner or admin only (--confirm-owner-data-access in owner mode)
+agnes app collaborators add <slug> --user ana@example.com   # owner, collaborator or admin (--confirm-owner-data-access in owner mode)
 ```
 
 `agnes app deploy` reports what actually happened. **running** means the app

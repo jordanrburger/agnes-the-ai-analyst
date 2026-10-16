@@ -26,6 +26,7 @@ import { ShareDialog } from '../../features/share-dialog/ShareDialog'
 import { toast } from '../../patterns/toast'
 import type { OverflowMenuItem } from '../../patterns'
 import {
+  AppLink,
   DisplayMenu,
   IndexPage,
   ViewTabs,
@@ -48,7 +49,7 @@ const NO_APPS_MESSAGE = (
     <p>No apps yet.</p>
     <p>
       Build one with your coding agent or ask Agnes in chat; the{' '}
-      <a href="/documentation/data-apps">Apps guide</a> shows how.
+      <AppLink href="/documentation/data-apps">Apps guide</AppLink> shows how.
     </p>
   </>
 )

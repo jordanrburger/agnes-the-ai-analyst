@@ -15,6 +15,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import {
+  AppLink,
   CodeBlock,
   ConfirmAction,
   DialogShell,
@@ -321,13 +322,13 @@ function DeploymentDetailBody({
           )}
           {log && canChat && (
             <Button asChild variant="secondary" size="small">
-              <a
+              <AppLink
                 href={chatHref(
                   `Help me debug the deploy of my app "${app.name}" (slug ${app.slug}). This is the deploy log:\n\n${log.slice(-6000)}`,
                 )}
               >
                 Debug in chat
-              </a>
+              </AppLink>
             </Button>
           )}
         </div>
