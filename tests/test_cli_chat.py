@@ -88,6 +88,14 @@ def _resp(status_code=200, json_data=None, text=""):
     return r
 
 
+@pytest.fixture(autouse=True)
+def _conversations_switched_off(monkeypatch):
+    monkeypatch.setattr(
+        "cli.commands.chat._post_conversation",
+        lambda slug: _resp(409, {"detail": {"code": "agent_conversations_disabled"}}),
+    )
+
+
 EVENTS_HI = [
     {"type": "RUN_STARTED"},
     {"type": "TEXT_MESSAGE_CONTENT", "delta": "Hello"},
