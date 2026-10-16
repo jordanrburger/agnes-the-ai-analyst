@@ -88,7 +88,15 @@ def mm_text(s: str) -> str:
     return s.replace('"', "#quot;").replace("#", "#35;").replace("#35;quot;", "#quot;").replace(";", ",")
 
 
+NATURAL_WIDTH_INIT = '%%{init: {"flowchart": {"useMaxWidth": false}, "sequence": {"useMaxWidth": false}}}%%'
+WIDE_FLOW_NODES = 6
+
+
 def mermaid_source(d: Diagram) -> str:
+    return NATURAL_WIDTH_INIT + "\n" + _mermaid_body(d)
+
+
+def _mermaid_body(d: Diagram) -> str:
     ids = {n: f"n{i + 1}" for i, n in enumerate(d.nodes)}
     if d.kind == "sequence":
         out = ["sequenceDiagram"]
@@ -97,7 +105,7 @@ def mermaid_source(d: Diagram) -> str:
         for a, b, label in d.edges:
             out.append(f"    {ids[a]}->>{ids[b]}: {mm_text(label) or ' '}")
         return "\n".join(out)
-    direction = "TB" if d.kind == "layers" else "LR"
+    direction = "TB" if d.kind == "layers" or len(d.nodes) > WIDE_FLOW_NODES else "LR"
     out = [f"flowchart {direction}"]
     for n in d.nodes:
         label = mm_text(n)
