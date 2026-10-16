@@ -54,8 +54,7 @@ RUN_COLUMNS = [
     "pr_number",
     "job",
     "shard",
-    "scope",
-    "tests_collected",
+    "tests_run",
     "tests_failed",
     "tests_passed_on_rerun",
     "recorded_at",
@@ -332,20 +331,13 @@ def keep_row(row: dict[str, str]) -> bool:
     return row["outcome"] in ("failed", "error") or row["passed_on_rerun"] == "true"
 
 
-def run_scope(event: str, job: str) -> str:
-    if event != "merge_group" or job.startswith("cq-plus-"):
-        return "full"
-    return "selected"
-
-
 def run_row(context: dict[str, str], parsed: list[dict[str, str]], now: str) -> dict[str, str]:
     first = parsed[0] if parsed else {"job": "", "shard": ""}
     return {
         **context,
         "job": first["job"],
         "shard": first["shard"],
-        "scope": run_scope(context["event"], first["job"]),
-        "tests_collected": str(len(parsed)),
+        "tests_run": str(len(parsed)),
         "tests_failed": str(sum(row["outcome"] in ("failed", "error") for row in parsed)),
         "tests_passed_on_rerun": str(sum(row["passed_on_rerun"] == "true" for row in parsed)),
         "recorded_at": now,
