@@ -129,21 +129,23 @@ def _chat_jwt_secret_ok(chat_config) -> bool:
 
 
 def _chat_llm_provider_ok(chat_config) -> bool:
-    """Validate ``chat.llm.provider`` — refuse unknown values and a
-    misconfigured vertex mode at boot.
-
-    Wired into the lifespan elif chain BEFORE ``_chat_anthropic_key_ok`` so
-    its message wins over a misleading "ANTHROPIC_API_KEY missing" log. An
-    unknown provider is refused rather than silently mapped to ``anthropic``
-    (a fallback would switch which credential spends money). Config-shape
-    conflicts are checked before the TESTING bypass (mirroring
-    ``_chat_kai_agent_ok``); only the ADC credential probe is bypassed under
-    tests.
-    """
     if not chat_config.enabled:
         return True
     log = logging.getLogger("app.main")
     provider = getattr(chat_config, "llm_provider", "anthropic") or "anthropic"
+    if getattr(chat_config, "harness", "claude-code") == "openai-agents":
+        api = getattr(chat_config, "llm_api", "responses")
+        if api not in {"responses", "chat_completions"}:
+            log.error("chat.llm.api must be responses or chat_completions")
+            return False
+        if provider not in {"openai", "vertex"}:
+            log.error("chat.harness=openai-agents requires chat.llm.provider=openai or vertex")
+            return False
+        if provider == "vertex" and api != "chat_completions":
+            log.error("OpenAI Agents on Vertex requires chat.llm.api=chat_completions")
+            return False
+        if provider == "openai":
+            return True
     if provider == "anthropic":
         return True
     if provider != "vertex":
@@ -216,8 +218,6 @@ def _chat_llm_provider_ok(chat_config) -> bool:
         )
         return False
     return True
-
-
 def _chat_anthropic_key_ok(chat_config) -> bool:
     """Refuse ``chat.enabled=true`` deployments that lack ``ANTHROPIC_API_KEY``.
 
@@ -230,6 +230,8 @@ def _chat_anthropic_key_ok(chat_config) -> bool:
     Returns True when chat is disabled (irrelevant) or when
     ``ANTHROPIC_API_KEY`` is set to a non-empty value; False otherwise.
     """
+    if getattr(chat_config, "harness", "claude-code") == "openai-agents":
+        return True
     if not chat_config.enabled:
         return True
     # Vertex mode needs no Anthropic credential at all — its own gate
@@ -854,6 +856,8 @@ from app.api.notifications_ws import router as notifications_ws_router
 from app.api.notifications_inbox import router as notifications_inbox_router
 from app.api.broker import router as broker_router
 from app.api.kai import router as kai_router
+from app.api.broker_openai import router as broker_openai_router
+from app.api.admin_chat_openai_key import router as admin_chat_openai_key_router
 from app.instance_config import get_slack_transport
 from services.slack_bot.socket_mode_client import (
     SocketModeDispatcher,
@@ -2429,47 +2433,43 @@ async def lifespan(app):
                         if conn is not None:
                             conn.close()
 
-                def _export_marketplace(user_email: str, dest: Path) -> "list[str]":
-                    """Write the user's RBAC-filtered marketplace tree at `dest`.
-
-                    Returns the plugin names written — the `<name>@agnes` refs
-                    the sandbox installs offline. The content comes from the same
-                    builder the served marketplace ZIP uses, so a chat sandbox
-                    and an analyst's laptop get byte-identical plugins.
-
-                    Returns [] when nothing installs from a tree: the operator
-                    has `chat.bootstrap_marketplace` off (the composer's menu
-                    omits the plugins too, so the two agree), the provider
-                    delivers flattened components instead (`kai-agent` — it gets
-                    them from the workspace tarball, so exporting a tree here
-                    would copy the whole marketplace per convergence for nothing),
-                    or the user row is gone. In those cases any tree a previous
-                    provider left behind is removed, and the [] return also
-                    prunes the `@agnes` enabledPlugins entries — there are no
-                    installed plugins to enable. Found by Devin Review on #1552.
-
-                    Conn resolution mirrors `_render_workspace_prompt` above:
-                    handed in under DuckDB, None on Postgres (where opening the
-                    system DuckDB is a forbidden invariant) — the resolver reads
-                    its state through the repo factory either way.
-                    """
+                def _export_marketplace(identity: object, dest: Path) -> "list[str]":
                     import shutil
 
                     from app.chat.marketplace_payload import export_marketplace_tree
-                    from app.chat.skills_catalog import DELIVERY_PLUGIN, marketplace_delivery
+                    from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
                     from src.db import get_system_db
                     from src.repositories import use_pg, users_repo
 
-                    if marketplace_delivery(app.state.chat_config) != DELIVERY_PLUGIN:
+                    if app.state.chat_config.provider == "kai-agent" or marketplace_delivery(app.state.chat_config) == DELIVERY_NONE:
                         shutil.rmtree(dest, ignore_errors=True)
                         return []
-                    user = users_repo().get_by_email(user_email)
+                    user = users_repo().get_by_email(identity) if isinstance(identity, str) else identity
                     if user is None:
                         shutil.rmtree(dest, ignore_errors=True)
                         return []
                     conn = None if use_pg() else get_system_db()
                     try:
-                        return export_marketplace_tree(conn, dict(user), dest)
+                        return export_marketplace_tree(conn, user, dest)
+                    finally:
+                        if conn is not None:
+                            conn.close()
+
+                def _marketplace_fingerprint(identity: object) -> str:
+                    from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
+                    from app.marketplace_server.packager import compute_etag_for_user
+                    from src.db import get_system_db
+                    from src.repositories import use_pg, users_repo
+
+                    if app.state.chat_config.provider == "kai-agent" or marketplace_delivery(app.state.chat_config) == DELIVERY_NONE:
+                        return ""
+                    user = users_repo().get_by_email(identity) if isinstance(identity, str) else identity
+                    if user is None:
+                        raise ValueError("marketplace identity unavailable")
+                    conn = None if use_pg() else get_system_db()
+                    try:
+                        etag, plugins = compute_etag_for_user(conn, user)
+                        return etag if plugins else ""
                     finally:
                         if conn is not None:
                             conn.close()
@@ -2511,6 +2511,7 @@ async def lifespan(app):
                     fetch_template_zip=_fetch_local_template_zip,
                     render_workspace_prompt=_render_workspace_prompt,
                     export_marketplace=_export_marketplace,
+                    marketplace_fingerprint=_marketplace_fingerprint,
                     materialize_memory_rules=_materialize_memory_rules,
                     marketplace_sha_debounce_seconds=app.state.chat_config.marketplace_sha_debounce_seconds,
                 )
@@ -3927,6 +3928,8 @@ def create_app() -> FastAPI:
     app.include_router(notifications_inbox_router)
     app.include_router(broker_router)
     app.include_router(kai_router)
+    app.include_router(broker_openai_router)
+    app.include_router(admin_chat_openai_key_router)
 
     # Git smart-HTTP endpoint for Claude Code: /marketplace.git/*
     # Native ASGI route that shells out to the real `git http-backend` CLI

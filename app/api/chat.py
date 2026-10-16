@@ -53,6 +53,7 @@ from app.chat.manager import (
     ConcurrencyCapHit,
     Delivery,
     SessionNotFound,
+    SessionRuntimeUnavailable,
     UserMessageClaimBusy,
     UserMessagePersistedButUndelivered,
 )
@@ -2657,7 +2658,10 @@ async def prepare_session(
     if mgr is None:
         # An api-role replica hosts no sessions, so it has nothing to warm.
         return {"started": False}
-    started = await mgr.prepare_session(chat_id, user["email"])
+    try:
+        started = await mgr.prepare_session(chat_id, user["email"])
+    except SessionRuntimeUnavailable as exc:
+        raise HTTPException(status_code=409, detail={"error": exc.code, "message": str(exc)}) from exc
     if started:
         # Only the branch that actually spends something is audited: the
         # deduped calls are the common case (one per focus) and would bury the
@@ -3189,6 +3193,18 @@ async def _send_answer_frame(ws: WebSocket, chat_id: str, frame: dict[str, Any])
 WS_CLOSE_COMPANION_REFUSED = 4409
 
 
+async def _close_migration_required(ws: WebSocket, chat_id: str, exc: SessionRuntimeUnavailable) -> None:
+    try:
+        frame = {"type": "error", "kind": exc.code, "message": str(exc), "persisted": exc.persisted}
+        if exc.client_msg_id:
+            frame["client_msg_id"] = exc.client_msg_id
+        if exc.persisted_message_id:
+            frame["message_id"] = exc.persisted_message_id
+        await _send_answer_frame(ws, chat_id, frame)
+    finally:
+        await ws.close(code=4409, reason=exc.code)
+
+
 async def _send_companion_refusal(ws: WebSocket, chat_id: str, refused: CompanionRefused) -> None:
     """The `companion_access` error frame — the same one the manager's
     per-turn gate broadcasts — for a refusal raised outside that gate."""
@@ -3633,6 +3649,11 @@ async def _deliver_user_msg(
             if state == "released":
                 continue
             break
+        except SessionRuntimeUnavailable as exc:
+            exc.client_msg_id = client_msg_id or exc.client_msg_id
+            if outcome is not None and exc.persisted:
+                outcome["persisted"] = True
+            raise
         except ChatShuttingDown:
             # Handled by the route's outer try (closes with the dedicated
             # 4512, not the retry-scheduling here).
@@ -3905,6 +3926,8 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         await mgr.attach(chat_id_v, gate)
         await _flush_gap_replay(ws, gate, mgr, chat_id_v, last_seq)
         await reader_loop()
+    except SessionRuntimeUnavailable as exc:
+        await _close_migration_required(ws, chat_id_v, exc)
     except SessionNotFound:
         await ws.close(code=4404, reason="session_not_found")
     except CompanionRefused as refused:
@@ -4108,6 +4131,8 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
         await mgr.add_sink(session_id, gate, participant_email, replay_history=False, ensure_live=True)
         await _flush_gap_replay(ws, gate, mgr, session_id, last_seq)
         await joiner_reader_loop()
+    except SessionRuntimeUnavailable as exc:
+        await _close_migration_required(ws, session_id, exc)
     except PermissionError:
         await ws.close(code=4403, reason="not_a_live_participant")
     except CompanionRefused as refused:

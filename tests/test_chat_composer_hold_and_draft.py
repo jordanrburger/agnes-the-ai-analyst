@@ -31,6 +31,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_chat_reconnect_lifecycle import _session_readonly_block
+
 CHAT_JS = Path("app/web/static/js/chat.js")
 
 
@@ -64,6 +66,7 @@ def _node(script: str) -> dict:
     harness = (
         "const currentUserEmail = 'a@example.com';\n"
         "let _initialSessionId = null;\n"
+        "let currentChatId = null;\n"
         "const store = new Map();\n"
         "let storageBroken = false;\n"
         "const sessionStorage = {\n"
@@ -76,7 +79,7 @@ def _node(script: str) -> dict:
         "  setAttribute: (k, v) => attrs.set(k, v), removeAttribute: (k) => attrs.delete(k) };\n"
         "const $ = () => ta;\n"
         # The real autosizeComposer's only effect that matters here: it mirrors the draft.
-        "function autosizeComposer() { _saveComposerDraft(ta.value); }\n" + _draft_block() + _hold_block()
+        "function autosizeComposer() { _saveComposerDraft(ta.value); }\n" + _session_readonly_block() + _draft_block() + _hold_block()
     )
     out = subprocess.run([node, "-e", harness + script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
@@ -257,9 +260,9 @@ def test_submit_releases_the_hold_on_both_outcomes():
     ready = head.index("await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);")
     assert head.index("if (holdComposer) _releaseComposer(ta, text);") > ready
     catch = head.index("} catch (err) {", ready)
-    assert head.index("if (holdComposer) _releaseComposer(ta, null);") > catch
+    assert head.index("if (holdComposer) _releaseComposer(ta, null);", catch) > catch
     # Released before the 401 handler can navigate away or anything else runs.
-    assert head.index("if (holdComposer) _releaseComposer(ta, null);") < head.index("handleExpiredSession(err)")
+    assert head.index("if (holdComposer) _releaseComposer(ta, null);", catch) < head.index("handleExpiredSession(err)")
 
 
 def test_a_cleared_first_message_keeps_its_draft_until_the_socket_settles():

@@ -3174,6 +3174,8 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read the OTLP trace export status (collector host, header presence, content-export policy).",
     ),
+    "chat.openai_key.read": AuditEvent("chat.openai_key.read", "read", "OpenAI chat key presence was read."),
+    "chat.openai_key.update": AuditEvent("chat.openai_key.update", "mutation", "The OpenAI chat key was changed."),
     "kai.e2b_key.set": AuditEvent(
         "kai.e2b_key.set",
         "mutation",

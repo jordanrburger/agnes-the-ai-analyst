@@ -2079,3 +2079,26 @@ def test_an_unexpected_error_on_the_shared_route_never_logs_the_token(env, caplo
     assert response.status_code == 500
     assert token not in caplog.text
     assert "/api/v1/files/shared/{token}" in caplog.text
+
+
+def test_live_false_listing_never_walks_the_session(env):
+    from app.api import chat_session_files as csf
+
+    _install_producing_turn(env)
+    env["app"].state.chat_config = SimpleNamespace(provider="docker")
+    env["repo"].sessions[SYNC_SESSION] = SimpleNamespace(
+        id=SYNC_SESSION, user_email=OWNER_EMAIL, agent_id=env["agent_id"], sandbox_id="sbx-1", private_since=None
+    )
+
+    def exploding_walk(*args, **kwargs):
+        raise AssertionError("the automatic listing must not walk the session")
+
+    env["monkeypatch"].setattr(csf, "_walk_session_files", exploding_walk)
+    _seed_harvested(env, SYNC_SESSION, "report.csv", SMALL_BYTES)
+    cheap = env["client"].get(
+        f"/api/v1/sessions/{SYNC_SESSION}/files", params={"live": "false"}, headers=_auth(env["owner_token"])
+    )
+    assert cheap.status_code == 200
+    assert "outputs/report.csv" in {f["path"] for f in cheap.json()["files"]}
+    with pytest.raises(AssertionError):
+        env["client"].get(f"/api/v1/sessions/{SYNC_SESSION}/files", headers=_auth(env["owner_token"]))

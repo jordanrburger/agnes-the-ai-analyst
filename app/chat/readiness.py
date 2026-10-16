@@ -18,6 +18,7 @@ only fails at the first sandbox spawn, deep inside a user's chat.
 
 from __future__ import annotations
 
+import logging
 import os
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -60,7 +61,20 @@ def secret_status(chat_config: Any) -> dict:
     llm_auth = getattr(chat_config, "llm_auth", "api_key")
     llm_provider = getattr(chat_config, "llm_provider", "anthropic") or "anthropic"
     vertex_needed = enabled and llm_provider == "vertex"
-    anthropic_key_needed = enabled and llm_auth != "workload_identity" and not vertex_needed
+    # The OpenAI Agents harness (docker provider only) calls the model through
+    # the server-held vault key ``chat/openai_api_key`` instead of an
+    # Anthropic key; on Vertex it uses ADC like the Claude path does.
+    openai_harness = getattr(chat_config, "harness", "") == "openai-agents" or llm_provider == "openai"
+    openai_needed = enabled and provider != "kai-agent" and openai_harness and not vertex_needed
+    openai_key_set = False
+    if openai_needed:
+        from src.repositories import system_secrets_repo
+
+        try:
+            openai_key_set = system_secrets_repo().has("chat/openai_api_key")
+        except Exception:
+            logging.getLogger(__name__).exception("OpenAI key readiness lookup failed")
+    anthropic_key_needed = enabled and llm_auth != "workload_identity" and not vertex_needed and not openai_needed
 
     jwt_val = os.environ.get(ENV_JWT, "")
     jwt_ok = len(jwt_val.encode()) >= _JWT_MIN_BYTES
@@ -76,6 +90,7 @@ def secret_status(chat_config: Any) -> dict:
 
     secrets = {
         "anthropic_api_key": {"set": _is_set(ENV_ANTHROPIC), "required": anthropic_key_needed},
+        "openai_api_key": {"set": openai_key_set, "required": openai_needed},
         "jwt_secret_key": {"set": jwt_ok, "required": enabled},
         # Docker provider: the sidecar credential (a real secret) plus the
         # sandbox image tag. Neither is needed on a kai-agent deployment.

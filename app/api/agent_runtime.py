@@ -75,6 +75,7 @@ from app.api.chat_session_files import (
     _chat_upload_file,
     _download_media_type,
     _validate_rel_path,
+    config_for_session_files,
     download_file_for_chat,
     file_exists_for_chat,
 )
@@ -977,6 +978,8 @@ async def _create_agent_response_impl(
                 raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
 
             mandate_kwargs: dict[str, Any] = {"mandate": body.mandate} if body.mandate is not None else {}
+            if response_format is not None:
+                mandate_kwargs["response_format"] = response_format
             if run_id:
                 mandate_kwargs["bind_run"] = _bind_sync_run(run_id)
                 mandate_kwargs["run_id"] = run_id
@@ -1686,7 +1689,7 @@ class AgentRunEndDetailOut(BaseModel):
     """What the engine reported when the turn ended. Only closed vocabularies and
     counts; never message text, tool names or error strings."""
 
-    engine: Literal["claude-code", "kai-agent"] | None = None
+    engine: Literal["claude-code", "openai-agents", "kai-agent"] | None = None
     local_cause: str | None = None
     result_subtype: str | None = None
     stop_reason: str | None = None
@@ -2793,7 +2796,9 @@ async def _serve_session_file(
             media_type=_download_media_type(upload.name),
             headers=_attachment_headers(upload.name),
         )
-    cfg = _chat_config(request)
+    repo = getattr(request.app.state, "chat_repo", None)
+    session = await asyncio.to_thread(repo.get_session, chat_id) if repo is not None else None
+    cfg = config_for_session_files(_chat_config(request), getattr(session, "sandbox_id", None))
     return await download_file_for_chat(user, chat_id, rel, cfg, within_outputs)
 
 
@@ -2822,6 +2827,7 @@ def _owned_chat_session_or_404(session_id: str, request: Request, user: dict, *,
     pat_agent_id = agent_id_from_request(request)
     if pat_agent_id is not None and not _agent_pat_reaches(repo, session, pat_agent_id):
         raise _session_not_found()
+    request.state.chat_files_sandbox_id = getattr(session, "sandbox_id", None)
     return session
 
 
@@ -3034,6 +3040,7 @@ async def download_shared_agent_file(token: str, request: Request) -> Response:
     session = repo.get_session(claims["sid"]) if repo is not None else None
     if session is None or session.user_email != owner["email"]:
         raise _link_not_found()
+    request.state.chat_files_sandbox_id = getattr(session, "sandbox_id", None)
     if not await file_exists_for_chat(owner, claims["sid"], rel, _chat_config(request), within_outputs=True):
         raise _link_not_found()
     log_safe(

@@ -202,6 +202,27 @@ the exact `AgentPrincipal` mechanism above, reused rather than reinvented.
 Design:
 [`docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md).
 
+### Native chat runtime
+
+Chat uses `chat.provider: docker` with the apps-runner sidecar. The harness is
+`claude-code` by default or `openai-agents`; the SDK runs inside the sandbox,
+while Agnes retains identity, broker credentials, live grants, model pinning,
+budgets, usage and conversation replay. `chat.llm.model` is resolved per turn;
+a pinned agent model wins. The OpenAI harness requires an explicit model.
+
+OpenAI's API key is vault row `chat/openai_api_key`, managed through
+`/api/admin/chat/openai-key` and `agnes admin openai-key`; never add a key to
+sandbox/deployment environment inputs. `chat.llm.api` defaults to `responses`;
+OpenAI Agents on Vertex requires explicit `chat_completions` and server ADC.
+That adapter has no automatic compaction or Responses-only history conversion.
+Claude plugin/hook behavior is not implied by the shared harness interface.
+
+The Kai runtime and `/api/kai/*` are removed. Preserve historical transcripts,
+engine labels, frozen migrations and the unrelated Keboola `kai-memory`
+contract. Old Kai configuration must fail with migration guidance, and
+migration must not delete existing database directories or volumes. Operator
+setup and limitations: [`docs/cloud-chat.md`](docs/cloud-chat.md).
+
 ### Artifacts
 
 Self-contained HTML/Markdown documents published at a stable link on a

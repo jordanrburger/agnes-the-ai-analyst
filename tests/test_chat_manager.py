@@ -3163,7 +3163,8 @@ def test_broadcast_dead_sink_sweep_triggers_detach_policy(manager: ChatManager):
     asyncio.run(_run())
 
 
-def test_resume_from_row_co_session_uses_ephemeral_dir(manager: ChatManager, monkeypatch):
+@pytest.mark.parametrize("current_protocol", [False, True])
+def test_resume_from_row_co_session_uses_ephemeral_dir(manager: ChatManager, monkeypatch, current_protocol):
     """Cold-start resume of a co-session must rebuild the ephemeral
     grant-intersection workspace (SR-6), not a personal one.
 
@@ -3185,24 +3186,90 @@ def test_resume_from_row_co_session_uses_ephemeral_dir(manager: ChatManager, mon
         manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-co", runner_pid=42)
         # set_sandbox_ref stamps relay_protocol_version=current (Tier 1) — null
         # it back out to simulate a genuinely legacy/unknown row for this test.
-        manager._repo._conn.execute("UPDATE chat_sessions SET relay_protocol_version = NULL WHERE id = ?", [s.id])
+        if not current_protocol:
+            manager._repo._conn.execute("UPDATE chat_sessions SET relay_protocol_version = NULL WHERE id = ?", [s.id])
 
+        bundled = manager._workdir_mgr._bundled_template_dir / ".claude" / "skills"
+        for name in ("fixture/old", "fixture/current"):
+            (bundled / name).mkdir(parents=True)
+            (bundled / name / "SKILL.md").write_text(name)
+        prepare = manager._workdir_mgr.prepare_ephemeral_session_dir
+        existing = prepare(s.id, ["owner@x", "peer@x"], {"marketplace_plugin": frozenset({"fixture/old"})})
+        original_inode = existing.stat().st_ino
+        output = existing / "work" / "saved.csv"
+        output.write_text("value\n42\n")
+        (existing / ".claude" / "skills" / "fixture" / "local").mkdir()
+        (existing / ".claude" / "skills" / "fixture" / "local" / "SKILL.md").write_text("session skill")
+        (existing / ".claude" / "rules").mkdir()
+        (existing / ".claude" / "rules" / "local.md").write_text("session rule")
+        (existing / "memory" / "note.md").write_text("shared note")
+        (existing / "CLAUDE.md").write_text("stale context")
         handle = FakeHandle()
         manager._provider.spawn = AsyncMock(return_value=handle)
+        refreshed = []
+
+        async def resume(**kwargs):
+            assert refreshed == [s.id]
+            assert existing.stat().st_ino == original_inode
+            assert output.read_text() == "value\n42\n"
+            return handle
+
+        manager._provider.resume = AsyncMock(side_effect=resume)
         monkeypatch.setattr(
             "src.grant_intersection.compute_grant_intersection",
-            lambda emails, conn: {},
+            lambda emails, conn=None: {"marketplace_plugin": frozenset({"fixture/current"})},
         )
-        eph = MagicMock(return_value=Path("/tmp/eph-dir"))
+        monkeypatch.setattr(
+            "src.repositories.users_repo", lambda: SimpleNamespace(get_by_email=lambda email: {"id": "u1"})
+        )
+        monkeypatch.setattr("src.repositories.chat_session_participants_repo", lambda: manager._repo)
+
+        def export(identity, destination):
+            from app.auth.session_principal import SessionPrincipal
+
+            assert isinstance(identity, SessionPrincipal)
+            assert sorted(identity.participant_emails) == ["owner@x", "peer@x"]
+            assert identity.intersection == {"marketplace_plugin": frozenset({"fixture/current"})}
+            destination.mkdir(parents=True)
+            (destination / "scoped.txt").write_text("current")
+            return ["current"]
+
+        manager._workdir_mgr._export_marketplace = export
+        publish = manager._workdir_mgr.refresh_session_marketplace
+
+        def refresh_marketplace(session, directory):
+            publish(session, directory)
+            assert (directory / ".claude" / "agnes-marketplace" / "scoped.txt").read_text() == "current"
+            refreshed.append(session.id)
+
+        eph = MagicMock(wraps=prepare)
         personal = MagicMock()
         monkeypatch.setattr(manager._workdir_mgr, "prepare_ephemeral_session_dir", eph)
         monkeypatch.setattr(manager._workdir_mgr, "prepare_session_dir", personal)
+        refresh = MagicMock(side_effect=refresh_marketplace)
+        monkeypatch.setattr(manager._workdir_mgr, "refresh_session_marketplace", refresh)
 
         session = manager._repo.get_session(s.id)
         live = await manager._resume_from_row(session)
         assert live is not None
         eph.assert_called_once()
         personal.assert_not_called()
+        refresh.assert_called_once_with(session, existing)
+        assert (existing / ".claude" / "skills" / "fixture" / "current" / "SKILL.md").read_text() == "fixture/current"
+        assert not (existing / ".claude" / "skills" / "fixture" / "old").exists()
+        assert (existing / "CLAUDE.md").read_text().startswith("# Co-drive session\n")
+        if current_protocol:
+            assert eph.call_args.kwargs == {"reuse": True}
+            assert existing.stat().st_ino == original_inode
+            assert output.read_text() == "value\n42\n"
+            assert (existing / ".claude" / "skills" / "fixture" / "local" / "SKILL.md").read_text() == "session skill"
+            assert (existing / ".claude" / "rules" / "local.md").read_text() == "session rule"
+            assert (existing / "memory" / "note.md").read_text() == "shared note"
+            manager._provider.resume.assert_awaited_once()
+        else:
+            assert not eph.call_args.kwargs
+            assert not output.exists()
+            manager._provider.resume.assert_not_awaited()
         assert sorted(live.participant_emails) == ["owner@x", "peer@x"]
         await manager.kill(s.id, reason="test_done")
 
@@ -4007,6 +4074,12 @@ def _paused_expired_session(mgr):
         _dt.now(UTC) - timedelta(seconds=mgr._config.paused_ttl_seconds + 1),
     )
     return session
+
+
+
+
+
+
 
 
 def test_paused_sweep_skips_when_lease_held_elsewhere(tmp_path):
@@ -7447,86 +7520,6 @@ def test_a_queued_turns_span_is_not_stolen_by_a_later_delivery(manager: ChatMana
     asyncio.run(_run())
 
 
-def test_continue_attachment_delivery_frame_queues_its_own_tracked_turn(manager: ChatManager):
-    async def _run():
-        from tests.chat_fakes import FakeWS
-
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
-        live.turn_id = "turn-a"
-        live.turns_undone.append("turn-a")
-
-        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
-        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
-        await _wait_until(lambda: live.handle.pump_parked)
-
-        assert list(live.turns_undone)[0] == "turn-a", "the real queued turn must not be displaced"
-        assert len(live.turns_undone) == 2, "the continuation gets its own tracked turn"
-        assert b"[Agnes: continuing delivery]" in b"".join(live.handle._stdin_buf)
-
-        live.handle.emit_eof()
-        await pump_task
-
-    asyncio.run(_run())
-
-
-def test_continue_attachment_delivery_frame_is_not_broadcast_to_sinks(manager: ChatManager):
-    async def _run():
-        from tests.chat_fakes import FakeWS
-
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        ws = FakeWS()
-        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
-
-        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
-        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
-        await _wait_until(lambda: live.handle.pump_parked)
-
-        assert not [f for f in ws.sent if f.get("type") == "continue_attachment_delivery"]
-
-        live.handle.emit_eof()
-        await pump_task
-
-    asyncio.run(_run())
-
-
-def test_continue_attachment_delivery_frame_stops_at_the_sender_budget(tmp_path):
-    from tests.chat_fakes import FakeWS
-
-    conn = migrated_system_db()
-    repo = ChatRepository(conn)
-    workdir_mgr = _make_workdir_mgr(tmp_path, repo)
-    provider = MagicMock()
-    provider.spawn = AsyncMock()
-    cfg = ChatConfig(
-        enabled=True,
-        concurrency_per_user=5,
-        daily_anthropic_spend_usd=1.0,
-        max_session_tokens=10**9,
-        rate_messages_per_hour=10**6,
-    )
-    mgr = ChatManager(provider=provider, workdir_mgr=workdir_mgr, repo=repo, config=cfg)
-
-    async def _run():
-        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-        repo.append_message(session_id=s.id, role="assistant", content="hi", tokens_in=0, tokens_out=100_000)
-        live = _attach_fake_live_with_fake_handle(mgr, s.id, "u@x", FakeWS())
-        live.turn_id = "turn-a"
-        live.turns_undone.append("turn-a")
-
-        pump_task = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
-        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
-        await _wait_until(lambda: live.handle.pump_parked)
-
-        assert list(live.turns_undone) == ["turn-a"], "the refused continuation must not queue a turn"
-        assert b"[Agnes: continuing delivery]" not in b"".join(live.handle._stdin_buf)
-
-        live.handle.emit_eof()
-        await pump_task
-
-    asyncio.run(_run())
-
-
 def test_a_running_only_cancel_leaves_an_idle_session_untouched(manager: ChatManager):
     async def _run():
         from app.chat.manager import CANCEL_DELIVERED, CANCEL_NOT_RUNNING
@@ -7752,6 +7745,201 @@ def test_forwarded_message_and_agent_inputs_share_live_character_limit(manager, 
     settings["chat"]["max_message_chars"] = 6
     for model in (SendSessionMessageBody, AgentResponseRequest):
         assert model(input="é" * 6).input == "é" * 6
+
+
+@pytest.mark.parametrize("code", ["run_budget_exhausted", "budget_exhausted"])
+def test_broker_budget_refusal_done_returns_session_to_idle(manager: ChatManager, code: str):
+    async def run():
+        session = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, session.id, "u@x", FakeWS())
+        await manager.send_user_message(session.id, "Work")
+        assert live.turn_in_flight
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        try:
+            live.handle.emit({"type": "error", "kind": code, "message": "Budget exhausted"})
+            live.handle.emit({"type": "done"})
+            await _wait_until(lambda: live.last_published_status == ("idle", "error"))
+            assert not live.turn_in_flight
+            assert not live.turns_undone
+            assert live.turn_error_kind == code
+        finally:
+            pump.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await pump
+
+    asyncio.run(run())
+
+
+def test_release_allocated_sandbox_does_not_respawn_a_running_session(tmp_path):
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+
+        class DestroyObservingProvider(FakeProvider):
+            async def destroy(self, *, sandbox_id):
+                waiter = mgr._live[session.id].current_wait
+                await super().destroy(sandbox_id=sandbox_id)
+                assert await _wait_until(lambda: waiter.done() or len(self.spawned) > 1)
+
+            async def verify_terminated(self, *, sandbox_id):
+                return all(h.killed for h in self.spawned if h.sandbox_id == sandbox_id)
+
+        provider = DestroyObservingProvider()
+        mgr._provider = provider
+        session = await mgr.create_session(user_email="release@example.test", surface=Surface.WEB)
+        await mgr.attach(session.id, FakeWS())
+        live = mgr._live[session.id]
+        try:
+            assert await mgr.release_allocated_sandbox(session.id) is True
+            mgr._repo.archive_session(session.id)
+            assert len(provider.spawned) == 1
+            assert all(h.killed for h in provider.spawned)
+            assert session.id not in mgr._live
+            assert mgr._repo.get_session(session.id).sandbox_id is None
+            assert live.current_wait.done()
+        finally:
+            for handle in provider.spawned:
+                await handle.kill()
+                handle.emit_eof()
+            for task in [*live.tasks, live.inbound_task]:
+                if task is not None:
+                    task.cancel()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("state", ["active", "paused", "unattached"])
+def test_release_allocated_sandbox_preserves_refs_until_termination_is_verified(tmp_path, state):
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+
+        class VerifyingProvider(FakeProvider):
+            fail_destroy = True
+
+            async def destroy(self, *, sandbox_id):
+                if self.fail_destroy:
+                    raise ConnectionError("sandbox service unavailable")
+                await super().destroy(sandbox_id=sandbox_id)
+
+            async def verify_terminated(self, *, sandbox_id):
+                return sandbox_id in self.destroyed
+
+        provider = VerifyingProvider()
+        mgr._provider = provider
+        session = await mgr.create_session(user_email="release@example.test", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=session.id, role="assistant", content="preserved")
+        live = None
+        if state == "unattached":
+            mgr._repo.set_sandbox_ref(session.id, sandbox_id="parked-sandbox", runner_pid=123)
+        else:
+            await mgr.attach(session.id, FakeWS())
+            live = mgr._live[session.id]
+            if state == "paused":
+                await mgr._pause_live(live)
+        before = mgr._repo.get_session(session.id)
+        try:
+            assert await mgr.release_allocated_sandbox(session.id) is False
+            refused = mgr._repo.get_session(session.id)
+            assert refused.sandbox_id == before.sandbox_id
+            assert refused.archived is False
+            provider.fail_destroy = False
+            assert await mgr.release_allocated_sandbox(session.id) is True
+            assert mgr._repo.get_session(session.id).sandbox_id is None
+            assert session.id not in mgr._live
+            assert mgr._repo.list_messages(session.id)[0].content == "preserved"
+            assert len(provider.spawned) == (0 if state == "unattached" else 1)
+        finally:
+            for handle in provider.spawned:
+                await handle.kill()
+                handle.emit_eof()
+            if live is not None:
+                for task in [*live.tasks, live.inbound_task]:
+                    if task is not None:
+                        task.cancel()
+
+    asyncio.run(run())
+
+
+def test_continue_attachment_delivery_frame_queues_its_own_tracked_turn(manager: ChatManager):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        live.turn_id = "turn-a"
+        live.turns_undone.append("turn-a")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
+        await _wait_until(lambda: live.handle.pump_parked)
+
+        assert list(live.turns_undone)[0] == "turn-a", "the real queued turn must not be displaced"
+        assert len(live.turns_undone) == 2, "the continuation gets its own tracked turn"
+        assert b"[Agnes: continuing delivery]" in b"".join(live.handle._stdin_buf)
+
+        live.handle.emit_eof()
+        await pump_task
+
+    asyncio.run(_run())
+
+
+
+def test_continue_attachment_delivery_frame_is_not_broadcast_to_sinks(manager: ChatManager):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
+        await _wait_until(lambda: live.handle.pump_parked)
+
+        assert not [f for f in ws.sent if f.get("type") == "continue_attachment_delivery"]
+
+        live.handle.emit_eof()
+        await pump_task
+
+    asyncio.run(_run())
+
+
+
+def test_continue_attachment_delivery_frame_stops_at_the_sender_budget(tmp_path):
+    from tests.chat_fakes import FakeWS
+
+    conn = migrated_system_db()
+    repo = ChatRepository(conn)
+    workdir_mgr = _make_workdir_mgr(tmp_path, repo)
+    provider = MagicMock()
+    provider.spawn = AsyncMock()
+    cfg = ChatConfig(
+        enabled=True,
+        concurrency_per_user=5,
+        daily_anthropic_spend_usd=1.0,
+        max_session_tokens=10**9,
+        rate_messages_per_hour=10**6,
+    )
+    mgr = ChatManager(provider=provider, workdir_mgr=workdir_mgr, repo=repo, config=cfg)
+
+    async def _run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        repo.append_message(session_id=s.id, role="assistant", content="hi", tokens_in=0, tokens_out=100_000)
+        live = _attach_fake_live_with_fake_handle(mgr, s.id, "u@x", FakeWS())
+        live.turn_id = "turn-a"
+        live.turns_undone.append("turn-a")
+
+        pump_task = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
+        await _wait_until(lambda: live.handle.pump_parked)
+
+        assert list(live.turns_undone) == ["turn-a"], "the refused continuation must not queue a turn"
+        assert b"[Agnes: continuing delivery]" not in b"".join(live.handle._stdin_buf)
+
+        live.handle.emit_eof()
+        await pump_task
+
+    asyncio.run(_run())
+
 
 
 def test_engine_continuation_obeys_message_limit(manager: ChatManager, monkeypatch):

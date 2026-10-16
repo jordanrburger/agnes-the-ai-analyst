@@ -48,6 +48,16 @@ A few things on the new-chat page are worth knowing:
   skills list. That text is not captured either: click the message box, or
   press **Esc** and then **/**, before you type.
 
+### Older conversations after an upgrade
+
+An older conversation may become read-only when your administrator replaces
+its chat service. You can still read its history and open files already saved
+in {{ brand }}. Start a new chat for new work.
+
+Files that were only kept in the old service are not transferred automatically.
+Ask your administrator to export those files before retiring the old deployment,
+then add the files you need to your new chat.
+
 ### Following what {{ brand }} is doing
 
 While {{ brand }} works, a single line under its message says what it is
@@ -71,6 +81,10 @@ you need, say what you want to achieve rather than which command to run;
 there is usually another route.
 
 ### When {{ brand }} asks for permission
+
+Foreground commands have an execution time limit. If a command exceeds it,
+{{ brand }} stops the command and reports the timeout. Time spent waiting for
+your approval does not count toward that execution limit.
 
 Some actions pause and ask you first, such as publishing or sharing
 something, deleting, or running a command. The request appears as a
@@ -270,6 +284,10 @@ up.
 - **Several at once.** Tick the checkboxes that appear when you hover over
   rows, then use the action bar that appears to pin, unpin, archive, restore or
   delete them together.
+
+Archiving also stops the conversation's running work. If {{ brand }} cannot
+confirm that it stopped, the archive request fails and the conversation stays
+available so you can retry.
 
 **Archive versus delete.** Archive puts a conversation away: it leaves the
 active list, and you can bring it back with **Restore** from the archived

@@ -23,6 +23,7 @@ from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
 from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_kai import admin_kai_app
+from cli.commands.admin_openai_key import admin_openai_key_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
 from cli.commands.admin_marketplace import admin_marketplace_app
 from cli.commands.admin_mcp import mcp_app as admin_mcp_app
@@ -52,6 +53,7 @@ from src.repositories import (
 )
 
 admin_app = typer.Typer(help="Admin operations (requires admin role)")
+admin_app.add_typer(admin_openai_key_app, name="openai-key")
 admin_app.add_typer(
     activity_app, name="activity", help="Activity Center — audit_log timeline, health pulse, sync history"
 )

@@ -891,10 +891,10 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
     if not foundation_mcp_enabled():
         raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
-    from app.api import kai as kai_host
+    from app.api import sandbox_foundation
 
-    token = await asyncio.to_thread(kai_host._mint_mcp_access_token, row["session_id"], native_sandbox=True)
-    return await kai_host._forward_mcp_request(request, token)
+    token = await asyncio.to_thread(sandbox_foundation._mint_mcp_access_token, row["session_id"], native_sandbox=True)
+    return await sandbox_foundation._forward_mcp_request(request, token)
 
 
 # Sandboxed data-apps authoring is confined to this prefix — the ticket's
@@ -1358,7 +1358,7 @@ def _record_completion(
             logger.warning(
                 "broker: streamed completion cut (provider=%s, model=%s, bytes_forwarded=%s, "
                 "classification=%s, upstream_error_type=%s)",
-                "gcp.vertex_ai" if upstream == "vertex" else "anthropic",
+                "gcp.vertex_ai" if upstream == "vertex" else "openai" if upstream == "openai" else "anthropic",
                 _loggable_model((usage or {}).get("model") or summary.model or model_requested),
                 bytes_forwarded,
                 incomplete_error_type,
@@ -1379,7 +1379,7 @@ def _record_completion(
         record = build_record(
             kind="completion",
             context=context,
-            provider="gcp.vertex_ai" if upstream == "vertex" else "anthropic",
+            provider="gcp.vertex_ai" if upstream == "vertex" else "openai" if upstream == "openai" else "anthropic",
             upstream=upstream,
             model_requested=model_requested,
             model_response=(usage or {}).get("model") or summary.model,

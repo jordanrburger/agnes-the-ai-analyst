@@ -366,6 +366,7 @@ def parity_env(seeded_app, monkeypatch):
             "cli.commands.admin_connection",
             "cli.commands.admin_support",
             "cli.commands.admin_kai",
+            "cli.commands.admin_openai_key",
             "cli.commands.admin_voice",
             "cli.commands.agent",
             "cli.commands.mcp",
@@ -2609,3 +2610,51 @@ class TestAgentVoiceConfigParity:
             assert api.status_code == 200, api.text
             cli = voice_env["run_cli"](["agent", command, self.SLUG, "--json"])
             assert json.loads(cli.output) == api.json()
+
+
+@pytest.mark.parametrize("operation", ["set", "clear"])
+def test_openai_vault_key_cli_and_api_parity(parity_env, monkeypatch, operation):
+    from cryptography.fernet import Fernet
+
+    from app import instance_config
+    from src.repositories import system_secrets_repo
+
+    original = instance_config.feature_enabled
+    monkeypatch.setattr(
+        instance_config,
+        "feature_enabled",
+        lambda *keys, **kwargs: True if keys == ("features", "native_agent_runtime") else original(*keys, **kwargs),
+    )
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    secret = "test-openai-parity-key"
+    key = "chat/openai_api_key"
+
+    def reset():
+        system_secrets_repo().delete(key)
+        if operation == "clear":
+            system_secrets_repo().upsert(key, secret)
+        conn = get_system_db()
+        conn.execute("DELETE FROM audit_log WHERE action LIKE 'chat.openai_key.%'")
+        conn.close()
+
+    def snapshot():
+        conn = get_system_db()
+        actions = _snapshot_audit_actions(conn, prefix="chat.openai_key.")
+        conn.close()
+        return system_secrets_repo().get(key), actions
+
+    reset()
+    client = parity_env["client"]
+    auth = _auth(parity_env["admin_token"])
+    response = (
+        client.put("/api/admin/chat/openai-key", json={"value": secret}, headers=auth)
+        if operation == "set"
+        else client.delete("/api/admin/chat/openai-key", headers=auth)
+    )
+    assert response.status_code == 204
+    api_state = snapshot()
+    reset()
+    result = parity_env["run_cli"](["admin", "openai-key", operation], input=secret + "\n")
+    assert secret not in result.output
+    assert snapshot() == api_state
+    assert api_state[0] == (secret if operation == "set" else None)

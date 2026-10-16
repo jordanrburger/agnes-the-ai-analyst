@@ -359,7 +359,7 @@ def summarize_answer(answer: str | None) -> str | None:
     return first or None
 
 
-END_DETAIL_ENGINES = frozenset({"claude-code", "kai-agent"})
+END_DETAIL_ENGINES = frozenset({"claude-code", "openai-agents", "kai-agent"})
 END_DETAIL_LOCAL_CAUSES = frozenset({"human_input_timeout", "cancel_requested", "run_budget_exhausted", "turn_crashed", "turn_spend_fuse"})
 END_DETAIL_RESULT_SUBTYPES = frozenset(
     {

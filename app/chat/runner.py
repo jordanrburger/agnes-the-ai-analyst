@@ -2048,6 +2048,7 @@ def _install_agnes_cli() -> None:
                 "install",
                 "--no-deps",
                 "--break-system-packages",
+                "--no-compile",
                 wheels[-1],
             ],
             # stdin MUST be isolated from the parent's fd 0: the runner's
@@ -3694,7 +3695,8 @@ def _context_exhausted(stop_reason: str | None, errors) -> bool:
 
 
 class RunFacts:
-    def __init__(self) -> None:
+    def __init__(self, *, engine: str = "claude-code") -> None:
+        self.engine = engine
         self.pending_tasks: dict[str, str] = {}
         self._turn_id: str | None = None
         self._seq = 0
@@ -3731,7 +3733,7 @@ class RunFacts:
                 _emit(
                     {
                         "type": "run_progress",
-                        "engine": "claude-code",
+                        "engine": self.engine,
                         "turn_id": self._turn_id,
                         "seq": self._next_seq(),
                         "compactions": self._compactions,
@@ -3787,7 +3789,7 @@ class RunFacts:
         _emit(
             {
                 "type": "run_end",
-                "engine": "claude-code",
+                "engine": self.engine,
                 "turn_id": self._turn_id,
                 "seq": self._next_seq(),
                 "final": True,
@@ -3807,18 +3809,6 @@ async def _real_agent_loop(
     stop_signal: TurnStopSignal | None = None,
 ) -> None:
     """Real claude-agent-sdk-backed loop.
-
-    Per-tool wall-clock cap (Phase 12.2): the fake-agent path enforces
-    AGNES_PER_TOOL_CALL_SECONDS via asyncio.wait_for in _fake_agent_loop.
-    For the real SDK path, tool dispatch is handled inside ClaudeSDKClient
-    (agnes receives tool_call/tool_result frames, not raw coroutines), so
-    per-tool wrapping is not straightforward at this boundary. A simpler
-    wall-clock timeout is applied at the whole-turn level: if
-    receive_response() takes longer than per_tool_seconds * max_tools_per_turn,
-    the connection is interrupted. Full per-tool granularity requires either
-    an SDK API that exposes individual tool dispatch coroutines, or an
-    out-of-process watchdog. TODO(Phase 12.2): revisit when claude-agent-sdk
-    exposes a per-tool hook or run_tool() coroutine.
 
     Uses ClaudeSDKClient for persistent-session bidirectional communication:
     - the ``async with`` block connects EAGERLY (``__aenter__`` → ``connect()``
@@ -3848,6 +3838,7 @@ async def _real_agent_loop(
     from claude_agent_sdk import (  # type: ignore[import-untyped]
         ClaudeAgentOptions,
         ClaudeSDKClient,
+        HookMatcher,
     )
 
     try:  # StreamEvent ships in newer claude-agent-sdk releases only
@@ -3898,12 +3889,21 @@ async def _real_agent_loop(
         mcp_servers = {**mcp_servers, _WALLET_MCP_SERVER_NAME: wallet_server}
     _guard_reserved_mcp_servers(workdir)
     action_mode = _action_mode_active()
-    options_kwargs: dict = dict(
-        permission_mode="bypassPermissions",
-        cwd=str(workdir),
-        setting_sources=["user", "project", "local"],
-        mcp_servers=mcp_servers,
-    )
+    timeout_ms = str(max(1, int(float(os.environ.get("AGNES_PER_TOOL_CALL_SECONDS", "90")) * 1000)))
+    timeout_env = {
+        "BASH_DEFAULT_TIMEOUT_MS": timeout_ms,
+        "BASH_MAX_TIMEOUT_MS": timeout_ms,
+        "MCP_TOOL_TIMEOUT": timeout_ms,
+    }
+    timeout_stop_failure = asyncio.get_running_loop().create_future()
+    options_kwargs: dict = {
+        "permission_mode": "bypassPermissions",
+        "cwd": str(workdir),
+        "setting_sources": ["user", "project", "local"],
+        "mcp_servers": mcp_servers,
+        "env": timeout_env,
+        "settings": json.dumps({"env": timeout_env}),
+    }
     if action_mode:
         options_kwargs.update(_action_mode_options(_agnes_mcp_servers()))
     # Approval gate (SDK in-process PreToolUse hook). HookMatcher AND the
@@ -4048,6 +4048,38 @@ async def _real_agent_loop(
             flush=True,
         )
 
+    async def _stop_expired_bash(input_data, tool_use_id, context):
+        response = input_data.get("tool_response")
+        if not isinstance(response, dict):
+            return {}
+        task_id = response.get("backgroundTaskId")
+        if not task_id or response.get("timedOutAfterMs") is None:
+            return {}
+        try:
+            async with asyncio.timeout(5):
+                await client.stop_task(task_id)
+        except Exception as exc:  # noqa: BLE001
+            message = "The timed-out command could not be confirmed stopped; ending this runner."
+            if not timeout_stop_failure.done():
+                timeout_stop_failure.set_result(RuntimeError(f"{message} {exc}"))
+            return {"continue_": False, "stopReason": message}
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PostToolUse",
+                "updatedToolOutput": {
+                    "stdout": response.get("stdout", ""),
+                    "stderr": "The tool execution deadline was reached and its background task was stopped.",
+                    "interrupted": True,
+                },
+            }
+        }
+
+    if not _hooks_supported or not callable(getattr(ClaudeSDKClient, "stop_task", None)):
+        raise RuntimeError("The installed Claude SDK cannot enforce the Bash tool deadline")
+    options_kwargs.setdefault("hooks", {})["PostToolUse"] = [
+        HookMatcher(matcher="Bash", hooks=[_stop_expired_bash], timeout=10)
+    ]
+
     async def _interrupt(client) -> bool:
         # interrupt() is a coroutine — an un-awaited call never reaches the
         # CLI and the turn keeps running (the historical cancel-does-nothing
@@ -4081,6 +4113,7 @@ async def _real_agent_loop(
         running_turn_id: str | None = None
         dropped_turn_ids: set[str] = set()
         facts = RunFacts()
+        current_model: str | None = None
 
         def _cancel_action(cancel: dict) -> str:
             """What a ``cancel`` frame does: ``interrupt`` the executing turn,
@@ -4172,6 +4205,10 @@ async def _real_agent_loop(
             turn_active = True
             facts.begin_turn(running_turn_id)
 
+            requested_model = str(frame.get("model") or "").strip() or None
+            if requested_model != current_model:
+                await client.set_model(requested_model)
+                current_model = requested_model
             await client.query(text)
 
             # Consume the turn as a concurrent task while this loop keeps
@@ -4205,10 +4242,14 @@ async def _real_agent_loop(
             try:
                 while not turn_task.done():
                     ft = _frame_task()
-                    watched: set[asyncio.Future] = {turn_task, ft}
+                    watched: set[asyncio.Future] = {turn_task, ft, timeout_stop_failure}
                     if stop_task is not None:
                         watched.add(stop_task)
                     await asyncio.wait(watched, return_when=asyncio.FIRST_COMPLETED)
+                    if timeout_stop_failure.done():
+                        turn_task.cancel()
+                        await asyncio.gather(turn_task, return_exceptions=True)
+                        raise timeout_stop_failure.result()
                     if stop_task is not None and stop_task.done():
                         # Nobody is answering. End the turn exactly the way
                         # Stop does, rather than let the model spend the rest
@@ -4362,35 +4403,35 @@ async def _consume_turn(
         if isinstance(result, list):
             result = " ".join(item.get("text", "") if isinstance(item, dict) else str(item) for item in result)
         frame = {
-                "type": "tool_result",
-                "id": block.tool_use_id,
-                # Dedicated pairing key: the manager's frame envelope
-                # (frame_seq.stamp_frame) OVERWRITES ``id`` with
-                # ``chat_id:seq`` before fan-out, so the UI can never pair
-                # tool_call↔tool_result via ``id`` — every tool block was
-                # stuck on "running…" forever. ``tool_use_id`` survives the
-                # stamp untouched.
-                "tool_use_id": block.tool_use_id,
-                # The tool NAME, same value as the paired tool_call's `tool`
-                # (the id lives in `tool_use_id`, above). Left out when this
-                # process never saw the call, never filled with the id.
-                "tool": tool_names_by_id.get(block.tool_use_id),
-                "result": result,
-                # Pairing clock for the manager's `chat.tool_call` duration:
-                # the difference between this and the call frame's stamp is
-                # the tool's real wall time, measured HERE where both frames
-                # are born, so nothing the manager does in between (a slow
-                # sink, a busy pump) can leak into it. Monotonic, this
-                # process only — meaningless on its own, never compared
-                # across processes.
-                "emitted_at": time.monotonic(),
-                # The SDK already knows whether the tool failed; forwarding it
-                # spares the client a guess. Without this the UI fell back to
-                # sniffing the payload for a leading "error"/"traceback", so a
-                # real failure whose text starts anywhere else ("Catalog Error:
-                # Table … does not exist") rendered with a success tick.
-                "is_error": bool(getattr(block, "is_error", False)),
-            }
+            "type": "tool_result",
+            "id": block.tool_use_id,
+            # Dedicated pairing key: the manager's frame envelope
+            # (frame_seq.stamp_frame) OVERWRITES ``id`` with
+            # ``chat_id:seq`` before fan-out, so the UI can never pair
+            # tool_call↔tool_result via ``id`` — every tool block was
+            # stuck on "running…" forever. ``tool_use_id`` survives the
+            # stamp untouched.
+            "tool_use_id": block.tool_use_id,
+            # The tool NAME, same value as the paired tool_call's `tool`
+            # (the id lives in `tool_use_id`, above). Left out when this
+            # process never saw the call, never filled with the id.
+            "tool": tool_names_by_id.get(block.tool_use_id),
+            "result": result,
+            # Pairing clock for the manager's `chat.tool_call` duration:
+            # the difference between this and the call frame's stamp is
+            # the tool's real wall time, measured HERE where both frames
+            # are born, so nothing the manager does in between (a slow
+            # sink, a busy pump) can leak into it. Monotonic, this
+            # process only — meaningless on its own, never compared
+            # across processes.
+            "emitted_at": time.monotonic(),
+            # The SDK already knows whether the tool failed; forwarding it
+            # spares the client a guess. Without this the UI fell back to
+            # sniffing the payload for a leading "error"/"traceback", so a
+            # real failure whose text starts anywhere else ("Catalog Error:
+            # Table … does not exist") rendered with a success tick.
+            "is_error": bool(getattr(block, "is_error", False)),
+        }
         if frame["tool"] is None:
             del frame["tool"]
         _emit(frame)
@@ -4727,6 +4768,8 @@ async def _start_relay() -> int:
     os.environ["AGNES_SERVER_BASE"] = f"http://127.0.0.1:{port}"
     os.environ["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{port}/anthropic"
     os.environ["ANTHROPIC_API_KEY"] = "sk-dummy-broker"
+    os.environ["OPENAI_BASE_URL"] = f"http://127.0.0.1:{port}/openai/v1"
+    os.environ["OPENAI_API_KEY"] = "agnes-broker"
     # Vertex mode (AGNES_LLM_PROVIDER=vertex, set by the manager from
     # chat.llm.provider): flip the CLI into Claude Code's documented
     # LLM-gateway pattern for Vertex — it then emits native Vertex request
@@ -4786,7 +4829,22 @@ def _harness_registry() -> dict:
     """id → session-loop registry (the runner-side half of the
     ``app/chat/harness.py`` seam — this file runs standalone in the
     sandbox, so the registry lives here, not there)."""
-    return {"claude-code": _real_agent_loop}
+    return {"claude-code": _real_agent_loop, "openai-agents": _openai_agent_loop}
+
+
+async def _openai_agent_loop(
+    queue, workdir, *, tool_calls_per_turn=50, gate=None, question_gate=None, stop_signal=None
+):
+    from app.chat.openai_runner import openai_agent_loop
+
+    await openai_agent_loop(
+        queue,
+        workdir,
+        tool_calls_per_turn=tool_calls_per_turn,
+        gate=gate,
+        question_gate=question_gate,
+        stop_signal=stop_signal,
+    )
 
 
 def _select_harness(requested: str | None):

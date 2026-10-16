@@ -1934,7 +1934,8 @@ def _render_turn_error(result: TurnResult, *, session_id: str | None = None) -> 
     elif result.http_error is not None:
         status, body = result.http_error
         msg = render_error(status, body)
-        if status == 409:
+        detail = body.get("detail") if isinstance(body, dict) else None
+        if status == 409 and isinstance(detail, dict) and detail.get("code") == "turn_in_flight":
             msg += (
                 "\n  A previous turn on this session is still running — "
                 "wait for it to finish before sending another message."

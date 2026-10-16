@@ -34,6 +34,42 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def test_retired_runtime_message_refuses_and_releases_turn_lease(env, monkeypatch, tmp_path):
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager
+    from app.chat.workdir import WorkdirManager
+    from app.coordination.factory import coordination
+    from src.repositories import chat_session_repo
+    from tests.chat_fakes import FakeProvider
+
+    session_id = _create_session(env, monkeypatch)
+    repo = chat_session_repo()
+    repo.set_sandbox_ref(session_id, sandbox_id=f"kai-engine:{session_id}", runner_pid=1)
+    before = repo.get_session(session_id)
+    workdir = WorkdirManager(
+        data_dir=tmp_path / "data",
+        repo=repo,
+        bundled_template_dir=tmp_path / "bundled",
+        server_url="https://example.invalid",
+        agnes_version="test",
+        get_marketplace_sha=lambda: None,
+        get_template_status=lambda: None,
+    )
+    manager = ChatManager(provider=FakeProvider(), workdir_mgr=workdir, repo=repo, config=ChatConfig(enabled=True))
+    _patch_manager(monkeypatch, manager)
+    result = env["client"].post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": "continue"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert result.status_code == 409
+    assert result.json()["detail"]["code"] == "session_runtime_migration_required"
+    from app.api.agent_sessions import _TURN_LOCK_PREFIX
+
+    assert coordination().lease_owner(f"{_TURN_LOCK_PREFIX}{session_id}") is None
+    assert repo.get_session(session_id) == before
+
+
 class FakeManager:
     """Fakes the attach/stream/cancel/kill seam; delegates session creation
     to the REAL chat_session_repo() so require_session_principal's DB-backed
@@ -403,18 +439,24 @@ def test_post_message_idle_timeout_emits_run_error_and_releases_lock(env, monkey
     assert r2.status_code == 200
 
 
-def test_post_message_send_failure_after_attach_detaches_sink_and_releases_lock(env, monkeypatch):
+@pytest.mark.parametrize("failure_kind", ["generic", "migration", "plugins"])
+def test_post_message_send_failure_after_attach_detaches_sink_and_releases_lock(env, monkeypatch, failure_kind):
     """M1: if `attach()` seats the sink but `send_user_message` then raises,
     the sink must still be detached — otherwise it lingers in `live.sinks`
     forever (undrained queue, skewed linger/pause lifecycle) — and the turn
     lock must still be released so a follow-up call isn't wedged too."""
     from fastapi.testclient import TestClient
 
+    from app.chat.manager import SessionMigrationRequired, SessionPluginsChanged
     from app.chat.streaming_sink import StreamingSink
 
     session_id = _create_session(env, monkeypatch)
     manager = FakeManager()
-    manager.send_raises = RuntimeError("boom")
+    manager.send_raises = {
+        "generic": RuntimeError("boom"),
+        "migration": SessionMigrationRequired(session_id),
+        "plugins": SessionPluginsChanged(session_id),
+    }[failure_kind]
     _patch_manager(monkeypatch, manager)
 
     # The default TestClient re-raises unhandled server exceptions in-test
@@ -427,7 +469,9 @@ def test_post_message_send_failure_after_attach_detaches_sink_and_releases_lock(
         json={"input": "hi"},
         headers=_auth(env["owner_token"]),
     )
-    assert r.status_code == 500
+    assert r.status_code == (500 if failure_kind == "generic" else 409)
+    if failure_kind != "generic":
+        assert r.json()["detail"] == {"code": manager.send_raises.code, "message": str(manager.send_raises)}
 
     assert manager.attached == [session_id]
     assert manager.detached == [session_id]

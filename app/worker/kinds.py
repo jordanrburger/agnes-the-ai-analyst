@@ -1233,6 +1233,8 @@ def _run_agent_response(payload: dict) -> dict:
                 "mandate": MandateSpec(**payload["mandate"]),
                 "mandate_id": payload.get("mandate_id"),
             }
+        if payload.get("response_format") is not None:
+            mandate_kwargs["response_format"] = payload["response_format"]
         try:
             bind_kwargs = _legacy_run_bind(payload)
         except RunDispatchRefused as exc:

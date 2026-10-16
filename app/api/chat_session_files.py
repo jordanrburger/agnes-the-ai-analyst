@@ -193,7 +193,7 @@ def _first_engine_listing_failure(chat_id: str) -> bool:
 
 #: Directory names never descended into during the listing walk — unambiguous
 #: machine noise, at any depth.
-_SKIP_DIR_NAMES = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv"})
+_SKIP_DIR_NAMES = frozenset({".git", ".agnes", "node_modules", "__pycache__", ".venv", "venv"})
 
 #: Top-level entries that are the WORKSPACE TEMPLATE, not session output.
 #: ``WorkdirManager.prepare_session_dir`` symlinks these into every session
@@ -440,7 +440,7 @@ def _deck_state(chat_id: str, rel: str, name: str, key: str) -> DeckPreviewRespo
 _ENGINE_SANDBOX_PROVIDERS = ENGINE_SANDBOX_PROVIDERS
 
 
-def _files_source(chat_config: object) -> str:
+def _files_source(chat_config: object, sandbox_id: str | None = None) -> str:
     """``"host"`` or ``"engine"`` — where this instance's session files live.
 
     Defensive ``getattr`` on purpose: a config double without ``provider``
@@ -448,15 +448,37 @@ def _files_source(chat_config: object) -> str:
     host path — the same duck-typed-double rule the provider capability flags
     follow (see tests/test_kai_engine_provider.py).
     """
+    if isinstance(sandbox_id, str):
+        if sandbox_id.startswith("kai-engine:"):
+            return "engine"
+        if sandbox_id.startswith("agnes-chatsbx-"):
+            return "host"
     provider = str(getattr(chat_config, "provider", "") or "").strip().lower()
     return "engine" if provider in _ENGINE_SANDBOX_PROVIDERS else "host"
+
+
+@dataclass(frozen=True)
+class _SessionFilesConfig:
+    base: object
+    provider: str
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.base, name)
+
+
+def config_for_session_files(chat_config: object, sandbox_id: str | None) -> object:
+    source = _files_source(chat_config, sandbox_id)
+    if source == _files_source(chat_config):
+        return chat_config
+    return _SessionFilesConfig(chat_config, "kai-agent" if source == "engine" else "docker")
 
 
 def _chat_config(request: Request):
     """One definition of "the chat config", shared with the skills catalog."""
     from app.api.chat import _chat_config_for_delivery
 
-    return _chat_config_for_delivery(request)
+    cfg = _chat_config_for_delivery(request)
+    return config_for_session_files(cfg, getattr(request.state, "chat_files_sandbox_id", None))
 
 
 #: Test seam: swaps the engine HTTP transport (httpx.ASGITransport onto the
@@ -650,6 +672,7 @@ def _owned_session_and_row_or_404(request: Request, chat_id: str, user: object) 
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"] or session_audience.hidden_under_view_as(s, user):
         raise HTTPException(status_code=404)
+    request.state.chat_files_sandbox_id = getattr(s, "sandbox_id", None)
     return user, s
 
 
@@ -675,6 +698,8 @@ def _is_contained(resolved: Path, bases: tuple[Path, ...]) -> bool:
 
 def _validate_rel_path(raw: str) -> str:
     """Reject anything but a clean, relative, forward-slash path."""
+    if ".agnes" in raw.split("/"):
+        raise HTTPException(status_code=404, detail="file not found")
     if not raw or raw != raw.strip():
         raise HTTPException(status_code=400, detail="path is required")
     if "\\" in raw or "\x00" in raw:
@@ -1075,7 +1100,7 @@ async def list_files_for_chat(
     harvested = _harvested_entries(chat_id)
     uploads = await asyncio.to_thread(_chat_upload_entries, user["email"], chat_id)
     stored = uploads + harvested
-    if _files_source(cfg) == "engine":
+    if _files_source(cfg, sandbox_id) == "engine":
         if not live:
             return _merge_harvested(
                 SessionFilesResponse(files=[], truncated=False, source="engine", supported=True),
@@ -1117,6 +1142,8 @@ async def list_files_for_chat(
             )
             live = SessionFilesResponse(files=[], truncated=False, source="engine", supported=False)
         return _merge_harvested(live, stored)
+    if not live:
+        return _merge_harvested(SessionFilesResponse(files=[], truncated=False), stored)
     files, truncated = _walk_session_files(user["email"], chat_id)
     host = SessionFilesResponse(files=[SessionFileEntry(**f) for f in files], truncated=truncated)
     return _merge_harvested(host, stored)

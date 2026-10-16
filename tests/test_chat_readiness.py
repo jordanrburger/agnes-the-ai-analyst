@@ -274,3 +274,18 @@ def test_readiness_no_longer_calls_the_engine_caps_unmetered(monkeypatch):
     assert out["unmetered_caps"] == []
     # The old "0 means already off" carve-out is moot for the same reason.
     assert secret_status(_kai_cfg(daily_anthropic_spend_usd=0, max_session_tokens=0))["unmetered_caps"] == []
+
+
+def test_openai_readiness_uses_vault_presence_without_an_anthropic_key(monkeypatch):
+    from src import repositories
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("APPS_RUNNER_TOKEN", "runner-test")
+    monkeypatch.setenv("JWT_SECRET_KEY", "j" * 40)
+    monkeypatch.setattr(
+        repositories, "system_secrets_repo", lambda: SimpleNamespace(has=lambda name: name == "chat/openai_api_key")
+    )
+    status = readiness.secret_status(_cfg(provider="docker", docker_image="sandbox:test", harness="openai-agents"))
+    assert status["ready"] is True
+    assert status["secrets"]["openai_api_key"] == {"set": True, "required": True}
+    assert status["secrets"]["anthropic_api_key"]["required"] is False
