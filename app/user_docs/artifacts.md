@@ -328,8 +328,7 @@ all. Ask your assistant to build the form and to summarise the answers.
 Type `@` in a comment or reply on the review page and pick a name to
 **mention** that person. They get an email and a notice in {{ brand }} with a
 link to your comment; if they have a personal artifact agent, that notice can
-come from their agent instead (see [Agents](/documentation/agents)), never
-both. You can only mention people who can read that comment:
+come from their agent instead (see [Agents](/documentation/agents)). You can only mention people who can read that comment:
 if comments are visible to everyone who can open the artifact, that is
 everyone with access; otherwise only Editors and the person who started the
 thread. The suggestions list offers an {{ brand }} administrator only when they have access of their own (owner, shared with them or one of their groups, and for a private thread, at Editor level); an administrator you type in by hand is still accepted. To bring in someone else, share the artifact with them first.

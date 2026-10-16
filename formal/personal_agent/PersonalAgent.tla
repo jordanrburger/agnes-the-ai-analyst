@@ -14,7 +14,10 @@
 (*                      with the event only while the recipient's agent is *)
 (*                      live and within budget; no notice = the standard   *)
 (*                      path owns it and the agent never sees it; else the *)
-(*                      agent message or the 5-minute fallback claims it   *)
+(*                      agent message or the 5-minute fallback claims it;  *)
+(*                      D5Mixed = "deliver": a message that also covers    *)
+(*                      unnotified events is sent, so it may repeat a      *)
+(*                      mention ("skip" would lose the other events)       *)
 (* Fixes this model proposes are switches too: StaleIntents = "drop",      *)
 (* AtomicDelivery = TRUE, Undecided = "bounded".                          *)
 (*                                                                         *)
@@ -443,10 +446,10 @@ DClaim(p, S) ==
           /\ UNCHANGED obl
      ELSE LET M == MentionsIn(p, S)
               taken == \E e \in M : obl[p][e] # "open"
-              standardOnly == \A e \in S : IsRecipient(e) /\ obl[p][e] = "none"
+              settled == \A e \in S : IsRecipient(e) /\ obl[p][e] # "open"
               next == IF AtomicDelivery THEN "sent" ELSE "uncertain"
           IN
-          IF D5 /\ (standardOnly \/ (taken /\ D5Mixed = "skip"))
+          IF D5 /\ (settled \/ (taken /\ D5Mixed = "skip"))
           THEN /\ ob' = [ob EXCEPT ![p][S] = "skipped"]
                /\ UNCHANGED obl
           ELSE /\ ob' = [ob EXCEPT ![p][S] = next]
@@ -657,6 +660,16 @@ BudgetNoticeOncePerMonth == \A p \in People : notice[p] <= 1
 
 MentionShareExactlyOnce ==
   \A p \in People, e \in RecipientEvents : Notif(p, e) <= 1
+
+OneStandardNotice ==
+  \A p \in People, e \in RecipientEvents :
+    oldSent[p][e] + (IF obl[p][e] = "fallback" THEN 1 ELSE 0) <= 1
+
+MentionRepeatsOnlyInMixedMessage ==
+  \A p \in People, e \in RecipientEvents :
+    Notif(p, e) <= 1
+    \/ /\ Notif(p, e) = 2
+       /\ \E S \in SUBSET Events : ob[p][S] = "sent" /\ e \in S /\ Cardinality(S) > 1
 
 BudgetRaiseUnblocks ==
   ~(\E p \in People :

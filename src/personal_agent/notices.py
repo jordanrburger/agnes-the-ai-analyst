@@ -100,10 +100,9 @@ def claim_for_message(conn: Connection, user_id: str, event_ids: Iterable[str]) 
     repo = personal_agent_notices_repo()
     covered = {str(event_id) for event_id in event_ids}
     states = repo.lock_states_on(conn, user_id, covered)
-    if any(state != "open" for state in states.values()):
-        return False
-    standard = repo.recipient_event_ids_on(conn, user_id, covered) - set(states)
-    if covered and covered <= standard:
+    recipient = repo.recipient_event_ids_on(conn, user_id, covered)
+    pending = {e for e in covered if states.get(e) == "open" or (e not in recipient and e not in states)}
+    if covered and not pending:
         return False
     repo.claim_events_on(conn, user_id, states, "agent")
     return True

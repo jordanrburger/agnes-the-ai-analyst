@@ -352,8 +352,10 @@ document says so.
 
 **Mentions and shares reach you once.** When someone mentions you or shares an
 artifact with you while your agent is on, you get one notice in {{ brand }}
-about it, never two: your agent's message, or, when it has not written to you
-about it within about five minutes, the usual mention or share notice. The
+about it: your agent's message, or, when it has not written to you about it
+within about five minutes, the usual mention or share notice. You never get the
+usual notice twice; a message from your agent that is also about other changes
+can mention it again. The
 email arrives as before. If your agent is paused or its allowance for the month
 is used up at that moment, you get the usual notice and the agent leaves that
 mention or share alone, also after it resumes.

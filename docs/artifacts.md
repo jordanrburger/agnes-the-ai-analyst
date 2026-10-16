@@ -2195,8 +2195,9 @@ claimed once, and the person controls volume through their standing rules (the
 `max_wakes_per_day` cap on wakes still applies).
 
 **One notification per mention or share.** A mention or a share reaches the
-person once in the Agnes inbox and chat, never twice and never not at all; the
-email goes as before. When the mention or share event is written, the same
+person in the Agnes inbox and chat never twice as a standard notice and never
+not at all; an agent message that also covers other changes may repeat a
+mention. The email goes as before. When the mention or share event is written, the same
 transaction writes a `personal_agent_notices` row (recipient, the event's
 `evt_*` id) only if the recipient's agent is active at that moment: switch on,
 in the audience, provisioned, not paused, budget not exhausted
@@ -2216,9 +2217,10 @@ fallback sends the standard inbox notice (and, for a share, the Slack or
 Telegram text) after rechecking the recipient's access itself; without access
 the notice is `cancelled`. A claim committed with its inbox row is never
 released; a message dropped before that commit leaves the notice open for the
-fallback. An agent message that covers an event the fallback already notified,
-or only events the standard path owns, is skipped (`dropped:
-notified_elsewhere`).
+fallback. An agent message is skipped (`dropped: notified_elsewhere`) only when
+every event it covers was already notified or belongs to the standard path; one
+that also covers other events is sent, claims the open notices among them and
+may repeat a mention, because skipping it would lose the other events.
 
 **Money.** `personal_agent_spend` reserves the upper bound of every model call
 (settled this month + outstanding reservations + the call's cap in tokens at model
