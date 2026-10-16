@@ -57,7 +57,7 @@ def test_upload_skips_cleanly_without_its_configuration(tmp_path, monkeypatch):
     assert upload.main([str(tmp_path)]) == 0
 
 
-def test_merge_group_keeps_only_failures_and_rerun_recoveries(tmp_path):
+def test_only_failures_and_rerun_recoveries_become_result_rows_and_every_shard_gets_a_run_row(tmp_path):
     shard = tmp_path / "ci-results-test-pg-1"
     shard.mkdir()
     (shard / "junit.xml").write_text(JUNIT)
@@ -65,20 +65,33 @@ def test_merge_group_keeps_only_failures_and_rerun_recoveries(tmp_path):
     broken = tmp_path / "ci-results-test-pg-2"
     broken.mkdir()
     (broken / "junit.xml").write_text("<testsuites><testsuite")
-
     plus = tmp_path / "ci-results-cq-plus-shard-4"
     plus.mkdir()
     (plus / "junit.xml").write_text(JUNIT)
 
-    queue, _ = upload.build_tables(tmp_path, {"event": "merge_group"}, [], "now")
-    full = [row for row in queue if row["job"] == "cq-plus-shard"]
-    queue = [row for row in queue if row["job"] != "cq-plus-shard"]
-    main, _ = upload.build_tables(tmp_path, {"event": "push"}, [], "now")
+    results, _, runs = upload.build_tables(tmp_path, {"event": "merge_group"}, [], "now")
 
-    assert {row["test_id"] for row in queue} == {
+    assert {row["test_id"] for row in results if row["job"] == "test-pg"} == {
         "connectors/jira/tests/test_y.py::test_flaky",
         "tests/test_z.py::test_bad",
         "tests/test_z.py::test_err",
     }
-    assert len(full) == 5
-    assert len(main) == 10
+    by_job = {row["job"]: row for row in runs}
+    assert set(by_job) == {"test-pg", "cq-plus-shard"}
+    assert by_job["test-pg"]["scope"] == "selected"
+    assert by_job["cq-plus-shard"]["scope"] == "full"
+    assert by_job["test-pg"]["tests_collected"] == "5"
+    assert by_job["test-pg"]["tests_failed"] == "2"
+    assert by_job["test-pg"]["tests_passed_on_rerun"] == "1"
+
+
+def test_collected_lists_hold_every_node_id_of_a_shard(tmp_path):
+    shard = tmp_path / "in" / "ci-results-test-shard-3"
+    shard.mkdir(parents=True)
+    (shard / "junit.xml").write_text(JUNIT)
+
+    assert upload.write_collected(tmp_path / "in", tmp_path / "out", "now") == 1
+
+    listing = gzip.decompress((tmp_path / "out" / "collected-tests-test-shard-3.txt.gz").read_bytes()).decode()
+    assert len(listing.splitlines()) == 5
+    assert "tests/api/test_x.py::TestThing::test_ok[a.b]" in listing.splitlines()

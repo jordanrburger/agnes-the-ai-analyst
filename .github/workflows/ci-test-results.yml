@@ -50,6 +50,19 @@ jobs:
             echo "base_sha=$(git rev-parse "$RUN_HEAD_SHA^1")" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: List the tests each shard collected
+        continue-on-error: true
+        run: python3 scripts/ci/test_results_upload.py ci-results --collected-out collected-tests
+
+      - name: Keep the collected-test lists
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: collected-tests
+          path: collected-tests
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Store the results in Keboola
         timeout-minutes: 12
         continue-on-error: true
