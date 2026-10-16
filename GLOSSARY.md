@@ -996,3 +996,11 @@ _Avoid_: Release, version, issue
 **Availability**:
 Whether a capability can be used on this instance by the person looking: on, off and an admin can turn it on, off and the operator sets it, or not available on this instance because a prerequisite such as Postgres is missing. Separate from the capability's editorial status (Available, Admin turns on, Experimental).
 _Avoid_: Status (that word is the editorial label), enabled, entitlement
+
+## Support Mirror
+
+An instance can mirror its issue reports to an external support tracker, which pushes each ticket's status and public replies back.
+
+**Ignored Change**:
+A change the support tracker pushes that the issue report accepts and applies nothing of, because the report will not take that ticket: the report is linked to a different ticket, or it was resolved here before any ticket was linked to it. The push still succeeds, and the tracker is told which changes were ignored and why, so a person can act; sending the same change again changes nothing.
+_Avoid_: Stale change (a stale change is merely older than what the report holds), skipped change, rejected change (a rejected change failed validation)
