@@ -460,8 +460,8 @@ def _stub_draft_git(monkeypatch):
 
     monkeypatch.setattr(git_repos, "ensure_branch", lambda *a, **k: None)
     monkeypatch.setattr(git_repos, "delete_branch", lambda *a, **k: None)
-    monkeypatch.setattr(api, "_git_url_for_caller", lambda row, request: "https://git.example/clone")
-    monkeypatch.setattr(api, "_require_owner_can_author", lambda row: None)
+    monkeypatch.setattr(api, "_git_url_for_caller", lambda row, request, user=None: "https://git.example/clone")
+    monkeypatch.setattr(api, "_require_owner_can_author", lambda row, for_user=None: None)
 
 
 def test_draft_inherits_parent_identity_and_follows_later_changes(tmp_path, monkeypatch, pg_engine):
