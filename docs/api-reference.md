@@ -8403,6 +8403,17 @@ authenticated user.
 
 - /api/setup-advanced
 
+### `/api/setup/install` — CLI install page data (public)
+
+What the `/setup` page shows: this server's URL, the release version (`null`
+on a development build), the CLI profile name suggested for a second instance,
+whether the caller is signed in and, for a signed-in caller only, the setup
+script the page copies for Claude Code (the admin override from
+`/admin/initial-workspace` when one is set). The script carries no token.
+No authentication required; a signed-out caller gets `script: null`.
+
+- /api/setup/install
+
 ### `/api/slack` — Slack integration
 
 - /api/slack/bind
