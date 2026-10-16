@@ -85,6 +85,7 @@ def _clean(value: str | None) -> str | None:
 
 
 @router.post("/api/semantic-feedback", status_code=201)
+@refreshes_admin_queue
 async def submit_semantic_feedback(
     body: FeedbackCreate,
     user: dict = Depends(get_current_user),

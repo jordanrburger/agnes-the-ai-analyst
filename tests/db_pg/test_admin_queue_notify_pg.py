@@ -871,34 +871,32 @@ def test_a_rolled_up_queue_is_one_item_that_comes_back_only_when_it_grows(env):
     from app.notifications import NEEDS_YOU_KINDS
 
     env.memory_on()
+    queue = aqn.ROLLED_UP_QUEUES["source_gaps"]
     first = env.gap()
     env.gap()
     env.run()
     admin = env.admins[0]
     row = env.backlog_row(admin, "source_gaps")
-    assert row["title"] == "2 source gaps found in conversations"
-    assert row["url"] == "/admin/improvement/source-gaps"
-    assert row["target_type"] == "source_gaps"
+    assert (row["title"], row["url"], row["target_type"]) == (queue.title(2), queue.url, "source_gaps")
     assert env.inbox.counts(admin, sorted(NEEDS_YOU_KINDS), sorted(aqn.ROLLED_UP_QUEUE_KEYS))["needs_you"] == 2
     env.inbox.mark_read(admin, row["id"])
 
     env.sql("UPDATE improvement_proposals SET status = 'rejected' WHERE id = :id", id=first)
     env.run()
     row = env.backlog_row(admin, "source_gaps")
-    assert row["title"] == "1 source gap found in conversations"
+    assert row["title"] == queue.title(1)
     assert row["read_at"] is not None
 
     env.gap()
     env.run()
     row = env.backlog_row(admin, "source_gaps")
-    assert row["title"] == "2 source gaps found in conversations"
+    assert row["title"] == queue.title(2)
     assert row["read_at"] is None
 
     env.sql("UPDATE improvement_proposals SET status = 'rejected' WHERE target_kind = 'source_gap'")
     env.run()
-    row = env.backlog_row(admin, "source_gaps")
-    assert row["resolved_at"] is not None
-    assert row["resolution"] == "Queue cleared"
+    assert env.backlog_row(admin, "source_gaps")["resolved_at"] is not None
+    assert env.inbox.counts(admin, sorted(NEEDS_YOU_KINDS), sorted(aqn.ROLLED_UP_QUEUE_KEYS))["needs_you"] == 0
 
 
 def test_open_questions_count_every_undecided_or_reopened_question_past_the_listing_limit(env):

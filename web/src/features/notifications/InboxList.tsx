@@ -304,7 +304,7 @@ function InboxRow({
 
 function groupTotal(group: InboxGroup): number {
   const rows = group.rows.reduce(
-    (total, row) => total + (isRolledUp(row) ? (rolledUpCount(row) ?? 1) : 1),
+    (total, row) => total + (isRolledUp(row) && !isHandled(row) ? (rolledUpCount(row) ?? 1) : 1),
     0,
   )
   return rows + (group.backlog ? (backlogCount(group.backlog) ?? 0) : 0)
