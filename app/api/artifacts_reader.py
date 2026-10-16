@@ -2521,10 +2521,18 @@ def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: Read
     )
     stream = _open_document(ctx, int(number), source="review")
     diff_tail = _embed_diff_tail(ctx, int(number), vs) if vs else None
+    forms_tail = b""
+    if ctx.artifact.get("form_responses"):
+        forms_tail = (
+            "\n"
+            + pages.live_data_script_tag(
+                str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number)
+            )
+        ).encode("utf-8")
     return _document_response(
         stream,
         request=request,
-        tail=tag.encode("utf-8") + (diff_tail or b"") + _status_tail(ctx, int(number)),
+        tail=tag.encode("utf-8") + (diff_tail or b"") + _status_tail(ctx, int(number)) + forms_tail,
         frame=True,
         head=_ai_snippet(ctx, int(number)),
     )

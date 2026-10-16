@@ -314,6 +314,10 @@ form answer, so the author reads it with the other comments. Someone who is
 not signed in yet is asked to sign in, and then presses the form's send
 button again.
 
+You can fill in and send the form from the review page too. While the form holds
+answers you have not sent, the review page does not replace the document with a
+newer version; it offers the newer version instead, so nothing you typed is lost.
+
 The form's send button can be an ordinary submit button. Only pressing the
 button sends the answers: pressing Enter in a field of the form sends nothing.
 
