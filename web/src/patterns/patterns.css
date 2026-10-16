@@ -244,6 +244,25 @@ tr.is-checked:hover,
   margin-top: 8px;
 }
 
+.index-page .page-header--plain .page-header__subtitle {
+  min-height: 2lh;
+}
+
+.index-page .page-header--plain .page-header__subtitle--text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.index-page .page-header--plain.page-header--with-actions {
+  flex-wrap: nowrap;
+}
+
+.index-page .page-header--plain.page-header--with-actions .page-header__main {
+  flex: 1 1 auto;
+}
+
 .detail-page > .page-header--plain {
   margin-bottom: 32px;
   padding-bottom: 0;
