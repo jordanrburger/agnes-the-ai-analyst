@@ -4,7 +4,7 @@ import type { DetailSection } from '../../patterns/DetailPage'
 import type { SetupInstall } from './api'
 
 const STACK = 'tw:flex tw:flex-col tw:gap-3'
-const LABEL = 'tw:text-xs tw:font-semibold tw:uppercase tw:tracking-wider tw:text-muted-foreground'
+const LABEL = 'tw:text-xs tw:font-semibold tw:uppercase tw:tracking-wide tw:text-muted-foreground'
 const PATH_EXPORT = 'export PATH="$HOME/.local/bin:$PATH"'
 
 function Stack({ children }: { children: ReactNode }) {
