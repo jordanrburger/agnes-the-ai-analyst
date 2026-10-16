@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 
 const FILE = 'gate-transcript.jsonl'
 
@@ -19,10 +19,18 @@ const LINES = [
   },
 ]
 
-export async function seed(page: Page): Promise<{ path: string }> {
+async function isListed(page: Page, accountId: string): Promise<boolean> {
+  const list = await page.request.get('/api/admin/sessions/list?anchor=uploaded&limit=200')
+  if (!list.ok()) throw new Error(`list sessions: ${list.status()}`)
+  const { rows } = (await list.json()) as { rows: { session_file: string | null }[] }
+  return rows.some((row) => row.session_file === `${accountId}/${FILE}`)
+}
+
+export async function ensureSessionTranscript(page: Page): Promise<string> {
   const me = await page.request.get('/api/me')
   if (!me.ok()) throw new Error(`me: ${me.status()}`)
   const { account_id } = (await me.json()) as { account_id: string }
+  if (await isListed(page, account_id)) return account_id
   const upload = await page.request.post('/api/upload/sessions', {
     multipart: {
       file: {
@@ -33,5 +41,16 @@ export async function seed(page: Page): Promise<{ path: string }> {
     },
   })
   if (!upload.ok()) throw new Error(`upload session: ${upload.status()}`)
-  return { path: `/admin/sessions/${encodeURIComponent(account_id)}/${FILE}` }
+  await expect
+    .poll(() => isListed(page, account_id), {
+      message: `${FILE} never appeared in /api/admin/sessions/list after its upload`,
+      timeout: 30_000,
+    })
+    .toBe(true)
+  return account_id
+}
+
+export async function seed(page: Page): Promise<{ path: string }> {
+  const accountId = await ensureSessionTranscript(page)
+  return { path: `/admin/sessions/${encodeURIComponent(accountId)}/${FILE}` }
 }
