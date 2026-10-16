@@ -1418,6 +1418,12 @@ def _open_agent_session(
             session_id = resp.json().get("session_id")
             if session_id:
                 return session_id, False, None
+        if not _is_conversation_capability_miss(resp):
+            try:
+                body = resp.json()
+            except Exception:
+                body = resp.text
+            return None, False, (resp.status_code, body, _render_session_error(resp.status_code, body))
     session_id, err = _open_session(slug)
     if err is not None:
         return None, True, err
@@ -1425,7 +1431,28 @@ def _open_agent_session(
     return session_id, True, None
 
 
-def _resume_session(session_id: str) -> tuple[dict, None] | tuple[None, tuple[int, Any, str]]:
+_RECENT_HISTORY_LIMIT = 50
+
+
+def _is_conversation_capability_miss(resp: Any) -> bool:
+    if resp.status_code in (404, 405):
+        try:
+            detail = resp.json().get("detail")
+        except Exception:
+            return True
+        return not (isinstance(detail, dict) and detail.get("code") == "agent_not_found")
+    if resp.status_code == 409:
+        try:
+            detail = resp.json().get("detail")
+        except Exception:
+            return False
+        return isinstance(detail, dict) and detail.get("code") == "agent_conversations_disabled"
+    return False
+
+
+def _resume_session(
+    session_id: str, *, recent: bool = False
+) -> tuple[dict, None] | tuple[None, tuple[int, Any, str]]:
     """`GET /api/v1/sessions/{id}` — resume an existing session.
 
     Returns ``(body, None)`` on 200, else ``(None, (status, body,
@@ -1433,7 +1460,8 @@ def _resume_session(session_id: str) -> tuple[dict, None] | tuple[None, tuple[in
     it explains the several reasons a resume can fail (not yours, agent
     deleted, ...) and points at `agnes chat sessions`.
     """
-    resp = api_get(f"/api/v1/sessions/{encode_segment(session_id)}")
+    params = {"direction": "backward", "limit": _RECENT_HISTORY_LIMIT} if recent else None
+    resp = api_get(f"/api/v1/sessions/{encode_segment(session_id)}", params=params)
     if resp.status_code == 200:
         return resp.json(), None
     try:
@@ -2232,7 +2260,7 @@ def _repl(
     if once is None:
         history = None
         if not owned:
-            body, _ = _resume_session(session_id)
+            body, _ = _resume_session(session_id, recent=True)
             history = body["messages"] if body is not None else None
         _run_interactive(session_id, slug, owned=owned, history=history)
         return

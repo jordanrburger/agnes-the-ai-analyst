@@ -23,8 +23,8 @@ from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import agent_run_cancel, inbound
 from app.chat.agent_conversations import (
-    DEFAULT_PAGE_SIZE,
     is_main_conversation,
+    main_conversation_runnable,
     refuse_main_conversation,
 )
 from app.chat.agent_display import (
@@ -2395,6 +2395,8 @@ async def reissue_ticket(
     is_participant = s is not None and s.user_email != user["email"] and _is_live_participant(repo, s, user)
     if s is None or (s.user_email != user["email"] and not is_participant):
         raise HTTPException(404)
+    if is_main_conversation(s) and not await asyncio.to_thread(main_conversation_runnable, s):
+        raise HTTPException(404)
     ticket = _issue_ticket(chat_id, user["email"])
     log_safe(user_id=user["id"], action="chat.session.ticket", resource=f"session:{chat_id}")
     mgr = getattr(request.app.state, "chat_manager", None)
@@ -2978,18 +2980,19 @@ def _artifact_subject_ref(session: Any) -> str | None:
     return None
 
 
-async def _newest_first_page(repo: Any, s: Any, user: dict, *, before: str | None, limit: int | None) -> dict:
-    from app.cursor import raise_invalid_cursor
+async def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int | None) -> dict:
+    from app.cursor import decode_id_cursor, encode_id_cursor, raise_invalid_cursor
     from src.repositories import agent_conversation_repo
 
     try:
-        rows, has_more = await asyncio.to_thread(
+        before_id = decode_id_cursor(cursor, scope=s.id) if cursor else None
+        rows, more = await asyncio.to_thread(
             agent_conversation_repo().list_messages_before,
             s.id,
-            before_id=before,
-            limit=limit or DEFAULT_PAGE_SIZE,
+            before_id=before_id,
+            limit=limit or MESSAGES_DEFAULT_PAGE_SIZE,
         )
-    except LookupError:
+    except (ValueError, LookupError):
         raise_invalid_cursor()
     page = await asyncio.to_thread(
         _message_rows,
@@ -2997,12 +3000,11 @@ async def _newest_first_page(repo: Any, s: Any, user: dict, *, before: str | Non
         user,
         subject_ref=_artifact_subject_ref(s),
         stamp_artifacts=False,
-        files_by_turn=await asyncio.to_thread(_files_by_turn, s.id),
+        files_by_turn=await asyncio.to_thread(_files_by_turn, s.id) if s.user_email == user["email"] else {},
     )
     return {
         "messages": page,
-        "has_more": has_more,
-        "next_before": rows[0].id if has_more and rows else None,
+        "next_cursor": encode_id_cursor(rows[0].id, scope=s.id) if more and rows else None,
     }
 
 
@@ -3017,7 +3019,7 @@ async def list_messages(
     # `400 invalid_query` rather than FastAPI's unparseable bare `422`.
     limit: int | None = Query(None, ge=1),
     cursor: str | None = Query(None),
-    before: str | None = Query(None),
+    direction: Literal["forward", "backward"] = Query("forward"),
     user: dict = Depends(require_chat_access),
 ):
     """This session's messages, oldest first — the route the web client's
@@ -3044,6 +3046,13 @@ async def list_messages(
     repository read per page instead of re-reading the thread each time;
     `ChatRepository.list_messages`' own 500-row default never bounds it,
     because each page asks for exactly `limit + 1`.
+
+    ``direction=backward`` selects from the newest end instead, in the same
+    envelope: the page holds the newest ``limit`` messages (oldest first
+    within the page) and ``next_cursor`` names the page just older, or is
+    null at the start of the conversation. It needs a Postgres app-state
+    backend. A main conversation read without ``limit``/``cursor``/
+    ``direction`` returns the historical bare array like any other.
     """
     check_limit(limit, MESSAGES_MAX_PAGE_SIZE)
     repo = _get_repo(request)
@@ -3052,8 +3061,10 @@ async def list_messages(
         raise HTTPException(404)
     if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
-    if is_main_conversation(s) or before is not None:
-        return await _newest_first_page(repo, s, user, before=before, limit=limit)
+    if is_main_conversation(s) and not await asyncio.to_thread(main_conversation_runnable, s):
+        raise HTTPException(404)
+    if direction == "backward":
+        return await _backward_page(s, user, cursor=cursor, limit=limit)
     paged = limit is not None or cursor is not None
     if not paged:
         # The historical bare array keeps the repository's own default
@@ -3782,7 +3793,10 @@ async def _deliver_user_msg(
                             # A companion refusal is not a budget: named so
                             # the companion page can say "closed", not
                             # "try again tomorrow".
-                            "reason": "companion_access" if str(exc) == "companion_access_revoked" else "sender_limit",
+                            "reason": {
+                                "companion_access_revoked": "companion_access",
+                                "agent_access_revoked": "agent_access",
+                            }.get(str(exc), "sender_limit"),
                         },
                     )
                 return

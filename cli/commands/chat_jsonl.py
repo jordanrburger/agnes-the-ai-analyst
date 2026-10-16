@@ -2616,6 +2616,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
     ).start()
 
     created: str | None = None
+    main_opened = False
     body: dict[str, Any] | None = None
     try:
         # Signal first, then a buffered `exit`/EOF, at every checkpoint: both
@@ -2631,6 +2632,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
             session_id, owned, err = chat_mod._open_agent_session(slug, new=new)
             if err is not None:
                 return _startup_failed(guard, out, err, None)
+            main_opened = not owned
             if owned:
                 created = session_id
                 guard.created = created
@@ -2640,7 +2642,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
         if abort is not None:
             return _abort_during_startup(guard, out, abort, created)
         assert session_id is not None
-        body, err = chat_mod._resume_session(session_id)
+        body, err = chat_mod._resume_session(session_id, recent=main_opened)
         if err is not None:
             return _startup_failed(guard, out, err, created)
         if signal_state.reason is not None:

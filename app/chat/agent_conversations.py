@@ -11,6 +11,7 @@ MAIN_CONVERSATION_CODE = "main_conversation"
 CONVERSATIONS_DISABLED_CODE = "agent_conversations_disabled"
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
+AGENT_ACCESS_REVOKED = "agent_access_revoked"
 
 
 def conversations_enabled() -> bool:
@@ -31,6 +32,17 @@ def is_main_conversation(session: Any) -> bool:
 def refuse_main_conversation(session: Any) -> None:
     if is_main_conversation(session):
         raise HTTPException(status_code=409, detail={"code": MAIN_CONVERSATION_CODE})
+
+
+def main_conversation_runnable(session: Any) -> bool:
+    from src.repositories import agents_repo, users_repo
+
+    users = users_repo()
+    user = users.get_by_email(session.user_email) or users.get_by_email_ci(session.user_email)
+    if user is None or not session.agent_id:
+        return False
+    agent = agents_repo().get_runnable_by_slug(user["id"], session.agent_id)
+    return agent is not None and agent["id"] == session.agent_id and agent.get("deleted_at") is None
 
 
 def conversation_view(session: ChatSession) -> dict:

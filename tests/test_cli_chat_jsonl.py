@@ -527,10 +527,9 @@ class TestStartup:
             and sess["agent_slug"] == "bot"
             and sess["messages"] == []
         )
-        assert [r[1] for r in fake.requests] == [
-            "/api/v1/agents/bot/conversation",
-            "/api/v1/agents/bot/sessions",
-            "/api/v1/sessions/s1",
+        assert [(m, p) for m, p, _ in fake.requests if p != "/api/v1/agents/bot/conversation"] == [
+            ("POST", "/api/v1/agents/bot/sessions"),
+            ("GET", "/api/v1/sessions/s1"),
         ]
         c.close_stdin()
         assert c.read()["reason"] == "eof" and c.exit_code() == 0
