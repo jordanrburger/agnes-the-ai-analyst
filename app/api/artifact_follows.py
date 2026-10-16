@@ -245,7 +245,6 @@ def update_settings(body: PersonalAgentSettingsUpdate, user: dict = Depends(_per
             status_code=400,
             detail={"error": "invalid_timezone", "message": "timezone must be an IANA name, e.g. Europe/Prague"},
         )
-    row = personal_agent_settings_repo().update(human_id(user), **fields)
     if pause is not None:
         _set_pause(human_id(user), bool(pause))
     row = personal_agent_settings_repo().update(human_id(user), **fields)
