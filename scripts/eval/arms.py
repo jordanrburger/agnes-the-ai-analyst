@@ -446,7 +446,10 @@ class ChatSurface(AgentSurface):
                 break
             time.sleep(self._POLL_INTERVAL_S)
         if job.get("status") != "completed":
-            raise ArmExecutionError(f"job {job_id} did not complete in {timeout_s:.0f}s (status={job.get('status')})")
+            raise ArmExecutionError(
+                f"job {job_id} did not complete in {timeout_s:.0f}s "
+                f"(status={job.get('status')}, error={str(job.get('error') or '')[:500]})"
+            )
         result = job.get("result") or {}
         return {"answer": result.get("answer"), "raw": job}
 

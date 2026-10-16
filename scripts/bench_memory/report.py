@@ -54,10 +54,12 @@ def _interval(rows: list[dict], resamples: int = 1000, key: str = "j") -> list[f
 def _score(rows: list[dict]) -> dict[str, Any]:
     f1s = [r["f1"] for r in rows if r.get("f1") is not None]
     contexts = [r.get("context_chars") or 0 for r in rows]
+    errored = sum(1 for r in rows if r.get("error") or r["j"]["label"] == "ERROR")
     return {
         "n": len(rows),
-        "j": _accuracy(rows),
-        "ci95": _interval(rows),
+        "j": None if errored else _accuracy(rows),
+        "ci95": None if errored else _interval(rows),
+        "incomplete": errored,
         "strict_n": len(_judged(rows, "strict")),
         "strict": _accuracy(rows, "strict"),
         "strict_ci95": _interval(rows, key="strict"),
@@ -280,12 +282,22 @@ def _vs_previous(settings: Settings, current_rows: dict[str, list[dict]]) -> dic
 
 
 def _cell(score: dict | None, key: str = "j") -> str:
+    if score and key == "j" and score.get("incomplete"):
+        return f"incomplete ({score['incomplete']} of {score['n']} errored)"
     if not score or score.get(key) is None:
         return "—"
     interval = score.get("ci95" if key == "j" else f"{key}_ci95")
     bounds = f" [{interval[0]}–{interval[1]}]" if interval else ""
     n = score["n"] if key == "j" else score[f"{key}_n"]
     return f"{score[key]}{bounds} (n={n})"
+
+
+def _brief(score: dict | None) -> str:
+    if not score:
+        return "—"
+    if score.get("incomplete"):
+        return f"incomplete ({score['n']})"
+    return f"{score['j']} ({score['n']})"
 
 
 def settings_tier_is_dev(result: dict[str, Any]) -> bool:
@@ -330,21 +342,13 @@ def markdown(result: dict[str, Any]) -> str:
             )
         lines += ["", "| Arm | " + " | ".join(kinds) + " |", "|" + "---|" * (len(kinds) + 1)]
         for arm, entry in arms.items():
-            cells = [
-                f"{entry['by_kind'][k]['j']} ({entry['by_kind'][k]['n']})" if k in entry["by_kind"] else "—"
-                for k in kinds
-            ]
+            cells = [_brief(entry["by_kind"].get(k)) for k in kinds]
             lines.append(f"| {ARM_NAMES[arm]} | " + " | ".join(cells) + " |")
         if dataset == "locomo":
             subjects = sorted({s for entry in arms.values() for s in entry.get("by_subject", {})})
             lines += ["", "| Arm | " + " | ".join(subjects) + " |", "|" + "---|" * (len(subjects) + 1)]
             for arm, entry in arms.items():
-                cells = [
-                    f"{entry['by_subject'][s]['j']} ({entry['by_subject'][s]['n']})"
-                    if s in entry.get("by_subject", {})
-                    else "—"
-                    for s in subjects
-                ]
+                cells = [_brief(entry.get("by_subject", {}).get(s)) for s in subjects]
                 lines.append(f"| {ARM_NAMES[arm]} | " + " | ".join(cells) + " |")
             for arm, entry in arms.items():
                 if "evidence_recall_at_k" in entry:

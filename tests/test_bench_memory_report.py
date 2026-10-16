@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from scripts.bench_memory import report
 from scripts.bench_memory.items import Item, Question
 from scripts.bench_memory.run import Settings, verdict_key
@@ -239,3 +241,44 @@ def test_a_failed_strict_judge_keeps_the_j_verdict() -> None:
     assert judged["j"]["label"] == "CORRECT"
     assert judged["strict"]["label"] == "ERROR"
     assert report._score([judged])["j"] == 100.0 and report._score([judged])["strict_errors"] == 1
+
+
+def test_a_workspace_usage_limit_stops_the_run_instead_of_scoring_errored_rows(tmp_path: Path, monkeypatch) -> None:
+    from connectors.llm.exceptions import LLMQuotaExhaustedError
+    from scripts.bench_memory import run
+    from scripts.bench_memory.refusal import ProviderRefused
+
+    class Provider:
+        calls = 0
+
+        def extract_json(self, prompt: str, **kwargs: object) -> dict:
+            Provider.calls += 1
+            if Provider.calls > 2:
+                raise LLMQuotaExhaustedError(
+                    "provider budget exhausted: Error code: 400 - {'type': 'error', 'error': {'type': "
+                    "'invalid_request_error', 'message': 'You have reached your specified workspace API usage "
+                    "limits. You will regain access on 2026-11-01 at 00:00 UTC.'}}"
+                )
+            return {"answer": "a cat", "verdict": "yes"}
+
+    monkeypatch.setattr(run, "_extractor", lambda model: Provider())
+    questions = tuple(
+        Question(f"q{i}", "What did Ana adopt?", "a cat", "single-session-user", "2023/05/20") for i in range(6)
+    )
+    settings = _settings(tmp_path)
+
+    with pytest.raises(ProviderRefused, match="usage limits"):
+        run.answer(settings, [Item(dataset="longmemeval", item_id="lme-1", sessions=(), questions=questions)], "a0")
+    answers = run.read_jsonl(settings.run_dir / "a0" / "answers.jsonl")
+    assert [r["question_id"] for r in answers] == ["q0", "q1"]
+    assert not any(r["error"] for r in answers)
+    assert Provider.calls < len(questions)
+
+    with pytest.raises(ProviderRefused):
+        run.judge(settings, "a0")
+    assert run.read_jsonl(settings.run_dir / "a0" / "judged.jsonl") == []
+
+    unanswered = _row("q2", "single-hop", False) | {"error": "timed out", "response": ""}
+    score = report._score([_row("q1", "single-hop", True), unanswered | {"j": run._unanswered(unanswered)}])
+    assert score["j"] is None
+    assert report._cell(score) == "incomplete (1 of 2 errored)"
