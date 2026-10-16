@@ -276,7 +276,12 @@ class Storage:
     def ensure_table(self, bucket: str, table: str, columns: list[str]) -> bool:
         if self.exists(f"table {table}", "tables", f"{bucket}.{table}"):
             return False
-        self.create_table(bucket, table, columns)
+        try:
+            self.create_table(bucket, table, columns)
+        except UploadError:
+            if self.exists(f"table {table}", "tables", f"{bucket}.{table}"):
+                return False
+            raise
         return True
 
     def import_table(self, table_id: str, columns: list[str], payload: bytes) -> int | None:
@@ -331,14 +336,18 @@ def build_tables(
 TABLES = (("test_results", RESULT_COLUMNS), ("changed_files", CHANGED_FILE_COLUMNS))
 
 
-def check(api_url: str, token: str, bucket: str, timeout_s: int) -> int:
+def check(api_url: str, token: str, bucket: str, timeout_s: int, create_tables: bool) -> int:
     try:
         storage = Storage(api_url, token, timeout_s)
         verified = storage.verify_token()
         print("token: valid, not a master token")
         storage.require_bucket(bucket, verified)
         print(f"bucket {bucket}: exists, token can write")
-        for table, _ in TABLES:
+        for table, columns in TABLES:
+            if create_tables:
+                created = storage.ensure_table(bucket, table, columns)
+                print(f"table {table}: {'created' if created else 'exists'}")
+                continue
             state = (
                 "exists"
                 if storage.exists(f"table {table}", "tables", f"{bucket}.{table}")
@@ -356,6 +365,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("results_dir", nargs="?", type=Path)
     parser.add_argument("--print-schema", action="store_true")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--create-tables", action="store_true")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)
     if args.print_schema:
@@ -378,7 +388,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::notice::CI test results upload skipped, not configured: {', '.join(missing)}")
         return 1 if args.check else 0
     if args.check:
-        return check(api_url, token, bucket, args.timeout)
+        return check(api_url, token, bucket, args.timeout, args.create_tables)
     if args.results_dir is None or not args.results_dir.is_dir():
         print("::notice::CI test results upload skipped, no result files were collected")
         return 0

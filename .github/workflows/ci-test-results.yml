@@ -45,7 +45,7 @@ jobs:
           RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_EVENT: ${{ github.event.workflow_run.event }}
         run: |
-          if [ "$RUN_EVENT" = merge_group ] || [ "$RUN_EVENT" = push ]; then
+          if [ "$RUN_EVENT" = merge_group ]; then
             git fetch --quiet --filter=blob:none --depth=2 origin "$RUN_HEAD_SHA"
             echo "base_sha=$(git rev-parse "$RUN_HEAD_SHA^1")" >> "$GITHUB_OUTPUT"
           fi
