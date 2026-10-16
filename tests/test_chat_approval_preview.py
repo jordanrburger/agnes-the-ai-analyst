@@ -1169,12 +1169,6 @@ def test_an_unreadable_base_is_unverified_never_an_unbranded_one():
 
 
 def test_a_changed_row_limit_or_description_is_a_change_and_is_said_per_query(readable, monkeypatch):
-    """`max_rows` caps what the live-data reader returns and `description`
-    is published with the query: a version that changes only those must
-    not read as "unchanged" (review round 3). The comparison is over every
-    field `_shape` keeps — name, sql (stripped, as it is stored), description,
-    max_rows (as it is stored) — and the card is told WHAT
-    changed per query."""
     repo = MagicMock()
     repo.get_version.return_value = _head_row(queries_key="artifacts/x/v5/queries.json")
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
