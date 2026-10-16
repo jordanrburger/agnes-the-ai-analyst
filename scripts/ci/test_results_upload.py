@@ -52,7 +52,9 @@ NULL_SHA = "0" * 40
 
 
 class UploadError(Exception):
-    pass
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def node_id(classname: str, name: str) -> str:
@@ -181,7 +183,7 @@ class Storage:
                     return json.loads(body) if body else {}
             except urllib.error.HTTPError as error:
                 if error.code not in (408, 429) and error.code < 500:
-                    raise UploadError(f"{label}: HTTP {error.code}") from None
+                    raise UploadError(f"{label}: HTTP {error.code}", error.code) from None
                 failure = f"HTTP {error.code}"
             except (urllib.error.URLError, TimeoutError, OSError) as error:
                 failure = f"transport failure ({type(error).__name__})"
@@ -197,10 +199,32 @@ class Storage:
     def form(fields: list[tuple[str, str]]) -> bytes:
         return urllib.parse.urlencode(fields).encode()
 
-    def import_table(self, table_id: str, columns: list[str], payload: bytes) -> int | None:
+    def path(self, *parts: str) -> str:
+        return "/".join([self.base, *(urllib.parse.quote(part, safe="") for part in parts)])
+
+    def verify_token(self) -> dict:
         verified = self.request("tokens/verify", f"{self.base}/tokens/verify", headers=self.auth())
         if verified.get("isMasterToken") is True:
             raise UploadError("a master token was given; use a token limited to write on the bucket")
+        return verified
+
+    def exists(self, label: str, *parts: str) -> bool:
+        try:
+            self.request(label, self.path(*parts), headers=self.auth())
+        except UploadError as error:
+            if error.status == 404:
+                return False
+            raise
+        return True
+
+    def require_bucket(self, bucket: str, verified: dict) -> None:
+        if not self.exists(f"bucket {bucket}", "buckets", bucket):
+            raise UploadError(f"bucket {bucket} does not exist or the token cannot see it")
+        permission = (verified.get("bucketPermissions") or {}).get(bucket)
+        if permission not in ("write", "manage") and not verified.get("canManageBuckets"):
+            raise UploadError(f"the token has no write permission on bucket {bucket}")
+
+    def upload_file(self, payload: bytes) -> str:
         prepared = self.request(
             "files/prepare",
             f"{self.base}/files/prepare",
@@ -227,27 +251,46 @@ class Storage:
                 "Content-Type": "application/gzip",
             },
         )
+        return str(prepared["id"])
+
+    def finish_job(self, job: dict) -> dict:
+        while job.get("status") != "success":
+            if job.get("status") == "error":
+                message = str((job.get("error") or {}).get("message", "unknown error"))[:200]
+                raise UploadError(f"job {job.get('id')} failed: {message}")
+            time.sleep(5)
+            job = self.request("job poll", self.path("jobs", str(job["id"])), headers=self.auth())
+        return job
+
+    def create_table(self, bucket: str, table: str, columns: list[str]) -> None:
+        header = gzip.compress((",".join(columns) + "\n").encode("utf-8"))
+        job = self.request(
+            "tables-async",
+            self.path("buckets", bucket, "tables-async"),
+            data=self.form([("name", table), ("dataFileId", self.upload_file(header))]),
+            headers=self.auth(),
+            retries=0,
+        )
+        self.finish_job(job)
+
+    def ensure_table(self, bucket: str, table: str, columns: list[str]) -> bool:
+        if self.exists(f"table {table}", "tables", f"{bucket}.{table}"):
+            return False
+        self.create_table(bucket, table, columns)
+        return True
+
+    def import_table(self, table_id: str, columns: list[str], payload: bytes) -> int | None:
         job = self.request(
             "import-async",
-            f"{self.base}/tables/{urllib.parse.quote(table_id, safe='')}/import-async",
+            self.path("tables", table_id, "import-async"),
             data=self.form(
-                [("dataFileId", str(prepared["id"])), ("incremental", "1"), ("withoutHeaders", "1")]
+                [("dataFileId", self.upload_file(payload)), ("incremental", "1"), ("withoutHeaders", "1")]
                 + [("columns[]", column) for column in columns]
             ),
             headers=self.auth(),
             retries=0,
         )
-        while job.get("status") != "success":
-            if job.get("status") == "error":
-                message = str((job.get("error") or {}).get("message", "unknown error"))[:200]
-                raise UploadError(f"import job {job.get('id')} failed: {message}")
-            time.sleep(5)
-            job = self.request(
-                "job poll",
-                f"{self.base}/jobs/{urllib.parse.quote(str(job['id']), safe='')}",
-                headers=self.auth(),
-            )
-        return (job.get("results") or {}).get("importedRowsCount")
+        return (self.finish_job(job).get("results") or {}).get("importedRowsCount")
 
 
 def run_context(env: dict[str, str]) -> dict[str, str]:
@@ -285,10 +328,34 @@ def build_tables(
     return results, changed
 
 
+TABLES = (("test_results", RESULT_COLUMNS), ("changed_files", CHANGED_FILE_COLUMNS))
+
+
+def check(api_url: str, token: str, bucket: str, timeout_s: int) -> int:
+    try:
+        storage = Storage(api_url, token, timeout_s)
+        verified = storage.verify_token()
+        print("token: valid, not a master token")
+        storage.require_bucket(bucket, verified)
+        print(f"bucket {bucket}: exists, token can write")
+        for table, _ in TABLES:
+            state = (
+                "exists"
+                if storage.exists(f"table {table}", "tables", f"{bucket}.{table}")
+                else "missing, created on first upload"
+            )
+            print(f"table {table}: {state}")
+    except UploadError as error:
+        print(f"check failed: {error}")
+        return 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("results_dir", nargs="?", type=Path)
     parser.add_argument("--print-schema", action="store_true")
+    parser.add_argument("--check", action="store_true")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)
     if args.print_schema:
@@ -309,7 +376,9 @@ def main(argv: list[str] | None = None) -> int:
     ]
     if missing:
         print(f"::notice::CI test results upload skipped, not configured: {', '.join(missing)}")
-        return 0
+        return 1 if args.check else 0
+    if args.check:
+        return check(api_url, token, bucket, args.timeout)
     if args.results_dir is None or not args.results_dir.is_dir():
         print("::notice::CI test results upload skipped, no result files were collected")
         return 0
@@ -323,14 +392,14 @@ def main(argv: list[str] | None = None) -> int:
             files = []
         results, changed = build_tables(args.results_dir, context, files, now)
         storage = Storage(api_url, token, args.timeout)
-        for table, columns, rows in (
-            ("test_results", RESULT_COLUMNS, results),
-            ("changed_files", CHANGED_FILE_COLUMNS, changed),
-        ):
+        storage.require_bucket(bucket, storage.verify_token())
+        for (table, columns), rows in zip(TABLES, (results, changed), strict=True):
             if not rows:
                 print(f"{table}: no rows")
                 continue
             try:
+                if storage.ensure_table(bucket, table, columns):
+                    print(f"{table}: created in {bucket}")
                 imported = storage.import_table(f"{bucket}.{table}", columns, to_csv_gz(columns, rows))
             except (UploadError, KeyError) as error:
                 print(f"::warning::CI test results: {table} upload failed: {error}")
