@@ -95,6 +95,7 @@ def finalize(
     summary: RunSummary,
     now: datetime | None = None,
 ) -> str:
+    from src.personal_agent.notices import hasten_on
     from src.personal_agent.owner_reads import deps_still_valid
     from src.repositories import personal_agent_batches_repo, personal_agent_digests_repo
     from src.repositories.agent_runs_pg import close_run_on
@@ -197,6 +198,7 @@ def finalize(
                     deps=intent["deps"],
                 )
         personal_agent_digests_repo().record_dispositions(conn, user_id, batch_id, dispositions)
+        hasten_on(conn, user_id, [p for p, value in dispositions.items() if value != "messaged"], moment)
         counts: dict[str, int] = {}
         for value in dispositions.values():
             counts[value] = counts.get(value, 0) + 1
@@ -267,6 +269,7 @@ def _wake_allowed(user_id: str, now: datetime) -> bool:
 def _claim_for(user_id: str, checkpoint: int, now: datetime) -> bool:
     from src.artifacts.feed import authorized_feed
     from src.personal_agent import spend
+    from src.personal_agent.notices import agent_events
     from src.repositories import personal_agent_batches_repo
 
     repo = personal_agent_batches_repo()
@@ -276,7 +279,7 @@ def _claim_for(user_id: str, checkpoint: int, now: datetime) -> bool:
     if judged is None:
         return False
     feed = authorized_feed(judged, after=checkpoint, limit=FEED_LIMIT)
-    events = feed["events"]
+    events = agent_events(user_id, feed["events"])
     if not events:
         if int(feed["next_after"]) > checkpoint:
             repo.advance_checkpoint_direct(user_id, int(feed["next_after"]))
@@ -332,11 +335,16 @@ def _provision_missing(now: datetime) -> None:
 
 def sweep(now: datetime | None = None) -> int:
     from src.personal_agent import spend
+    from src.personal_agent.notices import run_fallback
     from src.repositories import personal_agent_batches_repo, personal_agents_repo
 
+    moment = now or datetime.now(UTC)
+    try:
+        run_fallback(moment)
+    except Exception:
+        log.warning("personal agent: fallback notices failed", exc_info=True)
     if not feature_enabled():
         return 0
-    moment = now or datetime.now(UTC)
     spend.sweep_stale_reservations(moment)
     repo = personal_agent_batches_repo()
     repo.clamp_retry("budget", moment + BUDGET_RETRY)

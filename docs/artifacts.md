@@ -2192,8 +2192,38 @@ unconfirmed send is `uncertain`, never resent. A link in the message that does
 not point at this instance's own hosts is replaced by `[link removed]` before a
 Slack or Telegram send. There is no per-person message cap: each destination is
 claimed once, and the person controls volume through their standing rules (the
-`max_wakes_per_day` cap on wakes still applies). Existing mention and share
-notifications stay active and are not replaced.
+`max_wakes_per_day` cap on wakes still applies).
+
+**One notification per mention or share.** A mention or a share reaches the
+person in the Agnes inbox and chat never twice as a standard notice and never
+not at all; an agent message that also covers other changes may repeat a
+mention. The email goes as before. When the mention or share event is written, the same
+transaction writes a `personal_agent_notices` row (recipient, the event's
+`evt_*` id) only if the recipient's agent is active at that moment: switch on,
+in the audience, provisioned, not paused, budget not exhausted
+(`src/personal_agent/notices.py::open_notice`; mentions in
+`artifact_comments_pg._write_events`, shares in `events.record_share_events`,
+which returns recipient → event id and the recipients whose notice it wrote, so
+the share notifier knows from the committed write itself, for a sharing write
+and an approved access request alike; the mention job reads the row and, when
+that read fails, raises so the job retries instead of sending).
+Without a row the standard notification owns the occurrence for good: the
+mention job and the share notifier send it as before and the agent never sees
+the event, even after a resume or a budget raise. With a row, the standard paths
+send only the email, and the notice is claimed once: by the agent message that
+covers the event (its inbox row, the outbox state and the claim commit in one
+transaction), or by the fallback the `personal-agent-sweep` runs before its
+switch guard, whatever the agent's state, five minutes after the event, or at
+the next sweep once a wake records any disposition but `messaged` for it. The
+fallback sends the standard inbox notice (and, for a share, the Slack or
+Telegram text) after rechecking the recipient's access itself, naming the level
+they hold now (a share lowered meanwhile is announced at its current level);
+only without any access is the notice `cancelled`. A claim committed with its inbox row is never
+released; a message dropped before that commit leaves the notice open for the
+fallback. An agent message is skipped (`dropped: notified_elsewhere`) only when
+every event it covers was already notified or belongs to the standard path; one
+that also covers other events is sent, claims the open notices among them and
+may repeat a mention, because skipping it would lose the other events.
 
 **Money.** `personal_agent_spend` reserves the upper bound of every model call
 (settled this month + outstanding reservations + the call's cap in tokens at model
