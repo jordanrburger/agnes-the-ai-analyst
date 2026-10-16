@@ -8,6 +8,7 @@ from scripts.ci.postmerge_bisect import (
     parse_summary_failures,
     quarantine_owner,
     read_quarantine,
+    recorded_pass,
     run_covers_full_suite,
     split_flaky,
 )
@@ -134,3 +135,9 @@ def test_only_a_run_with_every_shard_green_counts_as_the_full_suite():
     assert run_covers_full_suite(jobs, sizes)
     assert not run_covers_full_suite(jobs[:2], sizes)
     assert not run_covers_full_suite([*jobs[:2], {"name": "test-pg (1)", "conclusion": "skipped"}], sizes)
+
+
+def test_a_sibling_with_a_longer_id_is_not_evidence_that_a_skipped_test_passed():
+    output = "tests/test_a.py::test_one SKIPPED (no browser)\ntests/test_a.py::test_one_more PASSED [ 50%]\n"
+    assert not recorded_pass(output, "tests/test_a.py::test_one")
+    assert recorded_pass(output, "tests/test_a.py::test_one_more")

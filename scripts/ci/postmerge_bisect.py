@@ -208,7 +208,7 @@ class Github:
     def __init__(self, repo: str) -> None:
         self.repo = repo
 
-    def full_suite_passed(self, sha: str, sizes: dict[str, int]) -> str | None:
+    def full_suiterecorded_pass(self, sha: str, sizes: dict[str, int]) -> str | None:
         runs = _gh_lines(
             f"repos/{self.repo}/actions/workflows/{CI_WORKFLOW}/runs?head_sha={sha}&status=success&per_page=30",
             ".workflow_runs[] | {id, event, html_url}",
@@ -223,7 +223,7 @@ class Github:
 def cmd_resolve(args: argparse.Namespace) -> int:
     sizes = expected_matrix_sizes((REPO_ROOT / ".github/workflows" / CI_WORKFLOW).read_text(encoding="utf-8"))
     sha = _sh("git", "rev-parse", "HEAD").stdout.strip()
-    green_run = Github(args.repo).full_suite_passed(sha, sizes)
+    green_run = Github(args.repo).full_suiterecorded_pass(sha, sizes)
     _output({"sha": sha, "already_green": "true" if green_run else "false", "green_run": green_run or ""})
     return 0
 
@@ -306,7 +306,7 @@ def pytest_runner(extra_args: Sequence[str]) -> RunAt:
                 continue
             reported = set(parse_summary_failures_lines(output))
             failed |= {t for t in remaining if t in reported}
-            unproven = [t for t in remaining if t not in failed and "::" in t and not _passed(output, t)]
+            unproven = [t for t in remaining if t not in failed and "::" in t and not recorded_pass(output, t)]
             if unproven:
                 raise Inconclusive(f"no pass or fail recorded at {sha[:8]} for: {', '.join(unproven[:5])}")
             if proc.returncode != 0 and not failed:
@@ -317,10 +317,12 @@ def pytest_runner(extra_args: Sequence[str]) -> RunAt:
     return run_at
 
 
-def _passed(output: str, test_id: str) -> bool:
+def recorded_pass(output: str, test_id: str) -> bool:
+    exact = re.compile(r"(?<!\S)" + re.escape(test_id) + r"(?!\S)")
     for line in output.splitlines():
-        if test_id in line:
-            match = _OUTCOME.search(line.replace(test_id, ""))
+        found = exact.search(line)
+        if found:
+            match = _OUTCOME.search(line[: found.start()] + " " + line[found.end() :])
             if match and match.group(1) in ("PASSED", "XPASS", "XFAIL"):
                 return True
     return False
@@ -342,7 +344,7 @@ def first_parent_history(good: str, bad: str) -> list[str]:
 def find_last_good(gh: Github, bad: str, sizes: dict[str, int], lookback: int) -> str | None:
     older = _sh("git", "rev-list", "--first-parent", f"--max-count={lookback + 1}", bad).stdout.split()[1:]
     for sha in older:
-        if gh.full_suite_passed(sha, sizes):
+        if gh.full_suiterecorded_pass(sha, sizes):
             return sha
     return None
 
@@ -605,7 +607,7 @@ def cmd_green(args: argparse.Namespace) -> int:
     head = _gh_json("api", f"repos/{args.repo}/commits/main")["sha"]
     if head != args.sha:
         sizes = expected_matrix_sizes((REPO_ROOT / ".github/workflows" / CI_WORKFLOW).read_text(encoding="utf-8"))
-        if not Github(args.repo).full_suite_passed(head, sizes):
+        if not Github(args.repo).full_suiterecorded_pass(head, sizes):
             print(f"main moved to {head[:8]} after {args.sha[:8]} was tested; the next run decides")
             return 0
     number = find_open_issue(args.repo)
