@@ -510,11 +510,21 @@ def memory_pipeline(
         typer.echo(f"signals {kind}: {count}")
     captures = body["captures"]
     typer.echo(
-        f"signal references: found={captures['refs']}  stored={captures['stored']}  "
-        f"pending={captures['pending']}  abandoned={captures['abandoned']}"
+        f"signal references: found={captures['refs']} = stored={captures['stored']}  "
+        f"questions={captures['questions']}  dropped={sum(captures['dropped'].values())}  "
+        f"pending={captures['pending']}  abandoned={captures['abandoned']}  "
+        f"before-outcome-tracking={captures['untracked']}"
     )
     for reason, count in sorted(captures["dropped"].items()):
         typer.echo(f"dropped {reason}: {count}")
+    typer.echo(
+        f"captures waiting for a retry: {captures['pending_conversations']}  "
+        f"abandoned: {captures['abandoned_conversations']}"
+    )
+    unbacked = body["unbacked_evidence"]
+    typer.echo(f"open proposals with evidence no stored signal backs: {unbacked['count']}")
+    for proposal in unbacked["proposals"]:
+        typer.echo(f"  {proposal['id']}  {proposal['status']:<10}  {proposal['subject']}")
     for row in body["judgement"]:
         typer.echo(
             f"judged {row['signal_kind']}: as-is={row['approved_as_is']}  edited={row['approved_edited']}  "

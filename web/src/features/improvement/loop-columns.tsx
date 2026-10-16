@@ -1,5 +1,14 @@
-import { Timestamp, type Column, type QueryLike, type ViewTab } from '../../patterns'
-import type { CaptureHealth, CostRow, JudgementRow, Stage, TopicImpact } from './types'
+import { AppLink, Timestamp, type Column, type QueryLike, type ViewTab } from '../../patterns'
+import { label, STATUS_LABELS } from './format'
+import { proposalPath } from './paths'
+import type {
+  CaptureHealth,
+  CostRow,
+  JudgementRow,
+  Stage,
+  TopicImpact,
+  UnbackedProposal,
+} from './types'
 
 export const WINDOWS = [7, 14, 30] as const
 
@@ -72,12 +81,29 @@ export const COST_COLUMNS: Column<CostRow>[] = [
 export function captureCounts(captures: CaptureHealth): Count[] {
   return [
     { name: 'found in conversations', count: captures.refs },
-    { name: 'stored', count: captures.stored },
-    { name: 'waiting for a retry', count: captures.pending },
-    { name: 'abandoned after failures', count: captures.abandoned },
+    { name: 'stored as memory signals', count: captures.stored },
+    { name: 'stored as open knowledge questions', count: captures.questions },
     ...counts(captures.dropped).map((row) => ({ name: `dropped: ${row.name}`, count: row.count })),
+    {
+      name: `waiting for a retry (${captures.pending_conversations} conversations)`,
+      count: captures.pending,
+    },
+    {
+      name: `abandoned after failures (${captures.abandoned_conversations} conversations)`,
+      count: captures.abandoned,
+    },
+    { name: 'captured before outcomes were recorded', count: captures.untracked },
   ]
 }
+
+export const UNBACKED_COLUMNS: Column<UnbackedProposal>[] = [
+  {
+    id: 'subject',
+    header: 'Proposal',
+    cell: (row) => <AppLink href={proposalPath(row.id)}>{row.subject}</AppLink>,
+  },
+  { id: 'status', header: 'Status', cell: (row) => label(STATUS_LABELS, row.status) },
+]
 
 export const COUNT_COLUMNS: Column<Count>[] = [
   { id: 'name', header: 'Kind', cell: (row) => row.name },
