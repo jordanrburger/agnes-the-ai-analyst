@@ -34,6 +34,7 @@ class PurgeReport:
     facets: int = 0
     memory_signals: int = 0
     memory_usage: int = 0
+    decision_usage: int = 0
     proposal_evidence: int = 0
     agent_runs: int = 0
     llm_usage: int = 0
@@ -98,6 +99,7 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     from src.repositories import (
         agent_runs_repo,
         agents_repo,
+        company_decision_usage_repo,
         improvement_proposals_repo,
         llm_usage_repo,
         memory_item_usage_repo,
@@ -121,6 +123,9 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     )
     report.memory_usage += _attempt(
         report, "memory_item_usage", lambda: memory_item_usage_repo().delete_threads(thread_keys)
+    )
+    report.decision_usage += _attempt(
+        report, "company_decision_usage", lambda: company_decision_usage_repo().delete_threads(thread_keys)
     )
     report.proposal_evidence += _attempt(
         report,
@@ -200,6 +205,7 @@ def purge_expired_transcripts(retention_days: int, *, now: datetime | None = Non
 
 def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_content: bool) -> PurgeReport:
     from src.repositories import (
+        company_decision_usage_repo,
         improvement_proposals_repo,
         memory_item_usage_repo,
         memory_signals_repo,
@@ -220,6 +226,11 @@ def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_c
     owners = _owner_user_ids(keys)
     report.memory_usage += _attempt(
         report, "memory_item_usage", lambda: memory_item_usage_repo().delete_threads(facet_keys, user_ids=owners)
+    )
+    report.decision_usage += _attempt(
+        report,
+        "company_decision_usage",
+        lambda: company_decision_usage_repo().delete_threads(facet_keys, user_ids=owners),
     )
     report.proposal_evidence += _attempt(
         report,
