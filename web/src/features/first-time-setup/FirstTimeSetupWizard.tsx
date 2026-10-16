@@ -23,11 +23,10 @@ interface Props {
 }
 
 /**
- * The first-time setup wizard of an empty instance.
+ * The setup wizard of an empty instance.
  *
- * - Step 1 creates the first admin; its bearer token lives in state only.
- * - A reload after step 1 lands on /login — the server serves the wizard to an empty instance only.
- * - Skipping the data source skips the tables step too.
+ * - The admin's bearer token lives in state only; the browser gets no session.
+ * - The last step sends the admin to /login to sign in with the new account.
  */
 export function FirstTimeSetupWizard({ brand, client }: Props) {
   const [step, setStep] = useState(ADMIN)
@@ -176,10 +175,10 @@ export function FirstTimeSetupWizard({ brand, client }: Props) {
       <StepForm title="Almost Done" lead={`Start syncing data and open ${brand}.`}>
         {synced ? (
           <>
-            <Note tone="neutral">Sync started! You can now go to {brand}.</Note>
+            <Note tone="neutral">Sync started! Sign in with the admin account you created.</Note>
             <div>
               <Button asChild>
-                <a href="/dashboard">Go to {brand}</a>
+                <a href="/login">Sign in to {brand}</a>
               </Button>
             </div>
           </>

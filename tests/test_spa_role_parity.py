@@ -228,20 +228,25 @@ def test_store_examples_serves_the_shell_to_every_signed_in_role(_forced_spa_app
 _FIRST_TIME_SETUP = next(r for r in _ROUTES if r.path == "/first-time-setup")
 
 
-@pytest.mark.parametrize("role", _ROLES)
-def test_first_time_setup_serves_both_twins_on_an_empty_instance(_forced_spa_app, role, monkeypatch):
-    """The seeded app has users, so the parametrized parity test sees `/login` from both twins;
-    this one makes the user count 0 and checks both twins serve the wizard to every role."""
-    from src.repositories.users import UserRepository
-    from src.repositories.users_pg import UsersPgRepository
+@pytest.mark.parametrize("scheduler_user", [False, True], ids=["empty", "scheduler-only"])
+def test_first_time_setup_serves_both_twins_on_an_empty_instance(
+    _forced_spa_app, scheduler_user, tmp_path, monkeypatch
+):
+    from app.auth.scheduler_token import ensure_scheduler_user
+    from src.db import close_system_db
 
-    for repo in (UserRepository, UsersPgRepository):
-        monkeypatch.setattr(repo, "count_all", lambda self: 0)
-    client = _forced_spa_app["client"]
-    headers = _headers(_forced_spa_app, role)
-
-    spa_resp = client.get(_FIRST_TIME_SETUP.path, headers=headers, follow_redirects=False)
-    legacy_resp = client.get(f"{LEGACY_MIRROR_PREFIX}{_FIRST_TIME_SETUP.path}", headers=headers, follow_redirects=False)
+    for sub in ("state", "analytics", "extracts"):
+        (tmp_path / sub).mkdir()
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    close_system_db()
+    try:
+        if scheduler_user:
+            ensure_scheduler_user()
+        client = _forced_spa_app["client"]
+        spa_resp = client.get(_FIRST_TIME_SETUP.path, follow_redirects=False)
+        legacy_resp = client.get(f"{LEGACY_MIRROR_PREFIX}{_FIRST_TIME_SETUP.path}", follow_redirects=False)
+    finally:
+        close_system_db()
 
     assert spa_resp.status_code == 200, spa_resp.headers.get("location")
     assert 'id="agnes-spa"' in spa_resp.text

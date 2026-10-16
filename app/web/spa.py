@@ -81,6 +81,7 @@ from app.web.router import (
     _issue_reporting_available,
     _set_web_csrf_cookie,
     _static_url,
+    instance_initialized,
     templates,
 )
 
@@ -266,11 +267,9 @@ def _password_setup_redirect(request: Request, _user: dict[str, Any] | None) -> 
 
 
 def _instance_initialized_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
-    """`/login` once any user exists — the setup wizard serves only an empty instance."""
+    """`/login` once the instance is initialized — the setup wizard serves only an empty instance."""
     try:
-        from src.repositories import users_repo
-
-        return "/login" if users_repo().count_all() > 0 else None
+        return "/login" if instance_initialized() else None
     except Exception:
         log.exception("first-time setup: user count failed, serving the wizard")
         return None

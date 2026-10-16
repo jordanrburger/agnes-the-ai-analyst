@@ -75,12 +75,7 @@ function configureBody(
       }
 }
 
-/**
- * The three calls the first-time setup wizard makes.
- *
- * - `createAdmin` mints the first admin and returns its bearer token.
- * - The other two authenticate with that token; the browser has no session yet.
- */
+/** The setup wizard's calls; `createAdmin` returns the bearer token the other two send. */
 export function firstTimeSetupApi(api: ApiClient) {
   return {
     createAdmin: async (email: string, password: string): Promise<string> => {

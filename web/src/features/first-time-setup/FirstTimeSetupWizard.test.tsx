@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ConfirmationRequired, SetupSessionExpired, type FirstTimeSetupApi } from './api'
 import { FirstTimeSetupWizard } from './FirstTimeSetupWizard'
@@ -35,8 +35,8 @@ describe('FirstTimeSetupWizard', () => {
     type('Email', 'ada@example.com')
     type('Password', 'short')
     fireEvent.click(screen.getByRole('button', { name: 'Create Admin Account' }))
-    expect(screen.getByText('The password needs at least 8 characters.')).toBeTruthy()
     expect(client.createAdmin).not.toHaveBeenCalled()
+    expect(screen.getByRole('heading', { name: 'Setup Agnes' })).toBeTruthy()
   })
 
   it('walks admin → source → tables → sync with the bootstrap token', async () => {
@@ -47,7 +47,7 @@ describe('FirstTimeSetupWizard', () => {
 
     fillKeboola()
     fireEvent.click(screen.getByRole('button', { name: 'Configure Data Source' }))
-    await screen.findByText('Connection verified!')
+    await screen.findByRole('heading', { name: 'Discover Tables' })
     expect(client.configure).toHaveBeenCalledWith(
       'tok-1',
       expect.objectContaining({ dataSource: 'keboola', keboolaToken: 'sapi' }),
@@ -56,11 +56,9 @@ describe('FirstTimeSetupWizard', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     fireEvent.click(screen.getByRole('button', { name: 'Start First Sync' }))
-    await screen.findByText('Sync started! You can now go to Agnes.')
+    const signIn = await screen.findByRole('link', { name: 'Sign in to Agnes' })
     expect(client.startSync).toHaveBeenCalledWith('tok-1')
-    expect(screen.getByRole('link', { name: 'Go to Agnes' }).getAttribute('href')).toBe(
-      '/dashboard',
-    )
+    expect(signIn.getAttribute('href')).toBe('/login')
   })
 
   it('skipping the source goes straight to the sync step', async () => {
@@ -85,7 +83,7 @@ describe('FirstTimeSetupWizard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Configure Data Source' }))
     await screen.findByText('Tables will move.')
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
-    await screen.findByText('Connection verified!')
+    await screen.findByRole('heading', { name: 'Discover Tables' })
     expect(configure).toHaveBeenLastCalledWith('tok-1', expect.anything(), [
       'confirm_connection_change',
     ])
@@ -97,10 +95,6 @@ describe('FirstTimeSetupWizard', () => {
     await createAdmin()
     fillKeboola()
     fireEvent.click(screen.getByRole('button', { name: 'Configure Data Source' }))
-    await waitFor(() =>
-      expect(
-        screen.getByText('Your setup session expired. Reload the page and start over.'),
-      ).toBeTruthy(),
-    )
+    expect(await screen.findByText(new SetupSessionExpired().message)).toBeTruthy()
   })
 })

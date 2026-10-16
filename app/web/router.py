@@ -1465,22 +1465,28 @@ async def index(request: Request, user: dict | None = Depends(get_optional_user)
     return RedirectResponse(url="/login", status_code=302)
 
 
+def instance_initialized() -> bool:
+    """Whether a user other than the scheduler service user exists.
+
+    - The scheduler user is provisioned at startup whenever `SCHEDULER_API_TOKEN` is set.
+    - Counts through the repo factory, so a Postgres instance counts its PG users.
+    """
+    from app.auth.scheduler_token import SCHEDULER_USER_EMAIL
+    from src.repositories import users_repo
+
+    repo = users_repo()
+    return repo.count_all() > (1 if repo.get_by_email(SCHEDULER_USER_EMAIL) else 0)
+
+
 @router.get("/first-time-setup", response_class=HTMLResponse)
 @router.get(f"{LEGACY_MIRROR_PREFIX}/first-time-setup", response_class=HTMLResponse, include_in_schema=False)
 async def setup_wizard(request: Request):
-    """First-time setup wizard. Redirects to login if users already exist.
-
-    Counts users through the repo factory, not a raw ``_get_db`` connection:
-    on a Postgres instance the users live in PG, so a raw DuckDB count returned
-    0 and the wizard stayed open forever even on a fully-provisioned instance.
-    """
+    """First-time setup wizard. Redirects to login once the instance is initialized."""
     try:
-        from src.repositories import users_repo
-
-        if users_repo().count_all() > 0:
+        if instance_initialized():
             return RedirectResponse(url="/login", status_code=302)
     except Exception:
-        pass  # No users table yet — show setup
+        logger.exception("first-time setup: user count failed, serving the wizard")
     return templates.TemplateResponse(request, "setup.html", _build_context(request))
 
 
