@@ -7960,3 +7960,107 @@ def test_engine_continuation_obeys_message_limit(manager: ChatManager, monkeypat
         await pump
 
     asyncio.run(_run())
+
+
+class _EngineShapedProvider(FakeProvider):
+    """The kai-agent provider's capability shape: it owns its credentials,
+    cannot verify termination (the engine owns the sandbox lifetime) and
+    says so explicitly."""
+
+    provides_own_credentials = True
+    verifies_termination = False
+
+    async def verify_terminated(self, *, sandbox_id):
+        return None
+
+    async def resume(self, *, sandbox_id, runner_pid, env):
+        # An engine handle is rebuilt from the ref alone; nothing was paused.
+        if self.fail_resume:
+            raise RuntimeError(f"engine unreachable for {sandbox_id}")
+        handle = FakeHandle()
+        handle.sandbox_id = sandbox_id
+        self.spawned.append(handle)
+        return handle
+
+
+def test_release_allocated_sandbox_releases_an_engine_sandbox_that_cannot_be_verified(tmp_path):
+    """A permanent delete on a kai-agent instance must still succeed: the
+    engine provider cannot verify that its sandbox is gone, so the release
+    behaves as it did before verified termination existed — destroy, clear
+    the ref, report released."""
+
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+        provider = _EngineShapedProvider()
+        mgr._provider = provider
+        session = await mgr.create_session(user_email="release@example.test", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
+
+        assert await mgr.release_allocated_sandbox(session.id) is True
+        assert mgr._repo.get_session(session.id).sandbox_id is None
+        assert f"kai-engine:{session.id}" in provider.destroyed
+
+    asyncio.run(run())
+
+
+def test_resume_from_row_on_an_engine_provider_does_not_resolve_a_native_persona(tmp_path, monkeypatch):
+    """The engine renders its own persona from the workspace tarball; the
+    native persona/override resolution on resume is docker-only."""
+
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+        mgr._provider = _EngineShapedProvider()
+
+        def _never(*args, **kwargs):
+            raise AssertionError("native persona resolution must not run for an engine provider")
+
+        monkeypatch.setattr(mgr, "_resolve_native_persona", _never)
+        session = await mgr.create_session(user_email="persona@example.test", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
+
+        live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
+        assert live is not None
+        await mgr.kill(session.id, reason="test_done")
+
+    asyncio.run(run())
+
+
+def test_resume_from_row_on_an_engine_provider_prepares_the_co_session_dir_only_after_resume(tmp_path, monkeypatch):
+    """main's order for the engine provider: the ephemeral co-session dir is
+    rebuilt fresh AFTER a successful resume, and a failed resume prepares
+    nothing. The reuse-before-resume refresh is a docker-only behaviour."""
+
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+        provider = _EngineShapedProvider()
+        mgr._provider = provider
+        monkeypatch.setattr(
+            "src.grant_intersection.compute_grant_intersection",
+            lambda emails, conn=None: {"marketplace_plugin": frozenset()},
+        )
+        s = await mgr.create_session(user_email="owner@x", surface=Surface.WEB)
+        mgr._repo._conn.execute("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = ?", [s.id])
+        mgr._repo.add_session_participant(session_id=s.id, user_email="owner@x", user_id="u1", role="owner")
+        mgr._repo.add_session_participant(session_id=s.id, user_email="peer@x", user_id="u2", role="collaborator")
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id=f"kai-engine:{s.id}", runner_pid=0)
+        prepared: list[dict] = []
+        real_prepare = mgr._workdir_mgr.prepare_ephemeral_session_dir
+
+        def prepare(chat_id, emails, inter, **kwargs):
+            prepared.append(dict(kwargs))
+            return real_prepare(chat_id, emails, inter)
+
+        monkeypatch.setattr(mgr._workdir_mgr, "prepare_ephemeral_session_dir", prepare)
+
+        provider.fail_resume = True
+        assert await mgr._resume_from_row(mgr._repo.get_session(s.id)) is None
+        assert prepared == []
+
+        provider.fail_resume = False
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id=f"kai-engine:{s.id}", runner_pid=0)
+        live = await mgr._resume_from_row(mgr._repo.get_session(s.id))
+        assert live is not None
+        assert prepared == [{}]
+        await mgr.kill(s.id, reason="test_done")
+
+    asyncio.run(run())

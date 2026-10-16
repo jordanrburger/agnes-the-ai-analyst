@@ -4979,7 +4979,14 @@ class ChatManager:
         agent_row = None
         if is_artifact_bound(session):
             companion_prof, _ = await asyncio.to_thread(self._resolve_companion_or_refuse, session, stage="resume")
-        elif not session.is_co_session and not is_action_mode_session(session):
+        elif (
+            not session.is_co_session
+            and not is_action_mode_session(session)
+            # The engine provider renders its persona from the workspace
+            # tarball (app/api/kai.py); native persona and prompt-override
+            # resolution on resume is the docker provider's.
+            and getattr(self._provider, "provides_own_credentials", False) is not True
+        ):
             agent_row = self._load_agent_row(session.agent_id)
             companion_prof = self._resolve_native_persona(session, agent_row)
         if await self._durable.prepare(session.id) is not None:
@@ -5008,14 +5015,18 @@ class ChatManager:
         import time as _t
 
         emails = []
+        native_workspace = getattr(self._provider, "provides_own_credentials", False) is not True
         if session.is_co_session:
             parts = self._repo.get_session_participants(session.id)
             emails = [p.user_email for p in parts if p.left_at is None]
             from src.grant_intersection import compute_grant_intersection
 
             inter = compute_grant_intersection(emails, self._repo._conn)
-            session_dir = self._workdir_mgr.prepare_ephemeral_session_dir(session.id, emails, inter, reuse=True)
-            if getattr(self._provider, "provides_own_credentials", False) is not True:
+            if native_workspace:
+                # The docker provider mounts this directory: refresh it in
+                # place BEFORE the container resumes so the resumed runner
+                # sees the current intersection-scoped marketplace.
+                session_dir = self._workdir_mgr.prepare_ephemeral_session_dir(session.id, emails, inter, reuse=True)
                 await asyncio.to_thread(self._workdir_mgr.refresh_session_marketplace, session, session_dir)
         try:
             handle = await self._provider.resume(
@@ -5031,6 +5042,10 @@ class ChatManager:
             await self._destroy_old_sandbox(session)
             self._repo.clear_sandbox_ref(session.id)
             return None
+        if session.is_co_session and not native_workspace:
+            # The engine provider packs its own workspace, so the ephemeral
+            # dir is rebuilt fresh after a successful resume, as on main.
+            session_dir = self._workdir_mgr.prepare_ephemeral_session_dir(session.id, emails, inter)
         if not session.is_co_session and is_action_mode_session(session):
             emails = []
             session_dir = self._prepare_action_session_dir(session, reuse=True)
@@ -10515,7 +10530,13 @@ class ChatManager:
                     if live.current_wait is not None:
                         live.current_wait.cancel()
                         await asyncio.gather(live.current_wait, return_exceptions=True)
-                if await self._terminate_sandbox_verified(session.sandbox_id) is not True:
+                verified = await self._terminate_sandbox_verified(session.sandbox_id)
+                # A provider that declares it cannot verify termination (the
+                # kai-agent engine owns its sandbox lifetime) is released on
+                # the destroy attempt alone, as before verified termination
+                # existed; one that can verify must confirm.
+                unverifiable = verified is None and getattr(self._provider, "verifies_termination", None) is False
+                if verified is not True and not unverifiable:
                     return False
                 await self._kill_locked(chat_id, reason="sandbox_release", sandbox_destroyed=True)
                 if live is None:
