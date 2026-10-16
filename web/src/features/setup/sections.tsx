@@ -4,6 +4,7 @@ import type { DetailSection } from '../../patterns/DetailPage'
 import type { SetupInstall } from './api'
 
 const STACK = 'tw:flex tw:flex-col tw:gap-3'
+const LABEL = 'tw:text-xs tw:font-semibold tw:uppercase tw:tracking-wider tw:text-muted-foreground'
 const PATH_EXPORT = 'export PATH="$HOME/.local/bin:$PATH"'
 
 function Stack({ children }: { children: ReactNode }) {
@@ -131,13 +132,15 @@ function tokenSection(): DetailSection {
           token for CI, or a shell-scoped one for the commands below.
         </p>
         <p>
-          <a href="/me/profile#tokens">Open /me/profile#tokens →</a>
+          <a href="/me/profile#tokens">
+            Open /me/profile#tokens <span aria-hidden="true">→</span>
+          </a>
         </p>
+        <div className={LABEL}>After generating your token</div>
         <p>
-          <strong>After generating your token.</strong> This exports it for the CURRENT shell only —
-          useful for a one-off or a CI step, and not what the pasted install script reads (that one
-          wants the <code>~/.agnes/token</code> file from step 1 of the install guide). Export it
-          and verify the connection:
+          This exports it for the CURRENT shell only — useful for a one-off or a CI step, and not
+          what the pasted install script reads (that one wants the <code>~/.agnes/token</code> file
+          from step 1 of the install guide). Export it and verify the connection:
         </p>
         <CopyValue label="Export the token" value="export AGNES_TOKEN=<your-token>" />
         <CopyValue label="Verify the connection" value="agnes auth whoami" />
@@ -225,8 +228,9 @@ function headlessSection(setup: SetupInstall): DetailSection {
 }
 
 export function setupSections(setup: SetupInstall, brand: string): DetailSection[] {
-  const quickInstall = setup.script
-    ? signedInQuickInstall(setup, brand, setup.script)
+  const script = setup.script?.replaceAll('{server_url}', setup.server_url)
+  const quickInstall = script
+    ? signedInQuickInstall(setup, brand, script)
     : signedOutQuickInstall(setup, brand)
   return [...quickInstall, tokenSection(), manualInstallSection(setup), headlessSection(setup)]
 }

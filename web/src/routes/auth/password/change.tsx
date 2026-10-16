@@ -67,7 +67,7 @@ function PasswordChangeRoute() {
       })}
       notes={(has) =>
         has ? null : (
-          <Note tone="neutral" action={PROFILE}>
+          <Note tone="neutral">
             This account signs in through single sign-on and has no password to change.
           </Note>
         )
