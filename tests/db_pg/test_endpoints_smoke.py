@@ -2332,6 +2332,10 @@ class TestStoreSmoke:
             "min_command_description_chars",
             "min_distinct_words",
             "min_body_chars",
+            "guardrails_enabled",
+            "llm_review_ready",
+            "title_acronyms",
+            "owner_username",
         }
 
     def test_owners(self, seeded_app_both):
