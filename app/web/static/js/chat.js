@@ -4845,19 +4845,23 @@ function _transcriptPartsLines(m) {
  *  on a failed fetch so the caller can distinguish "couldn't read it" from
  *  "couldn't copy it". */
 async function fetchTranscriptMarkdown(chatId, title) {
-  const res = await fetch(`/api/chat/sessions/${encodeURIComponent(chatId)}/messages`);
+  const exportMeta = _sessionsCache.find(s => s.id === chatId);
+  const exportNewestFirst = !!exportMeta && exportMeta.agent_thread === "main";
+  const res = await fetch(
+    `/api/chat/sessions/${encodeURIComponent(chatId)}/messages${exportNewestFirst ? "?direction=backward&limit=200" : ""}`,
+  );
   if (!res.ok) throw new Error(`messages → ${res.status}`);
   const first = await res.json();
   let msgs = Array.isArray(first) ? first : first.messages || [];
-  let olderCursor = !Array.isArray(first) && first.has_more ? first.next_before : null;
+  let olderCursor = !Array.isArray(first) ? first.next_cursor || null : null;
   while (olderCursor) {
     const more = await fetch(
-      `/api/chat/sessions/${encodeURIComponent(chatId)}/messages?before=${encodeURIComponent(olderCursor)}&limit=200`,
+      `/api/chat/sessions/${encodeURIComponent(chatId)}/messages?direction=backward&limit=200&cursor=${encodeURIComponent(olderCursor)}`,
     );
     if (!more.ok) throw new Error(`messages → ${more.status}`);
     const page = await more.json();
     msgs = [...(page.messages || []), ...msgs];
-    olderCursor = page.has_more ? page.next_before : null;
+    olderCursor = page.next_cursor || null;
   }
   const out = [`# ${title}`, "", `Session: \`${chatId}\``, `Exported: ${new Date().toISOString()}`, ""];
   for (const m of msgs) {
@@ -7718,12 +7722,16 @@ const _historyPaging = new Map();
 let _olderHistoryLoading = false;
 
 async function _fetchHistory(chatId) {
-  const body = await api(`/api/chat/sessions/${chatId}/messages`);
+  const meta = _sessionsCache.find(s => s.id === chatId);
+  const newestFirst = !!meta && meta.agent_thread === "main";
+  const body = await api(
+    `/api/chat/sessions/${chatId}/messages${newestFirst ? "?direction=backward&limit=50" : ""}`,
+  );
   if (Array.isArray(body)) {
     _historyPaging.delete(chatId);
     return body;
   }
-  _historyPaging.set(chatId, { hasMore: !!body.has_more, nextBefore: body.next_before || null });
+  _historyPaging.set(chatId, { hasMore: !!body.next_cursor, nextCursor: body.next_cursor || null });
   return Array.isArray(body.messages) ? body.messages : [];
 }
 
@@ -7749,17 +7757,17 @@ function _armOlderHistory(chatId) {
 async function _loadOlderHistory(chatId) {
   const el = $("chat-messages");
   const paging = _historyPaging.get(chatId);
-  if (_olderHistoryLoading || !el || !paging || !paging.hasMore || !paging.nextBefore) return;
+  if (_olderHistoryLoading || !el || !paging || !paging.hasMore || !paging.nextCursor) return;
   if (chatId !== currentChatId) return;
   _olderHistoryLoading = true;
   const gen = _openGeneration;
   try {
     const body = await api(
-      `/api/chat/sessions/${chatId}/messages?before=${encodeURIComponent(paging.nextBefore)}&limit=50`,
+      `/api/chat/sessions/${chatId}/messages?direction=backward&limit=50&cursor=${encodeURIComponent(paging.nextCursor)}`,
     );
     if (gen !== _openGeneration || chatId !== currentChatId) return;
     const older = Array.isArray(body.messages) ? body.messages : [];
-    _historyPaging.set(chatId, { hasMore: !!body.has_more, nextBefore: body.next_before || null });
+    _historyPaging.set(chatId, { hasMore: !!body.next_cursor, nextCursor: body.next_cursor || null });
     const firstBefore = el.firstElementChild;
     const lastBefore = el.lastElementChild;
     const heightBefore = el.scrollHeight;
@@ -10723,6 +10731,9 @@ function _handleUserMessageNack(frame) {
     _takeBackRefusedArtifacts(currentChatId, frame.client_msg_id);
     renderSystemNote(window.ArtifactDock.selectionRefusalCopy(frame.reason), "warn");
     return;
+  }
+  if (frame && frame.reason === "agent_access") {
+    renderSystemNote("You no longer have access to this agent, so it cannot answer here.", "warn");
   }
   _settlePendingSubmit(currentChatId, frame && frame.client_msg_id);
 }
