@@ -88,12 +88,17 @@ const CARDS: Card[] = [
 
 export function FeatureCards({ hidden }: { hidden: readonly string[] }) {
   return (
-    <div className="feature-cards">
+    <div className="tw:flex tw:flex-col tw:gap-3">
       {CARDS.filter((card) => !hidden.includes(card.key)).map((card) => (
-        <div className="feature-card" key={card.key}>
-          <div className="feature-icon">{card.icon}</div>
-          <div className="feature-text">
-            <h3 className="tw:flex tw:items-center tw:gap-2">
+        <div
+          className="tw:flex tw:gap-3 tw:rounded-lg tw:border tw:border-white/15 tw:bg-white/10 tw:px-4 tw:py-3 tw:text-left"
+          key={card.key}
+        >
+          <div className="tw:flex tw:size-10 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:bg-white/15">
+            {card.icon}
+          </div>
+          <div className="tw:flex tw:flex-col tw:gap-1">
+            <h3 className="tw:flex tw:items-center tw:gap-2 tw:font-semibold tw:text-inherit">
               {card.title}
               {card.beta ? (
                 <Badge variant="pill" color="white">
@@ -101,7 +106,7 @@ export function FeatureCards({ hidden }: { hidden: readonly string[] }) {
                 </Badge>
               ) : null}
             </h3>
-            <p>{card.body}</p>
+            <p className="tw:text-sm tw:opacity-90">{card.body}</p>
           </div>
         </div>
       ))}
