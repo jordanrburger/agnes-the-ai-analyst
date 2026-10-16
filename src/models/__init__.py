@@ -165,6 +165,7 @@ from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
 from src.models.session_saved_views import SessionSavedView
+from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topics import (
     SessionFacetEmbedding,
     SessionTopic,
@@ -410,6 +411,8 @@ __all__ = [
     "SessionProcessorState",
     "SessionSavedView",
     "UiPreviewFeedback",
+    "SessionTaxonomyEvent",
+    "SessionTaxonomyNode",
     "SessionTopic",
     "SessionTopicAssignment",
     "SessionTopicRun",

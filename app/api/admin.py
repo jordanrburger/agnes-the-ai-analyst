@@ -4402,6 +4402,33 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "taxonomy": {
+            "kind": "object",
+            "hint": (
+                "Conversation taxonomy: how each fit's clusters are matched to the durable "
+                "Conversation Topics, so Topics keep their identity across refits. "
+                "Runs whenever clustering runs; no LLM calls."
+            ),
+            "fields": {
+                "match_threshold": {
+                    "kind": "float",
+                    "default": 0.95,
+                    "hint": (
+                        "Lowest centroid cosine at which a new cluster keeps an existing "
+                        "Conversation Topic. Neighbouring Topics sit at 0.88-0.91, so lowering "
+                        "this merges different work. Clamped 0.5-1.0. Read on every fit."
+                    ),
+                },
+                "retire_after_cold_refits": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": (
+                        "Consecutive cold refits a Conversation Topic may go unmatched before it "
+                        "is retired. Until then it is dormant and can come back. Clamped 1-100."
+                    ),
+                },
+            },
+        },
     },
     "semantic_layer": {
         "annotations_enabled": {
