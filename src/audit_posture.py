@@ -2118,7 +2118,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
     "GET /admin/server-config": "exempt:ui_support",
-    "GET /admin/server-config/classic": "exempt:ui_support",
     "GET /admin/server-config/history": "exempt:ui_support",
     "GET /admin/server-config/{area}": "exempt:ui_support",
     "GET /admin/session-analysis": "exempt:ui_support",

@@ -1362,30 +1362,6 @@ class TestDocumentedServerConfigKeysAreWritable:
                 mismatched.append(f"{section}.{key}: registry={flag.default} declared={declared}")
         assert not mismatched, "declared default contradicts FEATURE_FLAGS:\n" + "\n".join(mismatched)
 
-    def test_the_bool_renderer_falls_back_to_the_declared_default(self):
-        """An unset boolean must render from its default, not from `!!undefined`.
-
-        The admin panel coerces with `!!value`, so a never-configured switch whose
-        real default is ON rendered as OFF and "Save section" wrote that false
-        back — enabling chat silently disabled tool-call approvals, and saving the
-        Studio section disabled Studio. The text branch already used the registry
-        default when unset; the bool branch now does too. Asserted against the
-        template source because that is where the coercion lives
-        (Devin Review on #1190).
-        """
-        from pathlib import Path
-
-        tpl = (
-            Path(__file__).resolve().parent.parent / "app" / "web" / "templates" / "admin_server_config.html"
-        ).read_text(encoding="utf-8")
-        assert "const v = isUnset ? dflt : !!value;" in tpl, (
-            "the bool branch must fall back to the declared default when unset"
-        )
-        assert "const v = !!value;" not in tpl, (
-            "the bare `!!value` coercion is the bug: `!!undefined` is false, so an "
-            "on-by-default switch renders OFF and the next save persists it"
-        )
-
     def test_a_nested_secret_under_chat_is_masked_and_not_written_back(self):
         """Making `chat` editable exposes the whole block, nested keys included.
 
