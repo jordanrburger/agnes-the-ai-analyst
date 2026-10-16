@@ -2745,8 +2745,9 @@ link**; the created thread and reply carry `url`. A link grants no access.
   `app/instance_config.py`), so with `server.public_url:
   http://127.0.0.1:9100` the frames, the sign-in handoff and every reader
   link use `http://<host>:9100`. Any other host is always `https://<host>`
-  with no port: `*.localhost` always resolves to loopback (RFC 6761) and can
-  hold no public certificate, so no deployed reader host can take this path.
+  with no port. `*.localhost` resolves to the browser's own machine
+  (RFC 6761) and can hold no public certificate, so a deployed instance whose
+  readers use their own browsers never has a reason to name one.
 - The retention cap (`max_live_versions` 50) never evicts silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
   scripts running, inside a sandboxed same-host iframe
