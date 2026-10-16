@@ -152,6 +152,19 @@ describe('Note items', () => {
     expect(screen.getByRole('button', { name: 'After' })).toHaveFocus()
   })
 
+  it('keeps focus on the last problem while its dismissal has not removed it', async () => {
+    render(
+      <>
+        <Note items={items.slice(0, 1).map((item) => ({ ...item, onDismiss: () => {} }))} />
+        <button type="button">After</button>
+      </>,
+    )
+    const dismiss = screen.getByRole('button', { name: /^Dismiss/ })
+    await userEvent.click(dismiss)
+    expect(dismiss).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'After' })).not.toHaveFocus()
+  })
+
   it('takes the tint of its most severe item, each item keeping its own icon', () => {
     const { container, rerender } = render(
       <Note
