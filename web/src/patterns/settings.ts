@@ -156,15 +156,29 @@ function firstElementStart(text: string): number {
   }
 }
 
+function withoutTrailingDeclarations(text: string): string {
+  let rest = text.trimEnd()
+  for (;;) {
+    const open = rest.endsWith('-->')
+      ? rest.lastIndexOf('<!--')
+      : rest.endsWith('?>')
+        ? rest.lastIndexOf('<?')
+        : -1
+    if (open < 0) return rest
+    rest = rest.slice(0, open).trimEnd()
+  }
+}
+
 function embeddedFileKind(value: string): string | null {
   const text = value.trim().toLowerCase()
   if (text.startsWith('data:image/')) return 'embedded image'
   const start = firstElementStart(text)
   if (start < 0) return null
-  if (text.startsWith('<svg', start) && (text.endsWith('</svg>') || text.endsWith('/>'))) {
+  const body = withoutTrailingDeclarations(text)
+  if (text.startsWith('<svg', start) && (body.endsWith('</svg>') || body.endsWith('/>'))) {
     return 'SVG'
   }
-  const singleTag = text.indexOf('<', start + 1) < 0
+  const singleTag = body.indexOf('<', start + 1) < 0
   if (text.startsWith('<img', start) && singleTag && text.includes('data:image/')) {
     return 'embedded image'
   }
