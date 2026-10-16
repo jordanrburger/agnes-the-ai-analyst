@@ -100,6 +100,8 @@ def run_mention_delivery(payload: dict) -> None:
     recipient = users_repo().get_by_id(recipient_id)
     hint = prepared["payload"]
     agent_owned = mention_owned(recipient_id, mention["id"])
+    if agent_owned is None:
+        raise RuntimeError(f"artifact-mention-deliver: notice of mention {mention['id']} unknown")
     if not agent_owned:
         record_in_inbox(recipient_id, hint)
 

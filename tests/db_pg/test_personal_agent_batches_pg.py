@@ -612,12 +612,12 @@ def _mention(world, pg_engine, artifact):
     return rows(pg_engine, "SELECT event_id, position FROM artifact_events WHERE kind = 'mention'")[0]
 
 
-def _share(artifact):
+def _share(artifact, level="read"):
     from app.api.sharing import add_artifact_user_grant
     from src.repositories import artifact_events_repo
     from tests.db_pg._personal_agent_wake_util import OWNER
 
-    diff = add_artifact_user_grant(artifact["id"], PERSON, "read", actor={"id": OWNER, "email": "o@example.com"})
+    diff = add_artifact_user_grant(artifact["id"], PERSON, level, actor={"id": OWNER, "email": "o@example.com"})
     artifact_events_repo().assign_positions()
     return diff
 
@@ -727,3 +727,46 @@ def test_agent_delivery_racing_the_fallback_leaves_one_notice(world, pg_engine, 
     assert len(_notices(pg_engine)) == 1
     assert state == ("agent" if _notices(pg_engine) == ["personal_agent_message"] else "fallback")
     assert results[1] == int(state == "fallback")
+
+
+def test_fallback_announces_a_share_lowered_before_it_at_the_current_level(world, pg_engine, monkeypatch):
+    from src.personal_agent.batches import sweep
+    from src.repositories import artifacts_repo
+    from tests.db_pg._personal_agent_wake_util import OWNER
+
+    _quiet(monkeypatch)
+    pub = make_artifact(world)
+    _share(pub, level="manage")
+    with pg_engine.begin() as conn:
+        artifacts_repo().replace_user_grants(conn, pub["id"], {PERSON: "read"}, actor_id=OWNER)
+
+    sweep(datetime.now(UTC) + timedelta(minutes=10))
+
+    assert _notices(pg_engine) == ["artifact_share"]
+    assert rows(pg_engine, "SELECT state FROM personal_agent_notices")[0]["state"] == "fallback"
+
+
+def test_unknown_mention_notice_makes_the_mention_job_retry_without_sending(world, pg_engine, monkeypatch):
+    from app.worker.kinds_artifact_mentions import run_mention_delivery
+    from src.repositories import personal_agent_notices_repo
+    from tests.db_pg._personal_agent_wake_util import OWNER
+
+    _quiet(monkeypatch)
+    pub = make_artifact(world)
+    world.create_comment(actor={"id": OWNER}, artifact_id=pub["id"], body="@pw-person look", mentions=[PERSON])
+    mention_id = rows(pg_engine, "SELECT id FROM artifact_comment_mentions")[0]["id"]
+    repo_type = type(personal_agent_notices_repo())
+    real = repo_type.exists_for_mention
+
+    def broken(self, user_id, mention_id):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(repo_type, "exists_for_mention", broken)
+    with pytest.raises(RuntimeError):
+        run_mention_delivery({"mention_id": mention_id})
+    assert _notices(pg_engine) == []
+
+    monkeypatch.setattr(repo_type, "exists_for_mention", real)
+    run_mention_delivery({"mention_id": mention_id})
+    assert _notices(pg_engine) == []
+    assert rows(pg_engine, "SELECT delivered_at FROM artifact_comment_mentions")[0]["delivered_at"] is not None

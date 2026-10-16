@@ -84,10 +84,13 @@ def record_event(
     )
 
 
-def record_share_events(conn: Connection, artifact_id: str, diff: Any, actor: Any) -> dict[str, str]:
+def record_share_events(
+    conn: Connection, artifact_id: str, diff: Any, actor: Any
+) -> tuple[dict[str, str], frozenset[str]]:
     from src.personal_agent.notices import open_notice
 
     recorded: dict[str, str] = {}
+    owned: set[str] = set()
     actor_user_id, _agent_id = human_actor(actor)
     for user_id, level in [*diff.added, *diff.raised]:
         written = record_event(
@@ -103,7 +106,7 @@ def record_share_events(conn: Connection, artifact_id: str, diff: Any, actor: An
         if written is None:
             continue
         recorded[user_id] = written
-        open_notice(
+        if open_notice(
             conn,
             user_id=user_id,
             event_id=written,
@@ -111,8 +114,9 @@ def record_share_events(conn: Connection, artifact_id: str, diff: Any, actor: An
             artifact_id=artifact_id,
             actor_user_id=actor_user_id,
             level=level,
-        )
-    return recorded
+        ):
+            owned.add(user_id)
+    return recorded, frozenset(owned)
 
 
 def assign_positions() -> int:

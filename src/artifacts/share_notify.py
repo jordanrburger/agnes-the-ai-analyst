@@ -178,22 +178,22 @@ def share_notice(artifact_id: str, user_id: str, level: str, sharer_id: str | No
     artifact = artifacts_repo().get(artifact_id)
     if artifact is None or artifact.get("status") == "trashed":
         return None
+    current = artifacts_repo().user_level(artifact_id, user_id)
+    if not current:
+        return None
     sharer = (users_repo().get_by_id(sharer_id) if sharer_id else None) or {}
-    prepared = _prepare(user_id, level, artifact=artifact, sharer=sharer, url=_reader_url(artifact))
+    prepared = _prepare(user_id, str(current), artifact=artifact, sharer=sharer, url=_reader_url(artifact))
     if prepared is None:
         return None
     return prepared["payload"], prepared["text"]
 
 
 def _notify_one(
-    user_id: str, level: str, *, artifact: dict, sharer: dict, url: str | None, event_id: str | None = None
+    user_id: str, level: str, *, artifact: dict, sharer: dict, url: str | None, agent_owned: bool = False
 ) -> None:
-    from src.personal_agent.notices import share_owned
-
     prepared = _prepare(user_id, level, artifact=artifact, sharer=sharer, url=url)
     if prepared is None:
         return
-    agent_owned = share_owned(user_id, event_id)
     if not agent_owned:
         _publish(user_id, artifact, prepared["payload"])
     _send_email(
@@ -246,7 +246,7 @@ def notify_new_grantees(artifact: dict, diff: GrantDiff | None, *, sharer: dict)
     for user_id, level in targets:
         try:
             _notify_one(
-                user_id, level, artifact=artifact, sharer=sharer, url=url, event_id=diff.share_events.get(user_id)
+                user_id, level, artifact=artifact, sharer=sharer, url=url, agent_owned=user_id in diff.agent_notices
             )
         except Exception:
             logger.warning("share-notify: failed for %s on artifact %s", user_id, artifact.get("id"), exc_info=True)

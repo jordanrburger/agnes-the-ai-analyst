@@ -60,16 +60,6 @@ class PersonalAgentNoticesPgRepository:
         )
         return bool(result.rowcount)
 
-    def exists_for_event(self, user_id: str, event_id: str) -> bool:
-        with self._engine.connect() as conn:
-            return (
-                conn.execute(
-                    sa.text("SELECT 1 FROM personal_agent_notices WHERE user_id = :uid AND event_id = :event"),
-                    {"uid": user_id, "event": event_id},
-                ).first()
-                is not None
-            )
-
     def exists_for_mention(self, user_id: str, mention_id: str) -> bool:
         with self._engine.connect() as conn:
             return (

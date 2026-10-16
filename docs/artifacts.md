@@ -2203,8 +2203,10 @@ transaction writes a `personal_agent_notices` row (recipient, the event's
 in the audience, provisioned, not paused, budget not exhausted
 (`src/personal_agent/notices.py::open_notice`; mentions in
 `artifact_comments_pg._write_events`, shares in `events.record_share_events`,
-which returns recipient → event id so the share notifier finds the row of the
-event it announces, for a sharing write and an approved access request alike).
+which returns recipient → event id and the recipients whose notice it wrote, so
+the share notifier knows from the committed write itself, for a sharing write
+and an approved access request alike; the mention job reads the row and, when
+that read fails, raises so the job retries instead of sending).
 Without a row the standard notification owns the occurrence for good: the
 mention job and the share notifier send it as before and the agent never sees
 the event, even after a resume or a budget raise. With a row, the standard paths
@@ -2214,8 +2216,9 @@ transaction), or by the fallback the `personal-agent-sweep` runs before its
 switch guard, whatever the agent's state, five minutes after the event, or at
 the next sweep once a wake records any disposition but `messaged` for it. The
 fallback sends the standard inbox notice (and, for a share, the Slack or
-Telegram text) after rechecking the recipient's access itself; without access
-the notice is `cancelled`. A claim committed with its inbox row is never
+Telegram text) after rechecking the recipient's access itself, naming the level
+they hold now (a share lowered meanwhile is announced at its current level);
+only without any access is the notice `cancelled`. A claim committed with its inbox row is never
 released; a message dropped before that commit leaves the notice open for the
 fallback. An agent message is skipped (`dropped: notified_elsewhere`) only when
 every event it covers was already notified or belongs to the standard path; one

@@ -58,26 +58,14 @@ def open_notice(
         return False
 
 
-def mention_owned(user_id: str, mention_id: str) -> bool:
+def mention_owned(user_id: str, mention_id: str) -> bool | None:
     try:
         from src.repositories import personal_agent_notices_repo
 
         return bool(personal_agent_notices_repo().exists_for_mention(str(user_id), str(mention_id)))
     except Exception:
         log.warning("personal agent: could not read the notice of a mention", exc_info=True)
-        return False
-
-
-def share_owned(user_id: str, event_id: str | None) -> bool:
-    if not event_id:
-        return False
-    try:
-        from src.repositories import personal_agent_notices_repo
-
-        return bool(personal_agent_notices_repo().exists_for_event(str(user_id), str(event_id)))
-    except Exception:
-        log.warning("personal agent: could not read the notice of a share", exc_info=True)
-        return False
+        return None
 
 
 def agent_events(user_id: str, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
