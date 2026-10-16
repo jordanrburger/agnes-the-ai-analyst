@@ -24,7 +24,7 @@ DEFAULT_MIN_SCORE = 0.03
 PRIOR_EVENTS = 0.5
 PRIOR_RUNS = 50.0
 FAILED = frozenset({"failed", "error"})
-FULL_SCOPE = "full"
+ROSTER_SHARE = 0.5
 COMMON_TEST_ID = "*"
 RERUN_PASS = "rerun_pass"
 SAME_COMMIT_MIXED = "same_commit_mixed"
@@ -63,23 +63,38 @@ class Attempt:
     head_sha: str
     base_sha: str
     recorded_at: str
-    full_jobs: set[tuple[str, str]] = field(default_factory=set)
-    complete: bool = True
+    jobs: set[tuple[str, str]] = field(default_factory=set)
+    has_empty_job: bool = False
 
     @property
     def key(self) -> tuple[str, str]:
         return (self.run_id, self.run_attempt)
 
-    @property
-    def full_and_complete(self) -> bool:
-        return bool(self.full_jobs) and self.complete
+
+def expected_rosters(attempts: list[Attempt]) -> dict[str, set[tuple[str, str]]]:
+    seen: dict[str, dict[tuple[str, str], int]] = defaultdict(lambda: defaultdict(int))
+    totals: dict[str, int] = defaultdict(int)
+    for attempt in attempts:
+        totals[attempt.event] += 1
+        for job in attempt.jobs:
+            seen[attempt.event][job] += 1
+    return {
+        event: {job for job, count in jobs.items() if count >= ROSTER_SHARE * totals[event]}
+        for event, jobs in seen.items()
+    }
 
 
 class RunIndex:
     def __init__(self, attempts: Iterable[Attempt]) -> None:
-        self.attempts = {attempt.key: attempt for attempt in attempts}
-        self.full = sorted(
-            (attempt for attempt in self.attempts.values() if attempt.full_and_complete),
+        listed = list(attempts)
+        self.attempts = {attempt.key: attempt for attempt in listed}
+        rosters = expected_rosters(listed)
+        self.complete = sorted(
+            (
+                attempt
+                for attempt in listed
+                if not attempt.has_empty_job and rosters.get(attempt.event, set()) <= attempt.jobs and attempt.jobs
+            ),
             key=lambda attempt: attempt.recorded_at,
         )
 
@@ -87,8 +102,8 @@ class RunIndex:
         attempt = self.attempts.get(key)
         return attempt.recorded_at if attempt else default
 
-    def full_runs(self) -> int:
-        return len({attempt.run_id for attempt in self.full})
+    def complete_runs(self) -> int:
+        return len({attempt.run_id for attempt in self.complete})
 
 
 @dataclass
@@ -151,11 +166,10 @@ def load_runs(source: Source, since: datetime) -> RunIndex:
                 key[0], key[1], row.get("event", ""), row.get("head_sha", ""), row.get("base_sha", ""), stamp
             )
         attempt.recorded_at = min(attempt.recorded_at, stamp) if attempt.recorded_at else stamp
-        if row.get("scope") == FULL_SCOPE:
-            attempt.full_jobs.add((row.get("job", ""), row.get("shard", "")))
-        collected = row.get("tests_collected", "")
-        if not collected.isdigit() or int(collected) == 0:
-            attempt.complete = False
+        attempt.jobs.add((row.get("job", ""), row.get("shard", "")))
+        ran = row.get("tests_run", "")
+        if not ran.isdigit() or int(ran) == 0:
+            attempt.has_empty_job = True
     return RunIndex(attempts.values())
 
 
@@ -207,7 +221,7 @@ def evidence_for(
 
     for result in failures:
         if result.head_sha and any(
-            attempt.head_sha == result.head_sha and attempt.key not in failing_attempts for attempt in index.full
+            attempt.head_sha == result.head_sha and attempt.key not in failing_attempts for attempt in index.complete
         ):
             add(SAME_COMMIT_MIXED, result)
 
@@ -218,7 +232,9 @@ def evidence_for(
             if not files or own_file in files or files & covered:
                 continue
             failed_at = index.time_of(result.attempt, result.recorded_at)
-            if any(attempt.recorded_at > failed_at and attempt.key not in failing_attempts for attempt in index.full):
+            if any(
+                attempt.recorded_at > failed_at and attempt.key not in failing_attempts for attempt in index.complete
+            ):
                 add(UNRELATED_THEN_PASS, result)
     return found
 
@@ -230,7 +246,7 @@ def score_tests(
     index: RunIndex,
 ) -> list[TestScore]:
     scores = []
-    runs = index.full_runs()
+    runs = index.complete_runs()
     for test_id, rows in results.items():
         evidence = evidence_for(test_id, rows, changed, coverage.get(test_id), index)
         if not evidence:

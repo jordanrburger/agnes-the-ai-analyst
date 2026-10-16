@@ -58,10 +58,15 @@ def attempt_number(attempt: Attempt) -> int:
 
 
 def collect_runs(by_test: dict[str, list[Result]], index: RunIndex, events: frozenset[str]) -> list[Run]:
+    complete = {attempt.key for attempt in index.complete}
     latest: dict[str, Attempt] = {}
-    for attempt in index.full:
-        if attempt.event in events and (
-            attempt.run_id not in latest or attempt_number(attempt) > attempt_number(latest[attempt.run_id])
+    for key, attempt in index.attempts.items():
+        if attempt.event not in events:
+            continue
+        current = latest.get(attempt.run_id)
+        if current is None or (key in complete, attempt_number(attempt)) > (
+            current.key in complete,
+            attempt_number(current),
         ):
             latest[attempt.run_id] = attempt
     runs = {
@@ -73,14 +78,10 @@ def collect_runs(by_test: dict[str, list[Result]], index: RunIndex, events: froz
     for test_id, rows in by_test.items():
         for row in rows:
             attempt = latest.get(row.run_id)
-            if (
-                attempt is not None
-                and row.failed
-                and row.run_attempt == attempt.run_attempt
-                and (row.job, row.shard) in attempt.full_jobs
-            ):
+            if attempt is not None and row.failed and row.run_attempt == attempt.run_attempt:
                 runs[row.run_id].failing.add(test_id)
-    return sorted(runs.values(), key=lambda run: (run.recorded_at, run.run_id))
+    kept = [run for run in runs.values() if run.failing or (run.run_id, latest[run.run_id].run_attempt) in complete]
+    return sorted(kept, key=lambda run: (run.recorded_at, run.run_id))
 
 
 def new_failures(runs: list[Run]) -> dict[str, set[str]]:

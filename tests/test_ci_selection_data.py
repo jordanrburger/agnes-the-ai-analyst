@@ -33,7 +33,7 @@ def result(run_id: str, test_id: str, outcome: str, **extra: str) -> dict[str, s
     }
 
 
-def run_row(run_id: str, attempt: str = "1", scope: str = "full", collected: str = "100") -> dict[str, str]:
+def run_row(run_id: str, attempt: str = "1", ran: str = "100") -> dict[str, str]:
     return {
         "run_id": run_id,
         "run_attempt": attempt,
@@ -41,8 +41,7 @@ def run_row(run_id: str, attempt: str = "1", scope: str = "full", collected: str
         "head_sha": f"sha{run_id}",
         "job": "test-shard",
         "shard": "1",
-        "scope": scope,
-        "tests_collected": collected,
+        "tests_run": ran,
         "recorded_at": f"2999-01-01T00:00:0{run_id}Z",
     }
 
@@ -56,7 +55,7 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
         result("1", "tests/test_c.py::test_explained", "failed"),
     ]
     write_table(tmp_path, "test_results", results)
-    write_table(tmp_path, "test_runs", [run_row("1"), run_row("2"), run_row("3"), run_row("4", scope="selected")])
+    write_table(tmp_path, "test_runs", [run_row("1"), run_row("2"), run_row("3"), run_row("4", ran="0")])
     write_table(
         tmp_path,
         "changed_files",
@@ -154,24 +153,31 @@ def test_slices_without_a_declared_bucket_are_read_only_from_one_bucket_with_the
         slice_requests("t", one, "tok", "declared")
 
 
-def test_a_run_counts_the_failures_of_its_latest_complete_full_attempt_only() -> None:
-    def attempt(
-        number: str, complete: bool = True, scope_jobs: frozenset = frozenset({("j", "1")})
-    ) -> flakiness_score.Attempt:
-        return flakiness_score.Attempt("1", number, "schedule", "a" * 40, "", f"0{number}", set(scope_jobs), complete)
+def test_a_run_counts_the_failures_of_its_latest_complete_attempt_and_keeps_a_cut_short_runs_own() -> None:
+    both = {("j", "1"), ("j", "2")}
 
-    def failure(number: str, job: str = "j") -> flakiness_score.Result:
-        return flakiness_score.Result("1", number, "schedule", "a" * 40, "", job, "1", "failed", False, "01")
+    def attempt(run_id: str, number: str, jobs: set[tuple[str, str]]) -> flakiness_score.Attempt:
+        return flakiness_score.Attempt(run_id, number, "schedule", "a" * 40, "", f"0{number}", jobs)
 
-    index = flakiness_score.RunIndex([attempt("1"), attempt("2"), attempt("3", complete=False)])
+    def failure(run_id: str, number: str) -> flakiness_score.Result:
+        return flakiness_score.Result(run_id, number, "schedule", "a" * 40, "", "j", "1", "failed", False, "01")
+
+    index = flakiness_score.RunIndex(
+        [
+            attempt("1", "1", both),
+            attempt("1", "2", both),
+            attempt("1", "3", {("j", "1")}),
+            attempt("2", "1", {("j", "1")}),
+        ]
+    )
     by_test = {
-        "t/test_x.py::fixed_by_rerun": [failure("1")],
-        "t/test_y.py::still_failing": [failure("2")],
-        "t/test_z.py::cut_short": [failure("3")],
-        "t/test_w.py::selected_job": [failure("2", job="selected")],
+        "t/test_x.py::fixed_by_rerun": [failure("1", "1")],
+        "t/test_y.py::still_failing": [failure("1", "2")],
+        "t/test_z.py::cut_short_rerun": [failure("1", "3")],
+        "t/test_w.py::missing_shard_run": [failure("2", "1")],
     }
-    (collected,) = shadow_recall.collect_runs(by_test, index, frozenset({"schedule"}))
-    assert collected.failing == {"t/test_y.py::still_failing"}
+    collected = {run.run_id: run.failing for run in shadow_recall.collect_runs(by_test, index, frozenset({"schedule"}))}
+    assert collected == {"1": {"t/test_y.py::still_failing"}, "2": {"t/test_w.py::missing_shard_run"}}
 
 
 @pytest.mark.parametrize(

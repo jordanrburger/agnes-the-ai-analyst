@@ -78,9 +78,7 @@ def test_only_failures_and_rerun_recoveries_become_result_rows_and_every_shard_g
     }
     by_job = {row["job"]: row for row in runs}
     assert set(by_job) == {"test-pg", "cq-plus-shard"}
-    assert by_job["test-pg"]["scope"] == "selected"
-    assert by_job["cq-plus-shard"]["scope"] == "full"
-    assert by_job["test-pg"]["tests_collected"] == "5"
+    assert by_job["test-pg"]["tests_run"] == "5"
     assert by_job["test-pg"]["tests_failed"] == "2"
     assert by_job["test-pg"]["tests_passed_on_rerun"] == "1"
 
