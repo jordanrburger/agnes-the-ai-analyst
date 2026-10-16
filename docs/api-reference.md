@@ -4031,27 +4031,6 @@ section of `/api/admin/server-config`; a patch carrying `api_token` or
 - /api/admin/jira-secrets
 - /api/admin/jira-secrets/{name}
 
-### `/api/admin/chat/openai-key` - OpenAI chat key (native runtime)
-
-Admin-only, write-only vault slot for the OpenAI API key the native chat
-runtime's OpenAI Agents harness uses, stored as `system_secrets` row
-`chat/openai_api_key`. Served only while the `native_agent_runtime` switch
-(`features.native_agent_runtime`) is on — off, every method answers 404
-`native_agent_runtime_disabled` and the row is never read. `GET` returns
-presence only (`{"configured": bool}`), never the value; `PUT` with
-`{"value": "..."}` stores or rotates it (204; 400 for an empty value, 409
-`vault_key_not_configured` without `AGNES_VAULT_KEY`); `DELETE` clears it
-(204). Read per model call by the OpenAI broker (`/api/broker/openai/v1/*`,
-a sandbox→server relay route, not a public API), so a rotation applies to the
-next call without a restart. Audit actions `chat.openai_key.read` and
-`chat.openai_key.update`, never carrying the value. CLI: `agnes admin
-openai-key status|set|clear` (the value comes from a hidden prompt or stdin,
-never argv). Deliberately not MCP-exposed. Only meaningful with
-`chat.provider: docker` and `chat.harness: openai-agents`; the default Claude
-Agent SDK harness needs no OpenAI key.
-
-- /api/admin/chat/openai-key
-
 ### `/api/admin/voice-secrets` - voice-call secret management
 
 Admin-only, write-only vault for the three voice-call secrets: `gemini_api_key`

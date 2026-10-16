@@ -1358,7 +1358,7 @@ def _record_completion(
             logger.warning(
                 "broker: streamed completion cut (provider=%s, model=%s, bytes_forwarded=%s, "
                 "classification=%s, upstream_error_type=%s)",
-                "gcp.vertex_ai" if upstream == "vertex" else "openai" if upstream == "openai" else "anthropic",
+                "gcp.vertex_ai" if upstream == "vertex" else "anthropic",
                 _loggable_model((usage or {}).get("model") or summary.model or model_requested),
                 bytes_forwarded,
                 incomplete_error_type,
@@ -1379,7 +1379,7 @@ def _record_completion(
         record = build_record(
             kind="completion",
             context=context,
-            provider="gcp.vertex_ai" if upstream == "vertex" else "openai" if upstream == "openai" else "anthropic",
+            provider="gcp.vertex_ai" if upstream == "vertex" else "anthropic",
             upstream=upstream,
             model_requested=model_requested,
             model_response=(usage or {}).get("model") or summary.model,

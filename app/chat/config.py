@@ -54,8 +54,6 @@ class ChatConfig:
     # (app/chat/harness.py seam; validated against APPROVED_HARNESSES at
     # boot). ``claude-code`` is the only production harness today.
     harness: str = "claude-code"
-    llm_api: str = "responses"
-    llm_model: str = ""
     concurrency_per_user: int = 3
     idle_ttl_seconds: int = 30 * 60
     per_tool_call_seconds: int = 90
@@ -672,8 +670,6 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         bootstrap_marketplace=_resolve_chat_bootstrap_marketplace(raw),
         llm_auth=_raw_str(raw.get("llm") or {}, "auth", "api_key").lower(),
         llm_provider=_raw_str(raw.get("llm") or {}, "provider", "anthropic").lower(),
-        llm_model=_raw_str(raw.get("llm") or {}, "model", ""),
-        llm_api=_raw_str(raw.get("llm") or {}, "api", "responses"),
         vertex_project_id=_raw_str(_raw_llm_vertex(raw), "project_id", ""),
         vertex_region=_raw_str(_raw_llm_vertex(raw), "region", "").lower(),
         agent_api_utility_models=list(raw.get("agent_api_utility_models") or []),

@@ -401,15 +401,6 @@ class TestMarketplaceCommands:
 
         assert out == [{"name": "kbl:kbl-ship", "description": "Ship it.", "source": "marketplace"}]
 
-    def test_skills_delivery_offers_no_plugin_commands(self, db_conn, tmp_path, monkeypatch):
-        from app.chat.skills_catalog import DELIVERY_SKILLS
-
-        self._seed(db_conn, tmp_path, monkeypatch)
-
-        out = list_marketplace_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_SKILLS)
-
-        assert out == []
-
     def test_delivery_none_offers_no_commands(self, db_conn, tmp_path, monkeypatch):
         from app.chat.skills_catalog import DELIVERY_NONE
 
@@ -435,7 +426,6 @@ class TestMarketplaceCommands:
 
         assert merged_commands(db_conn, {"id": "u1"}) == []
 
-
     def test_flattened_delivery_leaves_the_command_bare(self, db_conn, tmp_path, monkeypatch):
         """kai-agent gets loose project files, where a command has no plugin
         namespace to be reached through."""
@@ -446,7 +436,6 @@ class TestMarketplaceCommands:
         out = list_marketplace_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_PROJECT)
 
         assert [c["name"] for c in out] == ["kbl-ship"]
-
 
 
 # ---------------------------------------------------------------------------
@@ -482,12 +471,6 @@ class TestMarketplaceDelivery:
 
         assert marketplace_delivery(_Cfg(True, "docker")) == DELIVERY_PLUGIN
 
-    def test_openai_harness_delivers_skills(self):
-        from app.chat.skills_catalog import DELIVERY_SKILLS, marketplace_delivery
-
-        assert marketplace_delivery(_Cfg(True, harness="openai-agents")) == DELIVERY_SKILLS
-
-
     def test_the_embedded_engine_gets_flattened_components(self):
         """kai-agent runs the agent in a sandbox Agnes never enters, so a plugin
         install (which writes the CLI's HOME registry) is out of reach; the
@@ -495,7 +478,6 @@ class TestMarketplaceDelivery:
         from app.chat.skills_catalog import DELIVERY_PROJECT, marketplace_delivery
 
         assert marketplace_delivery(_Cfg(True, "kai-agent")) == DELIVERY_PROJECT
-
 
 
 class TestMenuNeverOffersAnUndeliveredSkill:
@@ -524,26 +506,6 @@ class TestMenuNeverOffersAnUndeliveredSkill:
 
         assert [s["name"] for s in out] == ["bundled-one"]
 
-    def test_delivery_skills_offers_them(self, db_conn, tmp_path, monkeypatch):
-        from app.chat.skills_catalog import DELIVERY_SKILLS
-
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        _register_marketplace(db_conn, id="mkt", plugins=[{"name": "p1", "version": "1.0"}])
-        _make_user(db_conn, user_id="u1", email="u1@x")
-        _grant_and_subscribe(db_conn, user_id="u1", marketplace="mkt", plugin="p1")
-
-        from app.utils import get_marketplaces_dir
-
-        _write_skill_md(
-            get_marketplaces_dir() / "mkt" / "plugins" / "p1" / "skills" / "keboola-cli" / "SKILL.md",
-            name="keboola-cli",
-        )
-
-        out = merged_skills(tmp_path / "empty", db_conn, {"id": "u1"}, delivery=DELIVERY_SKILLS)
-
-        assert [s["name"] for s in out] == ["keboola-cli"]
-
-
     def test_delivery_project_offers_them(self, db_conn, tmp_path, monkeypatch):
         from app.chat.skills_catalog import DELIVERY_PROJECT
 
@@ -562,7 +524,6 @@ class TestMenuNeverOffersAnUndeliveredSkill:
         out = merged_skills(tmp_path / "empty", db_conn, {"id": "u1"}, delivery=DELIVERY_PROJECT)
 
         assert [s["name"] for s in out] == ["keboola-cli"]
-
 
 
 class TestSkillNamesStayBare:

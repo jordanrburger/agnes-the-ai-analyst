@@ -1689,7 +1689,7 @@ class AgentRunEndDetailOut(BaseModel):
     """What the engine reported when the turn ended. Only closed vocabularies and
     counts; never message text, tool names or error strings."""
 
-    engine: Literal["claude-code", "openai-agents", "kai-agent"] | None = None
+    engine: Literal["claude-code", "kai-agent"] | None = None
     local_cause: str | None = None
     result_subtype: str | None = None
     stop_reason: str | None = None

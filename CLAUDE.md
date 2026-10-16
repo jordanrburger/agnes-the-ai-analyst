@@ -207,16 +207,11 @@ Design:
 Two chat providers share one web/Slack surface, chosen per instance by the
 `chat_provider` switch (`chat.provider` / `AGNES_CHAT_PROVIDER`, default
 `kai-agent`, restart effect): the embedded kai-agent engine, which owns its
-agent loop and remote sandbox, and `docker`, the native runtime — the SDK
-runs inside a container the apps-runner sidecar spawns, while Agnes keeps
-identity, broker credentials, live grants, model pinning, budgets, usage and
-conversation replay. The harness inside that container is `claude-code` by
-default or `openai-agents` (`chat.harness`; refused at boot on any provider
-but docker, and its broker + key routes sit behind the `native_agent_runtime`
-switch). `chat.llm.model` is resolved per turn; a pinned agent model wins.
-OpenAI's key is vault row `chat/openai_api_key`, managed through
-`/api/admin/chat/openai-key` and `agnes admin openai-key`; never add a key to
-sandbox or deployment environment inputs.
+agent loop and remote sandbox, and `docker`, the native runtime — the Claude
+Agent SDK runs inside a container the apps-runner sidecar spawns, while Agnes
+keeps identity, broker credentials, live grants, model pinning, budgets, usage
+and conversation replay. `chat.llm.model` is resolved per turn; a pinned
+agent model wins.
 
 **Everything native is gated on the provider shape** — `provides_own_credentials
 is not True` in `ChatManager`, `native_session_context` in `WorkdirManager` —
@@ -241,8 +236,10 @@ workspace tarball carries the host `outputs/`. A docker-born `chat_<hex>` id
 reaches the engine under `engine_chat_key`'s uuid5 alias in every route,
 `body.id` and the token's `scope_id` (the engine binds the token to the chat
 it names); the host keeps keying the session, tickets and files by the Agnes
-id. The handoff never deletes a row or object; what it cannot recover is a
-file that only ever existed inside an engine sandbox. Operator notes:
+id. The decisions are read from durable facts — the id shape and per-chat
+markers under `DATA_DIR/chat_runtime/` — never from per-process memory. The
+handoff never deletes a row or object; what it cannot recover is a file that
+only ever existed inside an engine sandbox. Operator notes:
 [`docs/cloud-chat.md`](docs/cloud-chat.md).
 
 ### Artifacts

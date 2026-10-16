@@ -397,77 +397,11 @@ def _generate_title_sync(
     return _strip_title("".join(parts))
 
 
-async def _generate_openai_title(user_message: str, session_id: str | None) -> str | None:
-    from openai import AsyncOpenAI
-
-    from app.api.broker_openai import resolve_upstream
-    from app.instance_config import get_value
-    from app.switches import switch_value
-    from src.observability import llm_context, trace_generation
-
-    if not switch_value("native_agent_runtime"):
-        # The switch's promise is that no OpenAI credential is read while it
-        # is off; the title is a convenience, not worth breaking that.
-        return None
-    settings = get_value("chat", "llm", default={})
-    if not isinstance(settings, dict) or not settings.get("model"):
-        return None
-    api = settings.get("api", "responses")
-    model = settings["model"]
-    try:
-        url, key, provider = await resolve_upstream(api)
-        suffix = "chat/completions" if api == "chat_completions" else "responses"
-        async with AsyncOpenAI(api_key=key, base_url=url.removesuffix(suffix), max_retries=0, timeout=8.0) as client:
-            with (
-                llm_context(workload="auto_title", subject_id=session_id),
-                trace_generation(
-                    provider="gcp.vertex_ai" if provider == "vertex" else "openai",
-                    model=model,
-                    purpose="auto_title",
-                ) as cap,
-            ):
-                cap.set_input(user_message)
-                if api == "chat_completions":
-                    response = await client.chat.completions.create(
-                        model=model,
-                        max_tokens=256,
-                        store=False,
-                        messages=[
-                            {"role": "system", "content": _SYSTEM_PROMPT},
-                            {"role": "user", "content": _title_request(user_message)},
-                        ],
-                    )
-                    cap.set_output_from_openai(response)
-                    text = response.choices[0].message.content if response.choices else None
-                else:
-                    response = await client.responses.create(
-                        model=model,
-                        max_output_tokens=256,
-                        store=False,
-                        instructions=_SYSTEM_PROMPT,
-                        input=_title_request(user_message),
-                    )
-                    text = response.output_text
-                    cap.completion_text = text
-                    cap.completion_chars = len(text)
-                    cap.model_response = response.model
-                    if response.usage:
-                        cached = response.usage.input_tokens_details.cached_tokens
-                        cap.input_tokens = max(0, response.usage.input_tokens - cached)
-                        cap.cache_read_tokens = cached
-                        cap.output_tokens = response.usage.output_tokens
-                return _strip_title(text or "")
-    except Exception:
-        logger.warning("auto-title model call failed; using the message title", exc_info=True)
-        return None
-
-
 async def generate_title(
     user_message: str,
     *,
     llm_auth: str = "api_key",
     llm_provider: str = "anthropic",
-    harness: str = "claude-code",
     vertex: tuple[str, str] | None = None,
     session_id: str | None = None,
 ) -> str | None:
@@ -491,9 +425,6 @@ async def generate_title(
     if not user_message or not user_message.strip():
         return None
     import asyncio
-
-    if harness == "openai-agents":
-        return await _generate_openai_title(user_message, session_id)
 
     if llm_provider == "vertex":
         # The caller (manager) passes chat.llm.vertex.* directly; fall back

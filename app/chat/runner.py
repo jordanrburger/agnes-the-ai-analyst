@@ -4769,8 +4769,6 @@ async def _start_relay() -> int:
     os.environ["AGNES_SERVER_BASE"] = f"http://127.0.0.1:{port}"
     os.environ["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{port}/anthropic"
     os.environ["ANTHROPIC_API_KEY"] = "sk-dummy-broker"
-    os.environ["OPENAI_BASE_URL"] = f"http://127.0.0.1:{port}/openai/v1"
-    os.environ["OPENAI_API_KEY"] = "agnes-broker"
     # Vertex mode (AGNES_LLM_PROVIDER=vertex, set by the manager from
     # chat.llm.provider): flip the CLI into Claude Code's documented
     # LLM-gateway pattern for Vertex — it then emits native Vertex request
@@ -4830,22 +4828,7 @@ def _harness_registry() -> dict:
     """id → session-loop registry (the runner-side half of the
     ``app/chat/harness.py`` seam — this file runs standalone in the
     sandbox, so the registry lives here, not there)."""
-    return {"claude-code": _real_agent_loop, "openai-agents": _openai_agent_loop}
-
-
-async def _openai_agent_loop(
-    queue, workdir, *, tool_calls_per_turn=50, gate=None, question_gate=None, stop_signal=None
-):
-    from app.chat.openai_runner import openai_agent_loop
-
-    await openai_agent_loop(
-        queue,
-        workdir,
-        tool_calls_per_turn=tool_calls_per_turn,
-        gate=gate,
-        question_gate=question_gate,
-        stop_signal=stop_signal,
-    )
+    return {"claude-code": _real_agent_loop}
 
 
 def _select_harness(requested: str | None):

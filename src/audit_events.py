@@ -3181,8 +3181,6 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "A conversation last run by the other chat runtime continued on the instance's current one after a provider switch.",
     ),
-    "chat.openai_key.read": AuditEvent("chat.openai_key.read", "read", "OpenAI chat key presence was read."),
-    "chat.openai_key.update": AuditEvent("chat.openai_key.update", "mutation", "The OpenAI chat key was changed."),
     "kai.e2b_key.set": AuditEvent(
         "kai.e2b_key.set",
         "mutation",

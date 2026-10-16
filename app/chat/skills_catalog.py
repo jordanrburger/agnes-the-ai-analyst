@@ -84,13 +84,8 @@ BUNDLED_TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "app" / "initial_wo
 #:               still arrives; the plugin namespace does not.
 #: ``none``    — ``chat.bootstrap_marketplace`` is off; nothing is delivered, so
 #:               the menu must not offer anything from the marketplace.
-#: ``skills``  — docker with the ``openai-agents`` harness: that SDK installs
-#:               no Claude Code plugins, so only the skill directories are
-#:               delivered (``app/chat/openai_runner.py``) and the composer
-#:               offers skills but no plugin commands.
 DELIVERY_PLUGIN = "plugin"
 DELIVERY_PROJECT = "project"
-DELIVERY_SKILLS = "skills"
 DELIVERY_NONE = "none"
 
 #: Providers Agnes cannot run a CLI inside — the workspace payload is the only
@@ -116,10 +111,7 @@ def marketplace_delivery(chat_config: object) -> str:
     if chat_config is None or not getattr(chat_config, "bootstrap_marketplace", False):
         return DELIVERY_NONE
     provider = str(getattr(chat_config, "provider", "") or "").strip().lower()
-    if provider in _FLATTENED_DELIVERY_PROVIDERS:
-        return DELIVERY_PROJECT
-    harness = str(getattr(chat_config, "harness", "claude-code") or "claude-code").strip().lower()
-    return {"claude-code": DELIVERY_PLUGIN, "openai-agents": DELIVERY_SKILLS}.get(harness, DELIVERY_NONE)
+    return DELIVERY_PROJECT if provider in _FLATTENED_DELIVERY_PROVIDERS else DELIVERY_PLUGIN
 
 
 def list_bundled_skills(bundled_template_dir: Path) -> list[dict]:
@@ -296,12 +288,8 @@ def list_marketplace_commands(
     would insert a token nothing resolves. They ARE delivered.
 
     :data:`DELIVERY_NONE` is handled by the caller (:func:`merged_commands`),
-    which omits the whole source; :data:`DELIVERY_SKILLS` lists nothing here
-    either, because a harness that installs no plugin has no command to
-    answer the token with.
+    which omits the whole source.
     """
-    if delivery not in (DELIVERY_PLUGIN, DELIVERY_PROJECT):
-        return []
     out: list[dict] = []
     for plugin in resolve_user_marketplace(conn, user):
         namespace = plugin.get("manifest_name") or plugin.get("original_name") or ""
@@ -339,7 +327,7 @@ def merged_commands(
     A failure to list degrades to an empty list with a warning, matching
     ``merged_skills``: a broken marketplace must not empty the whole menu.
     """
-    if delivery not in (DELIVERY_PLUGIN, DELIVERY_PROJECT):
+    if delivery == DELIVERY_NONE:
         return []
     try:
         commands = list_marketplace_commands(conn, user, delivery=delivery)

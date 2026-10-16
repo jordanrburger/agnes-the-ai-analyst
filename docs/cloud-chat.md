@@ -342,20 +342,12 @@ chat), passed to the runner as `AGNES_HARNESS`, and resolved there
 against the runner's own id→loop registry (an *inherited* unknown id —
 version-skewed sandbox — degrades to the default with a stderr warning
 instead of crashing). `claude-code` (the claude-agent-sdk CLI) is the
-default and the only harness with the full plugin ecosystem — skills,
-marketplace re-serving, hooks, subagents. `openai-agents` (the OpenAI
-Agents SDK) is an opt-in alternative for the `docker` provider: it runs the
-same session loop against the same scoped tools and approval gates, delivers
-a plugin's skills as files (no plugin commands, hooks or agent templates),
-and calls its model through the server-side OpenAI broker — either the
-OpenAI Responses API with the vault key `chat/openai_api_key`
-(`/api/admin/chat/openai-key`, `agnes admin openai-key`) or, with
-`chat.llm.provider: vertex` and `chat.llm.api: chat_completions`, Google
-Vertex through server ADC. Both the broker and the key route exist only
-while the `native_agent_runtime` switch is on, and the boot gate refuses
-`chat.harness: openai-agents` on any provider but `docker` (the kai-agent
-engine owns its own agent loop). `chat.llm.model` is read per turn; an
-agent's pinned model wins.
+only production harness; the platform deliberately leans on its
+ecosystem — skills, marketplace re-serving, hooks — so a second adapter
+is a when-needed decision, not a roadmap item. The seam exists so that
+decision doesn't require an architecture change. (The seam governs the
+native sandbox runner, i.e. the `docker` provider; the kai-agent engine
+owns its own agent loop.)
 
 ### Marketplace plugins in a chat session
 

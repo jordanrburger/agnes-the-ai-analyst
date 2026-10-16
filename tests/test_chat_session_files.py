@@ -1229,7 +1229,7 @@ def test_thumb_releases_its_permit_after_every_outcome(
 
 @pytest.mark.parametrize(
     "relative",
-    ["openai-session.sqlite3", "openai-session.sqlite3-wal", "openai-session.sqlite3-shm", "skills/example/SKILL.md"],
+    ["native-session.sqlite3", "native-session.sqlite3-wal", "native-session.sqlite3-shm", "skills/example/SKILL.md"],
 )
 def test_native_runtime_state_is_not_a_deliverable(client: TestClient, session_dir: Path, relative: str) -> None:
     private = session_dir / ".agnes" / relative

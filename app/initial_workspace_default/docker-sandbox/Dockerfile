@@ -127,7 +127,6 @@ RUN npm install -g @anthropic-ai/claude-code@2.1.286
 # chain lever this image must not hand a plugin author.
 RUN pip install --no-cache-dir \
     "claude-agent-sdk==0.2.163" \
-    "openai-agents==0.24.0" \
     "mcp>=2.3.0,<3" \
     "duckdb>=1.5.2" \
     "httpx>=0.27.0" \

@@ -11,13 +11,6 @@
   conversation's `outputs/`. Audited as `chat.runtime_handoff`. Files that only
   ever existed inside an engine sandbox and were never written to `outputs/`
   cannot be recovered once that sandbox is gone.
-- OpenAI Agents SDK as an opt-in harness for the `docker` provider
-  (`chat.harness: openai-agents`, behind the `native_agent_runtime` switch):
-  a server-held OpenAI key (`/api/admin/chat/openai-key`, `agnes admin
-  openai-key`), the server-side OpenAI broker the sandbox relays model calls
-  through, explicit model selection, scoped tools and local session state. An
-  explicit Vertex Chat Completions adapter uses server ADC. Refused at boot on
-  any other provider.
 
 ### Changed
 - `docker` provider only: personal memory and filtered data context are
@@ -26,7 +19,7 @@
   staged CLI wheel without compiling every module up front. The `kai-agent`
   provider and its default are unchanged.
 - `claude-agent-sdk` now requires 0.2.163 or newer (the runner relies on its
-  hooks and task-stop API); `openai-agents` joins the server extra.
+  hooks and task-stop API).
 
 ### Fixed
 - `docker` provider: Claude applies the configured Bash deadline and default
@@ -47,7 +40,5 @@
 - Sandbox discovery, orphan cleanup and capacity accounting are scoped to the
   instance's Docker networks, so a same-name container on another instance's
   network is not replaced. Upgrade apps-runner together with the application.
-- OpenAI budget refusals finish the UI turn without crashing the runner;
-  streaming and cached responses keep valid headers with newer Starlette
-  versions; private SDK history is excluded from session file access; the
-  sandbox's Node.js version meets the pinned Claude CLI's requirement.
+- Private SDK history is excluded from session file access; the sandbox's
+  Node.js version meets the pinned Claude CLI's requirement.

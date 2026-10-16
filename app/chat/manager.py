@@ -8032,7 +8032,6 @@ class ChatManager:
                     from app.instance_config import get_value
 
                     frame["model"] = await asyncio.to_thread(runner_model, live.agent_id)
-                    frame["llm_api"] = get_value("chat", "llm", "api", default="responses")
                 if response_format is not None:
                     frame["response_format"] = response_format
                 payload = json.dumps(frame) + "\n"
@@ -10519,7 +10518,6 @@ class ChatManager:
                         first_user,
                         llm_auth=self._config.llm_auth,
                         llm_provider=getattr(self._config, "llm_provider", "anthropic"),
-                        harness=getattr(self._config, "harness", "claude-code"),
                         vertex=(
                             getattr(self._config, "vertex_project_id", ""),
                             getattr(self._config, "vertex_region", ""),

@@ -42,21 +42,6 @@ def _reset_coordination():
     reset_coordination_for_tests()
 
 
-def test_openai_harness_titles_through_selected_service(monkeypatch):
-    selected = AsyncMock(return_value="Native service title")
-    anthropic_call = MagicMock(side_effect=AssertionError("wrong provider"))
-    monkeypatch.setattr(auto_title, "_generate_openai_title", selected)
-    monkeypatch.setattr(auto_title, "_generate_title_sync", anthropic_call)
-    result = asyncio.run(
-        auto_title.generate_title(
-            "Investigate revenue", harness="openai-agents", llm_provider="vertex", session_id="chat-1"
-        )
-    )
-    assert result == "Native service title"
-    selected.assert_awaited_once_with("Investigate revenue", "chat-1")
-    anthropic_call.assert_not_called()
-
-
 # --- _strip_title ------------------------------------------------------------
 
 

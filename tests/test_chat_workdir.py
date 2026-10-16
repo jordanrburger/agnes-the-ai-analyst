@@ -885,13 +885,26 @@ def test_profiled_session_keeps_the_rest_of_dot_claude(workdir_mgr: WorkdirManag
     assert (sdir / ".claude" / "hooks" / "on_start.sh").exists()
 
 
+def _delivered_skill_names(sdir: Path) -> set[str]:
+    """Skill names a Claude Code session resolves from its workspace: the
+    session's own ``.claude/skills`` plus every delivered marketplace plugin's
+    skills (``.claude/agnes-marketplace/plugins/<plugin>/skills/<skill>``)."""
+    names: set[str] = set()
+    skills = sdir / ".claude" / "skills"
+    if skills.is_dir():
+        names.update(p.name for p in skills.iterdir() if (p / "SKILL.md").is_file())
+    plugins = sdir / ".claude" / "agnes-marketplace" / "plugins"
+    if plugins.is_dir():
+        for plugin in plugins.iterdir():
+            tree = plugin / "skills"
+            if tree.is_dir():
+                names.update(p.name for p in tree.iterdir() if (p / "SKILL.md").is_file())
+    return names
+
+
 def test_unprofiled_session_still_sees_workspace_skills(workdir_mgr: WorkdirManager, monkeypatch):
-    import asyncio
 
-    from agents.sandbox import Manifest, SandboxPathGrant
-
-    from app.chat import openai_runner, session_context, skills_catalog
-    from app.chat.native_processes import NativeSandboxClient
+    from app.chat import session_context, skills_catalog
     from app.chat.types import Surface
 
     names = ["old"]
@@ -928,18 +941,8 @@ def test_unprofiled_session_still_sees_workspace_skills(workdir_mgr: WorkdirMana
     settings["enabledPlugins"]["local@other"] = True
     (sdir / ".claude/settings.json").write_text(json.dumps(settings))
 
-    async def delivered():
-        skills = openai_runner._skills(sdir)
-        manifest = Manifest(root=str(sdir), extra_path_grants=(SandboxPathGrant(path=str(sdir)),))
-        sandbox = await NativeSandboxClient().create(manifest=skills.process_manifest(manifest))
-        try:
-            await skills.from_.apply(sandbox, sdir / skills.skills_path, sdir)
-            skills.bind(sandbox)
-            return {item.name for item in await skills._resolve_runtime_metadata(manifest)}
-        finally:
-            await sandbox.shutdown()
-
-    assert "old" in asyncio.run(delivered())
+    assert "old" in _delivered_skill_names(sdir)
+    (sdir / ".agnes").mkdir(exist_ok=True)
     (sdir / ".agnes/history-preserved").write_text("Private session state")
     names[:] = ["new"]
     workdir_mgr.ensure_user_workdir("u@x")
@@ -954,7 +957,7 @@ def test_unprofiled_session_still_sees_workspace_skills(workdir_mgr: WorkdirMana
     assert {item["name"] for item in skills_catalog.list_marketplace_skills(workdir_mgr._repo._conn, {})} == {"new"}
     assert not (sdir / ".claude/agnes-marketplace/plugins/old").exists()
     assert (sdir / ".claude/agnes-marketplace/plugins/new/skills/new/SKILL.md").is_file()
-    assert asyncio.run(delivered()) == {"new", "draft", "agnes-web-guide"}
+    assert _delivered_skill_names(sdir) == {"new", "draft", "agnes-web-guide"}
     assert _settings(sdir)["enabledPlugins"] == {"new@agnes": True, "local@other": True}
     assert _settings(sdir)["permissions"] == {"deny": ["Bash(rm:*)"]}
     assert (sdir / ".claude/rules/private.md").read_text() == "Private context"
@@ -965,12 +968,12 @@ def test_unprofiled_session_still_sees_workspace_skills(workdir_mgr: WorkdirMana
     workdir_mgr.ensure_user_workdir("u@x")
     workdir_mgr.prepare_session_dir("u@x", row.id)
     assert not (sdir / ".claude/agnes-marketplace").exists()
-    assert asyncio.run(delivered()) == {"draft", "agnes-web-guide"}
+    assert _delivered_skill_names(sdir) == {"draft", "agnes-web-guide"}
     assert _settings(sdir)["enabledPlugins"] == {"local@other": True}
     import shutil
 
     shutil.rmtree(sdir / ".claude/skills")
-    assert openai_runner._skills(sdir) is None
+    assert _delivered_skill_names(sdir) == set()
     assert not (sdir / ".agnes/skills").exists()
     assert (sdir / ".agnes/history-preserved").read_text() == "Private session state"
 
@@ -1046,7 +1049,7 @@ def test_session_context_rules_cannot_modify_a_shared_workspace(tmp_path, monkey
 def test_native_context_materializes_linked_prompts_before_scoped_docker_mount(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from app.chat import openai_runner, runner, session_context
+    from app.chat import runner, session_context
     from app.chat.docker_provider import DockerSandboxProvider
 
     workspace = tmp_path / "users" / "reader" / "workspace"
@@ -1070,10 +1073,9 @@ def test_native_context_materializes_linked_prompts_before_scoped_docker_mount(t
     assert str(workspace) not in {mount["target"] for mount in provider._mounts(session_dir)}
     assert not (session_dir / "CLAUDE.md").is_symlink()
     assert not (session_dir / "CLAUDE.local.md").is_symlink()
-    text = openai_runner._instructions(session_dir, False)
-    assert "Shared root instructions" in text
-    assert "Personal preferences" in text
-    assert "Scoped note" in text
+    assert (session_dir / "CLAUDE.md").read_text() == "Shared root instructions"
+    assert (session_dir / "CLAUDE.local.md").read_text() == "Personal preferences"
+    assert (session_dir / ".claude" / "rules" / "km_scoped.md").read_bytes() == b"Scoped note"
 
 
 def test_native_prompt_materialization_rejects_unexpected_links(tmp_path, monkeypatch):
@@ -1107,7 +1109,6 @@ def test_session_marketplace_refresh_refuses_links_before_replacing_files(tmp_pa
     import os
     import shutil
 
-    from app.chat.openai_runner import _skills
     from app.chat.session_context import refresh_session_marketplace
 
     workspace = tmp_path / "workspace"
@@ -1148,7 +1149,6 @@ def test_session_marketplace_refresh_refuses_links_before_replacing_files(tmp_pa
             return original_rmtree(path, *args, **kwargs)
 
         monkeypatch.setattr(shutil, "rmtree", swap_private)
-        _skills(session.resolve())
         assert (external / "skills/private.txt").read_text() == "External skills"
         return
     elif linked == "source-child":
@@ -1181,15 +1181,11 @@ def test_session_marketplace_refresh_refuses_links_before_replacing_files(tmp_pa
 
 @pytest.mark.parametrize("profile_name", [None, "agent-builder"])
 def test_agent_marketplace_delivery_uses_live_selected_scope(workdir_mgr, tmp_path, monkeypatch, profile_name):
-    import asyncio
     import shutil
     from types import SimpleNamespace
 
-    from agents.sandbox import Manifest, SandboxPathGrant
-
-    from app.chat import agent_profile, openai_runner, session_context
+    from app.chat import agent_profile, session_context
     from app.chat.marketplace_payload import export_marketplace_tree
-    from app.chat.native_processes import NativeSandboxClient
     from app.chat.profiles import get_profile
     from app.chat.types import Surface
     from src import agent_scope_intersection, marketplace_filter
@@ -1277,35 +1273,21 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(workdir_mgr, tmp_pa
 
     monkeypatch.setattr(shutil, "copytree", scoped_copy)
 
-    async def metadata(sdir):
-        skills = openai_runner._skills(sdir)
-        if skills is None:
-            return set()
-        manifest = Manifest(root=str(sdir), extra_path_grants=(SandboxPathGrant(path=str(sdir)),))
-        sandbox = await NativeSandboxClient().create(manifest=skills.process_manifest(manifest))
-        try:
-            await skills.from_.apply(sandbox, sdir / skills.skills_path, sdir)
-            skills.bind(sandbox)
-            return {item.name for item in await skills._resolve_runtime_metadata(manifest)}
-        finally:
-            await sandbox.shutdown()
-
     for expected in ("allowed", "excluded"):
         agents.set_scope("scoped-agent", [("plugin", f"fixture/{expected}")])
         sdir = workdir_mgr.prepare_session_dir("owner@x", row.id, profile=profile).resolve()
         manifest = json.loads((sdir / ".claude/agnes-marketplace/.claude-plugin/marketplace.json").read_text())
         assert {p["name"] for p in manifest["plugins"]} == {expected}
         assert _settings(sdir)["enabledPlugins"] == {f"{expected}@agnes": True}
-        names = asyncio.run(metadata(sdir))
-        assert names & {"allowed", "excluded"} == {expected}
+        assert _delivered_skill_names(sdir) & {"allowed", "excluded"} == {expected}
         if profile:
             assert (sdir / "CLAUDE.md").read_text() == profile.claude_md
         fresh = workdir_mgr._repo.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
         fresh_dir = workdir_mgr.prepare_session_dir("owner@x", fresh.id, profile=profile).resolve()
-        assert asyncio.run(metadata(fresh_dir)) & {"allowed", "excluded"} == {expected}
+        assert _delivered_skill_names(fresh_dir) & {"allowed", "excluded"} == {expected}
     agents.update("scoped-agent", plugins_mode="all")
     workdir_mgr.refresh_session_marketplace(row, sdir)
-    assert asyncio.run(metadata(sdir)) & {"allowed", "excluded"} == {"allowed", "excluded"}
+    assert _delivered_skill_names(sdir) & {"allowed", "excluded"} == {"allowed", "excluded"}
     agents.update("scoped-agent", plugins_mode="selected")
     agents.set_scope("scoped-agent", [])
     workdir_mgr.refresh_session_marketplace(row, sdir)
@@ -1313,7 +1295,7 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(workdir_mgr, tmp_pa
     agents.soft_delete("scoped-agent")
     workdir_mgr.prepare_session_dir("owner@x", row.id, profile=profile)
     assert not (sdir / ".claude/agnes-marketplace").exists()
-    assert asyncio.run(metadata(sdir)).isdisjoint({"allowed", "excluded"})
+    assert _delivered_skill_names(sdir).isdisjoint({"allowed", "excluded"})
 
 
 def test_without_native_session_context_a_session_row_keeps_the_workspace_symlinks(tmp_path: Path, monkeypatch):

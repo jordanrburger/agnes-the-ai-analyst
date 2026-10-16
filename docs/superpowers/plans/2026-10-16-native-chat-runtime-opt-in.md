@@ -16,9 +16,8 @@ data loss. Where the spec says "remove Kai", this decision wins.
 
 **Feature flag:** the existing Switch `chat_provider` (`chat.provider`,
 `AGNES_CHAT_PROVIDER`; default `kai-agent`, restart effect). `docker` is the
-native runtime. The OpenAI Agents harness additionally needs
-`features.native_agent_runtime` (registered as a Switch in Task 4) and
-`chat.harness: openai-agents`.
+native runtime. (The exploration's OpenAI Agents harness was dropped from the
+PR on 2026-10-16 at the user's request; it stays in the Codex worktree history.)
 
 **Baseline:** HEAD = `376c1c36b8` (origin/main 2026-10-15). Branch
 `renatmagadiev/agnes-without-kai`, renamed to

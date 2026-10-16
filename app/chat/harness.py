@@ -3,9 +3,8 @@
 Mirrors ``app/chat/provider.py``'s ``SandboxProvider`` pattern: the chat
 stack is decoupled from any single agent engine at a narrow, explicit
 seam instead of hard-wiring one. Today **Claude Code** (the
-``claude-agent-sdk`` CLI inside the sandbox) is the default harness and
-``openai-agents`` (the OpenAI Agents SDK, docker provider only, behind the
-``native_agent_runtime`` switch) the one alternative — the platform deliberately leans on its ecosystem (skills,
+``claude-agent-sdk`` CLI inside the sandbox) is the only production
+harness — the platform deliberately leans on its ecosystem (skills,
 marketplace re-serving, hooks, the full tool set) — but selection and
 validation flow through this module so an alternative engine can plug in
 behind the same frame protocol without touching the manager or the
@@ -45,11 +44,11 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 if TYPE_CHECKING:
     import asyncio
 
-    from app.chat.runner import ApprovalGate, QuestionGate, TurnStopSignal
+    from app.chat.runner import ApprovalGate
 
 #: Harness ids an operator may configure. Order is cosmetic; membership
 #: is the contract.
-APPROVED_HARNESSES: tuple[str, ...] = ("claude-code", "openai-agents")
+APPROVED_HARNESSES: tuple[str, ...] = ("claude-code",)
 
 DEFAULT_HARNESS = "claude-code"
 
@@ -63,11 +62,9 @@ class AgentHarnessLoop(Protocol):
 
     async def __call__(
         self,
-        queue: asyncio.Queue[dict],
+        queue: "asyncio.Queue[dict]",
         workdir: Path,
         *,
         tool_calls_per_turn: int = 50,
-        gate: ApprovalGate | None = None,
-        question_gate: QuestionGate | None = None,
-        stop_signal: TurnStopSignal | None = None,
+        gate: "ApprovalGate | None" = None,
     ) -> None: ...
