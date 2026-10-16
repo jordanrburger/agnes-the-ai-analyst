@@ -161,7 +161,7 @@
     if (entry.description === true) { what.push("description changed"); }
     var limit = entry.max_rows && typeof entry.max_rows === "object" ? entry.max_rows : null;
     if (limit && (formatRows(limit.from) || formatRows(limit.to))) {
-      what.push("row limit " + (formatRows(limit.from) || "?") + " \u2192 " + (formatRows(limit.to) || "?"));
+      what.push("row limit " + (formatRows(limit.from) || "instance limit") + " \u2192 " + (formatRows(limit.to) || "instance limit"));
     }
     return entry.name + (what.length ? " (" + what.join(", ") + ")" : "");
   }

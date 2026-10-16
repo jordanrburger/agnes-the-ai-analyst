@@ -213,3 +213,55 @@ def test_group_rows_from_the_acl_mirror_are_adopted_and_others_skipped(tenant, a
     tenant.set_groups("oid-alice", [("g-acl", "", "Acl"), ("g-admin", "", "Hand"), ("g-new", "", "New")])
     assert _refresh(alice) == "applied"
     assert set(_groups(alice["id"])) == {"entra:g-acl", "entra:g-new"}
+
+
+def test_member_of_the_mapped_entra_group_gets_admin_and_an_unset_mapping_maps_nothing(
+    tenant, alice, settings, monkeypatch
+):
+    from app.auth import microsoft_group_sync
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_groups_repo
+
+    user_groups_repo().ensure_system(SYSTEM_ADMIN_GROUP, "System: full access to all data and admin actions")
+    tenant.set_groups("oid-alice", [("g-finance", "finance@example.com", "Finance"), ("g-admins", "", "Agnes admins")])
+    assert _refresh(alice) == "applied"
+    assert set(_groups(alice["id"])) == {"entra:g-finance", "entra:g-admins"}
+
+    settings["admin_group"] = "g-admins"
+    assert _refresh(alice) == "applied"
+    assert set(_groups(alice["id"])) == {"entra:g-finance", "entra:g-admins", "Admin"}
+
+    signed_in_groups = [
+        {"id": "g-finance", "mail": "finance@example.com", "displayName": "Finance"},
+        {"id": "g-admins", "mail": "", "displayName": "Agnes admins"},
+    ]
+    monkeypatch.setattr(microsoft_group_sync, "fetch_user_groups", lambda token: signed_in_groups)
+    assert microsoft_group_sync.mirror_user_groups(alice["id"], alice["email"], "token", "", adopt_legacy=False).applied
+    assert set(_groups(alice["id"])) == {"entra:g-finance", "entra:g-admins", "Admin"}
+
+    tenant.set_groups("oid-alice", [("g-finance", "finance@example.com", "Finance")])
+    assert _refresh(alice) == "applied"
+    assert set(_groups(alice["id"])) == {"entra:g-finance"}
+
+    from app.auth.group_sources import entra
+
+    entra.note_sign_in(alice["id"], {"oid": "oid-alice-elsewhere", "tid": "other-tenant"}, alice["email"])
+    assert microsoft_group_sync.mirror_user_groups(alice["id"], alice["email"], "token", "", adopt_legacy=False).applied
+    assert "Admin" not in _groups(alice["id"])
+
+
+def test_a_first_microsoft_sign_in_gets_the_mapped_admin_before_any_refresh(alice, settings, monkeypatch):
+    from app.auth import microsoft_group_sync
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_groups_repo
+
+    user_groups_repo().ensure_system(SYSTEM_ADMIN_GROUP, "System: full access to all data and admin actions")
+    settings["admin_group"] = "g-admins"
+    signed_in_groups = [
+        {"id": "g-admins", "mail": "", "displayName": "Agnes admins"},
+        {"id": "g-team", "mail": "team-x@example.com", "displayName": "Team X"},
+    ]
+    monkeypatch.setattr(microsoft_group_sync, "fetch_user_groups", lambda token: signed_in_groups)
+    result = microsoft_group_sync.mirror_user_groups(alice["id"], alice["email"], "token", "team-", adopt_legacy=False)
+    assert result.applied
+    assert set(_groups(alice["id"])) == {"entra:g-team", "Admin"}

@@ -323,7 +323,7 @@ def test_install_page_uses_versioned_wheel_url(monkeypatch, tmp_path):
     from app.main import app
 
     client = TestClient(app)
-    resp = client.get("/setup", headers={"host": "agnes.test", "Accept": "text/html"})
+    resp = client.get("/_legacy/setup", headers={"host": "agnes.test", "Accept": "text/html"})
     assert resp.status_code == 200
     assert "/cli/download" in resp.text
     assert "/cli/wheel/" not in resp.text

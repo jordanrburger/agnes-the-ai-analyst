@@ -59,6 +59,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from src import url_safety
 from src.ingest.member_identity import is_reserved_member_stable_id
+from src.sharepoint_access import acl_facets
 from src.sharepoint_access.scope import ReadScope, Sql, merge_params
 
 logger = logging.getLogger(__name__)
@@ -873,13 +874,7 @@ class GraphPgRepository:
                     {"fid": fact_id, "type": type, "nk": natural_key},
                 )
                 if corpus_id:
-                    c.execute(
-                        sa.text(
-                            "INSERT INTO node_alias_sources (type, natural_key, corpus_id) "
-                            "VALUES (:type, :nk, :corpus_id) ON CONFLICT DO NOTHING"
-                        ),
-                        {"type": type, "nk": natural_key, "corpus_id": corpus_id},
-                    )
+                    self.add_alias_source(type=type, natural_key=natural_key, corpus_id=corpus_id, conn=c)
         return fact_id
 
     def add_alias(self, *, fact_id: str, type: str, natural_key: str, corpus_id: Optional[str] = None) -> None:
@@ -897,16 +892,16 @@ class GraphPgRepository:
                 {"fid": fact_id, "type": type, "nk": natural_key},
             )
             if corpus_id:
-                conn.execute(
-                    sa.text(
-                        "INSERT INTO node_alias_sources (type, natural_key, corpus_id) "
-                        "VALUES (:type, :nk, :corpus_id) ON CONFLICT DO NOTHING"
-                    ),
-                    {"type": type, "nk": natural_key, "corpus_id": corpus_id},
-                )
+                self.add_alias_source(type=type, natural_key=natural_key, corpus_id=corpus_id, conn=conn)
 
     def add_alias_source(
-        self, *, type: str, natural_key: str, corpus_id: str, conn: Optional[Connection] = None
+        self,
+        *,
+        type: str,
+        natural_key: str,
+        corpus_id: str,
+        corpus_file_id: Optional[str] = None,
+        conn: Optional[Connection] = None,
     ) -> None:
         """Record that ``corpus_id``'s evidence contributed to minting/
         reinforcing the alias ``(type, natural_key)`` (security hardening —
@@ -933,6 +928,16 @@ class GraphPgRepository:
                 ),
                 {"type": type, "nk": natural_key, "corpus_id": corpus_id},
             )
+            if corpus_file_id:
+                c.execute(
+                    sa.text(
+                        "INSERT INTO node_alias_file_sources (type, natural_key, corpus_file_id) "
+                        "SELECT CAST(:type AS TEXT), CAST(:nk AS TEXT), CAST(:file_id AS TEXT) WHERE EXISTS ("
+                        "  SELECT 1 FROM node_aliases WHERE type = :type AND natural_key = :nk"
+                        ") ON CONFLICT DO NOTHING"
+                    ),
+                    {"type": type, "nk": natural_key, "file_id": corpus_file_id},
+                )
 
     def create_edge(self, *, src: str, type: str, dst: str, conn: Optional[Connection] = None) -> str:
         """``conn`` — see :meth:`_write_conn`: pass an already-open
@@ -1692,16 +1697,23 @@ class GraphPgRepository:
         with the delete it reconciles).
         """
         with self._engine.begin() as conn:
-            deleted_rows = (
-                conn.execute(
-                    sa.text("DELETE FROM claims WHERE corpus_file_id = :file_id RETURNING corpus_id, fact_id, edge_id"),
-                    {"file_id": corpus_file_id},
-                )
-                .mappings()
-                .all()
+            return len(self._delete_file_evidence(conn, [corpus_file_id]))
+
+    def _delete_file_evidence(self, conn, file_ids: List[str]) -> list:
+        deleted_rows = (
+            conn.execute(
+                sa.text("DELETE FROM claims WHERE corpus_file_id = ANY(:ids) RETURNING corpus_id, fact_id, edge_id"),
+                {"ids": file_ids},
             )
-            self._decrement_collection_stats_for_deleted_claims(conn, deleted_rows)
-        return len(deleted_rows)
+            .mappings()
+            .all()
+        )
+        self._decrement_collection_stats_for_deleted_claims(conn, deleted_rows)
+        conn.execute(
+            sa.text("DELETE FROM node_alias_file_sources WHERE corpus_file_id = ANY(:ids)"),
+            {"ids": file_ids},
+        )
+        return deleted_rows
 
     def reassign_file_corpus(
         self, corpus_file_id: str, target_corpus_id: str, *, expected_corpus_id: Optional[str] = None
@@ -1829,18 +1841,6 @@ class GraphPgRepository:
             for r in rows
         ]
 
-    @staticmethod
-    def _revealed_with_evidence(revealed_expr: str, scope: ReadScope, claim_filter: str) -> str:
-        sp_part = scope.revealed_claim_visible("rv")
-        if sp_part.text == "TRUE":
-            return revealed_expr
-        return f"({revealed_expr} AND EXISTS (SELECT 1 FROM claims rv WHERE {claim_filter} AND {sp_part}))"
-
-    @staticmethod
-    def _revealed_or(revealed_expr: str, scope: ReadScope, alias: str) -> str:
-        sp_part = scope.revealed_claim_visible(alias)
-        return revealed_expr if sp_part.text == "TRUE" else f"({revealed_expr} AND {sp_part})"
-
     def _subject_status(
         self,
         conn,
@@ -1897,10 +1897,9 @@ class GraphPgRepository:
             "SELECT "
             "EXISTS (SELECT 1 FROM corrections co WHERE co.subject_kind = :kind AND co.subject_id = :subject_id "
             "        AND co.verdict IN ('wrong', 'restricted')) AS withheld, "
-            + self._revealed_with_evidence(
+            + scope.revealed_with_evidence(
                 "EXISTS (SELECT 1 FROM corrections co WHERE co.subject_kind = :kind AND co.subject_id = :subject_id "
                 "        AND co.verdict = 'revealed')",
-                scope,
                 f"rv.{'fact_id' if subject_kind == 'fact' else 'edge_id'} = :subject_id",
             )
             + " AS revealed, "
@@ -1944,11 +1943,15 @@ class GraphPgRepository:
             )
         else:
             has_vis = f"EXISTS (SELECT 1 FROM {relevant} rc WHERE {vis})"
+        revealed = scope.revealed_with_evidence(
+            "EXISTS (SELECT 1 FROM corrections cr WHERE cr.subject_kind = 'fact' "
+            f"AND cr.subject_id = {expr} AND cr.verdict = 'revealed')",
+            f"rv.fact_id = {expr}",
+        )
         return Sql(
             "(NOT EXISTS (SELECT 1 FROM corrections cw WHERE cw.subject_kind = 'fact' "
             f"AND cw.subject_id = {expr} AND cw.verdict IN ('wrong', 'restricted')) "
-            "AND (EXISTS (SELECT 1 FROM corrections cr WHERE cr.subject_kind = 'fact' "
-            f"AND cr.subject_id = {expr} AND cr.verdict = 'revealed') OR {has_vis}))",
+            f"AND ({revealed} OR {has_vis}))",
             dict(vis.params),
         )
 
@@ -2007,10 +2010,9 @@ class GraphPgRepository:
             "SELECT i.subject_id, "
             "EXISTS (SELECT 1 FROM corrections co WHERE co.subject_kind = :kind AND co.subject_id = i.subject_id "
             "        AND co.verdict IN ('wrong', 'restricted')) AS withheld, "
-            + self._revealed_with_evidence(
+            + scope.revealed_with_evidence(
                 "EXISTS (SELECT 1 FROM corrections co WHERE co.subject_kind = :kind AND co.subject_id = i.subject_id "
                 "        AND co.verdict = 'revealed')",
-                scope,
                 f"rv.{'fact_id' if subject_kind == 'fact' else 'edge_id'} = i.subject_id",
             )
             + " AS revealed, "
@@ -2142,7 +2144,7 @@ class GraphPgRepository:
         kind_column = "fact_id" if kind == "fact" else "edge_id"
         vis = scope.claim_visible("c")
         best_variant = scope.best_variant("c")
-        revealed_or = self._revealed_or("t.revealed", scope, "c")
+        revealed_or = scope.revealed_or("t.revealed", "c")
         alias_readable = scope.alias_visible("fa", "t.revealed")
         alias_select = ", COALESCE(al.aliases, '[]'::jsonb) AS aliases" if with_aliases else ""
         alias_join = "LEFT JOIN aliases al ON al.subject_id = t.subject_id" if with_aliases else ""
@@ -2291,8 +2293,8 @@ class GraphPgRepository:
         vis_ec = scope.claim_visible("ec")
         vis_c3 = scope.claim_visible("c3")
         is_revealed_sql = "cand.subject_id IN (SELECT subject_id FROM revealed_ids)"
-        revealed_or = self._revealed_or(is_revealed_sql, scope, "c")
-        revealed_visible = self._revealed_with_evidence(is_revealed_sql, scope, "rv.fact_id = cand.subject_id")
+        revealed_or = scope.revealed_or(is_revealed_sql, "c")
+        revealed_visible = scope.revealed_with_evidence(is_revealed_sql, "rv.fact_id = cand.subject_id")
         projection_alias_readable = scope.alias_visible("fa", "t.revealed")
         # `q` matching itself must never become an oracle for a restricted
         # name's existence (security hardening): only an alias the caller
@@ -2599,10 +2601,9 @@ class GraphPgRepository:
             truncated: Dict[str, bool] = {"depth": False, "fanout": False, "result": False}
 
             vis = scope.claim_visible("c")
-            edge_revealed = self._revealed_with_evidence(
+            edge_revealed = scope.revealed_with_evidence(
                 "EXISTS (SELECT 1 FROM corrections co WHERE co.subject_kind = 'edge' AND co.subject_id = e.id "
                 "AND co.verdict = 'revealed')",
-                scope,
                 "rv.edge_id = e.id",
             )
             edge_types_clause = "AND e.type = ANY(:edge_types)" if edge_types else ""
@@ -2964,7 +2965,7 @@ class GraphPgRepository:
             return {}, False
         kind_column = "fact_id" if kind == "fact" else "edge_id"
         vis = scope.claim_visible("c")
-        revealed_or = self._revealed_or("t.revealed", scope, "c")
+        revealed_or = scope.revealed_or("t.revealed", "c")
         sql = sa.text(
             f"""
             WITH target_ids AS (
@@ -3333,11 +3334,11 @@ class GraphPgRepository:
         unchanged below, out of caution, even though the same admin
         short-circuit makes them vacuous too. The non-fast-path SQL text
         below (non-admin, or `all_evidence=True`) is unchanged."""
-        vis = scope.claim_visible("c2")
+        own_vis = scope.fact_claim_visible("c2", "cand.subject_id")
         vis3 = scope.claim_visible("c3")
         vis_ec = scope.claim_visible("ec")
-        revealed_visible = self._revealed_with_evidence(
-            "cand.subject_id IN (SELECT subject_id FROM revealed_ids)", scope, "rv.fact_id = cand.subject_id"
+        revealed_visible = scope.revealed_with_evidence(
+            "cand.subject_id IN (SELECT subject_id FROM revealed_ids)", "rv.fact_id = cand.subject_id"
         )
         all_ev_sql = "TRUE" if scope.all_evidence else "FALSE"
         candidate_where = (
@@ -3422,7 +3423,7 @@ class GraphPgRepository:
                    OR (
                         NOT {all_ev_sql}
                         AND (
-                            EXISTS (SELECT 1 FROM claims c2 WHERE c2.fact_id = cand.subject_id AND {vis})
+                            {own_vis}
                             OR EXISTS (SELECT 1 FROM endpoint_claims ec WHERE ec.subject_id = cand.subject_id AND {vis_ec})
                         )
                    )
@@ -3442,7 +3443,7 @@ class GraphPgRepository:
                    )
             )
             """,
-            merge_params(vis, vis3, vis_ec),
+            merge_params(own_vis, vis3, vis_ec),
         )
 
     def count_visible_nodes_by_type(self, scope: ReadScope) -> Dict[str, int]:
@@ -3603,78 +3604,8 @@ class GraphPgRepository:
                 )
         return out
 
-    def facet_values_for_collections(
-        self, scope: ReadScope, corpus_ids: List[str], *, types: List[str]
-    ) -> Dict[str, Dict[str, List[str]]]:
-        """``{corpus_id: {type: [label, ...]}}`` — what each collection is
-        ABOUT, for the Library's entity facets (spec §13.2 "Library",
-        TCRD-250 piece 4).
-
-        :meth:`facet_values` answers "what values exist, and how many
-        documents each covers" — the menu's vocabulary. This answers the
-        other half the toolbar needs: which values does THIS row carry, so
-        the engine can slice rows by them. Both share
-        :meth:`_visible_nodes_for_corpus_cte`'s gate via
-        ``all_collections=True`` rather than restating it, for the reason
-        that method's docstring gives: a second copy of the visibility rule
-        is how the two drift, and drift in this gate is an existence oracle.
-
-        Narrower than :meth:`facet_values` on one axis, deliberately: a
-        subject is attributed to a collection only through a claim whose
-        collection the caller can READ. Endpoint-edge visibility is enough
-        to reach a subject (so it earns a place in the menu) but not to say
-        a particular collection is about it — a row's facet values are a
-        claim about that row, and evidence the caller cannot open cannot
-        support one. The practical effect is the honest one: a value the
-        caller can see in the menu may match no row here.
-
-        Returns only collections that carry at least one value, so a caller
-        can `.get(corpus_id, {})` and a graph-less instance costs nothing.
-        """
-        if not corpus_ids or not types:
-            return {}
-        cte = self._visible_nodes_for_corpus_cte(scope, all_collections=True)
-        vis_claims = scope.claim_visible("c")
-        alias_readable = scope.alias_visible("fa", "fa.fact_id IN (SELECT subject_id FROM revealed_ids)")
-        params: Dict[str, Any] = {
-            "types": list(types),
-            "corpus_ids": list(corpus_ids),
-            **merge_params(cte, vis_claims, alias_readable),
-        }
-        sql = sa.text(
-            f"""
-            WITH {cte},
-            readable_claims AS (
-                SELECT DISTINCT c.fact_id, c.corpus_id
-                FROM claims c
-                JOIN visible v ON v.subject_id = c.fact_id
-                WHERE c.corpus_id = ANY(:corpus_ids) AND {vis_claims}
-            ),
-            labels AS (
-                SELECT fa.fact_id, MIN(fa.natural_key) AS label
-                FROM node_aliases fa
-                WHERE fa.fact_id IN (SELECT subject_id FROM visible)
-                  AND {alias_readable}
-                GROUP BY fa.fact_id
-            )
-            SELECT rc.corpus_id AS corpus_id, f.type AS type,
-                   COALESCE(l.label, rc.fact_id) AS label
-            FROM readable_claims rc
-            JOIN nodes f ON f.id = rc.fact_id
-            LEFT JOIN labels l ON l.fact_id = rc.fact_id
-            WHERE f.type = ANY(:types)
-            GROUP BY rc.corpus_id, f.type, COALESCE(l.label, rc.fact_id)
-            ORDER BY rc.corpus_id, f.type, COALESCE(l.label, rc.fact_id)
-            """
-        )
-        out: Dict[str, Dict[str, List[str]]] = {}
-        with self._engine.connect() as conn:
-            for r in conn.execute(sql, params).mappings():
-                out.setdefault(r["corpus_id"], {}).setdefault(r["type"], []).append(r["label"])
-        return out
-
     @staticmethod
-    def _facet_top_values_sql(*, q_present: bool, label_where: str) -> str:
+    def _facet_top_values_sql(*, q_present: bool, label_where: str, counted_labels: str, top_labels: str) -> str:
         """The tail of :meth:`facet_top_values_for_collections`'s query —
         everything after the shared ``counted`` CTE — as a pure string
         builder (no DB access), so its shape is unit-testable without a
@@ -3704,12 +3635,7 @@ class GraphPgRepository:
         tell which branch ran from the result shape."""
         if q_present:
             return f"""
-            aliased AS (
-                SELECT fact_id, MIN(natural_key) AS label
-                FROM node_aliases
-                WHERE fact_id IN (SELECT fact_id FROM counted)
-                GROUP BY fact_id
-            ),
+            aliased AS ({counted_labels}),
             labeled AS (
                 SELECT counted.type, counted.fact_id,
                        COALESCE(aliased.label, counted.fact_id) AS label, counted.n
@@ -3728,7 +3654,7 @@ class GraphPgRepository:
             WHERE rn <= :limit_per_type
             ORDER BY type, n DESC, fact_id
             """
-        return """
+        return f"""
             ranked AS (
                 SELECT *, ROW_NUMBER() OVER (PARTITION BY type ORDER BY n DESC, fact_id) AS rn
                 FROM counted
@@ -3736,12 +3662,7 @@ class GraphPgRepository:
             top AS (
                 SELECT type, fact_id, n FROM ranked WHERE rn <= :limit_per_type
             ),
-            aliased AS (
-                SELECT fact_id, MIN(natural_key) AS label
-                FROM node_aliases
-                WHERE fact_id IN (SELECT fact_id FROM top)
-                GROUP BY fact_id
-            )
+            aliased AS ({top_labels})
             SELECT top.type AS type, top.fact_id AS fact_id,
                    COALESCE(aliased.label, top.fact_id) AS label, top.n AS n
             FROM top
@@ -3821,11 +3742,16 @@ class GraphPgRepository:
         """
         if not types:
             return {}
-        shortcuts = scope.membership_shortcuts_valid
-        claim_vis = Sql("TRUE") if shortcuts else scope.claim_visible("c")
-        params: Dict[str, Any] = {"types": list(types), "limit_per_type": limit_per_type, **claim_vis.params}
-        membership_on = "EXISTS (SELECT 1 FROM graph_collection_stats)" if shortcuts else "FALSE"
-        claims_on = "NOT EXISTS (SELECT 1 FROM graph_collection_stats)" if shortcuts else str(claim_vis)
+        if not scope.membership_shortcuts_valid:
+            return acl_facets.top_values(self._engine, scope, corpus_ids, types, limit_per_type, q)
+        withheld = scope.facet_withheld("f.id")
+        counted_labels = scope.facet_labels("fact_id IN (SELECT fact_id FROM counted)")
+        top_labels = scope.facet_labels("fact_id IN (SELECT fact_id FROM top)")
+        params: Dict[str, Any] = {
+            "types": list(types),
+            "limit_per_type": limit_per_type,
+            **merge_params(withheld, counted_labels, top_labels),
+        }
         corpus_filter = ""
         membership_filter = ""
         if corpus_ids is not None:
@@ -3842,13 +3768,13 @@ class GraphPgRepository:
             WITH counted_from_membership AS (
                 SELECT fact_id, SUM(documents_count) AS n
                 FROM node_collection_membership
-                WHERE {membership_filter}{membership_on}
+                WHERE {membership_filter}EXISTS (SELECT 1 FROM graph_collection_stats)
                 GROUP BY fact_id
             ),
             scoped_claims AS (
                 SELECT DISTINCT c.fact_id, c.corpus_file_id
                 FROM claims c
-                WHERE {corpus_filter}c.fact_id IS NOT NULL AND {claims_on}
+                WHERE {corpus_filter}c.fact_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM graph_collection_stats)
             ),
             counted_from_claims AS (
                 SELECT fact_id, COUNT(DISTINCT corpus_file_id) AS n
@@ -3863,9 +3789,14 @@ class GraphPgRepository:
                     SELECT fact_id, n FROM counted_from_claims
                 ) m
                 JOIN nodes f ON f.id = m.fact_id
-                WHERE f.type = ANY(:types)
+                WHERE f.type = ANY(:types) AND {withheld}
             ),
-            {self._facet_top_values_sql(q_present=bool(q_norm), label_where=label_where)}
+            {self._facet_top_values_sql(
+                q_present=bool(q_norm),
+                label_where=label_where,
+                counted_labels=counted_labels.text,
+                top_labels=top_labels.text,
+            )}
             """
         )
         out: Dict[str, List[Dict[str, Any]]] = {t: [] for t in types}
@@ -3892,23 +3823,21 @@ class GraphPgRepository:
         """
         if not corpus_ids or not fact_ids:
             return {}
-        claim_vis = Sql("TRUE") if scope.membership_shortcuts_valid else scope.claim_visible("c")
+        if not scope.membership_shortcuts_valid:
+            return acl_facets.membership(self._engine, scope, corpus_ids, fact_ids)
+        labels = scope.facet_labels("fact_id = ANY(:fact_ids)")
+        withheld = scope.facet_withheld("f.id")
         sql = sa.text(
             f"""
             SELECT DISTINCT c.corpus_id AS corpus_id, f.type AS type,
                    COALESCE(a.label, f.id) AS label
             FROM claims c
             JOIN nodes f ON f.id = c.fact_id
-            LEFT JOIN (
-                SELECT fact_id, MIN(natural_key) AS label
-                FROM node_aliases
-                WHERE fact_id = ANY(:fact_ids)
-                GROUP BY fact_id
-            ) a ON a.fact_id = f.id
-            WHERE c.corpus_id = ANY(:corpus_ids) AND c.fact_id = ANY(:fact_ids) AND {claim_vis}
+            LEFT JOIN ({labels}) a ON a.fact_id = f.id
+            WHERE c.corpus_id = ANY(:corpus_ids) AND c.fact_id = ANY(:fact_ids) AND TRUE AND {withheld}
             """
         )
-        params = {"corpus_ids": list(corpus_ids), "fact_ids": list(fact_ids), **claim_vis.params}
+        params = {"corpus_ids": list(corpus_ids), "fact_ids": list(fact_ids), **merge_params(labels, withheld)}
         out: Dict[str, Dict[str, List[str]]] = {}
         with self._engine.connect() as conn:
             for r in conn.execute(sql, params).mappings():
@@ -4007,8 +3936,8 @@ class GraphPgRepository:
         `edge_revealed_ids` back in adds nothing an admin could not already
         see. The non-admin SQL text below is unchanged."""
         vis = scope.claim_visible("c2")
-        revealed_visible = self._revealed_with_evidence(
-            "cand.subject_id IN (SELECT subject_id FROM edge_revealed_ids)", scope, "rv.edge_id = cand.subject_id"
+        revealed_visible = scope.revealed_with_evidence(
+            "cand.subject_id IN (SELECT subject_id FROM edge_revealed_ids)", "rv.edge_id = cand.subject_id"
         )
         candidate_where = (
             "c.edge_id IS NOT NULL" if all_collections else "c.corpus_id = :corpus_id AND c.edge_id IS NOT NULL"
@@ -4233,8 +4162,8 @@ class GraphPgRepository:
         wide = scope.widened_by_file_grant(corpus_id) if via_file_grant else scope
         cte = self._visible_nodes_for_corpus_cte(wide, file_scoped=True)
         vis_fc = wide.claim_visible("fc")
-        revealed_node = self._revealed_or("v.is_revealed", wide, "fc")
-        revealed_edge = self._revealed_or("e.id IN (SELECT subject_id FROM revealed_edges)", wide, "fc")
+        revealed_node = wide.revealed_or("v.is_revealed", "fc")
+        revealed_edge = wide.revealed_or("e.id IN (SELECT subject_id FROM revealed_edges)", "fc")
         sql = sa.text(
             f"""
             WITH {cte},
@@ -4842,7 +4771,7 @@ class GraphPgRepository:
                 # not the count), everyone else counts only grant-visible ones.
                 claim_vis = scope.claim_visible("c")
                 claim_best_variant = scope.best_variant("c")
-                claim_revealed = self._revealed_or("c.fact_id = ANY(:revealed_ids)", scope, "c")
+                claim_revealed = scope.revealed_or("c.fact_id = ANY(:revealed_ids)", "c")
                 revealed_ids = [fid for fid, rev in revealed_by_id.items() if rev]
                 claims_sql = sa.text(
                     f"""
@@ -5852,17 +5781,7 @@ class GraphPgRepository:
             # reason, run inside the SAME transaction as the delete it
             # reconciles so the two can never drift apart.
             with self._engine.begin() as conn:
-                deleted_rows = (
-                    conn.execute(
-                        sa.text(
-                            "DELETE FROM claims WHERE corpus_file_id = ANY(:ids) RETURNING corpus_id, fact_id, edge_id"
-                        ),
-                        {"ids": list(replaced_file_ids)},
-                    )
-                    .mappings()
-                    .all()
-                )
-                self._decrement_collection_stats_for_deleted_claims(conn, deleted_rows)
+                self._delete_file_evidence(conn, list(replaced_file_ids))
 
         file_row_cache: Dict[str, Optional[dict]] = {}
 
@@ -5977,6 +5896,7 @@ class GraphPgRepository:
             with zero claims when it in fact has some pending in this same
             batch (`EdgeEndpointMissing`'s docstring)."""
             nonlocal claims_written, claims_accepted_via_identity
+            acl_facets.lock_claim_files(conn, [_resolve_doc(ev.get("doc_id"), conn) for ev in evidence])
             for ev_idx, ev in enumerate(evidence):
                 doc_id = ev.get("doc_id")
                 quote = ev.get("quote") or ""
@@ -6102,7 +6022,11 @@ class GraphPgRepository:
                     # before any evidence write, for both nodes and
                     # edge endpoints).
                     self.add_alias_source(
-                        type=alias_type, natural_key=alias_natural_key, corpus_id=frow["corpus_id"], conn=conn
+                        type=alias_type,
+                        natural_key=alias_natural_key,
+                        corpus_id=frow["corpus_id"],
+                        corpus_file_id=file_id,
+                        conn=conn,
                     )
                 if written_id is not None:
                     claims_written += 1

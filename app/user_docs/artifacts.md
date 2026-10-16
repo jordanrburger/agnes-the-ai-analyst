@@ -314,6 +314,9 @@ form answer, so the author reads it with the other comments. Someone who is
 not signed in yet is asked to sign in, and then presses the form's send
 button again.
 
+The form's send button can be an ordinary submit button. Only pressing the
+button sends the answers: pressing Enter in a field of the form sends nothing.
+
 If the same person answers twice, their latest answer is the current one and
 the earlier ones stay as history. The form does not show a previous answer
 back. To keep answers private, turn off **Comments are visible to everyone who
@@ -324,7 +327,8 @@ all. Ask your assistant to build the form and to summarise the answers.
 
 Type `@` in a comment or reply on the review page and pick a name to
 **mention** that person. They get an email and a notice in {{ brand }} with a
-link to your comment. You can only mention people who can read that comment:
+link to your comment; if they have a personal artifact agent, that notice can
+come from their agent instead (see [Agents](/documentation/agents)). You can only mention people who can read that comment:
 if comments are visible to everyone who can open the artifact, that is
 everyone with access; otherwise only Editors and the person who started the
 thread. The suggestions list offers an {{ brand }} administrator only when they have access of their own (owner, shared with them or one of their groups, and for a private thread, at Editor level); an administrator you type in by hand is still accepted. To bring in someone else, share the artifact with them first.
@@ -408,6 +412,13 @@ ways they can run:
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
 
+Each query returns at most as many rows as your admin allows per live-data
+query (5,000 unless they changed it). A query can ask for fewer with its own
+`max_rows`; one that names none gets the full allowance, including after an
+admin raises it. Queries published before October 2026 had 5,000 written
+in for them and keep that limit until you publish them again without
+`max_rows`.
+
 Per-reader data is the recommended mode, and a new report uses it unless you
 name an account for shared data that covers everyone the report is shared
 with. A report starts with live data off, so its numbers appear once its
@@ -419,6 +430,11 @@ run is queued as soon as the queries and settings are valid. A new version
 with unchanged queries keeps its numbers; with changed queries the numbers are
 computed again on the next open (per reader) or queued when you publish
 (shared).
+
+The author sets how often the data may be refreshed. Until the next refresh
+is allowed, *Refresh data* in the document menu stays greyed out and says, in
+your local time, when it becomes available again; it turns back on by itself
+at that time.
 
 **Verified numbers.** A query can name an approved metric instead of
 carrying SQL of its own. {{ brand }} then writes the SQL from the metric's
@@ -628,9 +644,14 @@ artifact is a card that opens with a small preview of how it looks now, or
 in this browser. A preview loads once its card comes on screen and is let go
 when it scrolls away, so a long grid stays quick. It is read
 only: live data and the reader menu load only when you open the artifact
-itself. Select a card to see its details, as with a row. Each card has a checkbox
+itself. Select a card or a row, anywhere outside its checkbox and buttons,
+to open the artifact in a new tab; its **…** menu has **Open settings** for its page.
+A trashed artifact cannot be opened, so its card or row opens its details
+page instead. Each card has a checkbox
 in the corner of its preview, shown on hover and on every card once you have
-ticked one, for the same actions on several artifacts as in the list. When an artifact has an uploaded or extracted
+ticked one, for the same actions on several artifacts as in the list. Once
+you have ticked one, selecting another card or row ticks or unticks it
+instead of opening it. When an artifact has an uploaded or extracted
 [cover image](#cover-image-and-link-previews), the card shows it instead of the live preview. A card shows a plain
 placeholder when there is nothing to preview, for example in the trash.
 
@@ -680,56 +701,23 @@ of your channels, or a new one (your agent, or a URL of yours). That choice
 becomes your default, so the next watch is one click. On everything you
 watch the eye sits on a filled background; select it again to stop.
 
-### Details beside the list
+### An artifact's details page
 
-Select a row to see its details beside the list without leaving it. At the
-top sit **Share** (if you can share it), then icons that open the artifact in
-a new tab, watch it, and under **⋯** copy its link or move it to the trash.
-The expand icon opens its full details page, which is also where its settings
-are if you can change them. Below come the title and the summary. To rename
-it, select the pencil that appears beside the title (always shown on a touch
-screen) or double-click the title.
+Select **Open settings** (or **Open details**, if you cannot edit the
+artifact) in a row's or card's **…** menu to open the artifact's own
+page, in the same tab. There you share it, set it as draft or final, watch it,
+read and answer comments, see its versions and, if you can edit it, change its
+settings. The page's **⋯** menu has **Rename…** (if you can edit it), and the
+**Your tags** section lists the tags you put on it. Add a tag by typing it and
+pressing Enter, and remove one with its ×. A tag is a short label of at most
+40 characters. Only you see your tags, and selecting one opens the list
+filtered by it. The **Artifacts** link at the top of the page brings you back
+to the same list.
 
-Then one line per property: **Status** (select it to switch between draft and
-final), **Access** (who can open it), **Owner**, the agent that made it if an
-agent did, **Tags**, **Data** (static or live, and for live data whether each
-reader sees their own) and **Edited**, with the current version. Remove a tag
-with its ×, and **Undo** brings it back; **Add tag** opens a list of the tags
-you use, most used first, with a check beside the ones on this artifact.
-Select a tag to put it on or take it off. Typing narrows the list to tags not
-on it yet, so Enter adds the first match, and **Create tag** at the end of the
-list makes a new one. Only you see your tags.
-
-**Share**, or selecting **Access**, opens a dialog where the owner, or an
-admin, decides who can open the artifact. **Who can open it** chooses between
-only the people and groups listed, everyone signed in to {{ brand }}, or anyone
-with the link; making it public asks you first, and a public link can ask for
-a password. Under **People and groups**, add a person or one of your groups
-and give each one a role: **Reader** opens it, **Commenter** also comments,
-**Editor** also changes it and its settings. While everyone who can open it may
-comment, a Reader can comment too, and the dialog says so. Each change says
-what it did, in the dialog and in a message, and both offer **Undo**. A group
-an admin added that you are not in shows as such; you can remove it, after
-confirming, but not change it. **Who can comment** (everyone who can open it,
-or only Commenters and Editors) is in the same dialog. Setting it to only Commenters and Editors is how you stop
-comments on a final artifact. If
-you cannot share it, **Access** says how you got access and who can change it.
-
-**Activity** shows the latest open comments, with the passage each one is
-about, a link to reply and a link to review mode for the rest, then the latest
-versions. Counting readers, letting readers ask {{ brand }} about it, whether
-everyone sees all comments (and, if you can edit but not share, who can
-comment), presentation, reminders, webhooks and the details of live data are
-on the full settings page; its **Artifacts** link brings you back to the same
-list with the details still open.
-
-Press Escape or the close button to hide the details. On a narrow screen the
-details slide in over the list.
-
-The **⋯** menu on a row offers the same actions as the details, plus **Edit tags…**, which
-opens the details with the tag list ready, and **Share…**, which opens the
-**Share** dialog with the people search ready. **Add tag…** on the bar for ticked rows uses the same
-tag list. While you filter by tags, those tags are shown first on every row.
+The **⋯** menu on a row also has **Edit tags…**, which opens the page at **Your
+tags**, and **Share…**, which opens it at **People & access**. **Add tag…** on
+the bar for ticked rows adds a tag to all of them. While you filter by tags,
+those tags are shown first on every row.
 
 ### Working on several at once
 
@@ -747,8 +735,8 @@ Press / to jump to the search box and F to open Filter. Inside Filter, the
 arrow keys move between the filters, the right arrow opens one, the up and
 down arrows move between its values, Space ticks a value, the left arrow goes
 back, and Escape closes the menu. Pointing at a filter with the mouse opens it
-too. Tab moves through the rows, and Enter shows the details of the row you
-are on.
+too. Tab moves through the rows, and Enter opens the artifact of the row you are
+on.
 
 ## Finding artifacts and linking them
 
@@ -797,6 +785,32 @@ copies any of the four. In the command line the Knowledge map is
 
 ## Following and presenting
 
+- {{ brand }} can **follow** artifacts for you, once your administrator has
+  switched the personal artifact agent on for you (it can be limited to some
+  groups). You follow an artifact by creating
+  or publishing it, commenting or replying on it, being mentioned in it or
+  having it shared with you; just opening one follows it for 14 days. In your
+  first follow {{ brand }} also looks back 30 days at what you already took
+  part in. A follow is private to you and different from a watch: it decides
+  which changes concern you, a watch decides where updates are delivered.
+  Unfollow an artifact and nothing you do on it follows it again until you
+  follow it by hand. Turn automatic following off for yourself with
+  `agnes artifact follow settings --auto-follow off`; read what you follow with
+  `agnes artifact follow list` and the changes with `agnes artifact events`.
+- Once you follow something, {{ brand }} gives you a **personal agent** (see
+  [Agents](/documentation/agents)). It reads the changes on what you follow and
+  sends you a message in {{ brand }} only when one matters to you; an
+  important one also reaches Slack or Telegram if you have linked them. A
+  mention or a share reaches you once: through your agent's message, or the
+  usual notice when the agent has not written about it within about five
+  minutes. It can
+  read only what you can read and can never change an artifact. Pause it with
+  `agnes artifact follow settings --pause` and resume with `--resume`; its
+  settings also show when it paused itself because this month's allowance for
+  it was used up. See what it did with `agnes personal-agent runs`.
+  Once a day it also sends a digest of what it parked and how many changes it
+  left alone; read it, and report a change it should have told you about, at
+  [Your artifact agent](/me/personal-agent).
 - **Watch** an artifact someone shared with you — the *Watch* toggle on its
   row at [Artifacts](/artifacts) — to be told about new versions and
   comments. Manage what you watch and where the updates go at

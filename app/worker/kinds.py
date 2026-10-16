@@ -1473,6 +1473,54 @@ def _run_artifacts_index(payload: dict) -> dict:
     return run_index_job(payload)
 
 
+def _run_artifact_follow_backfill(payload: dict) -> dict:
+    from src.artifacts.follows import run_backfill_job
+
+    return run_backfill_job(payload)
+
+
+def _run_personal_agent_provision(payload: dict) -> dict:
+    from src.personal_agent.provisioning import run_provision_job
+
+    return run_provision_job(payload)
+
+
+def _run_personal_agent_wake(payload: dict, claim: ClaimContext) -> dict:
+    from src.personal_agent.wake import run_wake
+
+    return run_wake(payload, claim)
+
+
+def _run_personal_agent_sweep(payload: dict) -> dict:
+    from src.personal_agent.batches import run_sweep_job
+
+    return run_sweep_job(payload)
+
+
+def _run_personal_agent_digest(payload: dict, claim: ClaimContext) -> dict:
+    from src.personal_agent.digest import run_digest_job
+
+    return run_digest_job(payload, claim)
+
+
+def _run_personal_agent_deliver(payload: dict) -> dict:
+    from src.personal_agent.delivery import run_deliver_job
+
+    return run_deliver_job(payload)
+
+
+def _run_artifact_follow_maintenance(payload: dict) -> dict:
+    from src.artifacts.follows import run_maintenance_job
+
+    return run_maintenance_job(payload)
+
+
+def _run_artifact_event_sequence(payload: dict) -> dict:
+    from src.artifacts.events import run_sequence_job
+
+    return run_sequence_job(payload)
+
+
 def _run_artifacts_code_review(payload: dict) -> dict:
     """``artifacts-code-review`` — see ``src.artifacts.code_review.run_code_review_job``."""
     from src.artifacts.code_review import run_code_review_job
@@ -1906,18 +1954,26 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
         raise RuntimeError("sharepoint-folder-reindex: sharepoint.enabled is false — refusing to run")
 
     from app.auth.access import can_access_collection
-    from connectors.sharepoint.folder_reindex import run_folder_reindex
+    from connectors.sharepoint.folder_reindex import (
+        FolderReindexFailed,
+        ReindexFailure,
+        read_scope_for_job,
+        run_folder_reindex,
+    )
     from src.agent_scope_intersection import resolve_caller_authority
 
+    scope = read_scope_for_job(payload)
+    if scope is None:
+        raise FolderReindexFailed(ReindexFailure.ACCESS_REVOKED)
     agent_id = payload.get("requested_by_agent")
     if agent_id:
         allowed = resolve_caller_authority(str(agent_id), payload.get("requested_by_caller")).get(
             "collection", frozenset()
         )
-        return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed)
+        return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed, read_scope=scope)
     requested_by = str(payload["requested_by"])
     return run_folder_reindex(
-        payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id)
+        payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id), read_scope=scope
     )
 
 
@@ -2087,6 +2143,12 @@ def _run_session_topics_assign(payload: dict) -> dict:
     return run_assign(payload)
 
 
+def _run_corpus_chunks_embed(payload: dict) -> dict:
+    from src.ingest.embedding_backfill import backfill_missing_embeddings
+
+    return backfill_missing_embeddings()
+
+
 def _run_session_topics_fit(payload: dict) -> dict:
     """``session-topics-fit`` — one whole-corpus KMeans fit over already-
     embedded facet rows, landing as a new active clustering run (design
@@ -2096,6 +2158,12 @@ def _run_session_topics_fit(payload: dict) -> dict:
     from app.worker.kinds_session_topics import run_fit
 
     return run_fit(payload)
+
+
+def _run_session_failure_issues(payload: dict) -> dict:
+    from app.worker.kinds_session_failure_issues import run
+
+    return run()
 
 
 #: Kinds whose payload gets this claimed job's own ``id`` merged in before
@@ -2587,6 +2655,80 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-follow-backfill",
+            handler=_run_artifact_follow_backfill,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-provision",
+            handler=_run_personal_agent_provision,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-wake",
+            handler=_run_personal_agent_wake,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+            takes_claim=True,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-sweep",
+            handler=_run_personal_agent_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-digest",
+            handler=_run_personal_agent_digest,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+            takes_claim=True,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-deliver",
+            handler=_run_personal_agent_deliver,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-follow-maintenance",
+            handler=_run_artifact_follow_maintenance,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-event-sequence",
+            handler=_run_artifact_event_sequence,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(
@@ -3083,6 +3225,16 @@ def register_all_kinds() -> None:
 
     register_kind(
         JobKind(
+            name="corpus-chunks-embed",
+            handler=_run_corpus_chunks_embed,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
             name="session-topics-fit",
             handler=_run_session_topics_fit,
             lane=LIGHT_LANE,
@@ -3094,6 +3246,15 @@ def register_all_kinds() -> None:
             # previous active run stays intact meanwhile, for an operator to
             # look at the failure.
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="session-failure-issues",
+            handler=_run_session_failure_issues,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=3600,
         )
     )
     from app.chat.manager import get_current_chat_manager

@@ -257,10 +257,11 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Web chat on the kai-agent provider remembers its user between conversations: "
-            "the agent can propose a note (a standing preference, what the person works on), "
-            "nothing is saved until the user approves it, and approved notes are loaded into "
-            "every later conversation. Each user can turn it off for themselves or start a "
-            "single conversation without it. Requires a Postgres-backed instance and agent "
+            "the agent saves a note (a standing preference, what the person works on) "
+            "automatically and the user can undo or edit it, and saved notes are loaded into "
+            "every later conversation. Each user can choose to be asked before a note is saved, "
+            "turn memory off for themselves or start a single conversation without it. "
+            "Requires a Postgres-backed instance and agent "
             "profiles; on DuckDB the switch does nothing. Off: saved notes are kept and unused."
         ),
     ),
@@ -537,9 +538,25 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Leaf-topic clustering over the facets above (the Topics section of "
             "/admin/session-analysis). On by default whenever `session_analysis` is on. "
-            "Requires the `agnes[embeddings]` extra for the embedding model and "
-            "scikit-learn; without it every job skips and the page says so. It makes "
-            "no LLM calls of its own."
+            "Requires the `agnes[embeddings]` extra, which the standard image ships, for the "
+            "embedding model and scikit-learn; without it every job skips and the page says so. "
+            "It makes no LLM calls of its own."
+        ),
+    ),
+    Switch(
+        name="session_analysis_failure_issues",
+        config_keys=("session_analysis", "failure_issues", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Files recurring tool failures and capability gaps found by session analysis as "
+            "issue reports (/admin/issues), mirrored to the support tracker when one is "
+            "configured. One issue per tool or gap, with later failing conversations added as "
+            "comments. Needs `session_analysis` on. Postgres-only. Makes no LLM calls. Off by default."
         ),
     ),
     Switch(
@@ -556,6 +573,21 @@ SWITCHES: tuple[Switch, ...] = (
             "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
             "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
             "Postgres-only. While off, no corporate memory is delivered."
+        ),
+    ),
+    Switch(
+        name="company_decisions",
+        config_keys=("company_decisions", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The company decision log: binding decisions recorded by people with decision rights on a "
+            "memory domain and delivered to agents as authority. Postgres-only. While off, the decision "
+            "API answers 404 and its MCP tools are hidden."
         ),
     ),
     Switch(
@@ -1444,6 +1476,74 @@ SWITCHES: tuple[Switch, ...] = (
             "records what became of it. Off: declaring actions and every action route answer "
             "`409 feature_disabled`. Postgres only. Needs the restricted action mode for the pinned agent "
             "before it is useful; turn on only once every gateway, API process and worker runs this release."
+        ),
+    ),
+    Switch(
+        name="personal_artifact_agent",
+        config_keys=("features", "personal_artifact_agent_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Personal artifact agent: Agnes records artifact changes as events and keeps each person's "
+            "follow list, filled automatically from what they create, publish, comment on, are mentioned in "
+            "or are shared. Off: no events are recorded, no follows are created and the follow routes answer "
+            "`409 personal_artifact_agent_disabled`. On, the `personal_agent` settings `include_groups`, "
+            "`exclude_groups` and `group_precedence` narrow it to members of some groups. Postgres only. Turn on "
+            "only once every API process and worker runs this release."
+        ),
+    ),
+    Switch(
+        name="personal_agent_digest",
+        config_keys=("features", "personal_agent_digest_enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Daily digest of the personal artifact agent: once a day, at the person's local digest time, the "
+            "agent's parked items and the changes it judged unimportant arrive as one Agnes notification that "
+            "links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
+            "Only has an effect while `personal_artifact_agent` is on."
+        ),
+    ),
+    Switch(
+        name="personal_agent_group_precedence",
+        config_keys=("personal_agent", "group_precedence"),
+        env_var="",
+        kind="select",
+        options=("exclude", "include"),
+        default="exclude",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Which list wins for a person in both `personal_agent.include_groups` and "
+            "`personal_agent.exclude_groups`: `exclude` (default) keeps them out of the personal artifact agent; "
+            "`include` lets membership of an include group override the exclusion. An empty include list never "
+            "overrides an exclusion. Read on every call."
+        ),
+    ),
+    Switch(
+        name="agnes_features",
+        config_keys=("features", "agnes_features"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agnes features: the product pages that explain what Agnes can do and the "
+            "timeline of what is new, reached from the Help menu, plus their API "
+            "(/api/agnes-features*). Off by default. Off: the pages and the API answer 404 "
+            "and the Help menu keeps pointing at the documentation and the changelog. "
+            "Read on every request."
         ),
     ),
     Switch(

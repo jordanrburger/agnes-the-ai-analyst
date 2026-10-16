@@ -1085,7 +1085,12 @@ export function AreaNav({
       : []),
   ]
   return (
-    <SideNav title="Server config" label="Server config areas" items={items} current={current} />
+    <SideNav
+      title="Instance settings"
+      label="Instance settings areas"
+      items={items}
+      current={current}
+    />
   )
 }
 

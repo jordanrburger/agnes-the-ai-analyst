@@ -12,6 +12,7 @@ export interface OverflowMenuItem {
 export interface OverflowMenuProps {
   label: string
   items: OverflowMenuItem[]
+  variant?: 'secondary' | 'invisible'
 }
 
 function Item({ item }: { item: OverflowMenuItem }) {
@@ -35,14 +36,14 @@ function Item({ item }: { item: OverflowMenuItem }) {
   )
 }
 
-export function OverflowMenu({ label, items }: OverflowMenuProps) {
+export function OverflowMenu({ label, items, variant = 'secondary' }: OverflowMenuProps) {
   if (items.length === 0) return null
   const safe = items.filter((item) => !item.danger)
   const danger = items.filter((item) => item.danger)
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
-        <Button type="button" variant="secondary" size="icon" aria-label={label}>
+        <Button type="button" variant={variant} size="icon" aria-label={label}>
           <EllipsisIcon aria-hidden size={16} />
         </Button>
       </DropdownMenu.Trigger>

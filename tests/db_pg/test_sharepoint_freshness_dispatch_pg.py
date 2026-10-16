@@ -12,7 +12,7 @@ from connectors.sharepoint.access import acl_refresh, jobs
 from connectors.sharepoint.access.http import AccessHttp
 from connectors.sharepoint.access.reconcile import plan_dispatch, run_dispatch
 from connectors.sharepoint.graph_batch import BatchStats
-from src.repositories import sharepoint_acl_repo
+from src.repositories import sharepoint_acl_repo, sharepoint_state_repo, source_connections_repo
 from src.sharepoint_access.settings import access_settings
 from src.sharepoint_access.store_types import AclSetRead
 from tests.db_pg.test_graph_audience import pg_env  # noqa: F401
@@ -84,6 +84,8 @@ def test_plan_gap_restarts_the_walk_unless_one_is_running():
 
 
 def _make_drive(pg_env, drive_id: str, *, managed: bool = True, **columns) -> None:  # noqa: F811
+    if source_connections_repo().get("c1") is None:
+        source_connections_repo().create(id="c1", name="Site c1", source_type="sharepoint", config={})
     sharepoint_acl_repo().ensure_drive("c1", drive_id, "site", "https://example.test")
     values = {"delta_synced_at": NOW if managed else None, "acl_read_at": datetime.now(UTC), **columns}
     sets = ", ".join(f"{name} = :{name}" for name in values)
@@ -221,6 +223,7 @@ def test_job_keys_are_per_drive(pg_env):  # noqa: F811
 
 @pytest.fixture
 def refreshed(graph, pg_env, monkeypatch):  # noqa: F811
+    source_connections_repo().create(id="conn1", name="Site conn1", source_type="sharepoint", config=CONFIG)
     _run_walk("conn1", DRIVE)
     monkeypatch.setattr(acl_refresh, "load_connection", lambda _cid: {"id": "conn1", "config": CONFIG})
     monkeypatch.setattr(acl_refresh, "resolve_sharepoint_settings", lambda _c: SETTINGS)
@@ -558,3 +561,48 @@ def test_a_drive_behind_in_collection_mode_gets_the_acl_job_only(pg_env, monkeyp
     assert live["sp-delta"] == 1 and "sp-content-delta" not in live
     with pg_env.connect() as conn:
         assert conn.execute(sa.text("SELECT content_read_at FROM sp_drives WHERE drive_id = 'd1'")).scalar() is None
+
+
+def test_a_removed_connection_gets_no_jobs_and_its_access_state_is_dropped(pg_env):  # noqa: F811
+    from app.worker.kinds_sharepoint_access import run_sp_delta, run_sp_membership_refresh
+
+    _make_drive(pg_env, "d1", requested_gen=2, completed_gen=1, acl_gap_since=datetime.now(UTC))
+    _make_drive(pg_env, "d2", requested_gen=2, completed_gen=1)
+    sharepoint_state_repo().put("gone-earlier", "crawl", {"cursor": "x"})
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("DELETE FROM source_connections WHERE id = 'c1'"))
+
+    summary = run_dispatch()
+
+    assert summary["removed_connections"] == ["c1", "gone-earlier"] and summary["intents"] == 0
+    assert _live(pg_env) == []
+    with pg_env.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM sp_drives")).scalar() == 0
+        assert conn.execute(sa.text("SELECT count(*) FROM sharepoint_connection_state")).scalar() == 0
+    assert run_sp_membership_refresh({"connection_id": "c1"})["status"] == "connection_removed"
+    assert run_sp_delta({"connection_id": "c1", "drive_id": "d1"})["status"] == "connection_removed"
+    assert _live(pg_env) == []
+
+
+def test_removing_a_connection_drops_only_its_own_access_state(pg_env):  # noqa: F811
+    from src.sharepoint_access.connection_removal import remove_connection_state
+
+    _make_drive(pg_env, "d1")
+    source_connections_repo().create(id="c2", name="Site c2", source_type="sharepoint", config={})
+    sharepoint_acl_repo().ensure_drive("c2", "d9", "site", "https://example.test")
+    with pg_env.begin() as conn:
+        for cid in ("c1", "c2"):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO sp_site_group_snapshots (connection_id, site_id, group_id, generation, status) "
+                    "VALUES (:c, 'site', 'g1', 1, 'ok')"
+                ),
+                {"c": cid},
+            )
+
+    remove_connection_state(source_connections_repo().get("c1"))
+
+    with pg_env.connect() as conn:
+        drives = conn.execute(sa.text("SELECT connection_id FROM sp_drives")).scalars().all()
+        groups = conn.execute(sa.text("SELECT connection_id FROM sp_site_group_snapshots")).scalars().all()
+    assert drives == ["c2"] and groups == ["c2"]

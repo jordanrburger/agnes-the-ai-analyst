@@ -409,9 +409,11 @@ RULES: tuple[Rule, ...] = (
         Verdict.ACT,
         lambda s, now: s.ejection == "failed_checks",
         "The merge queue ejected it on failed checks. Read the merge-group run: "
-        "gh run list --workflow ci.yml --event merge_group --limit 5. The ejection turned auto-merge off. Your "
-        "change: fix and push, and this command leads you back to arming it. Not your change: name the failing "
-        "test in the PR body and arm it again: gh pr merge {n} --merge --auto",
+        "gh run list --workflow ci.yml --event merge_group --limit 5. The ejection turned auto-merge off, and the "
+        "queue re-entry guard lets the PR back in only once the ejection-retest check is green on its head (its CI "
+        "re-runs the tests the queue left failed or unfinished). Your change: fix and push, and this command leads "
+        "you back to arming it. Not your change: name the failing test in the PR body, add the queue-retry label "
+        "and arm it again: gh pr edit {n} --add-label queue-retry && gh pr merge {n} --merge --auto",
     ),
     Rule(
         State.QUEUE_EJECTED_CONFLICT,
@@ -551,6 +553,13 @@ RULES: tuple[Rule, ...] = (
         + "'PR #{n} targets {base}; should it land there or be retargeted to {default}?'",
     ),
     Rule(
+        State.AUTO_MERGE_OFF,
+        Verdict.ACT,
+        lambda s, now: not s.release_cut and s.auto_merge_since is None and s.queued_since is None,
+        "Devin is done on {head} and its threads are settled. Arm auto-merge now: gh pr merge {n} --merge --auto. "
+        "The queue takes it only once the required checks are green and it is approved.",
+    ),
+    Rule(
         State.CI_PENDING,
         Verdict.WAIT,
         lambda s, now: bool(s.required_pending),
@@ -601,12 +610,6 @@ RULES: tuple[Rule, ...] = (
         author_can_clear=False,
     ),
     Rule(
-        State.AUTO_MERGE_OFF,
-        Verdict.ACT,
-        lambda s, now: s.auto_merge_since is None and s.queued_since is None,
-        "Approved, Devin done, required checks green. Arm auto-merge: gh pr merge {n} --merge --auto",
-    ),
-    Rule(
         State.IN_QUEUE,
         Verdict.WAIT,
         lambda s, now: s.queued_since is not None,
@@ -622,7 +625,10 @@ RULES: tuple[Rule, ...] = (
         Verdict.WAIT,
         lambda s, now: s.auto_merge_since is not None,
         "Auto-merge is armed; the queue picks it up shortly. BEHIND is normal: do not merge main.",
-        deadline=lambda s: max(s.auto_merge_since or s.pushed_at, s.ci_finished_at) + QUEUE_PICKUP_TIMEOUT,
+        deadline=lambda s: (
+            max(s.auto_merge_since or s.pushed_at, s.ci_finished_at, s.approved_at or s.pushed_at)
+            + QUEUE_PICKUP_TIMEOUT
+        ),
         escalation="Armed, approved and green, but not in the queue after 15 minutes. "
         + TELL
         + "'PR #{n} does not enter the merge queue.'",

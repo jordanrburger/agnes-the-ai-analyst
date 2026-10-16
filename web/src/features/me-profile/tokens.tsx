@@ -1,8 +1,9 @@
-import { Button, FormGroup, Label, Link, Select, TextInput } from '@keboola/design'
+import { Button, FormGroup, Label, Select, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import {
+  AppLink,
   ConfirmAction,
   CopyValue,
   DisplayMenu,
@@ -281,7 +282,7 @@ export function TokensBody({
   return (
     <div>
       <p>
-        LLM token counters live on <Link href="/me/activity">Activity</Link>.
+        LLM token counters live on <AppLink href="/me/activity">Activity</AppLink>.
       </p>
       {revealed ? <RevealPanel token={revealed} onHide={() => setRevealed(null)} /> : null}
       <IndexSection
@@ -322,7 +323,7 @@ export function TokensBody({
             message="No tokens yet — create one to use the API or the agnes CLI."
           />
         }
-        nothingFound={<StateView state="nothing_found" message="No tokens match these filters." />}
+        nothingFound="No tokens match these filters."
         body={{
           columns,
           rowKey: (t) => t.id,

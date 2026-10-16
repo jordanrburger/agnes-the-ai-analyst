@@ -941,6 +941,11 @@
         })
         .then(function (job) {
           if (job.state === "done") {
+            if (job.permission_check === "waiting") {
+              show("Waiting for a permission check");
+              button.disabled = false;
+              return;
+            }
             show("Done. Reloading…");
             window.location.reload();
             return;

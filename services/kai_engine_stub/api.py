@@ -223,7 +223,7 @@ def _remember_events(key: str, message: str) -> list[dict]:
     result = {
         "ok": True,
         "id": note_id,
-        "status": "pending",
+        "status": _remember_token(message, "status", "pending"),
         "replaces": replaces or None,
         "agent_id": agent_id,
     }

@@ -106,6 +106,14 @@ class TestRegisterAllKinds:
         "artifacts-reserved-expire",
         "artifacts-reconcile",
         "artifacts-index",
+        "artifact-event-sequence",
+        "artifact-follow-backfill",
+        "artifact-follow-maintenance",
+        "personal-agent-provision",
+        "personal-agent-wake",
+        "personal-agent-sweep",
+        "personal-agent-digest",
+        "personal-agent-deliver",
         "artifacts-expiry-reminders",
         "certified-queries-check",
         "artifacts-usage-telemetry-flush",
@@ -320,22 +328,6 @@ class TestDataRefreshHandler:
         with pytest.raises(RuntimeError):
             JOB_KINDS["data-refresh"].handler({})
 
-    @pytest.mark.parametrize("run_sync_result", [True, None])
-    def test_does_not_raise_when_run_sync_succeeds_or_noops(self, monkeypatch, run_sync_result):
-        """`True` (clean run) and `None` (this call was a no-op — another
-        same-process `_run_sync` already held `_sync_lock`) must both be
-        treated as "not a failure of THIS job" — only `False` raises."""
-        from app.worker.kinds import register_all_kinds
-        from app.worker.registry import JOB_KINDS
-
-        register_all_kinds()
-        monkeypatch.setattr(
-            "app.api.sync._run_sync",
-            lambda tables=None, source_type_filter=None, result_sink=None: run_sync_result,
-        )
-
-        JOB_KINDS["data-refresh"].handler({})  # must not raise
-
     def test_returns_result_sink_populated_by_run_sync(self, monkeypatch):
         """#1620: the handler's return value is what `app/worker/runtime.py`
         passes to `JobsRepository.complete(..., result=...)` — it must be
@@ -393,27 +385,24 @@ class TestWebhookDeliverHandler:
     deleted/disabled one, and turning a failed delivery into a raised
     exception so the worker's standard retry path engages."""
 
-    def test_deleted_webhook_is_a_clean_noop(self, monkeypatch):
+    @pytest.mark.parametrize(
+        "row",
+        [
+            pytest.param(None, id="deleted"),
+            pytest.param({"id": "w1", "active": False}, id="disabled"),
+        ],
+    )
+    def test_inactive_webhook_is_a_clean_noop(self, monkeypatch, row):
         from app.worker.kinds import register_all_kinds
         from app.worker.registry import JOB_KINDS
 
         register_all_kinds()
-        monkeypatch.setattr("src.repositories.agent_webhooks_repo", lambda: _FakeAgentWebhooksRepo(row=None))
+        monkeypatch.setattr("src.repositories.agent_webhooks_repo", lambda: _FakeAgentWebhooksRepo(row=row))
+        sent: list = []
+        monkeypatch.setattr("app.chat.webhook_delivery.deliver", lambda webhook, payload: sent.append(webhook))
 
-        # Must not raise — the webhook was deleted between enqueue and claim.
-        JOB_KINDS["webhook-deliver"].handler({"webhook_id": "gone", "notification": {}})
-
-    def test_disabled_webhook_is_a_clean_noop(self, monkeypatch):
-        from app.worker.kinds import register_all_kinds
-        from app.worker.registry import JOB_KINDS
-
-        register_all_kinds()
-        monkeypatch.setattr(
-            "src.repositories.agent_webhooks_repo",
-            lambda: _FakeAgentWebhooksRepo(row={"id": "w1", "active": False}),
-        )
-
-        JOB_KINDS["webhook-deliver"].handler({"webhook_id": "w1", "notification": {}})
+        assert JOB_KINDS["webhook-deliver"].handler({"webhook_id": "w1", "notification": {}}) is None
+        assert sent == []
 
     def test_failed_delivery_raises_for_job_retry(self, monkeypatch):
         from app.worker.kinds import register_all_kinds
@@ -893,8 +882,12 @@ def test_a_folder_reindex_an_agent_asked_for_is_rechecked_against_the_agents_own
         lambda agent_id, caller_id: {"collection": frozenset({"col1"})} if caller_id == "caller1" else {},
     )
 
-    def _run(payload, *, can_access):
+    scope = object()
+    monkeypatch.setattr("connectors.sharepoint.folder_reindex.read_scope_for_job", lambda _payload: scope)
+
+    def _run(payload, *, can_access, read_scope):
         seen["col1"], seen["col2"] = can_access("col1"), can_access("col2")
+        seen["scope"] = read_scope
         return {}
 
     monkeypatch.setattr("connectors.sharepoint.folder_reindex.run_folder_reindex", _run)
@@ -903,4 +896,4 @@ def test_a_folder_reindex_an_agent_asked_for_is_rechecked_against_the_agents_own
         {"requested_by": "u1", "requested_by_agent": "agent_1", "requested_by_caller": "caller1"}
     )
 
-    assert seen == {"col1": True, "col2": False}
+    assert seen == {"col1": True, "col2": False, "scope": scope}

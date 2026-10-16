@@ -2160,6 +2160,17 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
     return b"".join(parts) if parts else None
 
 
+def _follow_on_open(ctx: ReaderContext, request: Request) -> None:
+    try:
+        from src.artifacts.follows import follow_on_open
+
+        follow_on_open(
+            headers=request.headers, actor=ctx.actor, user=ctx.user, artifact=ctx.artifact, read_only=ctx.read_only
+        )
+    except Exception:
+        log.warning("following on open failed for artifact=%s", ctx.artifact_id, exc_info=True)
+
+
 @router.get("/p/{share_id}", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
@@ -2168,6 +2179,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     if pub.get("head_version") is None:
         raise NotFound("this artifact has no live version")
     stream = _open_document(ctx, pub["head_version"], source="page")
+    _follow_on_open(ctx, request)
     return _document_response(
         stream,
         request=request,
@@ -3129,7 +3141,7 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
         # view-as session on a shared snapshot (read-only by design), nor a
         # page whose viewer data is held.
         manifest["can_refresh"] = False
-        manifest["next_allowed_at"] = None if hold else manifest.get("next_allowed_at")
+        manifest["next_allowed_at"] = None
         for entry in manifest["queries"]:
             entry["auto_refresh_due"] = False
     manifest["held"] = hold

@@ -137,7 +137,6 @@ def test_the_overview_projection_omits_tables_but_keeps_table_grants(monkeypatch
     # about what any of them can read from an empty database. The spec is a
     # frozen dataclass, so swap in copies rather than assigning to a field.
     quiet = [dataclasses.replace(s, list_blocks=list) for s in enabled_resource_types()]
-    monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
     monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
     payload = access_mod.access_overview(
@@ -298,7 +297,6 @@ def test_the_overview_payload_carries_a_section_per_grant(monkeypatch):
     from app.resource_types import enabled_resource_types
 
     quiet = [dataclasses.replace(s, list_blocks=list) for s in enabled_resource_types()]
-    monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
     monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
     payload = access_mod.access_overview(
@@ -355,7 +353,6 @@ def _overview(monkeypatch, rows, groups, carrier_id=None):
     from app.resource_types import enabled_resource_types
 
     quiet = [dataclasses.replace(s, list_blocks=list) for s in enabled_resource_types()]
-    monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
     monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
     return access_mod.access_overview(

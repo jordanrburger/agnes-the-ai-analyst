@@ -1,10 +1,10 @@
 {
   "path": "/admin/store/submissions",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Submissions",
     "chrome": "admin",
     "admin": true,
@@ -14,9 +14,18 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [
+      ".page-header__actions",
+      ".page-toolbar",
+      ".subs-page",
+      ".index-toolbar",
+      ".data-table-wrap"
+    ],
+    "reason": "The submissions queue is rebuilt on IndexPage (agnes#4342): status view tabs, search and a Filter menu over a sortable data table with dates per D28, against the legacy Type/Name/Version/Per page form with Apply and Reset, status link chips, sort links and its own pager. The same records and filters in a different shape."
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/admin/store/submissions",
+    "flipped": "2026-10-15",
     "heads": {
       "jinja": [
         "app/web/templates/admin_store_submissions.html",

@@ -215,6 +215,7 @@ function ChatsRoute() {
           label: (r: ChatRow) => `Select ${r.title}`,
           selectable: (r: ChatRow) => r.owned,
         },
+        emptyAction: null,
         messages: {
           loading: 'Loading…',
           empty: filtered ? (

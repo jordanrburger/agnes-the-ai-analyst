@@ -192,7 +192,7 @@ def test_soft_delete_tombstones_slug(repo):
 def test_get_or_create_default_idempotent(repo):
     d1 = repo.get_or_create_default("u1")
     d2 = repo.get_or_create_default("u1")
-    assert d1["id"] == d2["id"] and d1["is_default"] is True
+    assert d1["id"] == d2["id"] and d1["is_default"] is True and d1["memory_write_mode"] == "auto"
     assert len(repo.list_for_user("u1")) == 1
 
 

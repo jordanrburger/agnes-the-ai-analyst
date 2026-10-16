@@ -44,6 +44,8 @@ from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_cal
 from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
+from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
+from src.sharepoint_access.scope import read_scope_for_request
 from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
@@ -63,6 +65,7 @@ from src.repositories import (
     use_pg,
     users_repo,
 )
+from src.sharepoint_access.disclosure import agent_sharepoint_collections, agent_sharepoint_collections_for
 
 logger = logging.getLogger(__name__)
 
@@ -399,6 +402,7 @@ def _serialize(
     action_policies: dict[str, dict[str, dict[str, Any]]] | None = None,
     shared_via: dict[str, dict[str, Any]] | None = None,
     voice_enabled_ids: set[str] | None = None,
+    sharepoint_collections_by_agent: dict[str, list[dict[str, str]]] | None = None,
     with_toolset: bool = True,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
@@ -433,6 +437,7 @@ def _serialize(
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
     out["graph_mode"] = out.get("graph_mode") or "all"
+    out.pop("memory_auto_notice_at", None)
     if voice_enabled_ids is not None:
         out["voice_enabled"] = str(out.get("id") or "") in voice_enabled_ids
     else:
@@ -494,6 +499,14 @@ def _serialize(
     policied = _policied_tables_disclosure(knowledge, owner_id_for_disclosure) if disclose else []
     out["policied_tables"] = policied
     out["policied_tables_in_scope"] = [t["table_id"] for t in policied]
+    if not disclose:
+        sharepoint_collections = []
+    elif sharepoint_collections_by_agent is not None:
+        sharepoint_collections = sharepoint_collections_by_agent.get(row["id"], [])
+    else:
+        sharepoint_collections = agent_sharepoint_collections(row["id"])
+    if sharepoint_collections:
+        out["sharepoint_collections_in_scope"] = sharepoint_collections
     out["instructions_artifact"] = None
     if disclose and uid is not None:
         if artifact_bindings is None:
@@ -995,6 +1008,10 @@ def list_agents(
     policies_by_agent = _action_policies_by_agent([r["id"] for r in rows])
     # ONE grant resolution for every shared card's "via <group>" line.
     shared_via = shared_via_by_agent(uid) if any(r.get("owner_user_id") != uid for r in rows) else {}
+    caller_is_admin = is_user_admin(uid)
+    sharepoint_by_agent = agent_sharepoint_collections_for(
+        [r for r in rows if caller_is_admin or r.get("owner_user_id") == uid], scope_by_agent
+    )
     data = [
         _serialize(
             r,
@@ -1009,6 +1026,7 @@ def list_agents(
             action_policies=policies_by_agent,
             shared_via=shared_via,
             voice_enabled_ids=voice_enabled_ids,
+            sharepoint_collections_by_agent=sharepoint_by_agent,
             with_toolset=False,
         )
         for r in rows
@@ -1734,7 +1752,7 @@ async def create_agent_token(
 # Memory management — inspect/approve/archive/delete (agent-api V1c Task 5)
 # ---------------------------------------------------------------------------
 
-_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "edit", "restore", "suggest", "share", "unshare"})
+_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "undo", "edit", "restore", "suggest", "share", "unshare"})
 
 _SUGGEST_REFUSALS = {
     "memory_not_pending": "Only a note waiting for your decision can be suggested for everyone",
@@ -1806,6 +1824,8 @@ def _in_budget_ids(agent_id: str) -> set:
     from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
 
     active_rows = agent_memories_repo().list_active(agent_id)
+    owners = sorted({str(r["owner_user_id"]) for r in active_rows if r.get("owner_user_id")})
+    active_rows = readable_agent_memories(reader_scopes(owners), active_rows)
     in_budget, _shadowed = select_in_budget(active_rows, _MEMORY_BUDGET_CHARS)
     return {m["id"] for m in in_budget}
 
@@ -1859,7 +1879,9 @@ async def list_agent_memories(
     # the mutation routes below (existence-hiding); require_owner stays
     # False so admin god-mode can still inspect, same as get_agent.
     _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
-    rows = agent_memories_repo().list_for_agent(agent_id, status=status)
+    rows = readable_agent_memories(
+        [read_scope_for_request(user)], agent_memories_repo().list_for_agent(agent_id, status=status)
+    )
     in_budget_ids = _in_budget_ids(agent_id)
     return {
         "data": [_serialize_memory(r, in_budget_ids) for r in rows],
@@ -1889,6 +1911,9 @@ async def create_agent_memory(
         origin="stated",
         written_by_user_id=user["id"],
     )
+    from src.sharepoint_access.dependencies import SubjectKind, record
+
+    record(SubjectKind.AGENT_MEMORY, memory_id, [])
     _audit(user["id"], "agent.memory.create", memory_id, {"agent_id": agent_id, "content_length": len(payload.content)})
     row = agent_memories_repo().get(memory_id)
     return _serialize_memory(row, _in_budget_ids(agent_id))
@@ -1935,11 +1960,18 @@ async def update_agent_memory(
 
     if payload.action == "revert" and target["status"] != "active":
         raise _err(409, "memory_not_active", "Only an active note can be returned to a proposal")
+    if payload.action == "undo" and target["status"] != "active":
+        raise _err(409, "memory_not_active", "Only an active note can be undone")
 
     repo = agent_memories_repo()
     audit_params: dict[str, Any] = {"agent_id": agent_id}
     if payload.action == "revert":
         repo.revert(memory_id)
+        if target.get("replaces_id"):
+            audit_params["replaces_id"] = target["replaces_id"]
+    elif payload.action == "undo":
+        if not repo.undo(memory_id):
+            raise _err(409, "memory_not_active", "Only an active note can be undone")
         if target.get("replaces_id"):
             audit_params["replaces_id"] = target["replaces_id"]
     elif payload.action == "approve":

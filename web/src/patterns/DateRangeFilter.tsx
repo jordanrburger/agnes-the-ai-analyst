@@ -10,7 +10,20 @@ export interface DateRangeFilterProps {
   onChange: (value: DateRangeValue) => void
   placeholder?: string
   disabled?: boolean
+  presets?: DatePreset[]
 }
+
+export interface DatePreset {
+  label: string
+  days?: number
+}
+
+const DEFAULT_DATE_PRESETS: DatePreset[] = [
+  { label: 'Last 7 days', days: 7 },
+  { label: 'Last 30 days', days: 30 },
+  { label: 'Last 90 days', days: 90 },
+  { label: 'All time' },
+]
 
 function parseDay(day: string): Date | undefined {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
@@ -46,13 +59,12 @@ function shortDay(date: Date): string {
   })
 }
 
-function presets() {
-  return [
-    { label: 'Last 7 days', range: daysAgo(7) },
-    { label: 'Last 30 days', range: daysAgo(30) },
-    { label: 'Last 90 days', range: daysAgo(90) },
-    { label: 'All time' },
-  ]
+function resolvePresets(presets: DatePreset[]) {
+  return presets.map((preset) =>
+    preset.days === undefined
+      ? { label: preset.label }
+      : { label: preset.label, range: daysAgo(preset.days) },
+  )
 }
 
 export function DateRangeFilter({
@@ -60,11 +72,12 @@ export function DateRangeFilter({
   onChange,
   placeholder = 'All time',
   disabled,
+  presets = DEFAULT_DATE_PRESETS,
 }: DateRangeFilterProps) {
   const from = parseDay(value.since)
   const to = parseDay(value.until)
   const range: DateRange | undefined = from ? { from, to } : undefined
-  const options = presets()
+  const options = resolvePresets(presets)
   const preset = options.find(
     (candidate) =>
       candidate.range &&

@@ -64,8 +64,8 @@ review it exactly as you would review a proposal.
 2. **Name the questions before the types.** Write down five questions the
    organization actually asks. Each type you propose must appear in at least
    one of them. A type nobody asks about is cost with no return.
-3. **Draft types, then test on the sample.** Run the extraction nanečisto
-   (dry) and read the output next to the source text. The valuable half is
+3. **Draft types, then test on the sample.** Run the extraction as a dry run
+   and read the output next to the source text. The valuable half is
    what *didn't* get captured — see below.
 4. **Iterate on the sample, not the corpus.** Two or three rounds is normal.
 5. **Freeze, then run.** Record the freeze — the date and the type set — so

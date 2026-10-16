@@ -17,8 +17,6 @@ GET /api/admin/memory-domain-suggestions/count-pending
 GET /api/admin/memory-domains
 GET /api/admin/memory-domains/{domain_id}
 GET /api/admin/metadata/{table_id}
-GET /api/admin/ontology/drafts
-GET /api/admin/ontology/drafts/{draft_id}
 GET /api/admin/recipes
 GET /api/admin/registry/{table_id}/policy/columns
 GET /api/admin/registry/{table_id}/policy/revisions
@@ -73,10 +71,8 @@ GET /api/chat/sessions/{chat_id}/messages
 GET /api/chat/skills
 GET /api/chat/suggestions
 GET /api/chat/{session_id}/messages
-GET /api/collections
 GET /api/collections/search
 GET /api/collections/{collection_id}
-GET /api/collections/{collection_id}/files
 GET /api/collections/{collection_id}/files/{file_id}/preview
 GET /api/collections/{collection_id}/files/{file_id}/raw
 GET /api/data-apps/{slug}/readiness
@@ -91,7 +87,6 @@ GET /api/glossary/search
 GET /api/glossary/{glossary_id}
 GET /api/graph/corrections
 GET /api/graph/facets
-GET /api/graph/type-map
 GET /api/graph/{subject_id}/claims
 GET /api/health
 GET /api/health/detailed
@@ -160,7 +155,6 @@ PATCH /api/admin/sharepoint/connections/{connection_id}/scopes/bulk
 PATCH /api/collections/{collection_id}
 POST /api/admin/analytics/migrate
 POST /api/admin/cache-warmup/run
-POST /api/admin/configure
 POST /api/admin/data-packages
 POST /api/admin/data-packages/builder/turn
 POST /api/admin/data-packages/{pkg_id}/restore
@@ -173,8 +167,6 @@ POST /api/admin/graph/stats/rebuild
 POST /api/admin/initial-workspace/sync-if-configured
 POST /api/admin/issues/{issue_id}/resolve
 POST /api/admin/issues/{issue_id}/unlink-external
-POST /api/admin/mcp-sources/builder/turn
-POST /api/admin/mcp-sources/preview-introspect
 POST /api/admin/memory-domain-suggestions/{sid}/approve
 POST /api/admin/memory-domain-suggestions/{sid}/reject
 POST /api/admin/memory-domains
@@ -184,10 +176,6 @@ POST /api/admin/metadata/{table_id}/push
 POST /api/admin/metrics
 POST /api/admin/metrics/import
 POST /api/admin/observability/views
-POST /api/admin/ontology/drafts
-POST /api/admin/ontology/drafts/{draft_id}/import
-POST /api/admin/ontology/drafts/{draft_id}/save
-POST /api/admin/ontology/dry-run
 POST /api/admin/recipes
 POST /api/admin/recipes/{recipe_id}/restore
 POST /api/admin/register-table
@@ -206,17 +194,12 @@ POST /api/admin/run-knowledge-digests
 POST /api/admin/run-knowledge-packaging
 POST /api/admin/run-reap-stuck-reviews
 POST /api/admin/run-retention-prune
-POST /api/admin/run-semantic-sources-refresh
 POST /api/admin/run-session-collector
 POST /api/admin/run-session-processor
 POST /api/admin/semantic-auto-draft-sweep
-POST /api/admin/semantic-feedback/{feedback_id}/resolve
-POST /api/admin/semantic-layer/mutes
-POST /api/admin/semantic-model/coverage/tags
 POST /api/admin/semantic-models
 POST /api/admin/semantic-models/{model_id}/detach
 POST /api/admin/semantic-models/{model_id}/reattach
-POST /api/admin/sessions/views
 POST /api/admin/sharepoint/anonymization/preview
 POST /api/admin/sharepoint/connections/{connection_id}/acl-sync
 POST /api/admin/sharepoint/connections/{connection_id}/clone
@@ -334,10 +317,8 @@ POST /api/webhooks/sharepoint/{connection_id}
 PUT /api/admin/data-packages/{pkg_id}
 PUT /api/admin/mcp-tools/{tool_id}/projection-map
 PUT /api/admin/memory-domains/{domain_id}
-PUT /api/admin/ontology/drafts/{draft_id}
 PUT /api/admin/registry/{table_id}
 PUT /api/admin/semantic-models/{model_id}
-PUT /api/admin/sessions/{username}/{session_file}/annotation
 PUT /api/admin/source-connections/{connection_id}
 PUT /api/admin/welcome-template
 PUT /api/admin/workspace-prompt-template

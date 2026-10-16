@@ -50,6 +50,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/certification-requests": ("certification-request list", "certification_request_list"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
+    "/api/decisions": ("decision list", "decisions_list"),
+    "/api/decisions/{decision_id}": ("decision show", "decision_get"),
     "/api/notifications": ("notifications list", "notifications_list"),
     "/api/notifications/unread-count": ("notifications list", "notifications_list"),
     "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
@@ -171,6 +173,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/semantic-coverage": ("admin semantic coverage tables", "admin_semantic_coverage"),
     "/api/admin/telemetry/ingest": ("admin telemetry ingest-status", "admin_telemetry_ingest_status"),
     "/api/admin/telemetry/identities": ("admin telemetry identities", "admin_telemetry_identities"),
+    "/api/admin/telemetry/required": ("admin telemetry required", "admin_telemetry_required"),
     "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
     # Cross-domain, cross-source completeness (F4.1) — deliberately a
     # DIFFERENT path from the Keboola-only report above, which it aggregates
@@ -534,6 +537,15 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/webhooks/test-url": ("artifact webhook test-url", "artifact_webhook_test_url"),
     "/api/artifacts/{artifact_id}/watches": ("artifact watch add", "artifact_watch_add"),
     "/api/artifacts/{artifact_id}/watches/{watch_id}": ("artifact watch remove", "artifact_watch_remove"),
+    "/api/me/artifact-follows": ("artifact follow add", "artifact_follow_add"),
+    "/api/me/artifact-follows/{artifact_id}": ("artifact follow remove", "artifact_follow_remove"),
+    "/api/me/artifact-events": ("artifact events", "artifact_events"),
+    "/api/me/personal-agent/settings": ("artifact follow settings", "personal_agent_settings"),
+    "/api/me/personal-agent": ("personal-agent runs", "personal_agent_status"),
+    "/api/me/personal-agent/rules": ("personal-agent rules", "personal_agent_rules"),
+    "/api/me/personal-agent/digests": ("personal-agent digests", "personal_agent_digests"),
+    "/api/me/personal-agent/digests/{digest_id}": ("personal-agent digests", "personal_agent_digests"),
+    "/api/me/personal-agent/missed": ("personal-agent missed", "personal_agent_report_missed"),
     # Artifacts GC (Task 8, spec §6, §18) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
     # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
     "/api/admin/artifacts/gc": ("admin artifacts gc", "admin_artifacts_gc"),
@@ -1203,6 +1215,45 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/me/personal-agent/rules/{rule_id}": (
+        "proposing the removal of a standing rule is refused unless the request carries the person's own open chat "
+        "turn with their personal agent, so no CLI call or token can do it; the MCP tool `personal_agent_rule_remove` "
+        "is the only way in, behind interactive approval, and it only proposes - the person applies it with "
+        "`agnes personal-agent rules confirm`"
+    ),
+    "/api/me/personal-agent/rules/{rule_id}/confirmation": (
+        "confirming a proposed standing rule or removal is the person's own decision and is refused to an agent "
+        "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
+        "confirm`) and never an MCP tool: a tool an agent can call would let it approve its own proposal"
+    ),
+    "/api/me/personal-agent/rules/{rule_id}/rejection": (
+        "rejecting a proposed standing rule or removal is the person's own decision and is refused to an agent "
+        "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
+        "reject`) and never an MCP tool, on the same reasoning as confirm"
+    ),
+    "/api/decisions/{decision_id}/supersession": (
+        "person credential only: reached by `agnes decision supersede`; an agent never records or changes a "
+        "company decision (invariant 1), so there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/retirement": (
+        "person credential only: reached by `agnes decision retire`; an agent never ends a company decision, "
+        "so there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/reaffirmation": (
+        "person credential only: reached by `agnes decision reaffirm`; an agent never vouches for a company "
+        "decision, so there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/confirmation": (
+        "only the named decider confirms, with their own credential: reached by `agnes decision confirm`; "
+        "there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/rejection": (
+        "person credential only: reached by `agnes decision reject`; there is no MCP tool"
+    ),
+    "/api/admin/semantic-layer/page-context": (
+        "the /admin/semantic-layer page's own form vocabulary and sync status strip; the data it labels is "
+        "already reachable as `agnes admin semantic coverage|health|mutes` and their MCP tools, so it is REST-only"
+    ),
     "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": (
         "preparing a report action freezes the reader's own results into a task and shows them on the trusted page; "
         "it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has no CLI command "
@@ -2058,11 +2109,22 @@ _EXEMPT: dict[str, str] = {
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
     ),
+    "/api/auth/login-options": (
+        "web-page-only read backing the signed-out /login* SPA pages (#3132) — "
+        "which sign-in providers the instance offers and its branding; a CLI "
+        "or MCP caller is already signed in, so it has no other surface"
+    ),
     "/api/setup-advanced": (
         "web-page-only read backing the /setup-advanced SPA migration (#3132) — "
         "shipped reference text with the instance brand and workspace folder "
         "name filled in; the guide is for people reading a page, so it has no "
         "CLI or MCP surface"
+    ),
+    "/api/setup/install": (
+        "web-page-only read backing the /setup SPA migration (#3132) — the "
+        "server URL, version, CLI profile name and setup script the CLI install "
+        "page shows; the CLI and MCP callers are already installed, so it has "
+        "no other surface"
     ),
     "/api/store/guardrails": (
         "web-page-only read backing the /store/examples SPA migration — the "
@@ -2369,6 +2431,11 @@ _EXEMPT: dict[str, str] = {
     "/api/store/entities/builder/turn": _ENTITY_BUILDER_TURN_REASON,
     "/api/store/entities/builder/preview-agent": _ENTITY_PREVIEW_AGENT_REASON,
     "/api/admin/data-packages/builder/turn": _PACKAGE_BUILDER_TURN_REASON,
+    "/api/admin/tables/overview": (
+        "admin-only read model for the /admin/tables web page — the same "
+        "registry the grandfathered GET /api/admin/registry exposes, plus "
+        "package reach the CLI/MCP read via /api/admin/data-packages"
+    ),
     "/api/admin/data-packages/overview": (
         "admin-only read model for the /admin/data-packages web page — "
         "the same data the grandfathered GET /api/admin/data-packages "
@@ -2856,6 +2923,11 @@ _EXEMPT: dict[str, str] = {
         "sync`, `agnes admin data-package list`), assembled in the shape one "
         "browser card draws"
     ),
+    "/api/admin/data-sources/overview": (
+        "the same /admin/data-sources fold as /api/admin/source-pipelines, joined to "
+        "its connection rows and typed for the SPA head of that page. No analyst "
+        "CLI/MCP analogue for the same reason: every fact in it already has one"
+    ),
     # SharePoint connect wizard (spec 2026-08-27 §13.2) — admin-only browse
     # and scope-confirmation primitives feeding the wizard's step 2/3, with
     # no analyst CLI/MCP analogue (the wizard itself is the only client; the
@@ -3312,6 +3384,11 @@ _EXEMPT: dict[str, str] = {
         "deliberately not MCP-exposed: an unscoped call recomputes every "
         "collection in the graph, an operator decision no analyst query needs"
     ),
+    "/api/admin/graph/alias-provenance/rebuild": (
+        "admin/ops maintenance trigger for per-document alias provenance — "
+        "CLI-reachable (agnes admin graph alias-provenance rebuild) but not "
+        "MCP-exposed: a one-off operator backfill no analyst query needs"
+    ),
     # TCRD-296 gap #62's recovery surface: one-time backlog fix for a facts
     # ledger entry a PRE-fix pass wrote as done despite carrying no claims —
     # same admin/ops maintenance-op class as facts-extract right above.
@@ -3737,6 +3814,11 @@ _EXEMPT: dict[str, str] = {
     # compact-tables (task G) — same exemption class as reap-idle immediately
     # above: a scheduler-triggered admin maintenance op over every declared
     # app-owned table, not an analyst query surface.
+    "/api/data-apps/rotate-credentials": (
+        "scheduler-driven hosted-app credential rotation sweep — "
+        "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "
+        "run-corporate-memory exemptions; no analyst CLI/MCP analogue"
+    ),
     "/api/data-apps/compact-tables": (
         "scheduler-driven app-owned-tables compaction sweep (data-apps platform Task G) — "
         "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "
@@ -3784,6 +3866,11 @@ _EXEMPT: dict[str, str] = {
         "plan) — internal to `agnes push`, mirrors the grandfathered "
         "/api/upload/sessions and /api/upload/local-md endpoints; no standalone "
         "CLI subcommand or MCP analogue"
+    ),
+    "/api/upload/private-sessions/{session_id}": (
+        "marks the caller's own Claude Code or Codex session private and erases the content "
+        "from its stored telemetry — called by `agnes mark-private` and `agnes push` (client-side delivery "
+        "mechanism, like /api/upload/sessions/{filename}); no standalone CLI subcommand or MCP analogue"
     ),
     "/api/upload/sessions/{filename}": (
         "removes the caller's own uploaded session transcript — called by "
@@ -3902,6 +3989,24 @@ _EXEMPT: dict[str, str] = {
         "human-awareness surface (self-upgrade's 'what changed'), not an "
         "agent task, mirroring the exempt `GET /whats-new` web page it reads "
         "the same parse as"
+    ),
+    "/api/agnes-features": (
+        "web-page-only read backing the /features overview: bundled product "
+        "content a person reads, with per-caller availability of each "
+        "capability; not an agent task, so no MCP tool, and no CLI analogue "
+        "(the CLI reads the formal changelog with `agnes changelog`)"
+    ),
+    "/api/agnes-features/news": (
+        "web-page-only read backing the /features/whats-new timeline: the "
+        "reviewed edition of business news a person filters by period and "
+        "theme, a human-awareness surface like `/api/whats-new` but not the "
+        "release changelog, so no `agnes changelog` flag and no MCP tool"
+    ),
+    "/api/agnes-features/{slug}": (
+        "web-page-only read backing /features/<page>: one bundled product "
+        "article as typed blocks for the React renderer; the chat agent "
+        "answers 'how do I...?' from `/documentation`, which these articles "
+        "deliberately do not feed, so no CLI command or MCP tool"
     ),
     "/api/news": (
         "web-page-only read backing the /news SPA migration (#3132): the "

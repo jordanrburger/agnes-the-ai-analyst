@@ -144,6 +144,12 @@ def _gate_news() -> bool:
     return bool(get_news_enabled())
 
 
+def _gate_agnes_features() -> bool:
+    from app.instance_config import get_agnes_features_enabled
+
+    return get_agnes_features_enabled()
+
+
 def _gate_metric_governance() -> bool:
     from app.instance_config import get_metric_governance_enabled
 
@@ -162,6 +168,12 @@ def _gate_semantic_annotations() -> bool:
     return annotations_enabled()
 
 
+def _gate_company_decisions() -> bool:
+    from app.web.router import _company_decisions_available
+
+    return _company_decisions_available()
+
+
 #: ``requires:`` values → the predicate that draws that feature's nav entry
 #: (``app/web/router.py::_chrome_ctx``). A closed set: an unknown value in a
 #: page's front matter fails the load test rather than hiding the page.
@@ -172,6 +184,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "issue_reports": _gate_issue_reports,
     "mcp_connector_ui": _gate_mcp_connector_ui,
     "news": _gate_news,
+    "agnes_features": _gate_agnes_features,
     "metric_governance": _gate_metric_governance,
     "bigquery_passthrough": _gate_bigquery_passthrough,
     "notifications": _gate_notifications,
@@ -181,6 +194,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "corporate_memory_v2": _gate_corporate_memory_v2,
     "voice_calls": _gate_voice_calls,
     "semantic_annotations": _gate_semantic_annotations,
+    "company_decisions": _gate_company_decisions,
 }
 
 
@@ -290,10 +304,13 @@ def substitute(text: str, *, brand: str, server_url: str) -> str:
 GATED_PATHS: dict[str, str] = {
     "/agents": "agent_profiles",
     "/artifacts": "artifacts",
+    "/decisions": "company_decisions",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",
     "/mcp-connect": "mcp_connector_ui",
     "/news": "news",
+    "/features": "agnes_features",
+    "/features/whats-new": "agnes_features",
     "/metric-catalog": "metric_governance",
     "/inbox": "notifications",
     "/memory/items": "corporate_memory_v2",

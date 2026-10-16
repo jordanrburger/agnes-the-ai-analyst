@@ -47,23 +47,31 @@ labels each member with its source:
   about every 15 minutes while the person is active, either per person or,
   when Okta only allows reading groups, per group whose name starts with a
   chosen prefix (new matching groups appear on their own); an admin connects
-  Okta on [Server configuration](/admin/server-config). Synced groups are
+  Okta on [Instance settings](/admin/server-config). Synced groups are
   read-only in {{ brand }}. To remove someone from one, change the group in
   your directory; the change applies at their next sign-in or refresh. A
   group that comes from Okta is shown by its key with the Okta name as its
   description, and search finds it by either. Microsoft group sync is off
   unless your instance turns it on. It has two separate switches on
-  [Server configuration](/admin/server-config): one for Microsoft sign-in,
+  [Instance settings](/admin/server-config): one for Microsoft sign-in,
   one for external SSO sign-in with Microsoft Entra ID. Both put a person
   into the same groups. Microsoft Entra groups can also be read in the
   background, with an app registration an admin connects on
-  [Server configuration](/admin/server-config); then a change in Entra
+  [Instance settings](/admin/server-config); then a change in Entra
   reaches {{ brand }} within about 15 minutes whichever way the person
   signs in.
 - **System-managed**: the automatic Everyone membership, and the first
   admin set up when the instance was deployed.
 
 To make someone an admin, add them to the **Admin** group.
+
+An admin can also name one Okta or Microsoft Entra ID group, by its group ID,
+as the admin group on [Server configuration](/admin/server-config). Everyone in
+that group is then in **Admin** too, labelled as synced from that directory,
+and leaves it when they leave the group, within about 15 minutes. Access will
+not remove that membership; change the group in the directory instead. Keep at
+least one admin added by hand, who does not depend on a directory, as a way
+back in.
 
 ## Grants
 
@@ -91,10 +99,11 @@ When you share a data package with a group, you pick a tier:
 
 On most instances, members can query a package either way as soon as it is
 granted, and the tier only decides the laptop copy. If your instance runs
-the older "subscribe to add" mode (a setting on [Server
-config](/admin/server-config)), an Optional package can't be used until the
+the older "subscribe to add" mode (a setting on [Instance
+settings](/admin/server-config)), an Optional package can't be used until the
 person adds it from their Library. That mode explains most "I was granted
-it but I get *not in your stack*" reports.
+it but I get *not in your stack*" reports; the refusal then names the
+granted package that carries the table and the command that adds it.
 
 The same package can be Automatic for one group and Optional for another.
 If any of a person's grants is Automatic, Automatic wins.
@@ -120,8 +129,8 @@ or none of it. When people who can reach a table should see different
 **rows** (only their region) or shouldn't see some **columns** (a national
 ID or an email), attach an access policy to the table.
 
-- **Off by default.** Turn on `access_policies.enabled` in [Server
-  config](/admin/server-config) first.
+- **Off by default.** Turn on `access_policies.enabled` in [Instance
+  settings](/admin/server-config) first.
 - **Only for tables that stay on the server.** A table must be live
   (`remote`) or server-only before it can take a policy, because a copy on a
   laptop can't be filtered. {{ brand }} refuses to attach a policy to a

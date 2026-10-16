@@ -46,6 +46,7 @@ from typing import Dict, List
 
 import pytest
 from tests._cli import CliRunner
+from tests.helpers.process_env import restore_env_after_test
 
 from cli.main import app as cli_app
 from src.db import get_system_db
@@ -2191,7 +2192,7 @@ class TestMarketplaceSetTokenParity:
             [self.MKT, "Parity token", "https://example.test/t.git", datetime.now(UTC), "C", "c@example.com"],
         )
         conn.close()
-        monkeypatch.delenv("AGNES_MARKETPLACE_PARITY_TOKEN_MKT_TOKEN", raising=False)
+        restore_env_after_test(monkeypatch, "AGNES_MARKETPLACE_PARITY_TOKEN_MKT_TOKEN")
 
     def _snapshot(self, conn):
         row = _snapshot_table(conn, "SELECT token_env FROM marketplace_registry WHERE id = ?", [self.MKT])

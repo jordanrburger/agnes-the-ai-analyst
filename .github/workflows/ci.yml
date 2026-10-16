@@ -68,7 +68,10 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
+      ejected: ${{ steps.retest.outputs.ejected }}
+      retest_count: ${{ steps.retest.outputs.retest_count }}
       scope: ${{ steps.scope.outputs.scope }}
       tests: ${{ steps.scope.outputs.tests }}
       main_groups: ${{ steps.scope.outputs.main_groups }}
@@ -80,6 +83,22 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
+      - name: Plan the re-run of what the merge queue left failed or unfinished
+        id: retest
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          python3 -c "import scripts.ci.ejection_retest"
+          if ! python3 -m scripts.ci.ejection_retest --repo "$GITHUB_REPOSITORY" --pr "$PR" --out "$RUNNER_TEMP/retest.txt" > "$RUNNER_TEMP/retest-plan.txt"; then
+            echo "::warning title=Ejection retest::could not plan the re-run; this PR runs the full suite"
+            : > "$RUNNER_TEMP/retest.txt"
+            printf 'ejected=true\nretest_full=true\nretest_count=0\n' > "$RUNNER_TEMP/retest-plan.txt"
+          fi
+          cat "$RUNNER_TEMP/retest-plan.txt" "$RUNNER_TEMP/retest.txt" 2>/dev/null || true
+          cat "$RUNNER_TEMP/retest-plan.txt" >> "$GITHUB_OUTPUT"
+
       - name: Decide between the full suite, the impacted lane, the stratified sample and the markdown lane
         id: scope
         env:
@@ -88,7 +107,7 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           MQ_BASE: ${{ github.event.merge_group.base_sha }}
           MQ_HEAD: ${{ github.event.merge_group.head_sha }}
-          FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || steps.retest.outputs.retest_full == 'true' }}
           MAIN_SHARDS: "12"
           PG_SHARDS: "22"
           GH_TOKEN: ${{ github.token }}
@@ -108,7 +127,7 @@ jobs:
               if [ "$FULL_CI_LABEL" = true ]; then
                 echo "the full-ci label asks for the full suite"
               else
-                scope+=(--impacted "$PR_BASE" "$PR_HEAD")
+                scope+=(--impacted --also-file "$RUNNER_TEMP/retest.txt" "$PR_BASE" "$PR_HEAD")
               fi
               ;;
             merge_group) scope+=("$MQ_BASE" "$MQ_HEAD") ;;
@@ -295,7 +314,8 @@ jobs:
           # themselves: pytest re-collects the package once per file argument.
           maxfail=()
           if [ "$EVENT" = merge_group ]; then
-            maxfail=(--maxfail=1)
+            maxfail=(--maxfail=1 --reruns 1 -p scripts.ci.rerun_report --rerun-report "$RUNNER_TEMP/reruns.txt" -p scripts.ci.queue_test_record --record-dir "$RUNNER_TEMP/queue-tests")
+            export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
           trace=()
           if [ -n "$AGNES_FEATURE_TRACE" ]; then
@@ -323,6 +343,22 @@ jobs:
       - name: Report the failing tests
         if: failure() && steps.tests.outcome == 'failure'
         run: python3 scripts/ci/annotate_test_failures.py "$RUNNER_TEMP/junit.xml" --shard "$SHARD"
+        env:
+          SHARD: ${{ github.job }} (${{ matrix.group }})
+
+      - name: Keep what this shard collected and finished, for a PR the queue ejects
+        if: ${{ always() && github.event_name == 'merge_group' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: queue-tests-${{ github.job }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/queue-tests
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Report the tests that passed only on their rerun
+        if: ${{ !cancelled() && github.event_name == 'merge_group' }}
+        run: python3 scripts/ci/annotate_test_failures.py --reruns "$RUNNER_TEMP/reruns.txt" --shard "$SHARD"
         env:
           SHARD: ${{ github.job }} (${{ matrix.group }})
 
@@ -383,7 +419,8 @@ jobs:
           echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
           maxfail=()
           if [ "$EVENT" = merge_group ]; then
-            maxfail=(--maxfail=1)
+            maxfail=(--maxfail=1 --reruns 1 -p scripts.ci.rerun_report --rerun-report "$RUNNER_TEMP/reruns.txt" -p scripts.ci.queue_test_record --record-dir "$RUNNER_TEMP/queue-tests")
+            export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
           trace=()
           if [ -n "$AGNES_FEATURE_TRACE" ]; then
@@ -411,6 +448,22 @@ jobs:
       - name: Report the failing tests
         if: failure() && steps.tests.outcome == 'failure'
         run: python3 scripts/ci/annotate_test_failures.py "$RUNNER_TEMP/junit.xml" --shard "$SHARD"
+        env:
+          SHARD: ${{ github.job }} (${{ matrix.group }})
+
+      - name: Keep what this shard collected and finished, for a PR the queue ejects
+        if: ${{ always() && github.event_name == 'merge_group' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: queue-tests-${{ github.job }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/queue-tests
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Report the tests that passed only on their rerun
+        if: ${{ !cancelled() && github.event_name == 'merge_group' }}
+        run: python3 scripts/ci/annotate_test_failures.py --reruns "$RUNNER_TEMP/reruns.txt" --shard "$SHARD"
         env:
           SHARD: ${{ github.job }} (${{ matrix.group }})
 
@@ -462,6 +515,9 @@ jobs:
     # quietly fallen six releases behind before this gate existed. Blocking:
     # the `test` rollup below needs it. Fix is `uv lock` + commit the result.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -470,11 +526,22 @@ jobs:
       - name: uv.lock matches pyproject.toml
         run: uv lock --check
 
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+
   web-static:
     name: Web static (types, lint, format, typecheck, build)
     needs: decide
     if: needs.decide.outputs.web == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 20
     defaults:
       run:
@@ -507,14 +574,25 @@ jobs:
       - name: Patterns Storybook builds
         run: pnpm build-storybook
 
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+
   web-unit:
     name: Web unit tests (shard ${{ matrix.shard }}/3)
     needs: decide
     if: needs.decide.outputs.web == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 15
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         shard: [1, 2, 3]
     defaults:
@@ -533,6 +611,14 @@ jobs:
         run: pnpm gen:routes
       - name: Unit tests
         run: pnpm exec vitest run --shard=${{ matrix.shard }}/3
+
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
 
   agent-rules:
     needs: decide
@@ -619,6 +705,26 @@ jobs:
             fi
           done
           echo "Scope '$scope': test-shard $shard_want, test-pg $pg_want, web $web_want, queue-guards $guards_want; the uv.lock check passed."
+
+  ejection-retest:
+    needs: [decide, test-shard, test-pg]
+    if: ${{ always() && github.event_name == 'pull_request' && needs.decide.outputs.ejected == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: The tests the merge queue left failed or unfinished passed on this head
+        env:
+          SHARDS: ${{ needs.test-shard.result }}
+          PG: ${{ needs.test-pg.result }}
+          COUNT: ${{ needs.decide.outputs.retest_count }}
+          SCOPE: ${{ needs.decide.outputs.scope }}
+        run: |
+          for result in "$SHARDS" "$PG"; do
+            if [ "$result" != success ] && [ "$result" != skipped ]; then
+              echo "::error::the re-run failed ($result); fix it before queueing this PR again"
+              exit 1
+            fi
+          done
+          echo "scope $SCOPE re-ran $COUNT test files the merge queue left failed or unfinished, and they passed"
 
   lint:
     # Advisory only (continue-on-error) — ruff + mypy surface issues but
@@ -770,6 +876,10 @@ jobs:
       needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
       needs.decide.outputs.scope == 'sample'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: write
     env:
       DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
     steps:
@@ -827,6 +937,14 @@ jobs:
         if: failure()
         run: |
           AGNES_IMAGE_REPO=agnes-ci-local AGNES_TAG=ci-pr POSTGRES_PASSWORD=x docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml logs 2>&1 | tail -400
+
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
 
   rich-extras:
     # The extras-present half of tests/test_ingest_optional_extras.py. Every

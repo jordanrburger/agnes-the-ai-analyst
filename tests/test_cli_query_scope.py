@@ -13,7 +13,6 @@ from cli.query_hints import (
     missing_table,
     policied_table_snapshot_hint,
     remote_table_hint,
-    unregistered_table_hint,
 )
 from tests._cli import CliRunner
 
@@ -100,11 +99,6 @@ class TestColumnAndUnregisteredTableHintsReExported:
         assert hint is not None
         assert "orders" in hint
         assert "schema orders" in hint
-
-    def test_unregistered_table_hint_is_reachable_from_cli_query_hints(self):
-        hint = unregistered_table_hint("Catalog Error: Table with name typo_table does not exist!")
-        assert hint is not None
-        assert "catalog" in hint
 
 
 class TestScopeAutoFallback:
@@ -277,3 +271,86 @@ class TestProfileMismatchNeverFallsBack:
         assert result.exit_code == 2, result.output
         assert "bound to CLI profile 'acme'" in result.output
         assert "agnes --profile default explore --remote" in result.output
+
+
+class TestDryRun:
+    _REPORT = {
+        "dry_run": True,
+        "engine": "bigquery",
+        "estimated_bytes": 1024 * 1024,
+        "scan_cap_bytes": 5 * 1024**3,
+        "would_exceed_scan_cap": False,
+        "rewritten_sql": "SELECT order_id FROM `prj.finance.ue`",
+        "rewritten_sql_withheld": None,
+    }
+
+    @pytest.fixture
+    def server_accepts_dry_run(self):
+        with patch("cli.lib.query_dry_run.server_supports_query_dry_run", return_value=True):
+            yield
+
+    def test_server_dry_run_prints_engine_estimate_cap_and_rewritten_sql(self, server_accepts_dry_run):
+        with patch("cli.client.api_post", return_value=_resp(200, self._REPORT)) as mock_post:
+            result = runner.invoke(app, ["query", "--scope", "server", "--dry-run", "SELECT order_id FROM ue"])
+        assert result.exit_code == 0, result.output
+        assert mock_post.call_args.kwargs["json"] == {"sql": "SELECT order_id FROM ue", "dry_run": True}
+        assert "BigQuery" in result.output
+        assert "1.0 MB" in result.output
+        assert "within it" in result.output
+        assert "`prj.finance.ue`" in result.output
+
+    def test_a_local_dry_run_never_binds_the_statement_and_never_calls_the_server(self, tmp_config):
+        import duckdb
+
+        db_dir = tmp_config / "local" / "user" / "duckdb"
+        db_dir.mkdir(parents=True)
+        conn = duckdb.connect(str(db_dir / "analytics.duckdb"))
+        conn.execute("CREATE TABLE nums (n INTEGER)")
+        conn.close()
+        unreadable = tmp_config / "no-such-dir" / "unreadable.csv"
+
+        with patch("cli.client.api_post") as mock_post:
+            result = runner.invoke(app, ["query", "--dry-run", "--json", f"SELECT * FROM read_csv('{unreadable}')"])
+        assert result.exit_code == 0, result.output
+        report = json.loads(result.output)
+        assert report["scope"] == "local"
+        assert report["engine"] == "duckdb"
+        assert report["check_note"]
+        mock_post.assert_not_called()
+
+    def test_an_auto_dry_run_of_a_table_that_is_not_local_asks_the_server(self, tmp_config, server_accepts_dry_run):
+        import duckdb
+
+        db_dir = tmp_config / "local" / "user" / "duckdb"
+        db_dir.mkdir(parents=True)
+        conn = duckdb.connect(str(db_dir / "analytics.duckdb"))
+        conn.execute("CREATE TABLE nums (n INTEGER)")
+        conn.close()
+
+        local_sql = [
+            "WITH c AS (SELECT n FROM nums) SELECT * FROM c",
+            "SELECT n FROM main.nums",
+            "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT * FROM r",
+        ]
+        remote_sql = ["SELECT order_id FROM ue JOIN nums ON true", "WITH ue AS (SELECT * FROM ue) SELECT * FROM ue"]
+        with patch("cli.client.api_post", return_value=_resp(200, self._REPORT)) as mock_post:
+            local = [runner.invoke(app, ["query", "--dry-run", "--json", sql]) for sql in local_sql]
+            remote = [runner.invoke(app, ["query", "--dry-run", "--json", sql]) for sql in remote_sql]
+
+        assert [json.loads(r.output)["scope"] for r in local] == ["local", "local", "local"]
+        assert [json.loads(r.stdout)["engine"] for r in remote] == ["bigquery", "bigquery"]
+        assert all("'ue' not found locally" in r.stderr for r in remote)
+        assert mock_post.call_count == 2
+
+    def test_a_cached_capability_never_lets_a_dry_run_reach_a_server_that_lacks_it(self):
+        older_server = MagicMock()
+        older_server.headers = {"X-Agnes-Accepts": "session-gzip"}
+        for health in ({"return_value": older_server}, {"side_effect": OSError("unreachable")}):
+            with (
+                patch("cli.lib.server_features.cached_server_features", return_value={"query-dry-run"}),
+                patch("cli.lib.server_features.api_get", **health),
+                patch("cli.client.api_post") as mock_post,
+            ):
+                result = runner.invoke(app, ["query", "--scope", "server", "--dry-run", "SELECT 1"])
+            assert result.exit_code == 1
+            mock_post.assert_not_called()

@@ -10,7 +10,13 @@ import {
 } from './sharedToolbar'
 import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
 import { useFacetMenu } from './FacetFilter'
-import { IndexBody, type IndexBodyProps, type IndexView } from './IndexBody'
+import {
+  IndexBody,
+  IndexResults,
+  type IndexBodyProps,
+  type IndexResultsProps,
+  type IndexView,
+} from './IndexBody'
 import { usePaneHost } from './PaneHost'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { matchesAllTerms } from './quickFilter'
@@ -103,7 +109,9 @@ export interface IndexPageSingle<T> {
   facets?: ListFacets<T> & { noun?: string }
   display?: ReactNode
   cards?: IndexCards<T>
-  body: Omit<IndexBodyProps<T>, 'rows' | 'state' | 'view' | 'card'>
+  body:
+    | Omit<IndexBodyProps<T>, 'rows' | 'state' | 'view' | 'card' | 'onClear'>
+    | (Omit<IndexResultsProps<T>, 'onClear'> & { groups?: never })
   sections?: never
   sharedToolbar?: never
 }
@@ -124,10 +132,15 @@ export interface IndexPageSections {
 
 export type IndexPageProps<T> = IndexPageBase & (IndexPageSingle<T> | IndexPageSections)
 
-function deriveState<T>(query: QueryLike<T[]>, rows: T[], narrowed: boolean): ViewState | 'ready' {
+function deriveState<T>(
+  query: QueryLike<T[]>,
+  rows: T[],
+  narrowed: boolean,
+  narrowedOnServer: boolean,
+): ViewState | 'ready' {
   if (query.isPending) return 'loading'
   if (query.isError) return 'failed'
-  if ((query.data ?? []).length === 0) return 'empty'
+  if ((query.data ?? []).length === 0 && !narrowedOnServer) return 'empty'
   if (narrowed && rows.length === 0) return 'nothing_found'
   return 'ready'
 }
@@ -237,15 +250,15 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
 export function IndexPage<T>(props: IndexPageProps<T>) {
   const { header, tabs, views, primaryAction, secondaryAction, intro, notice, children } = props
   const host = usePaneHost()
+  const primary =
+    header.primaryAction ??
+    (primaryAction ? <PrimaryActionButton action={primaryAction} /> : undefined)
   return (
     <>
       <div className="index-page" data-in-pane={host ? '' : undefined}>
         <PageHeader
           {...header}
-          primaryAction={
-            header.primaryAction ??
-            (primaryAction ? <PrimaryActionButton action={primaryAction} /> : undefined)
-          }
+          primaryAction={primary}
           secondaryAction={
             header.secondaryAction ??
             (secondaryAction ? (
@@ -263,7 +276,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
         {'sections' in props ? (
           <SectionsBody sections={props.sections} toolbar={props.sharedToolbar} />
         ) : (
-          <SingleList {...(props as IndexPageSingle<T>)} />
+          <SingleList {...(props as IndexPageSingle<T>)} pagePrimary={primary} />
         )}
       </div>
       {children}
@@ -352,7 +365,8 @@ function SingleList<T>({
   display,
   cards,
   body,
-}: IndexPageSingle<T>) {
+  pagePrimary,
+}: IndexPageSingle<T> & { pagePrimary?: ReactNode }) {
   const host = usePaneHost()
   const menu = useFacetMenu()
   const narrow = useNarrow()
@@ -370,7 +384,11 @@ function SingleList<T>({
   const searched = searchRows(all, search)
   const rows = facets ? applyFacets(searched, facets.list, facets.selection) : searched
   const narrowed = term.trim() !== '' || (facets ? appliedCount(facets.selection) > 0 : false)
-  const state = deriveState(query, rows, narrowed)
+  const state = deriveState(query, rows, narrowed, search?.server === true && term.trim() !== '')
+  const clear = () => {
+    if (search && term !== '') search.onChange('')
+    if (facets && appliedCount(facets.selection) > 0) facets.onChange({})
+  }
   const showCards = !display && cards && cards.switchable !== false
   const controlled = cards?.view !== undefined
   const shownView = cards?.view ?? view
@@ -424,13 +442,25 @@ function SingleList<T>({
           )}
         </div>
       )}
-      <IndexBody
-        {...body}
-        rows={rows}
-        state={state}
-        view={cards ? shownView : 'table'}
-        card={cards?.card}
-      />
+      {body.results ? (
+        <IndexResults
+          {...body}
+          emptyAction={body.emptyAction ?? pagePrimary}
+          onClear={narrowed ? clear : undefined}
+          rows={rows}
+          state={state}
+        />
+      ) : (
+        <IndexBody
+          {...body}
+          emptyAction={'emptyAction' in body ? body.emptyAction : pagePrimary}
+          onClear={narrowed ? clear : undefined}
+          rows={rows}
+          state={state}
+          view={cards ? shownView : 'table'}
+          card={cards?.card}
+        />
+      )}
     </>
   )
 }
