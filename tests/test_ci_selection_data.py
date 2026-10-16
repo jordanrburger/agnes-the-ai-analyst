@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from scripts.ci import flakiness_score, shadow_recall
-from scripts.ci.test_data import TABLE_COLUMNS
+from scripts.ci.test_data import TABLE_COLUMNS, slice_requests
 from scripts.ci.test_results_upload import Storage, UploadError, build_coverage_rows
 
 
@@ -124,6 +124,21 @@ def test_coverage_rows_collapse_files_nearly_every_test_touches_into_one_shared_
         ("t/test_b.py::b", "src/b.py"),
         ("t/test_c.py::c", "*"),
     }
+
+
+def test_slices_without_a_declared_bucket_are_read_only_from_one_bucket_with_the_token() -> None:
+    one = json.dumps({"entries": [{"url": "gs://one/a"}, {"url": "gs://one/b"}]}).encode()
+    mixed = json.dumps({"entries": [{"url": "gs://one/a"}, {"url": "gs://two/b"}]}).encode()
+    requests = slice_requests("t", one, "tok", "")
+    assert [url for url, _ in requests] == [
+        "https://storage.googleapis.com/storage/v1/b/one/o/a?alt=media",
+        "https://storage.googleapis.com/storage/v1/b/one/o/b?alt=media",
+    ]
+    assert all(headers == {"Authorization": "Bearer tok"} for _, headers in requests)
+    with pytest.raises(UploadError):
+        slice_requests("t", mixed, "tok", "")
+    with pytest.raises(UploadError):
+        slice_requests("t", one, "tok", "declared")
 
 
 def test_a_run_keeps_each_tests_latest_recorded_attempt() -> None:

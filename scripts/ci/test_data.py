@@ -89,6 +89,26 @@ def export_bucket(described: dict, url: str) -> str:
     return ""
 
 
+def slice_requests(table: str, manifest: bytes, token: str, bucket: str) -> list[tuple[str, dict[str, str]]]:
+    requests: list[tuple[str, dict[str, str]]] = []
+    for entry in json.loads(manifest).get("entries", []):
+        location = urllib.parse.urlparse(entry["url"])
+        if location.scheme == "gs":
+            if not token:
+                raise UploadError(f"export {table}: a gs:// slice needs the file's access token")
+            bucket = bucket or location.netloc
+            if location.netloc != bucket:
+                raise UploadError(f"export {table}: a slice names a bucket other than the export's")
+            api = f"{GCS_API}/{urllib.parse.quote(location.netloc, safe='')}/o/"
+            media = f"{api}{urllib.parse.quote(location.path.lstrip('/'), safe='')}?alt=media"
+            requests.append((media, {"Authorization": f"Bearer {token}"}))
+        elif location.scheme == "https":
+            requests.append((entry["url"], {}))
+        else:
+            raise UploadError(f"export {table}: slice scheme '{location.scheme}' is not supported")
+    return requests
+
+
 class KeboolaSource(Source):
     def __init__(self, api_url: str, token: str, bucket: str, timeout_s: int) -> None:
         self.storage = Storage(api_url, token, timeout_s)
@@ -143,20 +163,8 @@ class KeboolaSource(Source):
         if not described.get("isSliced"):
             yield first
             return
-        for entry in json.loads(first).get("entries", []):
-            location = urllib.parse.urlparse(entry["url"])
-            if location.scheme == "gs":
-                if not token:
-                    raise UploadError(f"export {table}: a gs:// slice needs the file's access token")
-                if not bucket or location.netloc != bucket:
-                    raise UploadError(f"export {table}: a slice names a bucket other than the export's")
-                api = f"{GCS_API}/{urllib.parse.quote(location.netloc, safe='')}/o/"
-                media = f"{api}{urllib.parse.quote(location.path.lstrip('/'), safe='')}?alt=media"
-                yield self.fetch(f"download {table}", media, {"Authorization": f"Bearer {token}"})
-            elif location.scheme == "https":
-                yield self.fetch(f"download {table}", entry["url"], {})
-            else:
-                raise UploadError(f"export {table}: slice scheme '{location.scheme}' is not supported")
+        for slice_url, headers in slice_requests(table, first, token, bucket):
+            yield self.fetch(f"download {table}", slice_url, headers)
 
     def rows(self, table: str, since: datetime) -> Iterator[dict[str, str]]:
         columns = TABLE_COLUMNS[table]
