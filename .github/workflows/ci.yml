@@ -90,6 +90,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
+          python3 -c "import scripts.ci.ejection_retest"
           if ! python3 -m scripts.ci.ejection_retest --repo "$GITHUB_REPOSITORY" --pr "$PR" --out "$RUNNER_TEMP/retest.txt" > "$RUNNER_TEMP/retest-plan.txt"; then
             echo "::warning title=Ejection retest::could not plan the re-run; this PR runs the full suite"
             : > "$RUNNER_TEMP/retest.txt"
