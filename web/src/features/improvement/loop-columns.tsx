@@ -78,6 +78,10 @@ export const COST_COLUMNS: Column<CostRow>[] = [
   { id: 'cost', header: 'Cost', cell: (row) => money(row.cost_usd) },
 ]
 
+function conversations(n: number): string {
+  return n === 1 ? '1 conversation' : `${n} conversations`
+}
+
 export function captureCounts(captures: CaptureHealth): Count[] {
   return [
     { name: 'found in conversations', count: captures.refs },
@@ -85,11 +89,11 @@ export function captureCounts(captures: CaptureHealth): Count[] {
     { name: 'stored as open knowledge questions', count: captures.questions },
     ...counts(captures.dropped).map((row) => ({ name: `dropped: ${row.name}`, count: row.count })),
     {
-      name: `waiting for a retry (${captures.pending_conversations} conversations)`,
+      name: `waiting for a retry (${conversations(captures.pending_conversations)})`,
       count: captures.pending,
     },
     {
-      name: `abandoned after failures (${captures.abandoned_conversations} conversations)`,
+      name: `abandoned after failures (${conversations(captures.abandoned_conversations)})`,
       count: captures.abandoned,
     },
     { name: 'captured before outcomes were recorded', count: captures.untracked },
