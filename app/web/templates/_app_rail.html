@@ -1087,10 +1087,17 @@
                 <a class="rail-help-item has-ico {% if _path == '/how-it-works' %}is-active{% endif %}"
                    role="menuitem" href="/how-it-works">{{ _mi('compass') }}<span>How {{ instance_brand_short }} works</span></a>
                 <a class="rail-help-item has-ico" role="menuitem" id="nav-connect" href="/how-it-works#connect">{{ _mi('plug') }}<span>Take {{ instance_brand_short }} to your tools</span></a>
+                {% if can_agnes_features %}
+                <a class="rail-help-item has-ico {% if _path == '/features' or (_path.startswith('/features/') and not _path.startswith('/features/whats-new')) %}is-active{% endif %}"
+                   role="menuitem" href="/features">{{ _mi('book') }}<span>Agnes features</span></a>
+                <a class="rail-help-item has-ico {% if _path.startswith('/features/whats-new') %}is-active{% endif %}"
+                   role="menuitem" href="/features/whats-new">{{ _mi('sparkle') }}<span>What’s new</span></a>
+                {% else %}
                 <a class="rail-help-item has-ico {% if _path.startswith('/documentation') and not _path.startswith('/documentation/api') %}is-active{% endif %}"
                    role="menuitem" href="/documentation">{{ _mi('book') }}<span>Documentation</span></a>
                 <a class="rail-help-item has-ico {% if _path.startswith('/whats-new') %}is-active{% endif %}"
                    role="menuitem" href="/whats-new">{{ _mi('sparkle') }}<span>What’s new</span></a>
+                {% endif %}
                 {% if can_news %}
                 <a class="rail-help-item has-ico {% if _path.startswith('/news') %}is-active{% endif %}"
                    role="menuitem" href="/news">{{ _mi('news') }}<span>News</span></a>
@@ -1134,9 +1141,10 @@
 {% if can_user_memory %}{{ _sp('What Agnes remembers', '/me/memories', 'Account', 'memory facts about me remembered') }}{% endif %}
 {{ _sp('Take ' ~ instance_brand_short ~ ' to your tools', '/how-it-works#connect', 'Help', 'mcp cli claude code connect integrate') }}
 {{ _sp('How ' ~ instance_brand_short ~ ' works', '/how-it-works', 'Help', 'tour guide onboarding') }}
+{% if can_agnes_features %}{{ _sp('Agnes features', '/features', 'Help', 'features product tour overview what can agnes do') }}{% endif %}
 {{ _sp('Documentation', '/documentation', 'Help', 'help docs guide manual') }}
 {{ _sp('API docs', '/documentation/api', 'Help', 'swagger redoc reference') }}
-{{ _sp('What’s new', '/whats-new', 'Help', 'changelog release notes') }}
+{% if can_agnes_features %}{{ _sp('What’s new', '/features/whats-new', 'Help', 'timeline news changes updates') }}{{ _sp('Formal changelog', '/whats-new', 'Help', 'changelog release notes versions') }}{% else %}{{ _sp('What’s new', '/whats-new', 'Help', 'changelog release notes') }}{% endif %}
 {% if can_news %}{{ _sp('News', '/news', 'Help', 'announcements') }}{% endif %}
 {% if can_report_issue %}{{ _sp('My reports', '/me/issues', 'Help', 'issues bugs problems') }}{% endif %}
 {% if session.user.is_admin and 'member' not in dev_preview_on %}

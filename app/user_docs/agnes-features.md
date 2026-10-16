@@ -20,7 +20,7 @@ is on, and where to start.
 
 ## The overview
 
-The overview, at `/features`, lists every feature area as a card: chat, company
+The [overview](/features) lists every feature area as a card: chat, company
 data, metrics, company knowledge, agents, artifacts, data apps, skills and
 plugins, your own tools, governance and the experimental agent wallet. A short
 table explains which tool to use when: a chat for a question now, an agent for a
@@ -51,7 +51,7 @@ follows what your admins change. It never shows settings, hosts or secrets.
 
 ## What is new
 
-The timeline, at `/features/whats-new`, lists the business-relevant changes
+The [timeline](/features/whats-new) lists the business-relevant changes
 since the start of the edition, newest first. By default it shows the last 30
 days. Pick another period, narrow it by feature area, search it, show only
 highlights, or include changes meant for admins. Each entry links to the page
@@ -69,6 +69,6 @@ formal changelog of the version your instance runs, with every change in it.
 
 Agnes features is off by default. An admin turns it on in
 [Server configuration](/admin/server-config) with the **Agnes features pages**
-setting; it takes effect without a restart. While it is off, `/features` and
-its pages answer *not found* and the Help menu keeps pointing at the
+setting; it takes effect without a restart. While it is off, the Agnes features pages
+answer *not found* and the Help menu keeps pointing at the
 documentation and the changelog.

@@ -49,14 +49,14 @@ caption: An admin connects your systems once. Each person, and each AI tool they
 ### Experimental {#experimental}
 
 - **[Agents that can pay](/features/agent-wallet)** · Experimental [wallet] — An agent buys a paid data service within a budget a person set.
-- **Call an agent** · Experimental [voice_calls] — Talk to an agent by browser or phone. [Chat with Agnes](/features/ask-agnes)
+- **[Call an agent](/features/ask-agnes)** · Experimental [voice_calls] — Talk to an agent by browser or phone. [Chat with Agnes](/features/ask-agnes)
 
 ### Help and getting started {#help}
 
-- **Getting started** · Available — A checklist of your first steps.
-- **Documentation** · Available — The user guide at `/documentation`; the chat answers "how do I…?" from it.
-- **What's new** · Available — Release notes at `/whats-new`. Your admins' **News** page: Admin turns on.
-- **Report a problem** · Admin turns on [issue_reports] — Report from the Help menu, follow it in **My reports**. **Requires:** Postgres app-state.
+- **[Getting started](/documentation/getting-started)** · Available — A checklist of your first steps.
+- **[Documentation](/documentation)** · Available — The user guide at `/documentation`; the chat answers "how do I…?" from it.
+- **[What's new](/features/whats-new)** · Available — Release notes at `/whats-new`. Your admins' **News** page: Admin turns on.
+- **[Report a problem](/features/governance)** · Admin turns on [issue_reports] — Report from the Help menu, follow it in **My reports**. **Requires:** Postgres app-state.
 
 
 ## How it looks {#looks}

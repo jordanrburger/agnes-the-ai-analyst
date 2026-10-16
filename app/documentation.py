@@ -309,6 +309,8 @@ GATED_PATHS: dict[str, str] = {
     "/me/issues": "issue_reports",
     "/mcp-connect": "mcp_connector_ui",
     "/news": "news",
+    "/features": "agnes_features",
+    "/features/whats-new": "agnes_features",
     "/metric-catalog": "metric_governance",
     "/inbox": "notifications",
     "/memory/items": "corporate_memory_v2",
