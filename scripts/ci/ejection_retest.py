@@ -12,7 +12,7 @@ from pathlib import Path
 
 from scripts.ci import mq_triage
 from scripts.ci.ci_scope import MAIN_SUITE, PG_SUITE
-from scripts.ci.queue_test_record import COLLECTED, DONE
+from scripts.ci.queue_test_files import COLLECTED, DONE
 from scripts.ci.shard_files import discover
 
 DESCRIPTION = "Plan which test files a PR re-runs before it may re-enter the merge queue after failing in it."

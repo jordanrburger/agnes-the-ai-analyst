@@ -773,6 +773,10 @@ _Avoid_: Sync mode
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace, Okta or Microsoft Entra ID. It only reads; it never changes the directory.
 _Avoid_: Group sync provider, directory connector, source
 
+**Admin Group**:
+The one directory group per Group Source, chosen by its own ID and never by its name, whose members that source also gives the Admin role for as long as the directory keeps them in it. Leaving it empty, the default, means no directory group confers Admin, and admins added by hand are never affected.
+_Avoid_: Admin mapping, admin sync group, super-admin group
+
 **External SSO Sign-in**:
 The one optional sign-in door an admin configures at runtime for an identity provider the customer owns, next to the sign-in methods the instance was deployed with. It is a single configuration with one identity provider at a time.
 _Avoid_: External login, customer SSO, OIDC provider
@@ -784,6 +788,14 @@ _Avoid_: Provider type, SSO mode, IdP flavour
 **Sign-in Mode**:
 How one of a shared agent's connections signs in when someone other than its owner chats with the agent, for a connection where each person signs in with their own login: each person with their own sign-in (the default), with the owner's sign-in, or only for the owner. A connection with one login for everyone, and a token stored for the agent itself, have no Sign-in Mode. It decides only whose login a call uses: whether the person may use a tool at all depends on both their own groups' grants and the owner's.
 _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
+
+## Administration
+
+How an admin shapes the instance itself, apart from who may reach what.
+
+**Instance settings**:
+The admin page where an admin sets how this instance looks and behaves: its name and logo, sign-in, limits, feature switches and the connections it uses. Most changes apply as soon as they are saved, and the page says when one needs a restart.
+_Avoid_: Server config, server configuration (for the page; the file an operator edits by hand is the instance configuration file), settings page
 
 ## Metrics
 
@@ -972,3 +984,27 @@ _Avoid_: Queue (there is one job queue; lanes divide the workers that drain it),
 **Start Deadline**:
 How long a queued agent run may wait to start, counted from when it was accepted. A run still waiting past it is not started at all and is recorded as failed (`start_deadline_passed`); waiting on a run that has already started does not count. An admin sets it per instance, and it can be turned off.
 _Avoid_: TTL, queue timeout, expiry (nothing that already ran is stopped)
+
+## Agnes Features
+
+The in-product pages that explain what Agnes can do and what is new, written for business users and reached from the Help menu.
+
+**Agnes features**:
+The pages that explain what Agnes can do (an overview, one page per feature area and one article on how Agnes is built) and the timeline of what is new. Shipped with the product, read-only, and behind the `agnes_features` switch. It is not the user guide (`/documentation`) and not the formal changelog (`/whats-new`).
+_Avoid_: Product pages, feature docs, help center, release notes
+
+**Edition**:
+One reviewed span of the what-is-new timeline: the dates it covers, the commit it was reviewed through and the entries in it. A period outside the edition is shown as not covered, never as empty.
+_Avoid_: Release, version, issue
+
+**Availability**:
+Whether a capability can be used on this instance by the person looking: on, off and an admin can turn it on, off and the operator sets it, or not available on this instance because a prerequisite such as Postgres is missing. Separate from the capability's editorial status (Available, Admin turns on, Experimental).
+_Avoid_: Status (that word is the editorial label), enabled, entitlement
+
+## Support Mirror
+
+An instance can mirror its issue reports to an external support tracker, which pushes each ticket's status and public replies back.
+
+**Ignored Change**:
+A change the support tracker pushes that the issue report accepts and applies nothing of, because the report will not take that ticket: the report is linked to a different ticket, or it was resolved here before any ticket was linked to it. The push still succeeds, and the tracker is told which changes were ignored and why, so a person can act; sending the same change again changes nothing.
+_Avoid_: Stale change (a stale change is merely older than what the report holds), skipped change, rejected change (a rejected change failed validation)

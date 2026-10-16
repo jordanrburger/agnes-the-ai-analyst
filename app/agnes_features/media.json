@@ -1,0 +1,76 @@
+{
+  "images": [
+    {
+      "page": "overview",
+      "n": 1,
+      "file": "overview-1.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "A chat answer showing a line chart of monthly recurring revenue, a bar chart of the monthly change and a table with the figures behind them."
+    },
+    {
+      "page": "ask-agnes",
+      "n": 1,
+      "file": "ask-agnes-1.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The lower part of a chat answer: the closing table, the written findings, the Sources and Assumptions rows and two suggested follow-up questions."
+    },
+    {
+      "page": "metrics",
+      "n": 1,
+      "file": "metrics-1.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The Definitions page listing metrics, each with a short description and where its definition comes from."
+    },
+    {
+      "page": "metrics",
+      "n": 2,
+      "file": "ask-agnes-1.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The lower part of a chat answer: the closing table, the written findings, the Sources and Assumptions rows and two suggested follow-up questions."
+    },
+    {
+      "page": "company-knowledge",
+      "n": 3,
+      "file": "company-knowledge-3.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The page listing what Agnes remembers about you, with a switch to turn remembering on or off and a field to add a note."
+    },
+    {
+      "page": "agents",
+      "n": 1,
+      "file": "agents-1.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The Agents page with a New agent tile, agent cards and sections for agents shared with you and drafts."
+    },
+    {
+      "page": "agents",
+      "n": 2,
+      "file": "agents-2.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The agent builder: a conversation on the left and the editable configuration of the agent on the right."
+    },
+    {
+      "page": "agents",
+      "n": 4,
+      "file": "agents-4.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The Schedules page listing two agent schedules with their cadence, next run and actions."
+    },
+    {
+      "page": "your-tools",
+      "n": 2,
+      "file": "your-tools-2.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The setup card for the terminal tool, with a button that copies the login command without showing it on screen."
+    }
+  ]
+}

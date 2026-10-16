@@ -1,12 +1,29 @@
 import { useState, type MouseEvent } from 'react'
-import { KindGlyph } from './KindGlyph'
+import type { KindGlyphName } from './KindGlyph'
 import { KindTile, type KindTileProps } from './KindTile'
+import { ResourceChip, type ResourceKind } from './ResourceChip'
 
 export interface RelatedItem {
   href: string
   label: string
   kind: KindTileProps['kind']
   meta?: string
+}
+
+const CHIP_KIND: Partial<Record<KindGlyphName, ResourceKind>> = {
+  data: 'data',
+  table: 'table',
+  collection: 'collection',
+  library: 'collection',
+  doc: 'collection',
+  skill: 'skill',
+  plugins: 'plugin',
+  connection: 'connection',
+  memory: 'memory',
+  metric: 'metric',
+  app: 'app',
+  agent: 'agent',
+  recipe: 'recipe',
 }
 
 export interface RelatedListProps {
@@ -72,29 +89,23 @@ export function RelatedList({
       <ul className="related-chips" aria-label={label}>
         {shown.map((item) => (
           <li key={item.href}>
-            <a
-              className="related-chips__chip"
+            <ResourceChip
+              kind={CHIP_KIND[item.kind] ?? 'data'}
+              glyph={CHIP_KIND[item.kind] ? undefined : item.kind}
+              name={item.label}
               href={item.href}
               title={item.meta ? `${item.label} · ${item.meta}` : item.label}
               onClick={select(item)}
-            >
-              <span className="related-chips__icon" data-kind={item.kind} aria-hidden="true">
-                <KindGlyph kind={item.kind} />
-              </span>
-              <span className="related-chips__label">{item.label}</span>
-            </a>
+            />
           </li>
         ))}
         {hidden > 0 && (
           <li>
-            <button
-              type="button"
-              className="related-chips__chip related-chips__more"
-              aria-expanded={showAll}
+            <ResourceChip.More
+              count={hidden}
+              expanded={showAll}
               onClick={() => setShowAll(!showAll)}
-            >
-              {showAll ? 'Show fewer' : `+${hidden} more`}
-            </button>
+            />
           </li>
         )}
       </ul>

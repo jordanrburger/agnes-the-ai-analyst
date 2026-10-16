@@ -42,14 +42,6 @@ function settings(type: string, stackUrl = ''): SettingsResponse {
         items: [],
         href: '#',
       },
-      {
-        card_id: 'some-classic-section',
-        title: 'Something still classic',
-        area: 'chat',
-        group: 'Other',
-        items: [],
-        href: '/slack',
-      },
     ],
   }
 }
@@ -205,7 +197,7 @@ describe('AreaConnections', () => {
     expect(save).not.toHaveBeenCalled()
   })
 
-  it('says chat cannot answer when it is on without a key, and keeps other classic links', async () => {
+  it('says chat cannot answer when it is on without a key', async () => {
     renderIn(
       <AreaConnections
         api={{} as never}
@@ -215,10 +207,6 @@ describe('AreaConnections', () => {
       />,
     )
     expect(await screen.findByText("Missing, chat can't answer")).toBeInTheDocument()
-    expect(screen.getByText('Still on the classic settings page for now')).toBeInTheDocument()
-    const links = screen.getAllByRole('link', { name: /Open classic settings/ })
-    expect(links).toHaveLength(1)
-    expect(links[0]).toHaveAttribute('href', '/slack')
   })
 
   it('needs no key when chat signs in another way, and can still test', async () => {

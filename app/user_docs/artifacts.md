@@ -638,9 +638,9 @@ in this browser. A preview loads once its card comes on screen and is let go
 when it scrolls away, so a long grid stays quick. It is read
 only: live data and the reader menu load only when you open the artifact
 itself. Select a card or a row, anywhere outside its checkbox and buttons,
-to open the artifact in a new tab; its **…** menu has **Show details** for
-the details beside the list. A trashed artifact cannot be opened, so its card
-or row shows the details instead. Each card has a checkbox
+to open the artifact in a new tab; its **…** menu has **Open settings** for its page.
+A trashed artifact cannot be opened, so its card or row opens its details
+page instead. Each card has a checkbox
 in the corner of its preview, shown on hover and on every card once you have
 ticked one, for the same actions on several artifacts as in the list. Once
 you have ticked one, selecting another card or row ticks or unticks it
@@ -694,57 +694,23 @@ of your channels, or a new one (your agent, or a URL of yours). That choice
 becomes your default, so the next watch is one click. On everything you
 watch the eye sits on a filled background; select it again to stop.
 
-### Details beside the list
+### An artifact's details page
 
-Select **Show details** in a row's or card's **…** menu to see its details
-beside the list without leaving it. At the
-top sit **Share** (if you can share it), then icons that open the artifact in
-a new tab, watch it, and under **⋯** copy its link or move it to the trash.
-The expand icon opens its full details page, which is also where its settings
-are if you can change them. Below come the title and the summary. To rename
-it, select the pencil that appears beside the title (always shown on a touch
-screen) or double-click the title.
+Select **Open settings** (or **Open details**, if you cannot edit the
+artifact) in a row's or card's **…** menu to open the artifact's own
+page, in the same tab. There you share it, set it as draft or final, watch it,
+read and answer comments, see its versions and, if you can edit it, change its
+settings. The page's **⋯** menu has **Rename…** (if you can edit it), and the
+**Your tags** section lists the tags you put on it. Add a tag by typing it and
+pressing Enter, and remove one with its ×. A tag is a short label of at most
+40 characters. Only you see your tags, and selecting one opens the list
+filtered by it. The **Artifacts** link at the top of the page brings you back
+to the same list.
 
-Then one line per property: **Status** (select it to switch between draft and
-final), **Access** (who can open it), **Owner**, the agent that made it if an
-agent did, **Tags**, **Data** (static or live, and for live data whether each
-reader sees their own) and **Edited**, with the current version. Remove a tag
-with its ×, and **Undo** brings it back; **Add tag** opens a list of the tags
-you use, most used first, with a check beside the ones on this artifact.
-Select a tag to put it on or take it off. Typing narrows the list to tags not
-on it yet, so Enter adds the first match, and **Create tag** at the end of the
-list makes a new one. Only you see your tags.
-
-**Share**, or selecting **Access**, opens a dialog where the owner, or an
-admin, decides who can open the artifact. **Who can open it** chooses between
-only the people and groups listed, everyone signed in to {{ brand }}, or anyone
-with the link; making it public asks you first, and a public link can ask for
-a password. Under **People and groups**, add a person or one of your groups
-and give each one a role: **Reader** opens it, **Commenter** also comments,
-**Editor** also changes it and its settings. While everyone who can open it may
-comment, a Reader can comment too, and the dialog says so. Each change says
-what it did, in the dialog and in a message, and both offer **Undo**. A group
-an admin added that you are not in shows as such; you can remove it, after
-confirming, but not change it. **Who can comment** (everyone who can open it,
-or only Commenters and Editors) is in the same dialog. Setting it to only Commenters and Editors is how you stop
-comments on a final artifact. If
-you cannot share it, **Access** says how you got access and who can change it.
-
-**Activity** shows the latest open comments, with the passage each one is
-about, a link to reply and a link to review mode for the rest, then the latest
-versions. Counting readers, letting readers ask {{ brand }} about it, whether
-everyone sees all comments (and, if you can edit but not share, who can
-comment), presentation, reminders, webhooks and the details of live data are
-on the full settings page; its **Artifacts** link brings you back to the same
-list with the details still open.
-
-Press Escape or the close button to hide the details. On a narrow screen the
-details slide in over the list.
-
-The **⋯** menu on a row offers the same actions as the details, plus **Edit tags…**, which
-opens the details with the tag list ready, and **Share…**, which opens the
-**Share** dialog with the people search ready. **Add tag…** on the bar for ticked rows uses the same
-tag list. While you filter by tags, those tags are shown first on every row.
+The **⋯** menu on a row also has **Edit tags…**, which opens the page at **Your
+tags**, and **Share…**, which opens it at **People & access**. **Add tag…** on
+the bar for ticked rows adds a tag to all of them. While you filter by tags,
+those tags are shown first on every row.
 
 ### Working on several at once
 
@@ -762,8 +728,8 @@ Press / to jump to the search box and F to open Filter. Inside Filter, the
 arrow keys move between the filters, the right arrow opens one, the up and
 down arrows move between its values, Space ticks a value, the left arrow goes
 back, and Escape closes the menu. Pointing at a filter with the mouse opens it
-too. Tab moves through the rows, and Enter shows the details of the row you
-are on.
+too. Tab moves through the rows, and Enter opens the artifact of the row you are
+on.
 
 ## Finding artifacts and linking them
 

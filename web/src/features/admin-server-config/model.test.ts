@@ -6,7 +6,7 @@ const data = {
   areas: [],
   settings: [{ key: 'chat.enabled', section: 'chat', area: 'chat' }],
   cards: [
-    { card_id: 'chat-section', area: 'chat', href: '/admin/server-config/classic#chat-section' },
+    { card_id: 'chat-section', area: 'chat', href: '/admin/server-config/chat#card-chat-section' },
     { card_id: 'iw-section', area: 'server', href: '/admin/initial-workspace' },
   ],
 } as unknown as SettingsResponse

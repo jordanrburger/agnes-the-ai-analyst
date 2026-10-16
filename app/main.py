@@ -689,6 +689,7 @@ from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.llms_txt import router as llms_txt_router
 from app.api.cli_auth import router as cli_auth_router
 from app.api.login_options import router as login_options_router
+from app.api.setup_install import router as setup_install_router
 from app.api.tokens import router as tokens_router, admin_router as tokens_admin_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.agents_admin import router as agents_admin_router
@@ -800,6 +801,7 @@ from app.api.prompts import router as prompts_router
 from app.api.news import reader_router as news_reader_router
 from app.api.news import router as news_router
 from app.api.whats_new import router as whats_new_router
+from app.api.agnes_features import router as agnes_features_router
 from app.api.cowork_bundle import (
     user_router as cowork_user_router,
     auth_router as cowork_auth_router,
@@ -3693,6 +3695,7 @@ def create_app() -> FastAPI:
     app.include_router(llms_txt_router)
     app.include_router(cli_auth_router)
     app.include_router(login_options_router)
+    app.include_router(setup_install_router)
     app.include_router(tokens_router)
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
@@ -3796,6 +3799,7 @@ def create_app() -> FastAPI:
     app.include_router(news_router)
     app.include_router(news_reader_router)
     app.include_router(whats_new_router)
+    app.include_router(agnes_features_router)
     app.include_router(cowork_user_router)
     app.include_router(cowork_auth_router)
     app.include_router(mcp_connect_router)
