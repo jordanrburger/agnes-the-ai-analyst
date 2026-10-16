@@ -8,6 +8,7 @@
     "login/index.tsx": "Signed-out sign-in screen in the bare chrome that keeps the login-* split layout of the Jinja page; no archetype renders without the app chrome",
     "login/email.tsx": "Signed-out sign-in screen in the bare chrome that keeps the login-* split layout of the Jinja page; no archetype renders without the app chrome",
     "login/password.tsx": "Signed-out sign-in screen in the bare chrome that keeps the login-* split layout of the Jinja page; no archetype renders without the app chrome",
-    "auth/logout.tsx": "Single confirm-and-post screen in the bare chrome mirroring the Jinja logout page; no archetype renders without the app chrome"
+    "auth/logout.tsx": "Single confirm-and-post screen in the bare chrome mirroring the Jinja logout page; no archetype renders without the app chrome",
+    "first-time-setup.tsx": "Signed-out setup wizard in the bare chrome for an empty instance; PanelSteps renders only inside a SidePanel, so the page keeps the Jinja card and drives PanelStepsIndicator itself"
   }
 }

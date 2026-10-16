@@ -223,3 +223,26 @@ def test_store_examples_serves_the_shell_to_every_signed_in_role(_forced_spa_app
         client.get(f"{LEGACY_MIRROR_PREFIX}{_STORE_EXAMPLES.path}", headers=_headers(_forced_spa_app, role)).status_code
         == 404
     )
+
+
+_FIRST_TIME_SETUP = next(r for r in _ROUTES if r.path == "/first-time-setup")
+
+
+@pytest.mark.parametrize("role", _ROLES)
+def test_first_time_setup_serves_both_twins_on_an_empty_instance(_forced_spa_app, role, monkeypatch):
+    """The seeded app has users, so the parametrized parity test sees `/login` from both twins;
+    this one makes the user count 0 and checks both twins serve the wizard to every role."""
+    from src.repositories.users import UserRepository
+    from src.repositories.users_pg import UsersPgRepository
+
+    for repo in (UserRepository, UsersPgRepository):
+        monkeypatch.setattr(repo, "count_all", lambda self: 0)
+    client = _forced_spa_app["client"]
+    headers = _headers(_forced_spa_app, role)
+
+    spa_resp = client.get(_FIRST_TIME_SETUP.path, headers=headers, follow_redirects=False)
+    legacy_resp = client.get(f"{LEGACY_MIRROR_PREFIX}{_FIRST_TIME_SETUP.path}", headers=headers, follow_redirects=False)
+
+    assert spa_resp.status_code == 200, spa_resp.headers.get("location")
+    assert 'id="agnes-spa"' in spa_resp.text
+    assert legacy_resp.status_code == 200, legacy_resp.headers.get("location")

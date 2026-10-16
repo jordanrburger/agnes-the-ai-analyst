@@ -265,6 +265,17 @@ def _password_setup_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return None
 
 
+def _instance_initialized_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
+    """`/login` once any user exists — the setup wizard serves only an empty instance."""
+    try:
+        from src.repositories import users_repo
+
+        return "/login" if users_repo().count_all() > 0 else None
+    except Exception:
+        log.exception("first-time setup: user count failed, serving the wizard")
+        return None
+
+
 REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "privacy_policy": lambda _request, _user: get_privacy_policy_url(),
     "login_page": _local_dev_login_redirect,
@@ -273,6 +284,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "data_apps_library": _data_apps_library_redirect,
     "password_reset": _password_reset_redirect,
     "password_setup": _password_setup_redirect,
+    "instance_initialized": _instance_initialized_redirect,
 }
 _SHELL_TEMPLATES: Final = {
     "admin": "spa_shell_admin.html",

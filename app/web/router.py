@@ -1466,6 +1466,7 @@ async def index(request: Request, user: dict | None = Depends(get_optional_user)
 
 
 @router.get("/first-time-setup", response_class=HTMLResponse)
+@router.get(f"{LEGACY_MIRROR_PREFIX}/first-time-setup", response_class=HTMLResponse, include_in_schema=False)
 async def setup_wizard(request: Request):
     """First-time setup wizard. Redirects to login if users already exist.
 
