@@ -15,7 +15,7 @@ import { formatExact, formatTimestamp } from '../../patterns'
 import { activityAt, cappedCount } from './format'
 import type { InboxSearch } from './inboxSearch'
 import { KindTile } from './KindTile'
-import { backlogCount, olderLabel, queueArea } from './kinds'
+import { backlogCount, isRolledUp, olderLabel, queueArea, rolledUpCount } from './kinds'
 import { readToggleLabel, type RowActions } from './rowActions'
 import { useRowGestures } from './useRowGestures'
 
@@ -303,7 +303,11 @@ function InboxRow({
 }
 
 function groupTotal(group: InboxGroup): number {
-  return group.rows.length + (group.backlog ? (backlogCount(group.backlog) ?? 0) : 0)
+  const rows = group.rows.reduce(
+    (total, row) => total + (isRolledUp(row) ? (rolledUpCount(row) ?? 1) : 1),
+    0,
+  )
+  return rows + (group.backlog ? (backlogCount(group.backlog) ?? 0) : 0)
 }
 
 function BacklogRow({

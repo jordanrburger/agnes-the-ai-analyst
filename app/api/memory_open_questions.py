@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
 from app.auth.dependencies import require_person_credential
+from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
 from src.corporate_memory.open_questions import (
     OpenQuestion,
@@ -126,6 +127,7 @@ def list_memory_open_questions(
 
 
 @router.post("/{question_id}/answer", response_model=OpenQuestionOut)
+@refreshes_admin_queue
 def answer_memory_open_question(
     question_id: str,
     body: OpenQuestionAnswerIn,
@@ -148,6 +150,7 @@ def answer_memory_open_question(
 
 
 @router.put("/{question_id}/dismissal", response_model=OpenQuestionOut)
+@refreshes_admin_queue
 def dismiss_memory_open_question(
     question_id: str,
     body: OpenQuestionDismissIn,
@@ -167,6 +170,7 @@ def dismiss_memory_open_question(
 
 
 @router.delete("/{question_id}/dismissal", status_code=204)
+@refreshes_admin_queue
 def reopen_memory_open_question(
     question_id: str,
     user: dict = Depends(require_admin),

@@ -35,6 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
+from app.services.admin_queue_notify import refreshes_admin_queue
 from src.models.semantic_feedback import FEEDBACK_STATUSES
 
 logger = logging.getLogger(__name__)
@@ -173,6 +174,7 @@ async def list_semantic_feedback(
 
 
 @router.post("/api/admin/semantic-feedback/{feedback_id}/resolve", response_model=SemanticFeedbackItem)
+@refreshes_admin_queue
 async def resolve_semantic_feedback(
     feedback_id: str,
     body: FeedbackResolve,

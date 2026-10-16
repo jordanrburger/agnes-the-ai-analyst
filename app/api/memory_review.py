@@ -11,6 +11,7 @@ from app.api.semantic_annotations import SemanticAnnotationAdminOut
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import require_person_credential
 from app.auth.elevation import elevation_paused
+from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
 from src.corporate_memory.curation import curated_domain_ids, sees_domains, sees_proposal
 from src.corporate_memory.retarget import retarget_to_memory
@@ -526,6 +527,7 @@ def get_memory_proposal(proposal_id: str, reviewer: _Reviewer = Depends(_reviewe
 
 
 @router.patch("/proposals/{proposal_id}", response_model=MemoryDecisionOut)
+@refreshes_admin_queue
 def decide_memory_proposal(
     proposal_id: str, body: MemoryProposalDecisionIn, reviewer: _Reviewer = Depends(_reviewer)
 ) -> MemoryDecisionOut:
@@ -739,6 +741,7 @@ def request_memory_proposal_evaluation(
 
 
 @router.post("/proposals/{proposal_id}/retargeting", response_model=MemoryProposalOut, status_code=201)
+@refreshes_admin_queue
 def retarget_memory_proposal(
     proposal_id: str,
     body: MemoryRetargetIn,
@@ -769,6 +772,7 @@ def retarget_memory_proposal(
 
 
 @router.post("/proposals/{proposal_id}/promotion", response_model=MemoryProposalOut)
+@refreshes_admin_queue
 def promote_source_gap(
     proposal_id: str,
     body: MemorySourceGapPromotionIn,

@@ -211,7 +211,9 @@ def bell_counts(user_id: str) -> dict[str, int]:
             repo = notifications_inbox_repo()
         except RequiresPostgresBackend:
             return dict(_EMPTY_BELL)
-        return repo.counts(user_id, sorted(NEEDS_YOU_KINDS))
+        from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
+
+        return repo.counts(user_id, sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
     except Exception:
         logger.warning("notification bell counts failed for %s", user_id, exc_info=True)
         return dict(_EMPTY_BELL)
