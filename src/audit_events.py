@@ -1252,7 +1252,7 @@ CATALOG: dict[str, AuditEvent] = {
     "connection.test": AuditEvent(
         "connection.test",
         "mutation",
-        "The server config page reported the result of a connection test an admin ran (a key or an address).",
+        "The Instance settings page reported the result of a connection test an admin ran (a key or an address).",
     ),
     "chat.session.tail_ticket_issue": AuditEvent(
         "chat.session.tail_ticket_issue",
@@ -2310,6 +2310,100 @@ CATALOG: dict[str, AuditEvent] = {
         "data_app.table_delete",
         "mutation",
         "A hosted data app's table was deleted — parquet, registry row, and declaration all removed.",
+    ),
+    "data_app.file_put": AuditEvent(
+        "data_app.file_put",
+        "mutation",
+        "A file was uploaded or overwritten in a hosted data app's own file store. "
+        "Params carry the path, size and content type, never the bytes.",
+    ),
+    "data_app.file_delete": AuditEvent(
+        "data_app.file_delete",
+        "mutation",
+        "A file was deleted from a hosted data app's own file store.",
+    ),
+    "data_app.rollback": AuditEvent(
+        "data_app.rollback",
+        "mutation",
+        "A hosted data app was redeployed at the sha of an earlier deployment. "
+        "Params carry the sha and the id of the deployment rolled back to.",
+    ),
+    "data_app.deployment_read": AuditEvent(
+        "data_app.deployment_read",
+        "read",
+        "One deployment's record of a hosted data app, including its captured runner log tail, was read.",
+    ),
+    "data_app.usage_read": AuditEvent(
+        "data_app.usage_read",
+        "read",
+        "An owner or Admin read a hosted data app's usage: opens, unique viewers and who opened it.",
+    ),
+    "data_app.usage_tracking": AuditEvent(
+        "data_app.usage_tracking",
+        "mutation",
+        "Usage tracking was switched on or off for a hosted data app. Params carry the new state.",
+    ),
+    "data_app.deployment_approve": AuditEvent(
+        "data_app.deployment_approve",
+        "mutation",
+        "A hosted data app's succeeded deployment was approved for production, making it a rollback target.",
+    ),
+    "data_app.deployment_unapprove": AuditEvent(
+        "data_app.deployment_unapprove",
+        "mutation",
+        "A hosted data app deployment's approval was revoked, so it is no longer a rollback target.",
+    ),
+    "data_app.deployment_note": AuditEvent(
+        "data_app.deployment_note",
+        "mutation",
+        "A note on a hosted data app's deployment was set or cleared. Params carry the deployment id and the note length, never its text.",
+    ),
+    "data_app_files.secret.set": AuditEvent(
+        "data_app_files.secret.set",
+        "mutation",
+        "An object-store credential for hosted data app files was set/rotated in the vault.",
+    ),
+    "data_app_files.secret.clear": AuditEvent(
+        "data_app_files.secret.clear",
+        "mutation",
+        "An object-store credential for hosted data app files was cleared from the vault.",
+    ),
+    "data_app_files.secret.read": AuditEvent(
+        "data_app_files.secret.read",
+        "read",
+        "The presence status of the hosted data app files object-store credentials was read.",
+    ),
+    "data_app.collaborator_add": AuditEvent(
+        "data_app.collaborator_add",
+        "mutation",
+        "Users or groups were made collaborators of a data app; params carry the principals and whether the "
+        "owner-data-access confirmation was given.",
+    ),
+    "data_app.collaborator_remove": AuditEvent(
+        "data_app.collaborator_remove",
+        "mutation",
+        "Users or groups stopped being collaborators of a data app; params carry the principals.",
+    ),
+    "data_app.secret_set": AuditEvent(
+        "data_app.secret_set",
+        "mutation",
+        "One secret of a hosted data app was set or rotated; params carry the name, never the value.",
+    ),
+    "data_app.secret_unset": AuditEvent(
+        "data_app.secret_unset",
+        "mutation",
+        "One secret of a hosted data app was removed; params carry the name.",
+    ),
+    "data_app.secrets_list": AuditEvent(
+        "data_app.secrets_list",
+        "read",
+        "The names of a hosted data app's secrets were listed; never the values.",
+    ),
+    "data_app.settings_update": AuditEvent(
+        "data_app.settings_update",
+        "mutation",
+        "A hosted data app's runtime settings (idle timeout, sleep mode, memory, cpus, env) were changed; "
+        "params carry old and new values, and for env only the keys and a digest.",
     ),
     "data_app.tables_apply": AuditEvent(
         "data_app.tables_apply",

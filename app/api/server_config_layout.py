@@ -867,6 +867,23 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many filtered runs one backing account or viewer may start per hour across all reports. 0 means no cap.",
     },
+    "artifacts.limits.viewer_query_concurrency_per_reader": {
+        "label": "Parallel live-data queries per reader",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many of a report's live-data queries one reader's refresh runs at once, 1 to 16. It never "
+        "exceeds one fewer than the per-user concurrent scan limit. Applies to the next refresh.",
+    },
+    "artifacts.limits.viewer_query_concurrency_total": {
+        "label": "Parallel live-data queries in total",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many live-data queries all readers' refreshes run at once on one server process, 1 to 64. "
+        "A query waits for a free slot up to the query timeout, then reports itself busy. Raise it together "
+        "with the machine's memory and CPU. Applies to the next refresh.",
+    },
     "artifacts.limits.viewer_results_per_query": {
         "label": "Per-reader results kept per query",
         "area": "server",
@@ -879,8 +896,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "The most rows one live-data query of a report returns, 1 to 50,000. A query gets the lower "
-        "of this and its own max_rows, which defaults to 5,000, so a report that needs more must declare it.",
+        "help": "The most rows one live-data query of a report returns, 1 to 50,000. A query that names no "
+        "max_rows gets this many; one that does gets the lower of the two.",
     },
     "artifacts.limits.max_result_bytes": {
         "label": "Largest live-data result",
@@ -1613,6 +1630,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Metric approvals, the Metrics catalog and verified numbers in Artifacts. Off by default.",
+        "control": "toggle",
+    },
+    "features.agnes_features": {
+        "label": "Agnes features pages",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
     "features.knowledge_digests_enabled": {
@@ -2466,6 +2491,90 @@ FIELDS: dict[str, _Field] = {
         "is a deliberate security lock and cannot be changed here.",
         "hidden": "locked",
     },
+    "data_apps.object_store.backend": {
+        "label": "File storage type",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Where hosted apps keep their own files: s3 (any S3-compatible storage, "
+        "keys in the vault), gcs (Google Cloud Storage through the instance's own "
+        "identity, no key) or local (a folder on the instance's data disk). "
+        "Defaults to s3.",
+    },
+    "data_apps.object_store.root": {
+        "label": "File storage folder",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "For the local type only: the folder, inside the instance data "
+        "directory, where hosted-app files are kept. Leave empty for the default.",
+    },
+    "data_apps.object_store.bucket": {
+        "label": "File storage bucket",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "The bucket hosted apps store their own files in, for the s3 and gcs "
+        "types. Files answer unavailable until this is set.",
+    },
+    "data_apps.object_store.prefix": {
+        "label": "File storage key prefix",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "A folder-like prefix under the bucket, so hosted-app files share "
+        "a bucket with other data without colliding. Leave empty for none.",
+    },
+    "data_apps.object_store.endpoint_url": {
+        "label": "File storage endpoint",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Address of your S3-compatible storage if you host it "
+        "yourself, for example https://storage.example.com. Leave "
+        "empty to use the provider's default.",
+    },
+    "data_apps.object_store.region": {
+        "label": "File storage region",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "The region of the file storage bucket. Leave empty if your storage does not need one.",
+    },
+    "data_apps.files_max_file_bytes": {
+        "label": "Largest app file",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "MiB",
+        "display_scale": 1048576,
+        "help": "The largest single file a hosted app may store.",
+    },
+    "data_apps.files_max_files_per_app": {
+        "label": "Files kept per app",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "files",
+        "help": "How many files one hosted app may store at once.",
+    },
+    "data_apps.files_max_total_bytes_per_app": {
+        "label": "File storage per app",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Total size of all files one hosted app may store at once.",
+    },
+    "data_apps.deployments_keep": {
+        "label": "Deployment history kept",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "deployments",
+        "help": "How many past deployments one hosted app keeps a history row for.",
+    },
     "artifacts.enabled": {
         "label": "Artifacts on",
         "area": "integrations",
@@ -2636,7 +2745,7 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Branding",
         "tier": "advanced",
-        "help": "A square version of your logo as SVG markup, for small spaces.",
+        "help": "A square version of your logo for small spaces. Paste the code of an SVG file, not a web address.",
     },
     "instance.overview": {
         "label": "Home page overview",

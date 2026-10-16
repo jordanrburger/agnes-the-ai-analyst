@@ -10,6 +10,7 @@ import {
   TooltipProvider,
 } from '@keboola/design'
 import {
+  AppLink,
   ConfirmAction,
   ExpandableImage,
   FactList,
@@ -118,7 +119,7 @@ function contextFacts(detail: IssueDetail): Fact[] {
   if (session) {
     facts.push({
       label: 'Chat session',
-      value: <Link href={'/chat?session=' + encodeURIComponent(session)}>{session}</Link>,
+      value: <AppLink href={'/chat?session=' + encodeURIComponent(session)}>{session}</AppLink>,
     })
   }
   if (detail.resolved_at) {

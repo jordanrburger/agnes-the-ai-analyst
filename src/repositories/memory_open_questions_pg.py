@@ -19,6 +19,12 @@ _SIGNALS = (
     "lower(regexp_replace(btrim(subject), '\\s+', ' ', 'g')) AS k FROM memory_signals "
     "WHERE signal_kind = 'knowledge_missing' AND prompt_version = :pv AND withdrawn_at IS NULL"
 )
+_OPEN_COUNT = sa.text(
+    f"WITH s AS ({_SIGNALS}), g AS (SELECT DISTINCT k FROM s) "
+    "SELECT count(*) FROM g LEFT JOIN memory_open_questions q ON q.question_key = g.k "
+    "WHERE q.question_key IS NULL OR EXISTS (SELECT 1 FROM s WHERE s.k = g.k AND NOT "
+    "(q.considered_threads @> jsonb_build_array(s.source || '/' || s.thread_id)))"
+)
 _GROUPS = sa.text(
     f"WITH s AS ({_SIGNALS}), "
     "g AS (SELECT k, left(encode(sha256(convert_to(k, 'UTF8')), 'hex'), 16) AS question_id, "
@@ -51,6 +57,10 @@ class MemoryOpenQuestionsPgRepository:
         params = {"pv": prompt_version, "include_decided": include_decided, "limit": limit, "question_id": question_id}
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(_GROUPS, params)]
+
+    def count_open(self, prompt_version: int) -> int:
+        with self._engine.connect() as conn:
+            return int(conn.execute(_OPEN_COUNT, {"pv": prompt_version}).scalar() or 0)
 
     def threads(self, question_key: str, *, prompt_version: int) -> list[str]:
         with self._engine.connect() as conn:

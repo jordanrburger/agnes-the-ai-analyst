@@ -54,6 +54,7 @@ from app.auth.provider_registry import provider_allowed
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_agent_profiles_enabled,
+    get_agnes_features_enabled,
     get_contribute_skill_enabled,
     get_instance_brand,
     get_instance_brand_short,
@@ -176,6 +177,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "metric_governance": get_metric_governance_enabled,
     "company_decisions": _company_decisions_available,
     "news": get_news_enabled,
+    "agnes_features": get_agnes_features_enabled,
     "corporate_memory_v2": _corporate_memory_available,
     "password_login": lambda: provider_allowed("password"),
     "email_login": lambda: provider_allowed("email"),
@@ -189,6 +191,7 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
 }
 NOT_FOUND_GUARDS: Final = frozenset(
     {
+        "agnes_features",
         "metric_governance",
         "company_decisions",
         "password_login",
@@ -205,25 +208,6 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "memory_reviewer": _memory_reviewer_visible,
 }
 CHROMES: Final = frozenset({"admin", "app", "bare"})
-
-
-def _data_apps_library_redirect(_request: Request, user: dict[str, Any] | None) -> str | None:
-    from app.instance_config import feature_enabled
-    from app.resource_types import ResourceType
-    from src.repositories import data_apps_repo, resource_grants_repo
-
-    if user is None or not feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
-        return None
-    try:
-        grants = set(resource_grants_repo().list_resource_ids_for_user(user["id"], ResourceType.DATA_APP.value))
-    except Exception as e:
-        log.warning("/apps: could not resolve data-app grants: %s", e)
-        grants = set()
-    visible = any(
-        r.get("state") != "linked_hidden" and (r["owner_user_id"] == user["id"] or r["slug"] in grants)
-        for r in data_apps_repo().list(include_drafts=False, limit=100000)
-    )
-    return "/library?section=data_app" if visible else None
 
 
 def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
@@ -267,7 +251,6 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "login_page": _local_dev_login_redirect,
     "email_login": _email_login_redirect,
     "signed_out_login": lambda _request, user: "/login" if user is None else None,
-    "data_apps_library": _data_apps_library_redirect,
     "password_reset": _password_reset_redirect,
     "password_setup": _password_setup_redirect,
 }
@@ -450,6 +433,12 @@ def _doc_page_exists(slug: str, user: dict[str, Any]) -> bool:
     from app import documentation
 
     return documentation.get_page(slug) is not None
+
+
+def _agnes_features_page_exists(slug: str, user: dict[str, Any]) -> bool:
+    from app.agnes_features import content
+
+    return content.get_page(slug) is not None
 
 
 def _data_package_slug_readable(slug: str, user: dict[str, Any]) -> bool:
@@ -674,6 +663,7 @@ ENTITIES: dict[str, EntityLookup] = {
     ),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
+    "agnes_features_page": EntityLookup(exists=_agnes_features_page_exists, not_found="Feature page not found"),
     "recipe": EntityLookup(exists=_recipe_exists, not_found="recipe_not_found"),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
     "memory_proposal": EntityLookup(
@@ -1186,13 +1176,14 @@ def _has_password(user_id: str) -> bool:
 
 
 def _artifact_settings() -> dict[str, Any]:
-    from app.instance_config import artifacts_config
+    from app.instance_config import artifacts_config, artifacts_origin
 
     cfg = artifacts_config() or {}
     return {
         "public_links": cfg.get("external_access") != "deny",
         "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
         "host": cfg.get("host") or None,
+        "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
     }
 
 

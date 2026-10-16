@@ -266,6 +266,10 @@ __all__ = [
     "materialized_result_bases_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
+    "data_app_deployments_repo",
+    "data_app_usage_repo",
+    "data_app_collaborators_repo",
+    "data_app_files_repo",
     "data_app_tables_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
@@ -1026,6 +1030,18 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # app-state table, no DuckDB backend.
     "data_app_tables": {
         PG: ("src.repositories.data_app_tables_pg", "DataAppTablesPgRepository"),
+    },
+    "data_app_files": {
+        PG: ("src.repositories.data_app_files_pg", "DataAppFilesPgRepository"),
+    },
+    "data_app_deployments": {
+        PG: ("src.repositories.data_app_deployments_pg", "DataAppDeploymentsPgRepository"),
+    },
+    "data_app_usage": {
+        PG: ("src.repositories.data_app_usage_pg", "DataAppUsagePgRepository"),
+    },
+    "data_app_collaborators": {
+        PG: ("src.repositories.data_app_collaborators_pg", "DataAppCollaboratorsPgRepository"),
     },
     # Artifacts — the artifact row, its versions, above-read grants,
     # quota counters and the blob-deletion outbox
@@ -1908,6 +1924,22 @@ def materialized_result_bases_repo() -> Any:
 # the app-wide 501 handler.
 def data_app_tables_repo() -> Any:
     return _build("data_app_tables")
+
+
+def data_app_files_repo() -> Any:
+    return _build("data_app_files")
+
+
+def data_app_deployments_repo() -> Any:
+    return _build("data_app_deployments")
+
+
+def data_app_usage_repo() -> Any:
+    return _build("data_app_usage")
+
+
+def data_app_collaborators_repo() -> Any:
+    return _build("data_app_collaborators")
 
 
 # Artifacts (port of the KBC Artifact Hub, issue #2502) — POSTGRES-ONLY.

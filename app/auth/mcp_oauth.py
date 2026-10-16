@@ -768,7 +768,7 @@ async def _consent_submit(request: Request) -> Response:
                 "Sign-in refused: redirect not allowed",
                 "Ask an admin to add the client's callback to "
                 "<code>mcp.oauth_redirect_uri_allowlist</code> in "
-                f"<a href='/admin/server-config'>Server config</a>. Refused callback: {_esc(redirect_uri)}",
+                f"<a href='/admin/server-config'>Instance settings</a>. Refused callback: {_esc(redirect_uri)}",
             ),
             status_code=400,
         )

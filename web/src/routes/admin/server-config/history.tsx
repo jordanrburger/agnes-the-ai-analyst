@@ -29,7 +29,7 @@ function ServerConfigHistoryRoute() {
       mode="history"
       query={settings}
       header={() => ({
-        eyebrow: 'Server config',
+        eyebrow: 'Instance settings',
         title: 'Change history',
         subtitle:
           'Every saved change, who made it and when. Filters look through the latest 200 changes.',

@@ -1,6 +1,6 @@
-import { Badge, Link } from '@keboola/design'
+import { Badge } from '@keboola/design'
 import type { MouseEvent } from 'react'
-import { Timestamp, type Column } from '../../patterns'
+import { AppLink, Timestamp, type Column } from '../../patterns'
 import { statusBadge } from './status'
 import { decisionPath, type Decision } from './types'
 
@@ -23,7 +23,7 @@ export function decisionColumns(onOpen: (row: Decision) => void): Column<Decisio
       id: 'title',
       header: 'Decision',
       cell: (row) => (
-        <Link
+        <AppLink
           href={decisionPath(row.id)}
           onClick={(event) => {
             if (!isPlainClick(event)) return
@@ -32,7 +32,7 @@ export function decisionColumns(onOpen: (row: Decision) => void): Column<Decisio
           }}
         >
           {row.title}
-        </Link>
+        </AppLink>
       ),
     },
     { id: 'status', header: 'Status', cell: (row) => <DecisionStatusBadge row={row} /> },

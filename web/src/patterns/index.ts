@@ -108,6 +108,8 @@ export {
 } from './DisplayMenu'
 export { ViewTabs, type ViewPlace, type ViewTab, type ViewTabsProps } from './ViewTabs'
 export { ToolbarButton, type ToolbarButtonProps } from './ToolbarButton'
+export { IconButton, InfoTip, type IconButtonProps } from './IconButton'
+export { DialogShell, type DialogShellProps } from './DialogShell'
 export {
   PageSkeleton,
   SkeletonBlock,
@@ -212,6 +214,7 @@ export {
   type SidePanelTab,
   type SidePanelTabs,
 } from './SidePanel'
+export { SourceCard, type SourceCardNextStep, type SourceCardProps } from './SourceCard'
 export { SplitView, type SplitViewProps } from './SplitView'
 export {
   SideNav,

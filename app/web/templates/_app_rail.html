@@ -297,7 +297,6 @@
                         else (rail_library_bands and _band_on_memory) %}
     {% set _on_library = (_path.startswith('/library') or _path == '/artefacts'
                          or (not named_browse_destinations and _on_definitions)
-                         or _path.startswith('/apps/detail')
                          or (not named_browse_destinations and (
                              _path.startswith('/catalog') or _path.startswith('/memory/d') or _path.startswith('/marketplace')
                          )))
@@ -306,6 +305,7 @@
        is its second tab, not a different destination. #}
     {% set _on_agents = _path == '/agents' or _path.startswith('/agents/') %}
     {% set _on_artifacts = _path.startswith('/artifacts') %}
+    {% set _on_apps = _path == '/apps' or _path.startswith('/apps/') %}
     {% set _on_decisions = _path == '/decisions' or _path.startswith('/decisions/') %}
     {% set _on_wallet = _path == '/wallet' or _path.startswith('/wallet/') %}
     {# The Agents row, captured ONCE and emitted in exactly one zone: with
@@ -462,6 +462,12 @@
         <a class="rail-i {% if _on_artifacts %}on{% endif %}" href="/artifacts" id="nav-artifacts"{% if _on_artifacts %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M8 9h8M8 13h8M8 17h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
             <span class="rail-i-label">Artifacts</span>
+        </a>
+        {% endif %}
+        {% if data_apps_enabled() %}
+        <a class="rail-i {% if _on_apps %}on{% endif %}" href="/apps" id="nav-apps"{% if _on_apps %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/></svg>
+            <span class="rail-i-label">Apps</span>
         </a>
         {% endif %}
         {% if can_company_decisions %}
@@ -1089,10 +1095,17 @@
                 <a class="rail-help-item has-ico {% if _path == '/how-it-works' %}is-active{% endif %}"
                    role="menuitem" href="/how-it-works">{{ _mi('compass') }}<span>How {{ instance_brand_short }} works</span></a>
                 <a class="rail-help-item has-ico" role="menuitem" id="nav-connect" href="/how-it-works#connect">{{ _mi('plug') }}<span>Take {{ instance_brand_short }} to your tools</span></a>
+                {% if can_agnes_features %}
+                <a class="rail-help-item has-ico {% if _path == '/features' or (_path.startswith('/features/') and not _path.startswith('/features/whats-new')) %}is-active{% endif %}"
+                   role="menuitem" href="/features">{{ _mi('book') }}<span>Agnes features</span></a>
+                <a class="rail-help-item has-ico {% if _path.startswith('/features/whats-new') %}is-active{% endif %}"
+                   role="menuitem" href="/features/whats-new">{{ _mi('sparkle') }}<span>What’s new</span></a>
+                {% else %}
                 <a class="rail-help-item has-ico {% if _path.startswith('/documentation') and not _path.startswith('/documentation/api') %}is-active{% endif %}"
                    role="menuitem" href="/documentation">{{ _mi('book') }}<span>Documentation</span></a>
                 <a class="rail-help-item has-ico {% if _path.startswith('/whats-new') %}is-active{% endif %}"
                    role="menuitem" href="/whats-new">{{ _mi('sparkle') }}<span>What’s new</span></a>
+                {% endif %}
                 {% if can_news %}
                 <a class="rail-help-item has-ico {% if _path.startswith('/news') %}is-active{% endif %}"
                    role="menuitem" href="/news">{{ _mi('news') }}<span>News</span></a>
@@ -1114,7 +1127,7 @@
 {% set _search_pages = [] %}
 {% macro _sp(label, href, where, keywords='', sub='', offnav=False) %}{% set _ = _search_pages.append({'label': label, 'href': href, 'where': where, 'keywords': keywords, 'sub': sub, 'offnav': offnav}) %}{% endmacro %}
 {% if can_chat %}{{ _sp('New chat', '/chat', 'Page', 'start conversation ask question') }}{{ _sp('Chats', '/chats', 'Page', 'conversations history archived') }}{% endif %}
-{% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page', 'documents pages dashboards reports published') }}{{ _sp('Artifacts › Design systems', '/artifacts?view=design-systems', 'Page', 'brand theme colors fonts') }}{{ _sp('Artifacts › Content systems', '/artifacts?view=content-systems', 'Page', 'document types writing styles templates') }}{% endif %}
+{% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page', 'documents pages dashboards reports published') }}{{ _sp('Artifacts › Systems', '/artifacts?view=systems', 'Page', 'design systems brand theme colors fonts content systems document types writing styles templates') }}{% endif %}
 {% if can_company_decisions %}{{ _sp('Decisions', '/decisions', 'Page', 'decision log policy') }}{% endif %}
 {% if can_agent_profiles %}{{ _sp('Agents', '/agents', 'Page', 'assistants') }}{{ _sp('Agents › Schedules', '/agents/schedules', 'Page', 'scheduled runs automations recurring') }}{{ _sp('New agent', '/agents?new=1', 'Page', 'create build agent') }}{% endif %}
 {{ _sp('Library', '/library', 'Page', 'data knowledge skills plugins files') }}
@@ -1136,9 +1149,10 @@
 {% if can_user_memory %}{{ _sp('What Agnes remembers', '/me/memories', 'Account', 'memory facts about me remembered') }}{% endif %}
 {{ _sp('Take ' ~ instance_brand_short ~ ' to your tools', '/how-it-works#connect', 'Help', 'mcp cli claude code connect integrate') }}
 {{ _sp('How ' ~ instance_brand_short ~ ' works', '/how-it-works', 'Help', 'tour guide onboarding') }}
+{% if can_agnes_features %}{{ _sp('Agnes features', '/features', 'Help', 'features product tour overview what can agnes do') }}{% endif %}
 {{ _sp('Documentation', '/documentation', 'Help', 'help docs guide manual') }}
 {{ _sp('API docs', '/documentation/api', 'Help', 'swagger redoc reference') }}
-{{ _sp('What’s new', '/whats-new', 'Help', 'changelog release notes') }}
+{% if can_agnes_features %}{{ _sp('What’s new', '/features/whats-new', 'Help', 'timeline news changes updates') }}{{ _sp('Formal changelog', '/whats-new', 'Help', 'changelog release notes versions') }}{% else %}{{ _sp('What’s new', '/whats-new', 'Help', 'changelog release notes') }}{% endif %}
 {% if can_news %}{{ _sp('News', '/news', 'Help', 'announcements') }}{% endif %}
 {% if can_report_issue %}{{ _sp('My reports', '/me/issues', 'Help', 'issues bugs problems') }}{% endif %}
 {% if session.user.is_admin and 'member' not in dev_preview_on %}
@@ -1149,7 +1163,7 @@
      '/admin/data-sources': 'connections sources connectors',
      '/admin/tables': 'tables register',
      '/admin/access': 'groups permissions grants simulate view as',
-     '/admin/server-config': 'settings configuration instance',
+     '/admin/server-config': 'settings configuration instance server config',
      '/admin/datasource-credentials': 'secrets credentials vault',
      '/admin/telemetry': 'usage cost',
      '/admin/activity': 'audit log history',

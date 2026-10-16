@@ -14,6 +14,7 @@ from app.artifacts import access as artifact_access
 from src.artifacts import certification_prefill
 from app.auth.access import is_admin_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
+from app.services.admin_queue_notify import refreshes_admin_queue
 from src.repositories import (
     artifacts_repo,
     certification_requests_repo,
@@ -356,6 +357,7 @@ def _query_visible(queries_repo: Any, reach: Any, query_id: str) -> bool:
 
 
 @router.post("/api/certification-requests", response_model=CertificationRequestFiled, status_code=201)
+@refreshes_admin_queue
 def file_certification_request(
     body: CertificationRequestFileBody,
     response: Response,
@@ -521,6 +523,7 @@ def _notify_resolution(row: dict[str, Any], repo: Any, kind: str, ref: str | Non
 
 
 @router.post("/api/admin/certification-requests/{request_id}/resolve", response_model=CertificationRequestAdmin)
+@refreshes_admin_queue
 def resolve_certification_request(
     request_id: str,
     body: CertificationRequestResolveBody,

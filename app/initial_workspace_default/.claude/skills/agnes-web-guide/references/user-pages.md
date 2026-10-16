@@ -96,21 +96,22 @@ user sees there, and when to send them.
   the list (versions, sharing, tags, settings); ticking several offers bulk
   actions. *New artifact* uploads a file or pastes Markdown; the ⓘ beside the
   title opens *What can artifacts do?*, six situations with a prompt to copy;
-  *My watches* opens `/me/artifact-watches`. Its *Design systems* tab
-  (`/artifacts?view=design-systems`) lists the versioned token/component
-  bundles every signed-in user can browse; selecting one opens its details
-  beside the list (a prompt for the agent, *Use in new artifact*, the style
-  guide). It has *New design system* (a prompt
-  for building one with an agent, or an empty one) and, for admins, the
-  starter systems to add. Its *Content systems* tab
-  (`/artifacts?view=content-systems`) lists the ways to compose and write a
-  document, in two groups: *Document types* (how it is composed) and *Writing
-  styles* (how its sentences are written), built-in and Store ones. Selecting
+  *My watches* opens `/me/artifact-watches`. Its *Systems* tab
+  (`/artifacts?view=systems`; the old `view=design-systems` and
+  `view=content-systems` links open it too) lists three collapsible groups.
+  *Design systems* are the versioned token/component bundles every signed-in
+  user can browse; selecting one opens its details beside the list (a prompt
+  for the agent, *Use in new artifact*, the style guide). *Document types*
+  (how a document is composed) and *Writing styles* (how its sentences are
+  written) are the content systems, built-in and Store ones. The tab's *New*
+  menu has *New design system* (a prompt for building one with an agent, or
+  an empty one) and *Add content system*; admins also get *Add examples*
+  (the starter design systems and the worked examples). Selecting
   one opens its details beside the list (good fit / not a fit, outline or
   limits, *Copy chat prompt*, *Use in new artifact*), with a full guide at
   `/artifacts/content-systems/{slug}` (a worked example only for built-in
-  document types, not Store ones). The tab also has *Add content system* (a
-  prompt to give an agent) and, for admins, *Add worked examples*. An
+  document types, not Store ones). *Add content system* opens a prompt to
+  give an agent. An
   artifact's full page is `/artifacts/{id}`, opened from its details or its
   row menu — link (copy/rotate/password), People & access (the
   Reader / Commenter / Editor roles, who may comment and who sees the
@@ -210,6 +211,20 @@ user sees there, and when to send them.
   page as "This build". Linked from the version in the page footer and from
   the account menu ("What's new"). Send anyone asking "what's new / what
   changed / did X ship yet" here.
+- `/features` — **Agnes features** (Help menu), shown only when the instance
+  turned `features.agnes_features` on; otherwise it answers 404 and Help keeps
+  *Documentation*. Plain-language product tour: an overview of every feature
+  area, one page per area under `/features` (chat, company data, metrics,
+  company knowledge, agents, artifacts, data apps, skills and plugins, your
+  own tools, governance, the experimental agent wallet) and one technical
+  article. Each capability shows whether it is on for this instance. Send
+  anyone asking "what can Agnes do / which tool should I use / is X available
+  here" to the overview, then the feature page.
+- `/features/whats-new` — the timeline of what changed in Agnes, by feature
+  area, last 30 days by default with other periods, theme and highlight
+  filters and a weekly histogram; each entry links to the feature page that
+  explains it. Same switch as `/features`. `/whats-new` stays the formal
+  changelog of the running build.
 - `/news` — in-app news and announcements. **Hidden by default**
   (`features.news_enabled`) — it redirects home, and the account menu shows no
   News item, unless the instance turned it back on.

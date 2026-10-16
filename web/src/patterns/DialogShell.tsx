@@ -1,3 +1,4 @@
+import { FormGroup } from '@keboola/design'
 import { createContext, useContext, useEffect, useId, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
@@ -16,6 +17,7 @@ export interface DialogShellProps {
   onDismiss: () => void
   /** Id of the field to focus when the dialog opens (default: the first action button). */
   initialFocusId?: string
+  error?: string
 }
 
 export function DialogShell({
@@ -26,6 +28,7 @@ export function DialogShell({
   actions,
   onDismiss,
   initialFocusId,
+  error,
 }: DialogShellProps) {
   const titleId = useId()
   const card = useRef<HTMLDivElement | null>(null)
@@ -57,6 +60,11 @@ export function DialogShell({
         <h3 id={titleId}>{title}</h3>
         {body && <p className="sub">{body}</p>}
         {children && <div className="tw:flex tw:flex-col tw:gap-3">{children}</div>}
+        {error && (
+          <FormGroup>
+            <FormGroup.Error role="alert">{error}</FormGroup.Error>
+          </FormGroup>
+        )}
         <div className="modal-actions">{actions}</div>
       </div>
     </div>

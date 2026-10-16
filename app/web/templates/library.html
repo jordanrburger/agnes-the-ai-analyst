@@ -2673,15 +2673,22 @@
          Data packages page would drop the result somewhere the reader is not.
          Unnarrowed /library (`destination` is none) keeps the whole menu. A
          destination with nothing to add (Memory) has no button at all. #}
+      {% macro _upload_item(sub) %}
+            <button type="button" class="lib-new__item" role="menuitem" data-new-upload>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 16V5M8 9l4-4 4 4" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+              <span>Upload a file<small>{{ sub }}</small></span>
+            </button>
+      {% endmacro %}
       {% set _add = destination.add_menu if destination is not none else none %}
       {# What THIS reader can actually see in the menu: `source`/`package`/`apps`
          are admin doors, `agent` needs agent profiles on. A member on Data
          packages has nothing to create, so no button — a button that opens an
          empty menu is worse than none. #}
-      {% set _ws_keys = (("source", "package", "tools") if user.is_admin else ()) + (("apps",) if (user.is_admin and data_apps_enabled()) else ()) + ("build",) %}
-      {% set _me_keys = ("upload",) + (("agent",) if can_agent_profiles else ()) %}
+      {% set _upload_shared = user.is_admin and admin_uploads_shared %}
+      {% set _ws_keys = (("source", "package", "tools") if user.is_admin else ()) + (("apps",) if (user.is_admin and data_apps_enabled()) else ()) + (("upload",) if _upload_shared else ()) + ("build",) %}
+      {% set _me_keys = (() if _upload_shared else ("upload",)) + (("agent",) if can_agent_profiles else ()) %}
       {% set _ws_any = _add is none or (_add | select("in", _ws_keys) | list) %}
-      {% set _me_any = _add is none or (_add | select("in", _me_keys) | list) %}
+      {% set _me_any = _me_keys and (_add is none or (_add | select("in", _me_keys) | list)) %}
       {% if _add is none or _ws_any or _me_any %}
       <div class="lib-new">
         <button type="button" class="cc-btn cc-btn--primary lib-new__btn" id="lib-new-btn"
@@ -2705,13 +2712,6 @@
              data-tab="{{ library_active_tab }}" hidden>
   
           {# ── Knowledge: the sources what Agnes KNOWS comes from ── #}
-        {# ONE list, on both tabs. It was split by tab for a release, which meant
-           a reader on Knowledge was never offered "Build a skill" and had to know
-           to switch tabs before they could create one — a create menu is where you
-           go when you do NOT yet know where the thing belongs. The grouping that
-           survives is the original one, by blast radius: publishing a skill, a
-           plugin, an agent template or a data package reaches other people, while
-           an uploaded file is private until it is shared. #}
         <div class="lib-new__group">
             {% if _ws_any %}<div class="lib-new__cap">Create for the workspace</div>{% endif %}
             {% if user.is_admin %}
@@ -2723,7 +2723,7 @@
             {% if _add is none or "source" in _add %}
             <a class="lib-new__item" href="/admin/data-sources?add=1" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round"/></svg>
-              <span>Connect a source<small>Warehouse, BigQuery, Databricks, files</small></span>
+              <span>Connect a source<small>Keboola, BigQuery, Snowflake, Databricks and more</small></span>
             </a>
             {# Filed under Capabilities on the menu's own reading of it — "tools an
                agent can call". The other reading is real and points the other way:
@@ -2731,6 +2731,9 @@
                registry or exposes them as passthrough lookups, which is data. If
                that reading wins later, this row moves and nothing else does. #}
             {% endif %}{# /source #}
+            {% if _upload_shared and (_add is none or "upload" in _add) %}
+            {{ _upload_item("Shared with Everyone. A CSV or Excel file becomes a table.") }}
+            {% endif %}
             {% if _add is none or "tools" in _add %}
             <a class="lib-new__item" href="/admin/mcp-sources/new" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v6M5.5 7.5l4 3M18.5 7.5l-4 3M12 21v-6" stroke-linecap="round"/><circle cx="12" cy="12" r="2.5"/></svg>
@@ -2782,12 +2785,9 @@
             {% endif %}
             {% endif %}{# /build #}
             {% if _ws_any and _me_any %}<div class="lib-new__sep"></div>{% endif %}
-            {% if _me_any %}<div class="lib-new__cap">Just for you</div>{% endif %}
-            {% if _add is none or "upload" in _add %}
-            <button type="button" class="lib-new__item" role="menuitem" data-new-upload>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 16V5M8 9l4-4 4 4" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
-              <span>Upload a file<small>Yours alone, and your agents can search it</small></span>
-            </button>
+            {% if _me_any %}<div class="lib-new__cap">Private until you share it</div>{% endif %}
+            {% if not _upload_shared and (_add is none or "upload" in _add) %}
+            {{ _upload_item("Your agents can search it. A CSV or Excel file becomes a table.") }}
             {% endif %}{# /upload #}
             {# The agent a user configures for themselves — same blast-radius tier
                as an uploaded file: personal until shared. `?new=1` lands the
@@ -3158,7 +3158,11 @@
         <span>Name <em>(optional — defaults to the file name)</em></span>
         <input type="text" id="uploadName" placeholder="e.g. Q3 board deck" autocomplete="off">
       </label>
-      <p class="lib-modal-hint">Upload one file to keep it on its own, or several to group them as a collection. Private to you until you share it; {{ instance_brand_short or 'Agnes' }} indexes them so your agents can search across them.</p>
+      {% if user.is_admin and admin_uploads_shared %}
+      <p class="lib-modal-hint">One file stays on its own, several become a collection. This instance shares admin uploads with Everyone as soon as they land. {{ instance_brand_short or 'Agnes' }} indexes documents so your agents can search them, and a CSV or Excel file also becomes a table you can query or add to a data package.</p>
+      {% else %}
+      <p class="lib-modal-hint">One file stays on its own, several become a collection. It stays private to you until you share it. {{ instance_brand_short or 'Agnes' }} indexes documents so your agents can search them, and a CSV or Excel file also becomes a table you can {{ "query, share or add to a data package" if user.is_admin else "query and share" }}.</p>
+      {% endif %}
       <div class="lib-modal-err" id="uploadErr" hidden></div>
       <div class="lib-modal-foot">
         <button type="button" class="cc-btn" data-close-upload>Cancel</button>
@@ -3848,7 +3852,7 @@
         status.innerHTML = (locked ? LOCK_SVG : CARD_CHECK_SVG) + '<span></span>';
         status.querySelector('span').textContent = rowLabel;
         foot.appendChild(status);
-      } else if (row.dataset.type !== 'data_app') {
+      } else if (row.dataset.type !== 'data_app' && row.dataset.type !== 'data_app_table') {
         // Data apps have no stack membership AT ALL — "Not addable" would
         // explain an absence nobody expected (the table slot is simply
         // empty, and the card mirrors it). Every other slotless kind keeps
@@ -5906,6 +5910,13 @@
   function closeUpload() { if (uploadModal) uploadModal.hidden = true; }
   function uploadShowErr(msg) { uploadErr.textContent = msg; uploadErr.hidden = false; }
   document.querySelectorAll('[data-new-upload]').forEach(b => b.addEventListener('click', openUpload));
+  const pageParams = new URLSearchParams(window.location.search);
+  if (pageParams.get('upload') === '1') {
+    pageParams.delete('upload');
+    const rest = pageParams.toString();
+    history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+    openUpload();
+  }
 
   // "New data package" (admin) — a PAGE, like every other "+ New" in this
   // menu. The drawer stays where it belongs: on /admin/tables, opened
