@@ -383,6 +383,41 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   flag; `--merge` on the `gh` command line only has to be *a* method so `gh`
   runs non-interactively.
 
+### Post-merge safety net: hourly full suite, bisect, revert PR
+
+`.github/workflows/postmerge.yml` runs hourly on weekdays (06-20 UTC) and on
+`workflow_dispatch`. It looks up `main`'s head and skips when a `ci.yml` run on
+that exact SHA already passed every `test-shard` and `test-pg` job (the merge
+queue's run, the nightly or an earlier hourly run); the check counts jobs, so a
+queue run that only ran a selected set of tests never counts. Otherwise it
+dispatches `ci.yml` with `suite_only=true` (the full suite without the image
+build, the wheel check, lint, `rich-extras` and `docker-e2e`), waits for it, and
+on a red result a triage job (`scripts/ci/postmerge_bisect.py`):
+
+1. reads the failing node ids from the failed shards' logs;
+2. re-runs them on the head; a test that passes the second time is flaky, is
+   reported and never bisected; a test listed in `scripts/ci/quarantine.txt`
+   (one node id or file per line, optional) is skipped;
+3. finds the newest commit before the head with a full green run and bisects
+   the first-parent history between the two, running only the failing tests at
+   each step (each step retries once before it counts as a failure);
+4. names the culprit merge commit and PR. A test that already fails on the last
+   good commit has no culprit in range and is reported as such.
+
+The last job then opens a revert PR (`revert/<pr>-<short sha>`, `git revert -m 1`)
+reviewed by and assigned to the owner, mentioning the culprit PR's author, and
+opens or updates the single issue `[post-merge] main red`; a later green run
+closes it. Nothing is merged automatically, at most 4 revert PRs open per day,
+and a release-cut PR is never reverted by the bot.
+
+Configuration is repository variables, not code: `POSTMERGE_OWNER` (default
+`jhvlk-keb`) is the one owner value; `POSTMERGE_LIVE=true` turns scheduled runs
+from dry run (print only, in the job summary) to live. A manual dispatch has its
+own `dry_run` input, true by default. A PR opened with `GITHUB_TOKEN` does not
+start `pull_request` CI; set the secret `POSTMERGE_BOT_TOKEN` (a fine-grained
+token or app token with contents and pull-requests write) and the job uses it
+instead.
+
 ### Post-merge: tag + Release
 
 Merging the cut PR to `main` triggers `release.yml`'s ordinary push-to-main

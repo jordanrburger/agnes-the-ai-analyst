@@ -1,0 +1,112 @@
+from scripts.ci.postmerge_bisect import (
+    bisect_first_bad,
+    failing_twice,
+    group_by_culprit,
+    is_quarantined,
+    parse_summary_failures,
+    run_covers_full_suite,
+    split_flaky,
+)
+
+HISTORY = [f"c{i}" for i in range(8)]
+GOOD = "good"
+
+
+def history_with_breaks(breaks: dict[str, str]):
+    def run_at(sha: str, tests: list[str]) -> set[str]:
+        if sha == GOOD:
+            return set()
+        index = HISTORY.index(sha)
+        return {t for t in tests if t in breaks and index >= HISTORY.index(breaks[t])}
+
+    return run_at
+
+
+def culprit_of(outcome, test):
+    return HISTORY[outcome.culprit_index[test]]
+
+
+def test_a_single_culprit_is_found_in_log_steps():
+    probe = history_with_breaks({"tests/a.py::t": "c5"})
+    outcome = bisect_first_bad(HISTORY, GOOD, ["tests/a.py::t"], probe)
+    assert culprit_of(outcome, "tests/a.py::t") == "c5"
+    assert len(outcome.steps) <= 1 + 3
+
+
+def test_the_first_commit_after_the_good_one_can_be_the_culprit():
+    probe = history_with_breaks({"tests/a.py::t": "c0"})
+    outcome = bisect_first_bad(HISTORY, GOOD, ["tests/a.py::t"], probe)
+    assert culprit_of(outcome, "tests/a.py::t") == "c0"
+
+
+def test_a_test_failing_on_the_good_commit_has_no_culprit_in_range():
+    def probe(sha: str, tests: list[str]) -> set[str]:
+        return set(tests)
+
+    outcome = bisect_first_bad(HISTORY, GOOD, ["tests/a.py::t"], probe)
+    assert outcome.fails_at_good == ["tests/a.py::t"]
+    assert outcome.culprit_index == {}
+
+
+def test_two_tests_with_different_culprits_are_grouped_per_commit():
+    probe = history_with_breaks({"tests/a.py::one": "c2", "tests/b.py::two": "c6", "tests/b.py::three": "c6"})
+    tests = ["tests/a.py::one", "tests/b.py::two", "tests/b.py::three"]
+    outcome = bisect_first_bad(HISTORY, GOOD, tests, probe)
+    assert group_by_culprit(outcome, HISTORY) == {
+        "c2": ["tests/a.py::one"],
+        "c6": ["tests/b.py::two", "tests/b.py::three"],
+    }
+
+
+def test_a_test_that_passes_on_the_second_try_is_flaky_and_never_confirmed():
+    def run_at(sha: str, tests: list[str]) -> set[str]:
+        return {"tests/real.py::t"} & set(tests)
+
+    confirmed, flaky = split_flaky(run_at, "head", ["tests/flaky.py::t", "tests/real.py::t"])
+    assert confirmed == ["tests/real.py::t"]
+    assert flaky == ["tests/flaky.py::t"]
+
+
+def test_a_flake_during_the_bisect_does_not_move_the_culprit():
+    seen: set[tuple[str, str]] = set()
+    breaks = history_with_breaks({"tests/a.py::t": "c4"})
+
+    def run_at(sha: str, tests: list[str]) -> set[str]:
+        failed = breaks(sha, tests)
+        if sha == "c1" and ("c1", "once") not in seen:
+            seen.add(("c1", "once"))
+            failed = set(tests)
+        return failed
+
+    outcome = bisect_first_bad(HISTORY, GOOD, ["tests/a.py::t"], failing_twice(run_at))
+    assert culprit_of(outcome, "tests/a.py::t") == "c4"
+
+
+def test_the_pytest_short_summary_yields_node_ids_and_collection_errors():
+    log = """2026-10-16T01:00:00.1234567Z ============ short test summary info ============
+2026-10-16T01:00:00.1234567Z FAILED tests/test_a.py::test_one[x y] - assert 1 == 2
+2026-10-16T01:00:00.1234567Z ERROR tests/test_b.py - ImportError: nope
+2026-10-16T01:00:00.1234567Z FAILED tests/test_a.py::test_one[x y] - again
+2026-10-16T01:00:00.1234567Z ======= 2 failed in 5.00s =======
+FAILED tests/test_c.py::outside
+"""
+    assert parse_summary_failures(log) == ["tests/test_a.py::test_one[x y]", "tests/test_b.py"]
+
+
+def test_quarantine_matches_by_node_id_and_by_file():
+    quarantine = ["tests/test_a.py::test_one", "tests/test_b.py"]
+    assert is_quarantined("tests/test_a.py::test_one", quarantine)
+    assert is_quarantined("tests/test_b.py::anything", quarantine)
+    assert not is_quarantined("tests/test_a.py::test_two", quarantine)
+
+
+def test_only_a_run_with_every_shard_green_counts_as_the_full_suite():
+    sizes = {"test-shard": 2, "test-pg": 1}
+    jobs = [
+        {"name": "test-shard (1)", "conclusion": "success"},
+        {"name": "test-shard (2)", "conclusion": "success"},
+        {"name": "test-pg (1)", "conclusion": "success"},
+    ]
+    assert run_covers_full_suite(jobs, sizes)
+    assert not run_covers_full_suite(jobs[:2], sizes)
+    assert not run_covers_full_suite([*jobs[:2], {"name": "test-pg (1)", "conclusion": "skipped"}], sizes)

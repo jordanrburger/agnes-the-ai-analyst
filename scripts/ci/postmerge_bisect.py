@@ -1,0 +1,640 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+DESCRIPTION = (
+    "Post-merge safety net: skip a head the full suite already passed on, find the commit that broke "
+    "main by bisecting only the failing tests, and open a revert PR and an issue for it."
+)
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CI_WORKFLOW = "ci.yml"
+ISSUE_TITLE = "[post-merge] main red"
+REVERT_BRANCH_PREFIX = "revert/"
+LOOKBACK_COMMITS = 120
+MAX_BISECT_TESTS = 40
+MAX_REVERTS_PER_DAY = 4
+SKIPPED_REVERT_LABELS = frozenset({"release-cut"})
+NOT_COLLECTED_EXIT_CODES = frozenset({4, 5})
+FAILED_CONCLUSIONS = frozenset({"failure", "timed_out"})
+
+_TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_SUMMARY_START = re.compile(r"^=+ short test summary info =+$")
+_SUMMARY_END = re.compile(r"^=+ .*\bin [0-9.]+s\b.*=+$")
+_SUMMARY_LINE = re.compile(r"^(?:FAILED|ERROR) ((?:tests|connectors)/\S+?\.py(?:::.+?)?)(?: - .*)?$")
+_NOT_FOUND = re.compile(r"not found: (\S+)")
+_MERGE_SUBJECT = re.compile(r"^Merge pull request #(\d+) from ")
+_MATRIX_COUNT = {"test-shard": re.compile(r'MAIN_SHARDS:\s*"(\d+)"'), "test-pg": re.compile(r'PG_SHARDS:\s*"(\d+)"')}
+
+RunAt = Callable[[str, list[str]], set[str]]
+
+
+def quote_fields(**fields: object) -> str:
+    return "\n".join(f"{key}={value}" for key, value in fields.items())
+
+
+def parse_summary_failures(log: str) -> list[str]:
+    found: list[str] = []
+    inside = False
+    for raw in log.splitlines():
+        line = _ANSI.sub("", _TIMESTAMP.sub("", raw)).rstrip()
+        if _SUMMARY_START.match(line):
+            inside = True
+            continue
+        if inside and _SUMMARY_END.match(line):
+            inside = False
+            continue
+        if not inside:
+            continue
+        match = _SUMMARY_LINE.match(line)
+        if match and match.group(1) not in found:
+            found.append(match.group(1))
+    return found
+
+
+def read_quarantine(path: Path) -> list[str]:
+    if not path.is_file():
+        return []
+    lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
+    return [line for line in lines if line and not line.startswith("#")]
+
+
+def is_quarantined(node_id: str, quarantine: Iterable[str]) -> bool:
+    path = node_id.split("::", 1)[0]
+    return any(entry == node_id or entry == path or node_id.startswith(entry + "::") for entry in quarantine)
+
+
+def split_flaky(run_at: RunAt, sha: str, tests: list[str]) -> tuple[list[str], list[str]]:
+    failing = run_at(sha, tests)
+    return [t for t in tests if t in failing], [t for t in tests if t not in failing]
+
+
+def failing_twice(run_at: RunAt) -> RunAt:
+    def probe(sha: str, tests: list[str]) -> set[str]:
+        first = run_at(sha, tests)
+        if not first:
+            return set()
+        return first & run_at(sha, [t for t in tests if t in first])
+
+    return probe
+
+
+@dataclass
+class BisectStep:
+    sha: str
+    tests: list[str]
+    failing: list[str]
+
+
+@dataclass
+class BisectOutcome:
+    culprit_index: dict[str, int] = field(default_factory=dict)
+    fails_at_good: list[str] = field(default_factory=list)
+    steps: list[BisectStep] = field(default_factory=list)
+
+
+def bisect_first_bad(history: Sequence[str], good: str, tests: Sequence[str], probe: RunAt) -> BisectOutcome:
+    outcome = BisectOutcome()
+    cache: dict[tuple[str, str], bool] = {}
+
+    def failing_at(sha: str, wanted: list[str]) -> set[str]:
+        missing = [t for t in wanted if (sha, t) not in cache]
+        if missing:
+            failed = probe(sha, missing)
+            outcome.steps.append(BisectStep(sha, list(missing), sorted(failed)))
+            for test in missing:
+                cache[(sha, test)] = test in failed
+        return {t for t in wanted if cache[(sha, t)]}
+
+    outcome.fails_at_good = sorted(failing_at(good, list(tests)))
+    interval = {t: [-1, len(history) - 1] for t in tests if t not in outcome.fails_at_good}
+    while True:
+        open_tests = [t for t, (lo, hi) in interval.items() if hi - lo > 1]
+        if not open_tests:
+            break
+        lo, hi = interval[open_tests[0]]
+        mid = (lo + hi) // 2
+        probed = [t for t in open_tests if interval[t][0] < mid < interval[t][1]]
+        failed = failing_at(history[mid], probed)
+        for test in probed:
+            if test in failed:
+                interval[test][1] = mid
+            else:
+                interval[test][0] = mid
+    outcome.culprit_index = {t: hi for t, (_, hi) in interval.items()}
+    return outcome
+
+
+def group_by_culprit(outcome: BisectOutcome, history: Sequence[str]) -> dict[str, list[str]]:
+    grouped: dict[str, list[str]] = {}
+    for test, index in outcome.culprit_index.items():
+        grouped.setdefault(history[index], []).append(test)
+    return grouped
+
+
+def expected_matrix_sizes(ci_text: str) -> dict[str, int]:
+    return {job: int(m.group(1)) for job, pattern in _MATRIX_COUNT.items() if (m := pattern.search(ci_text))}
+
+
+def run_covers_full_suite(jobs: Iterable[dict], sizes: dict[str, int]) -> bool:
+    if set(sizes) != set(_MATRIX_COUNT):
+        return False
+    passed = {job: 0 for job in sizes}
+    for item in jobs:
+        name = item.get("name", "")
+        for job in sizes:
+            if name.startswith(f"{job} (") and item.get("conclusion") == "success":
+                passed[job] += 1
+    return all(passed[job] >= sizes[job] for job in sizes)
+
+
+def merge_pr_number(subject: str) -> int | None:
+    match = _MERGE_SUBJECT.match(subject)
+    return int(match.group(1)) if match else None
+
+
+def _sh(*args: str, cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(args, cwd=cwd or REPO_ROOT, capture_output=True, text=True, check=check)
+
+
+def _gh_json(*args: str) -> object:
+    return json.loads(_sh("gh", *args).stdout or "null")
+
+
+def _gh_lines(path: str, jq: str) -> list[dict]:
+    out = _sh("gh", "api", "--paginate", path, "--jq", jq).stdout
+    return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+
+def _output(fields: dict[str, object]) -> None:
+    text = quote_fields(**fields)
+    print(text)
+    target = os.environ.get("GITHUB_OUTPUT")
+    if target:
+        with open(target, "a", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+
+
+class Github:
+    def __init__(self, repo: str) -> None:
+        self.repo = repo
+
+    def full_suite_passed(self, sha: str, sizes: dict[str, int]) -> str | None:
+        runs = _gh_lines(
+            f"repos/{self.repo}/actions/workflows/{CI_WORKFLOW}/runs?head_sha={sha}&status=success&per_page=30",
+            ".workflow_runs[] | {id, event, html_url}",
+        )
+        for run in runs:
+            jobs = _gh_lines(f"repos/{self.repo}/actions/runs/{run['id']}/jobs?per_page=100&filter=latest", ".jobs[]")
+            if run_covers_full_suite(jobs, sizes):
+                return run["html_url"]
+        return None
+
+
+def cmd_resolve(args: argparse.Namespace) -> int:
+    sizes = expected_matrix_sizes((REPO_ROOT / ".github/workflows" / CI_WORKFLOW).read_text(encoding="utf-8"))
+    sha = _sh("git", "rev-parse", "HEAD").stdout.strip()
+    green_run = Github(args.repo).full_suite_passed(sha, sizes)
+    _output({"sha": sha, "already_green": "true" if green_run else "false", "green_run": green_run or ""})
+    return 0
+
+
+def failed_jobs(repo: str, run_id: int) -> list[dict]:
+    jobs = _gh_lines(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&filter=latest", ".jobs[]")
+    return [j for j in jobs if j.get("conclusion") in FAILED_CONCLUSIONS and j["name"].startswith("test-")]
+
+
+def collect_failures(repo: str, run_id: int) -> tuple[list[str], list[str]]:
+    tests: list[str] = []
+    unattributed: list[str] = []
+    for job in failed_jobs(repo, run_id):
+        log = _sh("gh", "api", f"repos/{repo}/actions/jobs/{job['id']}/logs", check=False).stdout
+        found = parse_summary_failures(log)
+        if not found:
+            unattributed.append(job["name"])
+        tests.extend(t for t in found if t not in tests)
+    return tests, unattributed
+
+
+def pytest_runner(extra_args: Sequence[str]) -> RunAt:
+    installed_lock = {"hash": None}
+
+    def lock_hash() -> str:
+        lock = REPO_ROOT / "uv.lock"
+        return hashlib.sha256(lock.read_bytes()).hexdigest() if lock.exists() else ""
+
+    def ensure_deps() -> None:
+        current = lock_hash()
+        if installed_lock["hash"] not in (None, current):
+            subprocess.run(
+                ["scripts/ci/install-from-lock.sh", "dev", "server", "extraction"],
+                cwd=REPO_ROOT,
+                env={**os.environ, "INSTALL_PYTHON": sys.executable},
+                check=True,
+            )
+        installed_lock["hash"] = current
+
+    def run_at(sha: str, tests: list[str]) -> set[str]:
+        _sh("git", "checkout", "--detach", "--force", sha)
+        ensure_deps()
+        remaining = list(tests)
+        failed: set[str] = set()
+        env = {**os.environ, "TESTING": "1"}
+        while remaining:
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    *remaining,
+                    "-rfE",
+                    "--tb=line",
+                    "-q",
+                    "-p",
+                    "no:cacheprovider",
+                    *extra_args,
+                ],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            output = proc.stdout + proc.stderr
+            if proc.returncode in NOT_COLLECTED_EXIT_CODES:
+                absent = {m.group(1) for m in _NOT_FOUND.finditer(output)}
+                gone = [t for t in remaining if any(a.endswith(t) for a in absent)]
+                if gone and len(gone) < len(remaining):
+                    remaining = [t for t in remaining if t not in gone]
+                    continue
+                break
+            failed |= {t for t in remaining if t in set(parse_summary_failures_lines(output))}
+            if proc.returncode not in (0, 1) and not failed:
+                failed |= set(remaining)
+            break
+        return failed
+
+    return run_at
+
+
+def parse_summary_failures_lines(output: str) -> list[str]:
+    found = []
+    for raw in output.splitlines():
+        match = _SUMMARY_LINE.match(_ANSI.sub("", raw).rstrip())
+        if match:
+            found.append(match.group(1))
+    return found
+
+
+def first_parent_history(good: str, bad: str) -> list[str]:
+    return _sh("git", "rev-list", "--first-parent", "--reverse", f"{good}..{bad}").stdout.split()
+
+
+def find_last_good(gh: Github, bad: str, sizes: dict[str, int], lookback: int) -> str | None:
+    older = _sh("git", "rev-list", "--first-parent", f"--max-count={lookback + 1}", bad).stdout.split()[1:]
+    for sha in older:
+        if gh.full_suite_passed(sha, sizes):
+            return sha
+    return None
+
+
+def describe_commit(sha: str) -> dict:
+    subject = _sh("git", "show", "-s", "--format=%s", sha).stdout.strip()
+    parents = _sh("git", "show", "-s", "--format=%P", sha).stdout.split()
+    return {"sha": sha, "short": sha[:8], "subject": subject, "pr": merge_pr_number(subject), "merge": len(parents) > 1}
+
+
+def empty_result(bad: str, run_url: str) -> dict[str, object]:
+    return {
+        "bad_sha": bad,
+        "run_url": run_url,
+        "good_sha": None,
+        "failed": [],
+        "unattributed_jobs": [],
+        "quarantined": [],
+        "flaky": [],
+        "confirmed": [],
+        "culprits": [],
+        "unresolved": [],
+        "note": "",
+    }
+
+
+def cmd_triage(args: argparse.Namespace) -> int:
+    gh = Github(args.repo)
+    sizes = expected_matrix_sizes((REPO_ROOT / ".github/workflows" / CI_WORKFLOW).read_text(encoding="utf-8"))
+    quarantine = read_quarantine(REPO_ROOT / args.quarantine)
+    result = empty_result(args.bad, f"https://github.com/{args.repo}/actions/runs/{args.run_id}")
+    result["run_id"] = args.run_id
+    failed, unattributed = collect_failures(args.repo, args.run_id)
+    result["failed"] = failed
+    result["unattributed_jobs"] = unattributed
+    candidates = [t for t in failed if not is_quarantined(t, quarantine)]
+    result["quarantined"] = [t for t in failed if t not in candidates]
+    run_at = pytest_runner(["-n", "logical"] if len(candidates) > 8 else [])
+    if candidates:
+        confirmed, flaky = split_flaky(run_at, args.bad, candidates)
+        result["confirmed"], result["flaky"] = confirmed, flaky
+    else:
+        confirmed = []
+    if confirmed and len(confirmed) > MAX_BISECT_TESTS:
+        result["note"] = (
+            f"{len(confirmed)} failing tests is past the bisect cap of {MAX_BISECT_TESTS}; looks like an infrastructure or environment break, not one commit"
+        )
+        confirmed = []
+    if confirmed:
+        good = find_last_good(gh, args.bad, sizes, args.lookback)
+        result["good_sha"] = good
+        if good is None:
+            result["note"] = f"no commit with a full green run in the {args.lookback} commits before {args.bad[:8]}"
+        else:
+            history = first_parent_history(good, args.bad)
+            outcome = bisect_first_bad(history, good, confirmed, failing_twice(run_at))
+            result["unresolved"] = [
+                {"test": t, "reason": "fails on the last good commit too, so no commit in the range caused it"}
+                for t in outcome.fails_at_good
+            ]
+            result["culprits"] = [
+                {**describe_commit(sha), "tests": tests, "range": len(history)}
+                for sha, tests in group_by_culprit(outcome, history).items()
+            ]
+            result["steps"] = [asdict(s) for s in outcome.steps]
+    _sh("git", "checkout", "--detach", "--force", args.bad)
+    Path(args.out).write_text(json.dumps(result, indent=2), encoding="utf-8")
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+def render_summary(result: dict, dry_run: bool) -> str:
+    lines = [
+        f"main is red at {result['bad_sha'][:8]} ([run]({result['run_url']})).",
+        "",
+        f"- failing tests reported by the run: {len(result['failed'])}",
+        f"- passed on a re-run at the head (flaky, not bisected): {len(result['flaky'])}",
+        f"- in the quarantine list: {len(result['quarantined'])}",
+        f"- red in the CI run and again on a re-run at the head: {len(result['confirmed'])}",
+    ]
+    if result["unattributed_jobs"]:
+        lines.append(
+            f"- jobs that failed without a failing test (timeout, crash, collection): {', '.join(result['unattributed_jobs'])}"
+        )
+    if result["note"]:
+        lines.append(f"- note: {result['note']}")
+    for culprit in result["culprits"]:
+        pr = f"#{culprit['pr']}" if culprit["pr"] else culprit["short"]
+        lines += [
+            "",
+            f"Culprit {pr} ({culprit['short']}): {culprit['subject']}",
+            f"Bisected over {culprit['range']} commits. Failing tests:",
+        ]
+        lines += [f"- `{t}`" for t in culprit["tests"][:20]]
+    for item in result["unresolved"]:
+        lines.append(f"- `{item['test']}`: {item['reason']}")
+    if dry_run:
+        lines += ["", "Dry run: nothing was opened."]
+    return "\n".join(lines)
+
+
+def _today() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%d")
+
+
+def reverts_opened_today(repo: str) -> list[dict]:
+    prs = (
+        _gh_json(
+            "pr", "list", "--repo", repo, "--state", "all", "--limit", "100", "--json", "headRefName,createdAt,state"
+        )
+        or []
+    )
+    return [p for p in prs if p["headRefName"].startswith(REVERT_BRANCH_PREFIX) and p["createdAt"].startswith(_today())]
+
+
+def pr_info(repo: str, number: int) -> dict:
+    return _gh_json("pr", "view", str(number), "--repo", repo, "--json", "author,labels,title") or {}
+
+
+def open_revert(repo: str, owner: str, culprit: dict, result: dict, dry_run: bool) -> str:
+    pr = culprit["pr"]
+    branch = f"{REVERT_BRANCH_PREFIX}{pr or 'direct'}-{culprit['short']}"
+    info = pr_info(repo, pr) if pr else {}
+    labels = {label["name"] for label in info.get("labels", [])}
+    if labels & SKIPPED_REVERT_LABELS:
+        return f"skipped: #{pr} is a release cut, revert it by hand if needed"
+    existing = [p for p in reverts_opened_today(repo) if p["headRefName"] == branch]
+    if existing:
+        return f"skipped: {branch} already exists"
+    if len(reverts_opened_today(repo)) >= MAX_REVERTS_PER_DAY:
+        return f"skipped: the cap of {MAX_REVERTS_PER_DAY} revert PRs a day is reached"
+    author = (info.get("author") or {}).get("login", "")
+    title = f"Revert #{pr}: {info.get('title', culprit['subject'])}"[:200] if pr else f"Revert {culprit['short']}"
+    tests = "\n".join(f"- `{t}`" for t in culprit["tests"][:30])
+    steps = "\n".join(
+        f"- `{s['sha'][:8]}`: {'fails' if s['failing'] else 'passes'} ({len(s['tests'])} tests probed)"
+        for s in result.get("steps", [])
+    )
+    mention = f" @{author}" if author else ""
+    body = (
+        f"Opened by the post-merge safety net. The full suite on `main` at `{result['bad_sha'][:8]}` failed ([run]({result['run_url']})) "
+        f"and bisecting the first-parent history from the last green commit `{(result['good_sha'] or '')[:8]}` points at {culprit['short']}"
+        f"{f' (#{pr})' if pr else ''}{mention}.\n\n"
+        f"Failing tests (red in the CI run and again on a re-run at the head; each bisect step retries once before it counts as a failure):\n{tests}\n\n"
+        f"Bisect steps over {culprit['range']} commits:\n{steps}\n\n"
+        "Nothing merges this automatically. Review it, queue it, or close it and fix forward.\n\n"
+        "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+    )
+    if dry_run:
+        return f"dry run: would open {branch} reverting {culprit['short']} for {owner}"
+    _sh("git", "config", "user.name", "github-actions[bot]")
+    _sh("git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
+    _sh("git", "checkout", "-B", branch, "origin/main")
+    revert = ["git", "revert", "--no-edit"] + (["-m", "1"] if culprit["merge"] else []) + [culprit["sha"]]
+    proc = subprocess.run(revert, cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        _sh("git", "revert", "--abort", check=False)
+        return f"revert of {culprit['short']} does not apply cleanly on main: {proc.stderr.strip()[:300]}"
+    _sh("git", "push", "--force-with-lease", "origin", branch)
+    created = _sh(
+        "gh",
+        "pr",
+        "create",
+        "--repo",
+        repo,
+        "--base",
+        "main",
+        "--head",
+        branch,
+        "--title",
+        title,
+        "--body",
+        body,
+        "--assignee",
+        owner,
+        "--reviewer",
+        owner,
+    ).stdout.strip()
+    return created
+
+
+def find_open_issue(repo: str) -> int | None:
+    issues = (
+        _gh_json(
+            "issue",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "open",
+            "--search",
+            f'"{ISSUE_TITLE}" in:title',
+            "--json",
+            "number,title",
+        )
+        or []
+    )
+    for issue in issues:
+        if issue["title"] == ISSUE_TITLE:
+            return issue["number"]
+    return None
+
+
+def cmd_act(args: argparse.Namespace) -> int:
+    result_path = Path(args.result)
+    if result_path.is_file():
+        result = json.loads(result_path.read_text(encoding="utf-8"))
+    else:
+        result = empty_result(args.bad, args.run_url)
+        result["note"] = "the triage job did not produce a result; read its log"
+    summary = render_summary(result, args.dry_run)
+    print(summary)
+    summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_file:
+        with open(summary_file, "a", encoding="utf-8") as handle:
+            handle.write(summary + "\n")
+    outcomes = []
+    for culprit in result["culprits"]:
+        outcomes.append(f"{culprit['short']}: {open_revert(args.repo, args.owner, culprit, result, args.dry_run)}")
+    if outcomes:
+        summary += "\n\nRevert PRs:\n" + "\n".join(f"- {o}" for o in outcomes)
+        print("\n".join(outcomes))
+    if args.dry_run:
+        return 0
+    number = find_open_issue(args.repo)
+    if number is None:
+        _sh(
+            "gh",
+            "issue",
+            "create",
+            "--repo",
+            args.repo,
+            "--title",
+            ISSUE_TITLE,
+            "--body",
+            summary,
+            "--assignee",
+            args.owner,
+        )
+    else:
+        _sh("gh", "issue", "comment", str(number), "--repo", args.repo, "--body", summary)
+    return 0
+
+
+def cmd_green(args: argparse.Namespace) -> int:
+    if args.dry_run:
+        print(f"dry run: would close the '{ISSUE_TITLE}' issue if one is open; main is green at {args.sha[:8]}")
+        return 0
+    number = find_open_issue(args.repo)
+    if number is not None:
+        _sh(
+            "gh",
+            "issue",
+            "close",
+            str(number),
+            "--repo",
+            args.repo,
+            "--comment",
+            f"The full suite is green on main at {args.sha[:8]} ({args.run_url}).",
+        )
+    return 0
+
+
+def cmd_dispatch(args: argparse.Namespace) -> int:
+    started = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _sh("gh", "workflow", "run", CI_WORKFLOW, "--repo", args.repo, "--ref", args.ref, "-f", "suite_only=true")
+    deadline = time.time() + args.timeout
+    run: dict | None = None
+    while time.time() < deadline and run is None:
+        time.sleep(10)
+        runs = _gh_lines(
+            f"repos/{args.repo}/actions/workflows/{CI_WORKFLOW}/runs?event=workflow_dispatch&branch={args.ref}&created=>={started}&per_page=20",
+            ".workflow_runs[] | {id, head_sha, status, conclusion, html_url, actor: .actor.login}",
+        )
+        runs = [r for r in runs if r["actor"] == "github-actions[bot]"]
+        run = runs[0] if runs else None
+    if run is None:
+        print("::error::the dispatched CI run never appeared")
+        return 1
+    while time.time() < deadline:
+        run = _gh_json("api", f"repos/{args.repo}/actions/runs/{run['id']}") or run
+        if run["status"] == "completed":
+            break
+        time.sleep(60)
+    conclusion = run.get("conclusion") or "timed_out"
+    _output({"run_id": run["id"], "run_sha": run["head_sha"], "run_url": run["html_url"], "conclusion": conclusion})
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
+    sub = parser.add_subparsers(dest="command", required=True)
+    resolve = sub.add_parser("resolve")
+    resolve.add_argument("--repo", required=True)
+    resolve.set_defaults(func=cmd_resolve)
+    dispatch = sub.add_parser("dispatch")
+    dispatch.add_argument("--repo", required=True)
+    dispatch.add_argument("--ref", default="main")
+    dispatch.add_argument("--timeout", type=int, default=9000)
+    dispatch.set_defaults(func=cmd_dispatch)
+    triage = sub.add_parser("triage")
+    triage.add_argument("--repo", required=True)
+    triage.add_argument("--bad", required=True)
+    triage.add_argument("--run-id", type=int, required=True)
+    triage.add_argument("--out", required=True)
+    triage.add_argument("--quarantine", default="scripts/ci/quarantine.txt")
+    triage.add_argument("--lookback", type=int, default=LOOKBACK_COMMITS)
+    triage.set_defaults(func=cmd_triage)
+    act = sub.add_parser("act")
+    act.add_argument("--repo", required=True)
+    act.add_argument("--result", required=True)
+    act.add_argument("--owner", required=True)
+    act.add_argument("--bad", required=True)
+    act.add_argument("--run-url", default="")
+    act.add_argument("--dry-run", action="store_true")
+    act.set_defaults(func=cmd_act)
+    green = sub.add_parser("green")
+    green.add_argument("--repo", required=True)
+    green.add_argument("--sha", required=True)
+    green.add_argument("--run-url", default="")
+    green.add_argument("--dry-run", action="store_true")
+    green.set_defaults(func=cmd_green)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

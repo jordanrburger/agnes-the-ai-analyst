@@ -35,6 +35,11 @@ on:
   schedule:
     - cron: "0 3 * * *"  # Nightly at 03:00 UTC — runs docker-e2e
   workflow_dispatch:
+    inputs:
+      suite_only:
+        description: "Run the full test suite only (the post-merge safety net sets this)"
+        type: boolean
+        default: false
 
 # One CI run per pull request at a time. Without this, a measured 16-hour
 # window held 100 runs across 47 branches of which 25 were STILL RUNNING after
@@ -59,7 +64,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || (inputs.suite_only && format('suite-{0}', github.run_id)) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -705,8 +710,8 @@ jobs:
     # already-required `test` check. Tighten that list, not this step.
     needs: decide
     if: >
-      needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
-      needs.decide.outputs.scope == 'sample'
+      !inputs.suite_only && (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
+      needs.decide.outputs.scope == 'sample')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -740,8 +745,8 @@ jobs:
     # cap), and the break only surfaces on the next analyst's first install.
     needs: decide
     if: >
-      needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
-      needs.decide.outputs.scope == 'sample'
+      !inputs.suite_only && (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
+      needs.decide.outputs.scope == 'sample')
     runs-on: ubuntu-latest
     env:
       DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
@@ -840,8 +845,8 @@ jobs:
   docker-build:
     needs: decide
     if: >
-      needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
-      needs.decide.outputs.scope == 'sample'
+      !inputs.suite_only && (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
+      needs.decide.outputs.scope == 'sample')
     runs-on: ubuntu-latest
     env:
       DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
@@ -913,7 +918,7 @@ jobs:
     # PR that touches the ingest path or the image's extras.
     runs-on: ubuntu-latest
     if: >
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.suite_only) ||
       contains(github.event.pull_request.labels.*.name, 'rich-extras')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
