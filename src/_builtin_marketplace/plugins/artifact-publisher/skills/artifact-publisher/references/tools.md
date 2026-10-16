@@ -171,7 +171,8 @@ How to use them: the `artifact-live-data` skill.
 | `artifact_follow_add` | `agnes artifact follow add ID` | `POST /api/me/artifact-follows` |
 | `artifact_follow_remove` | `agnes artifact follow remove ID` | `DELETE /api/me/artifact-follows/{id}` |
 | `artifact_events` | `agnes artifact events [--after N] [--limit N]` | `GET /api/me/artifact-events` |
-| `personal_agent_settings` | `agnes artifact follow settings [--auto-follow on\|off] [--digest-time HH:MM\|default] [--timezone TZ\|default] [--pause\|--resume]` | `GET\|PATCH /api/me/personal-agent/settings` |
+| `personal_agent_settings` | `agnes artifact follow settings` | `GET /api/me/personal-agent/settings` |
+| `personal_agent_settings_update` | `agnes artifact follow settings [--auto-follow on\|off] [--digest-time HH:MM\|default] [--timezone TZ\|default] [--pause\|--resume]` | `PATCH /api/me/personal-agent/settings` |
 | `personal_agent_status` | `agnes personal-agent runs` | `GET /api/me/personal-agent` |
 | `personal_agent_rules` | `agnes personal-agent rules` | `GET /api/me/personal-agent/rules` |
 | `personal_agent_rule_set` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes personal-agent rules confirm ID`) | `POST /api/me/personal-agent/rules` |
