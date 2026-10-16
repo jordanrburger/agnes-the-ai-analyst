@@ -126,8 +126,9 @@ a shell.
 
 ### How proposal paths call it
 
-- **Memory items.** An instance keeps gating memory proposals with its own memory checks. A drafted check from the
-  instance can be promoted into the synthetic target set, because the vocabularies are the same. The offline
+- **Memory items.** An instance keeps gating memory proposals with its own memory checks. Because the vocabularies are the
+  same, a case moves between the two only as synthetic content: an instance's drafted check is a pattern to rewrite
+  onto Example Outfitters, never copied in, so no instance data reaches the held-out set. The offline
   `memory_item` kind is how a change to the memory pipeline itself (delivery, retrieval, prompts) is checked against the
   held-out regression set before it merges.
 - **Skills and prompts.** No skill or prompt proposal path exists yet; the blueprint has them arrive as pull requests.
