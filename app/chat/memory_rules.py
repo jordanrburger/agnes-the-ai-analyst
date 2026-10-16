@@ -104,14 +104,21 @@ def render_memory_rule_files(
                 return None
             subject = dict(user)
         bundle = build_agent_bundle(subject, conn, now=now, delivery=delivery)
-        return _rendered(bundle)
+        decisions = None
+        if delivery is None:
+            from src.company_decisions.delivery import bundle_for
+
+            decisions = bundle_for(subject, now=now, writer=WRITER_SANDBOX).payload()
+        return _rendered(bundle, decisions)
     except Exception:
         logger.exception("corporate memory render failed for %s — session continues without it", user_email)
         return None
 
 
-def _rendered(bundle: dict) -> dict[str, str]:
-    return render_rule_files(bundle.get("mandatory") or [], bundle.get("approved") or [], writer=WRITER_SANDBOX)
+def _rendered(bundle: dict, decisions: dict | None = None) -> dict[str, str]:
+    return render_rule_files(
+        bundle.get("mandatory") or [], bundle.get("approved") or [], writer=WRITER_SANDBOX, decisions=decisions
+    )
 
 
 def render_check_session_rules(session: Any) -> dict[str, str] | None:
@@ -240,4 +247,27 @@ def record_session_memory_delivery(session: Any, *, owner: dict | None = None) -
         )
     except Exception:
         logger.exception("corporate memory delivery could not be recorded for session %s", getattr(session, "id", None))
+        return 0
+
+
+def record_session_decision_delivery(session: Any, subject: Any) -> int:
+    try:
+        if session is None or getattr(session, "is_co_session", False):
+            return 0
+        from src.company_decisions.delivery import bundle_for
+        from src.company_decisions.usage import record_delivered
+        from src.repositories import users_repo
+        from src.repositories.company_decision_usage_pg import SOURCE_CHAT
+
+        person = users_repo().get_by_email(session.user_email)
+        if not person:
+            return 0
+        ids = bundle_for(
+            subject if subject is not None else dict(person),
+            now=getattr(session, "started_at", None),
+            writer=WRITER_SANDBOX,
+        ).ids()
+        return record_delivered(ids, user_id=dict(person).get("id"), source=SOURCE_CHAT, thread_id=str(session.id))
+    except Exception:
+        logger.exception("company decision delivery could not be recorded for session %s", getattr(session, "id", None))
         return 0

@@ -124,6 +124,8 @@ if TYPE_CHECKING:  # import cost only where it is free
 
 logger = logging.getLogger(__name__)
 
+_RULES_WITHHELD = object()
+
 # Process-wide handle to the live ChatManager (Task 9). ``app/main.py``'s
 # lifespan calls `set_current_chat_manager(app.state.chat_manager)` once
 # CHAT-INIT settles (whatever it settled to — a real manager, or None when
@@ -3827,7 +3829,7 @@ class ChatManager:
             logger.exception("agent row lookup failed for agent_id=%s — spawn continues without it", agent_id)
             return None
 
-    def _narrow_session_memory_rules(self, session: ChatSession, agent_row: dict, session_dir: Path) -> None:
+    def _narrow_session_memory_rules(self, session: ChatSession, agent_row: dict, session_dir: Path) -> Any:
         """Re-materialize `.claude/rules/km_*.md` for a session whose identity
         narrows its caller's — a scoped agent.
 
@@ -3861,13 +3863,14 @@ class ChatManager:
 
             owner = users_repo().get_by_email(session.user_email)
             if owner is None:
-                return
+                return None
             owner = dict(owner)
             principal = content_principal(session, owner)
             if not narrows_the_caller(principal, owner):
-                return
+                return None
             files = render_memory_rule_files(session.user_email, principal=principal) if principal else None
             self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, files or {})
+            return principal if files is not None else _RULES_WITHHELD
         except Exception:
             logger.exception(
                 "narrowed corporate-memory materialization failed for session=%s — spawn continues",
@@ -3877,6 +3880,7 @@ class ChatManager:
                 self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, {})
             except Exception:
                 logger.exception("could not withhold corporate memory from session=%s", session.id)
+        return _RULES_WITHHELD
 
     # --- artifact-companion: fail-closed lifecycle (Ask Agnes phase 2, B5-B7)
 
@@ -4194,6 +4198,7 @@ class ChatManager:
         # _spawn_runner (next line) is what actually uploads it into the
         # remote sandbox, so this must run first or the agent never sees
         # its memories. Never raises — see agent_profile.materialize_memories.
+        narrowed_subject: Any = None
         if agent_row is not None and not is_action_mode_session(session):
             if companion is None:
                 agent_profile.materialize_memories(
@@ -4213,14 +4218,20 @@ class ChatManager:
             # memory, and this session links it. An agent whose scope narrows
             # its caller must not read that set — same seam, same reason as the
             # memories on the line above.
-            self._narrow_session_memory_rules(session, agent_row, session_dir)
+            narrowed_subject = self._narrow_session_memory_rules(session, agent_row, session_dir)
 
-        from app.chat.memory_rules import record_session_memory_delivery, render_check_session_rules
+        from app.chat.memory_rules import (
+            record_session_decision_delivery,
+            record_session_memory_delivery,
+            render_check_session_rules,
+        )
 
         check_files = await asyncio.to_thread(render_check_session_rules, session)
         if check_files is not None:
             self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, check_files)
         record_session_memory_delivery(session)
+        if check_files is None and narrowed_subject is not _RULES_WITHHELD:
+            await asyncio.to_thread(record_session_decision_delivery, session, narrowed_subject)
         handle = await self._spawn_runner(session, session_dir)
         import time as _t
 
