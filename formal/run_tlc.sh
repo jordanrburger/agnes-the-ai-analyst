@@ -27,7 +27,10 @@ jar="${TLA_JAR:-$HOME/.local/share/tla/tla2tools.jar}"
 meta="$(mktemp -d)"; trap 'rm -rf "$meta"' EXIT
 rc=0
 limit=()
-[ -n "${FORMAL_CFG_TIMEOUT:-}" ] && limit=(timeout --kill-after=10 "$FORMAL_CFG_TIMEOUT")
+if [ -n "${FORMAL_CFG_TIMEOUT:-}" ]; then
+  [[ "$FORMAL_CFG_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || { echo "FORMAL_CFG_TIMEOUT must be whole seconds, got '$FORMAL_CFG_TIMEOUT'" >&2; exit 2; }
+  limit=(timeout --kill-after=10 "$FORMAL_CFG_TIMEOUT")
+fi
 for arg in "$@"; do
   if [ -d "$arg" ]; then cfgs=("${arg%/}"/*.cfg); else cfgs=("$arg"); fi
   for cfg in "${cfgs[@]}"; do
@@ -40,8 +43,8 @@ for arg in "$@"; do
     out="$(cd "$dir" && ${limit[@]+"${limit[@]}"} java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto \
       -deadlock -metadir "$meta/$name" -config "$name.cfg" "$model.tla" 2>&1)"
     status=$?
-    if [ ${#limit[@]} -gt 0 ] && { [ $status -eq 124 ] || [ $status -eq 137 ]; } &&
-       [ $((SECONDS - start)) -ge "$FORMAL_CFG_TIMEOUT" ]; then
+    if [ ${#limit[@]} -gt 0 ] && { [ $status -eq 124 ] ||
+       { [ $status -eq 137 ] && [ $((SECONDS - start)) -ge "$FORMAL_CFG_TIMEOUT" ]; }; }; then
       echo "FAIL  $name: timed out after ${FORMAL_CFG_TIMEOUT}s"
       rc=1
       continue
