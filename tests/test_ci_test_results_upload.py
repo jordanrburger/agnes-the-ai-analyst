@@ -55,3 +55,23 @@ def test_upload_skips_cleanly_without_its_configuration(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
     assert upload.main([str(tmp_path)]) == 0
+
+
+def test_merge_group_keeps_only_failures_and_rerun_recoveries(tmp_path):
+    shard = tmp_path / "ci-results-test-pg-1"
+    shard.mkdir()
+    (shard / "junit.xml").write_text(JUNIT)
+    (shard / "reruns.txt").write_text("connectors/jira/tests/test_y.py::test_flaky\n")
+    broken = tmp_path / "ci-results-test-pg-2"
+    broken.mkdir()
+    (broken / "junit.xml").write_text("<testsuites><testsuite")
+
+    queue, _ = upload.build_tables(tmp_path, {"event": "merge_group"}, [], "now")
+    main, _ = upload.build_tables(tmp_path, {"event": "push"}, [], "now")
+
+    assert {row["test_id"] for row in queue} == {
+        "connectors/jira/tests/test_y.py::test_flaky",
+        "tests/test_z.py::test_bad",
+        "tests/test_z.py::test_err",
+    }
+    assert len(main) == 5

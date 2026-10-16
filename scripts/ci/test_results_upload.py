@@ -165,8 +165,10 @@ class Storage:
         *,
         data: bytes | None = None,
         headers: dict[str, str] | None = None,
+        retries: int | None = None,
     ) -> dict:
-        for attempt in range(self.retries + 1):
+        allowed = self.retries if retries is None else retries
+        for attempt in range(allowed + 1):
             remaining = self.deadline - time.monotonic()
             if remaining <= 0:
                 raise UploadError(f"{label}: out of time")
@@ -183,7 +185,7 @@ class Storage:
                 failure = f"HTTP {error.code}"
             except (urllib.error.URLError, TimeoutError, OSError) as error:
                 failure = f"transport failure ({type(error).__name__})"
-            if attempt >= self.retries:
+            if attempt >= allowed:
                 raise UploadError(f"{label}: {failure}")
             time.sleep(2)
         raise UploadError(f"{label}: exhausted")
@@ -233,6 +235,7 @@ class Storage:
                 + [("columns[]", column) for column in columns]
             ),
             headers=self.auth(),
+            retries=0,
         )
         while job.get("status") != "success":
             if job.get("status") == "error":
@@ -261,13 +264,23 @@ def run_context(env: dict[str, str]) -> dict[str, str]:
     }
 
 
+def keep_row(event: str, row: dict[str, str]) -> bool:
+    if event != "merge_group":
+        return True
+    return row["outcome"] in ("failed", "error") or row["passed_on_rerun"] == "true"
+
+
 def build_tables(
     results_dir: Path, context: dict[str, str], files: list[str], now: str
 ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     results: list[dict[str, str]] = []
     for directory in sorted(path for path in results_dir.iterdir() if path.is_dir()):
-        for row in parse_junit(directory, now):
-            results.append({**context, **row})
+        try:
+            parsed = parse_junit(directory, now)
+        except (ET.ParseError, OSError) as error:
+            print(f"::warning::CI test results: {directory.name} skipped: {type(error).__name__}")
+            continue
+        results.extend({**context, **row} for row in parsed if keep_row(context["event"], row))
     changed = [{**context, "file_path": path, "recorded_at": now} for path in files]
     return results, changed
 
@@ -317,9 +330,13 @@ def main(argv: list[str] | None = None) -> int:
             if not rows:
                 print(f"{table}: no rows")
                 continue
-            imported = storage.import_table(f"{bucket}.{table}", columns, to_csv_gz(columns, rows))
+            try:
+                imported = storage.import_table(f"{bucket}.{table}", columns, to_csv_gz(columns, rows))
+            except (UploadError, KeyError) as error:
+                print(f"::warning::CI test results: {table} upload failed: {error}")
+                continue
             print(f"{table}: imported {imported if imported is not None else len(rows)} rows")
-    except (UploadError, ET.ParseError, OSError, KeyError) as error:
+    except (UploadError, OSError) as error:
         print(f"::warning::CI test results upload failed: {error}")
     return 0
 
