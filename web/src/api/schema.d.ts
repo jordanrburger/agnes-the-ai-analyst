@@ -45769,6 +45769,8 @@ export interface components {
             thread_id: string | null;
             /** User Id */
             user_id: string | null;
+            /** User Name */
+            user_name?: string | null;
             /** Withdrawn At */
             withdrawn_at?: string | null;
         };
@@ -45969,6 +45971,8 @@ export interface components {
             decided_at: string | null;
             /** Decided By */
             decided_by: string | null;
+            /** Decided By Name */
+            decided_by_name?: string | null;
             /** Decision Note */
             decision_note: string | null;
             /** Directive Findings */
@@ -46034,6 +46038,8 @@ export interface components {
             decided_at: string | null;
             /** Decided By */
             decided_by: string | null;
+            /** Decided By Name */
+            decided_by_name?: string | null;
             /** Decision Note */
             decision_note: string | null;
             /** Directive Findings */
