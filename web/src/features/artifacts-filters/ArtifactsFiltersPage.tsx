@@ -63,13 +63,13 @@ import { ArtifactPreview } from './ArtifactPreview'
 import {
   AddContentSystemPanel,
   ContentSystemDetails,
-  contentSystemKey,
+  contentSystemSel,
   matchesContentSystem,
   SystemsExplainerButton,
   type ContentSystemRow,
 } from './ContentSystems'
 import { LoadMoreOnScroll } from './LoadMoreOnScroll'
-import { findSystem, SystemsList, systemKey } from './Systems'
+import { findSystem, SystemsList, systemSel } from './Systems'
 import { NewArtifactButton, NewArtifactContext, NewReportButton } from './Menus'
 import { SearchBox } from './SearchBox'
 import { NewArtifactDialog } from './NewArtifactDialog'
@@ -356,17 +356,17 @@ export function ArtifactsFiltersPage({
   const selectedLibraryRow = selectedSystem
   const linkedSelection = useRef(search.sel)
   const libraryLoaded = !designSystems.isPending && !contentSystems.isPending
-  const hasLibrarySelection = Boolean(selectedLibraryRow)
+  const selectedSel = selectedLibraryRow ? systemSel(selectedLibraryRow) : undefined
   useEffect(() => {
     if (!isLibrary || !libraryLoaded) return
-    if (!hasLibrarySelection || !search.sel) {
+    if (!selectedSel || !search.sel) {
       linkedSelection.current = undefined
       return
     }
     const key = search.sel
     const timer = window.setTimeout(() => {
       const card = document
-        .querySelector<HTMLElement>(`[data-row-title="${CSS.escape(key)}"]`)
+        .querySelector<HTMLElement>(`[data-row-title="${CSS.escape(selectedSel)}"]`)
         ?.closest<HTMLElement>('.index-card')
       if (!card) return
       const arrived = linkedSelection.current === key
@@ -377,7 +377,7 @@ export function ArtifactsFiltersPage({
         card.scrollIntoView({ block: 'nearest' })
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [isLibrary, libraryLoaded, hasLibrarySelection, search.sel])
+  }, [isLibrary, libraryLoaded, selectedSel, search.sel])
   const examples = useQuery({
     queryKey: KEYS.designSystemExamples,
     queryFn: api.designSystemExamples,
@@ -479,7 +479,7 @@ export function ArtifactsFiltersPage({
       setNewDesignSystemOpen(false)
       setNewDesignSystemError(null)
       toast.success(`Created ${created.name ?? created.slug}`)
-      onSearch({ view: 'systems', sel: created.slug ?? undefined })
+      onSearch({ view: 'systems', sel: created.slug ? `design:${created.slug}` : undefined })
       return queryClient.invalidateQueries({ queryKey: KEYS.designSystems })
     },
     onError: (error) =>
@@ -1189,7 +1189,7 @@ export function ArtifactsFiltersPage({
         api={api}
         inSheet={inSheet}
         onClose={() => patch({ sel: undefined })}
-        onSelect={(row) => patch({ sel: contentSystemKey(row) })}
+        onSelect={(row) => patch({ sel: contentSystemSel(row) })}
         onUse={useContentSystem}
       />
     ) : systemOpen ? (
@@ -1461,7 +1461,7 @@ export function ArtifactsFiltersPage({
                   searching={Boolean(search.q)}
                   canAddStarters={offerStarters}
                   selected={selectedSystem}
-                  onSelect={(item) => patch({ sel: systemKey(item) })}
+                  onSelect={(item) => patch({ sel: systemSel(item) })}
                   onNewDesignSystem={openNewDesignSystem}
                   onClearSearch={() => onSearch(placeSearch('systems'))}
                 />

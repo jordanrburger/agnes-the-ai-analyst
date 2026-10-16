@@ -4,6 +4,9 @@ import { applyFacets } from '../../patterns/facets'
 import type { ArtifactRowData } from './types'
 import { dateText } from './columns'
 import { editedBuckets, rowFacets } from './rowFacets'
+import { findSystem } from './Systems'
+import type { ContentSystemRow } from './ContentSystems'
+import type { DesignSystemRow } from './DesignSystems'
 import {
   clearFilters,
   isFiltered,
@@ -86,7 +89,11 @@ describe('validateSearch', () => {
   it('opens old design and content system links on the Systems tab', () => {
     expect(validateSearch({ view: 'design-systems', sel: 'brand' })).toEqual({
       view: 'systems',
-      sel: 'brand',
+      sel: 'design:brand',
+    })
+    expect(validateSearch({ view: 'content-systems', sel: 'data-report' })).toEqual({
+      view: 'systems',
+      sel: 'content:data-report',
     })
     expect(validateSearch({ view: 'content-systems', q: 'report' })).toEqual({
       view: 'systems',
@@ -279,5 +286,12 @@ describe('systems tab', () => {
     const search = validateSearch({ view: 'systems', q: 'report', state: 'Final' })
     expect(search).toEqual({ view: 'systems', q: 'report' })
     expect(placeOf(search)).toBe('systems')
+  })
+
+  it('opens the kind that was selected when a design system and a content system share a slug', () => {
+    const design = [{ id: 'ds_1', slug: 'data-report' } as DesignSystemRow]
+    const content = [{ ref: 'agnes/data-report@2', kind: 'starter' } as ContentSystemRow]
+    expect(findSystem('content:data-report', design, content)?.kind).toBe('content')
+    expect(findSystem('design:data-report', design, content)?.kind).toBe('design')
   })
 })

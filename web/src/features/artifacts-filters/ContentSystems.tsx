@@ -2,7 +2,7 @@ import { Badge, Button, Modal, Tooltip } from '@keboola/design'
 import { Info, Maximize2, X } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import type { MouseEvent, ReactNode } from 'react'
-import { FitGuide, IndexBody, SidePanel, StateView } from '../../patterns'
+import { FitGuide, IndexBody, matchesAllTerms, SidePanel, StateView } from '../../patterns'
 import { AgentPrompt } from './AgentPrompt'
 import { KEYS, type FiltersApi } from './api'
 import { T } from './styles'
@@ -30,15 +30,16 @@ interface ContentSystemPayload {
 
 export function matchesContentSystem(row: ContentSystemRow, q: string | undefined): boolean {
   if (!q) return true
-  const needle = q.trim().toLowerCase()
-  return [row.title, row.purpose, row.when_to_use, row.publisher].some((v) =>
-    v?.toLowerCase().includes(needle),
-  )
+  return matchesAllTerms([row.title, row.purpose, row.when_to_use ?? '', row.publisher], q)
 }
 
 export function contentSystemKey(row: ContentSystemRow): string {
   const slug = row.kind === 'starter' ? row.ref.split('/', 2)[1]?.split('@', 1)[0] : undefined
   return slug ?? row.ref.split('@', 1)[0] ?? row.ref
+}
+
+export function contentSystemSel(row: ContentSystemRow): string {
+  return `content:${contentSystemKey(row)}`
 }
 
 export function contentSystemHref(row: ContentSystemRow): string {
@@ -74,7 +75,7 @@ export function ContentSystemCard({
           <a
             href={contentSystemHref(row)}
             aria-current={selected ? 'true' : undefined}
-            data-row-title={contentSystemKey(row)}
+            data-row-title={contentSystemSel(row)}
             data-card-title=""
             onClick={(event) => {
               if (!plainClick(event)) return
@@ -226,7 +227,7 @@ export function withLinks(
     parts.push(
       <a
         key={match.index}
-        href={`/artifacts?view=systems&sel=${encodeURIComponent(contentSystemKey(target))}`}
+        href={`/artifacts?view=systems&sel=${encodeURIComponent(contentSystemSel(target))}`}
         onClick={(event) => {
           if (!plainClick(event)) return
           event.preventDefault()

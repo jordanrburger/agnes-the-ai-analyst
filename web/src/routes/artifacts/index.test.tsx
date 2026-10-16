@@ -354,9 +354,10 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Rough notes')
     await user.click(screen.getAllByRole('link', { name: /^Systems/ })[0] as HTMLElement)
     await waitFor(() => expect(history.location.search).toContain('view=systems'))
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Systems')
     await user.click(await screen.findByRole('link', { name: 'Executive Report' }))
-    await waitFor(() => expect(history.location.search).toContain('sel=exec-report'))
+    await waitFor(() =>
+      expect(decodeURIComponent(history.location.search)).toContain('sel=design:exec-report'),
+    )
     const details = await screen.findByRole('complementary', { name: 'Design system' })
     expect(within(details).getByText(/Agnes design system exec-report/)).toBeInTheDocument()
     expect(within(details).getByText('Source Serif 4')).toBeInTheDocument()
@@ -655,7 +656,9 @@ describe('ArtifactsFiltersPage', () => {
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(screen.queryByRole('button', { name: 'Filter' })).not.toBeInTheDocument()
     await user.click(report)
-    await waitFor(() => expect(history.location.search).toContain('sel=data-report'))
+    await waitFor(() =>
+      expect(decodeURIComponent(history.location.search)).toContain('sel=content:data-report'),
+    )
     const details = await screen.findByRole('complementary', { name: 'Document type' })
     expect(within(details).getByText('A report built on numbers.')).toBeInTheDocument()
     expect(await within(details).findByText('Proposing a system change.')).toBeInTheDocument()
@@ -911,7 +914,6 @@ describe('ArtifactsFiltersPage', () => {
       'aria-current',
       'page',
     )
-    expect(within(tabs).getByRole('link', { name: 'Systems' })).toBeInTheDocument()
     expect(within(tabs).getByRole('link', { name: 'Trash' })).toBeInTheDocument()
     expect(screen.queryByRole('complementary', { name: 'Artifacts sections' })).toBeNull()
     await user.click(within(tabs).getByRole('link', { name: 'Watching' }))

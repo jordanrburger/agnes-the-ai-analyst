@@ -581,8 +581,8 @@ keeps the tab it starts from, its filters, its sort and its grouping and fields.
 The List or Grid layout is not part of a view: it is one choice for every tab.
 It does not keep a search; if one is active, the note says so. Each view needs its own name. The view becomes a tab of its
 own, named on the page with its description; when there are more views than
-fit, the rest wait under **more** after the tabs. Design systems, Content
-systems and Trash cannot be saved as views.
+fit, the rest wait under **more** after the tabs. Systems and Trash cannot
+be saved as views.
 
 Change a saved view's filters, sort or display and **Reset**, **Save as new
 view** and **Save view** appear in the filter bar: put it back as it was, keep
@@ -594,7 +594,7 @@ its description or filters and **Save view**, or **Delete view**; **Undo** in
 the message brings a deleted view back. When tabs do not fit,
 the rest wait in the **more** menu after them, built-in tabs included; when
 the open view is in there, the menu is highlighted and offers to edit it.
-On a phone, one menu holds every view, Design systems and Trash.
+On a phone, one menu holds every view, Systems and Trash.
 Grouping and fields on the built-in tabs belong to each tab, so grouping My work
 does not regroup All I can see. A link to a saved view opened in a browser
 that does not have it shows its filters and says so. Saved views

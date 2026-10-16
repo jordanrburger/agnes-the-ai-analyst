@@ -17,6 +17,13 @@ function isSystemsView(view: unknown): boolean {
   return view === SYSTEMS_VIEW || LEGACY_SYSTEMS_VIEWS.some((v) => v === view)
 }
 
+function legacySel(view: unknown, sel: string | undefined): string | undefined {
+  if (!sel || /^(design|content):/.test(sel)) return sel
+  if (view === 'design-systems') return `design:${sel}`
+  if (view === 'content-systems') return `content:${sel}`
+  return sel
+}
+
 export const FACET_KEYS = [
   'tags',
   'state',
@@ -146,7 +153,7 @@ export function ownerIdsToNames(
 export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
   if (isSystemsView(raw.view)) {
     const q = text(raw.q)
-    const sel = text(raw.sel)
+    const sel = legacySel(raw.view, text(raw.sel))
     return { view: SYSTEMS_VIEW, ...(q ? { q } : {}), ...(sel ? { sel } : {}) }
   }
   const out: FiltersSearch = {}

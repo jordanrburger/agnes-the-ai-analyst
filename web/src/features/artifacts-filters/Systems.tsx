@@ -3,12 +3,14 @@ import { IndexBody, StateView } from '../../patterns'
 import {
   ContentSystemCard,
   contentSystemKey,
+  contentSystemSel,
   isStyle,
   type ContentSystemRow,
 } from './ContentSystems'
 import {
   DesignSystemCard,
   designSystemKey,
+  designSystemSel,
   useDesignSystemFonts,
   type DesignSystemRow,
 } from './DesignSystems'
@@ -20,23 +22,24 @@ export type SystemSelection = SystemRow | undefined
 
 type LoadState = 'loading' | 'failed' | 'ready'
 
-export function systemKey(item: SystemRow): string {
-  return item.kind === 'design' ? designSystemKey(item.row) : contentSystemKey(item.row)
-}
-
-function rowKey(item: SystemRow): string {
-  return `${item.kind}:${systemKey(item)}`
+export function systemSel(item: SystemRow): string {
+  return item.kind === 'design' ? designSystemSel(item.row) : contentSystemSel(item.row)
 }
 
 export function findSystem(
-  key: string | undefined,
+  sel: string | undefined,
   design: DesignSystemRow[],
   content: ContentSystemRow[],
 ): SystemSelection {
-  if (!key) return undefined
-  const designRow = design.find((row) => designSystemKey(row) === key)
+  if (!sel) return undefined
+  const [prefix, ...rest] = sel.split(':')
+  const kind = prefix === 'design' || prefix === 'content' ? prefix : undefined
+  const key = kind ? rest.join(':') : sel
+  const designRow =
+    kind !== 'content' ? design.find((row) => designSystemKey(row) === key) : undefined
   if (designRow) return { kind: 'design', row: designRow }
-  const contentRow = content.find((row) => contentSystemKey(row) === key)
+  const contentRow =
+    kind !== 'design' ? content.find((row) => contentSystemKey(row) === key) : undefined
   return contentRow ? { kind: 'content', row: contentRow } : undefined
 }
 
@@ -68,8 +71,8 @@ export function SystemsList({
     return <StateView state="loading" message="Loading systems…" />
   if (designState === 'failed' && contentState === 'failed')
     return <StateView state="failed" message="The systems could not be loaded." />
-  const settled = designState !== 'loading' && contentState !== 'loading'
-  if (settled && searching && design.length === 0 && content.length === 0)
+  const bothReady = designState === 'ready' && contentState === 'ready'
+  if (bothReady && searching && design.length === 0 && content.length === 0)
     return (
       <StateView
         state="nothing_found"
@@ -91,7 +94,7 @@ export function SystemsList({
     { key: 'structure', label: 'Document types', rows: structureRows },
     { key: 'style', label: 'Writing styles', rows: styleRows },
   ].filter((group) => group.rows.length > 0)
-  const selectedKey = selected ? rowKey(selected) : null
+  const selectedKey = selected ? systemSel(selected) : null
   return (
     <>
       {designState === 'failed' ? (
@@ -119,7 +122,7 @@ export function SystemsList({
           view="cards"
           columns={[]}
           rows={[...designRows, ...structureRows, ...styleRows]}
-          rowKey={rowKey}
+          rowKey={systemSel}
           state="ready"
           messages={{ loading: 'Loading systems…', empty: null }}
           selectedKey={selectedKey}
@@ -128,13 +131,13 @@ export function SystemsList({
             item.kind === 'design' ? (
               <DesignSystemCard
                 row={item.row}
-                selected={selectedKey === rowKey(item)}
+                selected={selectedKey === systemSel(item)}
                 onSelect={() => onSelect(item)}
               />
             ) : (
               <ContentSystemCard
                 row={item.row}
-                selected={selectedKey === rowKey(item)}
+                selected={selectedKey === systemSel(item)}
                 onSelect={() => onSelect(item)}
               />
             )
