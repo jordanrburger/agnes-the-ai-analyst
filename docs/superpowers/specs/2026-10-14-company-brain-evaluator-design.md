@@ -122,9 +122,10 @@ tier. The offline `proposal` tier is for skills and prompts, which have no on-in
   same stack with the candidate applied. Each case runs three times per arm, asked through
   `POST /api/v1/agents/{slug}/responses` as the case's asker.
 - **Scoring per answer.** The literal checks of `CheckExpect` run first: a `must_not_contain` hit fails the answer. Then
-  the claim judge (`check_judge`) decides whether the answer states `must_state`. Both happen in one call to the on-instance
-  `check_grading.grade_attempt`, imported unchanged. Grounding (every id in the case's `source_docs` appears in the run's
-  tool results) is reported per answer and in the summary, but, as on the instance, it does not decide pass or fail.
+  the claim judge (`check_judge`) decides whether the answer states `must_state`. A forbidden literal fails the answer before any judge call, so a judge refusal can never turn a definite fail into
+  "ungraded". The rest happens in one call to the on-instance `check_grading.grade_attempt`, imported unchanged. Grounding
+  (every id in the case's `source_docs` equals a string value in the run's tool results; not applicable when the case
+  has no source documents) is reported per answer and in the summary, but, as on the instance, it does not decide pass or fail.
 - **Verdict (`comparison` tier).** Three parts, all of which must hold:
   - **targets improve:** `check_scoring.score_evaluation(target_results, margin=...)` over the target cases (role
     `proposal`) returns `verified`. Its per-case rule is kept: no target case may do worse with the change.

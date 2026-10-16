@@ -156,7 +156,7 @@ class Case:
 @dataclass(frozen=True)
 class Graded:
     passed: bool
-    grounded: bool
+    grounded: bool | None
 
 @dataclass(frozen=True)
 class CheckRequest:
@@ -259,6 +259,10 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'scripts.eval.checks'`
 
 ```python
 def grade_answer(case: Case, answer: str, tool_calls: list, tool_results: list[dict], judge: Judge) -> Graded | None:
+    grounded = _grounded(case.source_docs, tool_results)
+    text = normalise_text(answer)
+    if any(normalise_text(v) in text for v in case.expect.must_not_contain):
+        return Graded(passed=False, grounded=grounded)
     try:
         attempt = grade_attempt(
             case.expect,
@@ -271,9 +275,24 @@ def grade_answer(case: Case, answer: str, tool_calls: list, tool_results: list[d
         )
     except JudgeError:
         return None
-    seen = json.dumps(tool_results)
-    grounded = all(doc in seen for doc in case.source_docs)
     return Graded(passed=attempt.passed, grounded=grounded)
+
+
+def _string_leaves(value: object) -> set[str]:
+    if isinstance(value, str):
+        return {value}
+    if isinstance(value, Mapping):
+        return set().union(*(_string_leaves(v) for v in value.values())) if value else set()
+    if isinstance(value, (list, tuple)):
+        return set().union(*(_string_leaves(v) for v in value)) if value else set()
+    return set()
+
+
+def _grounded(source_docs: tuple[str, ...], tool_results: list[dict]) -> bool | None:
+    if not source_docs:
+        return None
+    leaves = _string_leaves(tool_results)
+    return all(doc in leaves for doc in source_docs)
 
 
 def decide(target_results, regression, leaks, agreement, *, margin, resamples, seed) -> CheckResult:
@@ -352,7 +371,7 @@ KINDS: dict[str, ChangeKind]
 - [ ] **Step 1: Write the failing test**
 
 ```python
-def test_prompt_kind_reverts_its_clone_when_apply_fails_part_way(tmp_path):
+def test_apply_failure_reverts_the_prompt_clone(tmp_path):
     from scripts.eval import checks, kinds
 
     seen = []
