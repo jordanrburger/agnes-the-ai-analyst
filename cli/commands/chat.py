@@ -147,6 +147,9 @@ chat_app = typer.Typer(
         "paused-sandbox TTL (operator-configured, default 7 days) gets the "
         "idle sandbox reclaimed in the background; the next message still "
         "works but loses any in-sandbox state.\n\n"
+        "Where the instance has agent conversations on, agnes chat <slug> resumes "
+        "your main conversation with that agent; --new opens a fresh session "
+        "instead.\n\n"
         "agnes chat --session <id> resumes an existing session instead of "
         'opening a new one; with --once "<prompt>" it sends that one message '
         "to the session and exits, keeping the session. agnes chat sessions "
@@ -1406,6 +1409,29 @@ def _open_session(slug: str) -> tuple[str, None] | tuple[None, tuple[int, Any, s
     return None, (resp.status_code, body, _render_session_error(resp.status_code, body))
 
 
+def _open_agent_session(
+    slug: str, *, new: bool
+) -> tuple[str, bool, None] | tuple[None, bool, tuple[int, Any, str]]:
+    """Open the session `agnes chat <slug>` talks to; returns ``(session_id,
+    owned, error)``. Unless ``new``, that is the caller's main conversation
+    with the agent (``owned=False``: it is never deleted on exit). Any other
+    answer from the conversation route, including an instance without agent
+    conversations or an older server, falls back to a fresh session
+    (``owned=True``), exactly as before, and that route's own answer is the
+    one reported on failure."""
+    if not new:
+        resp = api_post(f"/api/v1/agents/{encode_segment(slug)}/conversation", json={})
+        if resp.status_code == 200:
+            session_id = resp.json().get("session_id")
+            if session_id:
+                return session_id, False, None
+    session_id, err = _open_session(slug)
+    if err is not None:
+        return None, True, err
+    assert session_id is not None
+    return session_id, True, None
+
+
 def _resume_session(session_id: str) -> tuple[dict, None] | tuple[None, tuple[int, Any, str]]:
     """`GET /api/v1/sessions/{id}` — resume an existing session.
 
@@ -2121,9 +2147,20 @@ def _repl(
         "--protocol",
         help="With --jsonl: the protocol major the client expects; a mismatch is refused before any network call.",
     ),
+    new: bool = typer.Option(
+        False,
+        "--new",
+        help="Open a fresh session instead of resuming your main conversation with the agent.",
+    ),
 ) -> None:
     """Interactive terminal chat with a composed agent, streamed live over
     the agent-as-API session endpoints.
+
+    Where the instance has agent conversations on, `agnes chat <slug>`
+    resumes your one main conversation with the agent and shows its recent
+    history; it is never deleted on exit, in any mode. `--new` opens a fresh
+    session instead, which is deleted on exit as before. Elsewhere every run
+    opens a fresh session.
 
     KNOWN LIMITATION (idle/paused sandbox): every `POST /messages` resets
     both the session's idle-activity clock and — if the sandbox had
@@ -2157,13 +2194,16 @@ def _repl(
     if as_json and once is None:
         typer.echo("Error: --json only applies together with --once.", err=True)
         raise typer.Exit(2)
+    if new and session is not None:
+        typer.echo("Error: --new only applies to an agent slug, not to --session.", err=True)
+        raise typer.Exit(2)
 
     if jsonl:
         from cli.commands.chat_jsonl import (
             run_jsonl,  # local import: the module pulls in threading machinery the REPL never needs
         )
 
-        raise typer.Exit(run_jsonl(slug=slug, session_id=session, expected_protocol=protocol))
+        raise typer.Exit(run_jsonl(slug=slug, session_id=session, expected_protocol=protocol, new=new))
 
     piped = once is None and _stdin_is_piped()
 
@@ -2183,7 +2223,7 @@ def _repl(
         return
 
     assert slug is not None
-    session_id, err = _open_session(slug)
+    session_id, owned, err = _open_agent_session(slug, new=new)
     if err is not None:
         typer.echo(err[2], err=True)
         hint = agent_not_found_access_hint(err[0], err[1])
@@ -2193,14 +2233,18 @@ def _repl(
     assert session_id is not None
 
     if piped:
-        _send_piped(session_id, owned=True)
+        _send_piped(session_id, owned=owned)
         return
 
     if once is None:
-        _run_interactive(session_id, slug, owned=True)
+        history = None
+        if not owned:
+            body, _ = _resume_session(session_id)
+            history = body["messages"] if body is not None else None
+        _run_interactive(session_id, slug, owned=owned, history=history)
         return
 
-    _send_once(session_id, once, as_json=as_json, owned=True)
+    _send_once(session_id, once, as_json=as_json, owned=owned)
 
 
 def _send_once(session_id: str, text: str, *, as_json: bool, owned: bool) -> None:

@@ -25548,6 +25548,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/conversation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Conversation
+         * @description The caller's main conversation with this agent; `404 conversation_not_found` when there is none yet.
+         */
+        get: operations["get_agent_conversation_api_v1_agents__agent_id__conversation_get"];
+        put?: never;
+        /**
+         * Ensure Agent Conversation
+         * @description Return the caller's main conversation with this agent, creating it on first use.
+         */
+        post: operations["ensure_agent_conversation_api_v1_agents__agent_id__conversation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/conversation/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Agent Conversation Read
+         * @description Record that the caller has read the agent's posts up to `seq`; only ever moves forward.
+         */
+        post: operations["mark_agent_conversation_read_api_v1_agents__agent_id__conversation_read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/credentials": {
         parameters: {
             query?: never;
@@ -37843,6 +37887,25 @@ export interface components {
             /** Skill Url */
             skill_url: string;
         };
+        /** ConversationOut */
+        ConversationOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Post Seq */
+            agent_post_seq: number;
+            /** Last Message At */
+            last_message_at?: string | null;
+            /** Message Count */
+            message_count: number;
+            /** Read Seq */
+            read_seq: number;
+            /** Segment Started At */
+            segment_started_at?: string | null;
+            /** Session Id */
+            session_id: string;
+            /** Unread */
+            unread: boolean;
+        };
         /** CostRowOut */
         CostRowOut: {
             /** Calls */
@@ -40535,6 +40598,27 @@ export interface components {
         EnrolmentVerifyBody: {
             /** Code */
             code: string;
+        };
+        /** EnsuredConversationOut */
+        EnsuredConversationOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Post Seq */
+            agent_post_seq: number;
+            /** Created */
+            created: boolean;
+            /** Last Message At */
+            last_message_at?: string | null;
+            /** Message Count */
+            message_count: number;
+            /** Read Seq */
+            read_seq: number;
+            /** Segment Started At */
+            segment_started_at?: string | null;
+            /** Session Id */
+            session_id: string;
+            /** Unread */
+            unread: boolean;
         };
         /**
          * EntityDraft
@@ -45113,6 +45197,11 @@ export interface components {
             status: string;
             /** Task */
             task: string;
+        };
+        /** MarkReadBody */
+        MarkReadBody: {
+            /** Seq */
+            seq: number;
         };
         /** MarkedAllRead */
         MarkedAllRead: {
@@ -88222,6 +88311,7 @@ export interface operations {
                 after_id?: string | null;
                 limit?: number | null;
                 cursor?: string | null;
+                before?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -108115,6 +108205,151 @@ export interface operations {
             };
         };
     };
+    get_agent_conversation_api_v1_agents__agent_id__conversation_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ensure_agent_conversation_api_v1_agents__agent_id__conversation_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnsuredConversationOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_agent_conversation_read_api_v1_agents__agent_id__conversation_read_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkReadBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_agent_credentials_api_v1_agents__agent_id__credentials_get: {
         parameters: {
             query?: never;
@@ -110535,7 +110770,10 @@ export interface operations {
     };
     get_session_api_v1_sessions__session_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: string | null;
+                limit?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };

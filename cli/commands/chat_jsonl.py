@@ -2554,7 +2554,7 @@ def _main_loop(coord: Coordinator, lines: queue.Queue[StdinItem]) -> int:
             return 0
 
 
-def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: int | None) -> int:
+def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: int | None, new: bool = False) -> int:
     """The `--jsonl` entry point: `HELLO`, open/resume, then the stdin loop.
 
     Returns the exit code. Unreachable in practice — `hard_exit` calls
@@ -2628,11 +2628,12 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
             return _abort_during_startup(guard, out, abort, None)
         if session_id is None:
             assert slug is not None  # typer's own option validation guarantees one of the two
-            created, err = chat_mod._open_session(slug)
+            session_id, owned, err = chat_mod._open_agent_session(slug, new=new)
             if err is not None:
                 return _startup_failed(guard, out, err, None)
-            guard.created = created  # a signal timer firing from here on can name it
-            session_id = created
+            if owned:
+                created = session_id
+                guard.created = created  # a signal timer firing from here on can name it
         if signal_state.reason is not None:
             return _signal_during_startup(guard, out, signal_state.reason, created)
         abort = _startup_abort_reason(lines)

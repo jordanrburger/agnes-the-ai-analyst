@@ -9,6 +9,10 @@ routes (``GET /api/v1/sessions/{session_id}`` with ``before``/``limit``,
 ``POST /api/v1/sessions/{session_id}/messages``), which admit a main
 conversation to its owner only.
 
+The path takes the agent's canonical id; the caller's own agent slug is
+accepted in its place (resolved to the id before anything is stored), which
+is how ``agnes chat <slug>`` addresses it.
+
 Everything here answers ``409 agent_conversations_disabled`` while the
 ``agent_conversations`` switch is off.
 """
@@ -70,7 +74,7 @@ def _conversation_agent(
     if agent_id_from_request(request) is not None:
         raise HTTPException(status_code=403, detail={"code": "agent_pat_not_allowed"})
     agent = agents_repo().get_runnable_by_slug(user["id"], agent_id)
-    if agent is None or agent["id"] != agent_id or agent.get("deleted_at") is not None:
+    if agent is None or agent.get("deleted_at") is not None:
         raise HTTPException(status_code=404, detail={"code": "agent_not_found"})
     if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
