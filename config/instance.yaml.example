@@ -1460,6 +1460,8 @@ data_apps:
   # clones, installs and builds, ~90 s) it answers 202 `deploying` and the
   # app becomes `running` once /readiness sees it healthy.
   deploy_wait_seconds: 30
+  credential_refresh_days: 30
+  credential_expiry_warning_days: 14
   # App-owned tables (data-apps write-back path) — flat integer caps read by
   # `src.data_apps.tables_service.TableLimits.from_config`. Postgres app-state
   # only (A3 PG-first ratchet); on a DuckDB-backed instance every table route

@@ -33,6 +33,7 @@ ARMS: tuple[str, ...] = ("A0", "A1", "A2", "A3", "A4")
 #: only -- see scripts/eval/arms.py module docstring.
 API_DRIVEN_ARMS: tuple[str, ...] = ("A0", "A3", "A4")
 MANUAL_ARMS: tuple[str, ...] = ("A1", "A2")
+TEST_ARMS: tuple[str, ...] = ("A3r", "A4g-")
 #: Arms `run_eval.py import-transcript` accepts. A3 appears here AND in
 #: API_DRIVEN_ARMS: the API is the preferred method (exact `usage` counts --
 #: token_methods.md: "Run via API where possible"), a hand-run transcript

@@ -78,6 +78,53 @@ function Harness({
   )
 }
 
+describe('IndexSection — custom results body', () => {
+  function Custom({ data }: { data: Row[] }) {
+    const [term, setTerm] = useState('')
+    return (
+      <IndexSection<Row>
+        title="Features"
+        query={ok(data)}
+        search={{
+          label: 'Search features',
+          value: term,
+          onChange: setTerm,
+          searchText: (r) => [r.name],
+        }}
+        count={{ noun: 'feature' }}
+        nothingFound="Nothing matches."
+        body={{
+          results: (list) => (
+            <ul aria-label="feature list">
+              {list.map((r) => (
+                <li key={r.id}>{r.name}</li>
+              ))}
+            </ul>
+          ),
+          messages: { loading: 'Loading…', empty: 'None', nothingFound: 'Nothing matches.' },
+        }}
+      />
+    )
+  }
+
+  it('renders the caller body for the filtered rows under the normal toolbar and count', () => {
+    render(<Custom data={rows} />)
+    expect(
+      within(screen.getByRole('list', { name: 'feature list' })).getAllByRole('listitem'),
+    ).toHaveLength(2)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rev' } })
+    expect(screen.queryByText('Churn')).toBeNull()
+    expect(screen.getByText('1 of 2 features')).toBeTruthy()
+  })
+
+  it('falls back to the shared empty and nothing-found states', () => {
+    render(<Custom data={rows} />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
+    expect(screen.queryByRole('list', { name: 'feature list' })).toBeNull()
+    expect(screen.getByText('Nothing matches.')).toBeTruthy()
+  })
+})
+
 describe('IndexSection', () => {
   it('renders head, toolbar, count and rows', () => {
     render(<Harness />)

@@ -36,14 +36,6 @@ function List({ label, values }: { label: string; values: string[] }) {
   )
 }
 
-export function ClassicPageLink() {
-  return (
-    <Button variant="inline" size="small" asChild>
-      <a href="/admin/server-config/classic">Open the classic page</a>
-    </Button>
-  )
-}
-
 export function TransferActions({
   items,
   instanceName,

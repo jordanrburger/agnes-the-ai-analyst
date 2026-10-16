@@ -785,7 +785,7 @@ def test_a_held_unresolved_cancel_matches_only_its_identity_and_blocks_a_confirm
     confirmed: list[bool] = []
     worker = threading.Thread(target=lambda: confirmed.append(env.runs.confirm_cancel("run_1")))
     worker.start()
-    time.sleep(0.3)
+    _wait_for_lock_waiter(env.engine)
     assert confirmed == []
     claim.release()
     worker.join(timeout=10)

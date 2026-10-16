@@ -1,5 +1,4 @@
-import { Link } from '@keboola/design'
-import { Timestamp, type Column } from '../../patterns'
+import { AppLink, Timestamp, type Column } from '../../patterns'
 import type { MemoryRow } from './api'
 import { flagReasons } from './format'
 
@@ -27,9 +26,9 @@ function SourceCell({ row }: { row: MemoryRow }) {
     <div className="tw:flex tw:flex-col tw:gap-1 tw:text-xs tw:text-muted-foreground">
       {iso && <Timestamp value={iso} />}
       {row.source_session_id && (
-        <Link href={'/chat?session=' + encodeURIComponent(row.source_session_id)}>
+        <AppLink href={'/chat?session=' + encodeURIComponent(row.source_session_id)}>
           From a conversation
-        </Link>
+        </AppLink>
       )}
     </div>
   )

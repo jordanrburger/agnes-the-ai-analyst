@@ -47,7 +47,7 @@ def _image_pending_detail(result) -> dict:
         detail["note"] = f"vision call failed, image not transcribed: {result.error}"
         detail["vision_error"] = result.error
     elif result.outcome == "disabled":
-        detail["note"] = "image transcription is disabled in Server config"
+        detail["note"] = "image transcription is disabled in Instance settings"
     elif result.outcome == "empty":
         detail["note"] = "vision model returned no text for this image"
     elif result.outcome == "unsupported":

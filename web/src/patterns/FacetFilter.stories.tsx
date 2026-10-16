@@ -216,6 +216,32 @@ export const ChipReopensCategory: Story = {
   },
 }
 
+const OWNER_NAMES: Record<string, string> = {
+  'jane.doe@example.com': 'Jane Doe',
+  'john.smith@example.com': 'John Smith',
+  'alex.taylor@example.com': 'Alex Taylor',
+  'sam.lee@example.com': 'Sam Lee',
+}
+
+export const ValuesShownByName: Story = {
+  args: {
+    facets: [
+      {
+        key: 'owner',
+        label: 'Owner',
+        values: (d: Dataset) => [d.owner],
+        display: (v: string) => OWNER_NAMES[v] ?? v,
+      },
+    ],
+  },
+  play: async () => {
+    const body = within(document.body)
+    await userEvent.click(body.getByRole('button', { name: /Filter/ }))
+    await userEvent.click(await body.findByRole('button', { name: /Owner/ }))
+    await expect(body.getByRole('checkbox', { name: 'Jane Doe' })).toBeVisible()
+  },
+}
+
 export const ExclusiveSegmented: Story = {
   render: (args) => (
     <ControlledExclusive

@@ -371,7 +371,13 @@ def test_memory_domain_detail_has_items_key(client):
         headers={"Authorization": f"Bearer {client['analyst_token']}"},
     )
     assert r.status_code == 200, r.text
-    assert "items" in r.json()["detail"]
+    detail = r.json()["detail"]
+    assert (detail["slug"], detail["requirement"], detail["in_stack"], detail["items"]) == (
+        "show-fixture-domain",
+        "required",
+        True,
+        [],
+    )
 
 
 def test_data_app_detail_has_state_and_url(client):
@@ -382,8 +388,12 @@ def test_data_app_detail_has_state_and_url(client):
     )
     assert r.status_code == 200, r.text
     detail = r.json()["detail"]
-    assert "state" in detail
-    assert "url" in detail
+    assert (detail["slug"], detail["state"], detail["state_label"], detail["url"]) == (
+        "show-fixture-app",
+        "created",
+        "not deployed",
+        "/apps/show-fixture-app/",
+    )
 
 
 def test_data_app_hidden_id_is_not_found_never_403(client):

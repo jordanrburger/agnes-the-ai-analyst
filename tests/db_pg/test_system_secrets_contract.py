@@ -203,9 +203,8 @@ def test_upsert_on_a_caller_connection_both_backends(_env):
     assert repo.get("wallet/operating_key") == "joined"
 
 
+@pytest.mark.pg_only
 def test_upsert_on_a_rolled_back_connection_writes_nothing(_env):
-    if _env != "pg":
-        pytest.skip("transaction-scoped write is a Postgres seam")
     from src.db_pg import get_engine
     from src.repositories import system_secrets_repo
 
@@ -235,9 +234,8 @@ def test_delete_on_a_caller_connection_both_backends(_env):
     assert repo.get("wallet/operating_key") is None
 
 
+@pytest.mark.pg_only
 def test_delete_on_a_rolled_back_connection_keeps_the_row(_env):
-    if _env != "pg":
-        pytest.skip("transaction-scoped write is a Postgres seam")
     from src.db_pg import get_engine
     from src.repositories import system_secrets_repo
 

@@ -489,7 +489,7 @@ class TestRailCollapsePreference:
         # assertions below would fail for the wrong reason.
         monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
         c = seeded_app["client"]
-        for path in ("/admin/mcp-sources/new", "/admin/data-packages/new", "/admin/linked-apps"):
+        for path in ("/_legacy/admin/mcp-sources/new", "/admin/data-packages/new", "/admin/linked-apps"):
             resp = c.get(path, headers=self._auth(seeded_app["admin_token"]))
             assert resp.status_code == 200, f"{path} → {resp.status_code}"
             text = resp.text
@@ -677,11 +677,6 @@ class TestDataLensFlowStrip:
     instance-wide registry several Keboola projects write into, so it sits
     ACROSS the pipeline rather than after Packages in it.
     """
-
-    def _data_tabs(self) -> list[dict]:
-        from app.web.admin_nav import resolve_section_tabs
-
-        return resolve_section_tabs("/admin/tables")
 
     def test_every_other_section_keeps_the_plain_strip(self) -> None:
         """`chain` is what switches `_admin_tabs.html` to the flow variant,

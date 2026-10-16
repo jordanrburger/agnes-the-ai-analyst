@@ -301,7 +301,6 @@ class TestEveryConnectionSaveSurfaceIsWired:
     wizard would be stopped by a refusal that page cannot answer."""
 
     SURFACES = [
-        "app/web/templates/admin_server_config.html",  # instance settings
         "app/web/templates/admin_data_sources.html",  # Snowflake + Databricks wizards
         "app/web/templates/setup.html",  # first-boot / re-run setup
     ]
@@ -324,15 +323,6 @@ class TestEveryConnectionSaveSurfaceIsWired:
         from pathlib import Path
 
         assert "js/connection_repoint.js" in Path("app/web/templates/_app_scripts.html").read_text()
-
-    def test_the_page_actually_serves_the_helper(self, seeded_app):
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-        try:
-            body = c.get("/admin/server-config/classic", headers={"Accept": "text/html"}).text
-        finally:
-            c.cookies.clear()
-        assert "connection_repoint.js" in body
 
 
 class TestIdentityMapCoverage:

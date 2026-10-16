@@ -202,8 +202,3 @@ class TestAdapterExtract:
     def test_raises_when_not_configured(self):
         with pytest.raises(RuntimeError, match="not configured"):
             _extract(settings=None, client=FakeStatementClient())
-
-    def test_adapter_is_registered_under_databricks_metric_views(self):
-        from src.semantic.adapters import get_adapter
-
-        assert isinstance(get_adapter("databricks_metric_views"), DatabricksMetricViewAdapter)

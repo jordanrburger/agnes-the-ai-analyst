@@ -75,6 +75,14 @@ class _PartitionableBackend:
         return self._inner.lease_owner(name)
 
 
+async def _until(predicate, timeout: float) -> bool:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not predicate() and loop.time() < deadline:
+        await asyncio.sleep(0.01)
+    return predicate()
+
+
 class _Consumer:
     def __init__(self, log: list[tuple[float, str, str]], name: str) -> None:
         self._log = log
@@ -110,17 +118,12 @@ def test_partitioned_holder_stops_before_another_replica_takes_the_lease(monkeyp
     async def _run() -> None:
         ttl_a = 3
         task_a = asyncio.create_task(run(leases_mod, "singleton", "replica-A", ttl_a, a.start, a.stop))
-        deadline = time.monotonic() + 2
-        while not a.active and time.monotonic() < deadline:
-            await asyncio.sleep(0.01)
-        assert a.active, "A never acquired the lease"
+        assert await _until(lambda: a.active, timeout=2), "A never acquired the lease"
 
         backend.partitioned = True
         task_b = asyncio.create_task(run(leases_mod, "singleton", "replica-B", 1, b_start, b.stop))
 
-        deadline = time.monotonic() + ttl_a * 2 + 1
-        while time.monotonic() < deadline and not (b.active and not a.active):
-            await asyncio.sleep(0.01)
+        await _until(lambda: b.active and not a.active, timeout=ttl_a * 2 + 1)
         for task in (task_a, task_b):
             task.cancel()
         await asyncio.gather(task_a, task_b, return_exceptions=True)

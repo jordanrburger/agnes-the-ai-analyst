@@ -36,6 +36,8 @@ class SessionFacet(Base):
 
     source: Mapped[str] = mapped_column(String, primary_key=True)
     thread_id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     conversation_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     conversation_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -50,6 +52,7 @@ class SessionFacet(Base):
     tool_count_by_name: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     knowledge_signals: Mapped[list | None] = mapped_column(JSON, nullable=True)
     tool_error_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    tool_error_count_by_name: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     last_message_role: Mapped[str | None] = mapped_column(String, nullable=True)
     assistant_responded_after_last_tool: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=true())
     final_assistant_message_complete: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=true())

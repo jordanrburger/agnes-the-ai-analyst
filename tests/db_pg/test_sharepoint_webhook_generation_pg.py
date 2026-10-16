@@ -16,6 +16,8 @@ from tests.test_sharepoint_subscriptions import (
     _scope,
 )
 
+pytestmark = pytest.mark.pg_only
+
 RECEIVER = "/api/webhooks/sharepoint"
 ADMIN = "/api/admin/sharepoint/connections"
 SECRET = "s3cr3t-value-0123456789abcdef"
@@ -28,8 +30,6 @@ def _auth(token: str) -> dict:
 
 @pytest.fixture
 def world(state_backend, seeded_app_both, monkeypatch):
-    if state_backend != "pg":
-        pytest.skip("generation dispatch is Postgres-only (A3)")
     from cryptography.fernet import Fernet
 
     monkeypatch.setattr("src.sharepoint_access.read_model.current", lambda: "document")

@@ -724,7 +724,9 @@ def test_source_inventory_query_count_is_bounded_at_high_scope_count(tmp_path, m
     )
 
 
-def test_admin_data_sources_page_route_issues_no_claims_statements(tmp_path, monkeypatch, pg_engine_at_head):
+def test_admin_data_sources_page_route_issues_no_claims_statements(
+    tmp_path, monkeypatch, pg_engine_at_head, shared_app
+):
     """The literal live regression: `GET /admin/data-sources`, driven through
     a real `TestClient` (not just the inner `_source_pipelines()` function),
     must never touch `claims` — the table the fact/edge visibility CTEs scan
@@ -739,10 +741,8 @@ def test_admin_data_sources_page_route_issues_no_claims_statements(tmp_path, mon
         _create_sharepoint_connection_named(f"sp-conn-many-{i}", scopes=_many_scopes(50, prefix=f"c{i}"))
 
     import src.db_pg as db_pg
-    from app.main import create_app
 
-    app = create_app()
-    client = TestClient(app)
+    client = TestClient(shared_app)
     from app.auth.jwt import create_access_token
 
     token = create_access_token("admin1", "admin1@test.com")
@@ -768,7 +768,7 @@ def test_admin_data_sources_page_route_issues_no_claims_statements(tmp_path, mon
     )
 
 
-def test_admin_data_sources_page_response_size_is_bounded(tmp_path, monkeypatch, pg_engine_at_head):
+def test_admin_data_sources_page_response_size_is_bounded(tmp_path, monkeypatch, pg_engine_at_head, shared_app):
     """The other half of the same live regression: the raw HTML response for
     `GET /admin/data-sources` must stay small regardless of scope count.
 
@@ -787,11 +787,9 @@ def test_admin_data_sources_page_response_size_is_bounded(tmp_path, monkeypatch,
     for i in range(8):
         _create_sharepoint_connection_named(f"sp-conn-many-{i}", scopes=_many_scopes(50, prefix=f"c{i}"))
 
-    from app.main import create_app
     from app.auth.jwt import create_access_token
 
-    app = create_app()
-    client = TestClient(app)
+    client = TestClient(shared_app)
     token = create_access_token("admin1", "admin1@test.com")
     client.cookies.set("access_token", token)
 
@@ -1180,7 +1178,9 @@ def test_last_crawl_degrades_to_none_when_the_repo_raises(tmp_path, monkeypatch,
     assert cells[conn_id]["file_source"]["crawl"]["documents"] == 0
 
 
-def test_admin_data_sources_page_serves_the_last_crawl_to_the_card(tmp_path, monkeypatch, pg_engine_at_head):
+def test_admin_data_sources_page_serves_the_last_crawl_to_the_card(
+    tmp_path, monkeypatch, pg_engine_at_head, shared_app
+):
     """#2595, end to end over HTTP, the way the report was made: `GET
     /admin/data-sources` as an admin, on a Postgres-backed instance whose
     SharePoint connection has one finished crawl and NO configured sweep.
@@ -1201,9 +1201,8 @@ def test_admin_data_sources_page_serves_the_last_crawl_to_the_card(tmp_path, mon
     run_id = _finished_crawl(conn_id)
 
     from app.auth.jwt import create_access_token
-    from app.main import create_app
 
-    client = TestClient(create_app())
+    client = TestClient(shared_app)
     client.cookies.set("access_token", create_access_token("admin1", "admin1@test.com"))
     resp = client.get("/admin/data-sources", headers={"Accept": "text/html"})
     assert resp.status_code == 200, resp.text
@@ -1224,7 +1223,9 @@ def test_admin_data_sources_page_serves_the_last_crawl_to_the_card(tmp_path, mon
     assert last_crawl["finished_at"]
 
 
-def test_admin_data_sources_page_costs_one_extraction_runs_statement(tmp_path, monkeypatch, pg_engine_at_head):
+def test_admin_data_sources_page_costs_one_extraction_runs_statement(
+    tmp_path, monkeypatch, pg_engine_at_head, shared_app
+):
     """The same bound the `claims` guard above holds, for the table #2595
     added to the page fold: eight connections must cost ONE statement
     against `extraction_runs`, never eight."""
@@ -1238,9 +1239,8 @@ def test_admin_data_sources_page_costs_one_extraction_runs_statement(tmp_path, m
 
     import src.db_pg as db_pg
     from app.auth.jwt import create_access_token
-    from app.main import create_app
 
-    client = TestClient(create_app())
+    client = TestClient(shared_app)
     client.cookies.set("access_token", create_access_token("admin1", "admin1@test.com"))
 
     statements: list = []
@@ -1319,7 +1319,9 @@ def test_last_crawl_still_reports_a_fresh_running_row_as_running(tmp_path, monke
     assert last_crawl["stored_status"] == "running"
 
 
-def test_last_crawl_liveness_costs_no_extra_query_for_an_ended_run(tmp_path, monkeypatch, pg_engine_at_head):
+def test_last_crawl_liveness_costs_no_extra_query_for_an_ended_run(
+    tmp_path, monkeypatch, pg_engine_at_head, shared_app
+):
     """`_crawl_liveness_status` returns immediately for any row that already
     ended, so the common case (every connection idle) pays nothing for the
     derivation — and it never reaches the `jobs` table on ANY path, which is
@@ -1334,9 +1336,8 @@ def test_last_crawl_liveness_costs_no_extra_query_for_an_ended_run(tmp_path, mon
 
     import src.db_pg as db_pg
     from app.auth.jwt import create_access_token
-    from app.main import create_app
 
-    client = TestClient(create_app())
+    client = TestClient(shared_app)
     client.cookies.set("access_token", create_access_token("admin1", "admin1@test.com"))
 
     statements: list = []

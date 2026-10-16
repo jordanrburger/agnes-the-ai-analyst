@@ -157,6 +157,19 @@ server. If the profile it would write to points elsewhere, it leaves that
 configuration as it is and prints the command to install into a second
 profile instead. A configuration it cannot read is also left untouched.
 
+Signing in to a second instance from a profile that already signs in to
+another one never replaces it silently. `agnes auth login --server <url>`
+asks on a terminal whether to sign in to a new profile (named after the
+server, for example `agnes-example-com`), to point the current profile at
+the new server, or to cancel. Without a terminal, for example when Claude
+Code runs the command, it stops and prints the `agnes --profile <name> auth
+login` command to run instead. Add `--replace` to point the current profile at
+the new server. `agnes whoami`, `agnes auth status` and `agnes status` name the
+profile a command ran as.
+
+[How it works](/how-it-works#connect) also shows the install command for a
+separate profile, under **Or run manually on a restricted environment**.
+
 `agnes profile remove acme` signs the profile out on its server and deletes its
 CLI state; the workspace folder stays on disk.
 
@@ -271,7 +284,7 @@ and comment marks inside one another. The same applies to
 `agnes push` skips a `CLAUDE.local.md` file over the server's size limit
 with a warning, including in quiet mode; session uploads continue. The
 default is 1 MiB. An admin can change the **CLAUDE.local.md upload limit** in
-[Server configuration](/admin/server-config) without restarting. Reduce the
+[Instance settings](/admin/server-config) without restarting. Reduce the
 file or agree a larger limit with your admin; the last accepted notes stay
 on the server until a smaller file is uploaded.
 
@@ -293,7 +306,7 @@ check is refused, and the message says why. What to do instead:
   `SUM(CASE WHEN month = 1 THEN amount END) AS jan … GROUP BY customer`.
 - **Queries that run too long** stop with a timeout error. Server queries
   have a default execution limit of 600 seconds; an admin can change it in
-  [Server configuration](/admin/server-config) without restarting. Remote
+  [Instance settings](/admin/server-config) without restarting. Remote
   sources may apply a shorter limit. Preparing the query is outside this
   execution limit. Narrow the data or split the work
   before retrying.

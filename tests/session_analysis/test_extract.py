@@ -162,6 +162,8 @@ def test_to_row_keys_are_stable():
     expected = {
         "source",
         "thread_id",
+        "user_id",
+        "agent_id",
         "conversation_start",
         "conversation_end",
         "extracted_at",
@@ -173,6 +175,7 @@ def test_to_row_keys_are_stable():
         "tools_used",
         "tool_count_by_name",
         "tool_error_count",
+        "tool_error_count_by_name",
         "last_message_role",
         "assistant_responded_after_last_tool",
         "final_assistant_message_complete",

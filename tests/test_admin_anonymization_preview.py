@@ -261,10 +261,15 @@ class TestNothingIsPersisted:
         client, token = seeded_app["client"], seeded_app["admin_token"]
 
         def snapshot() -> dict:
-            return {
-                "collections": client.get("/api/graph/collections", headers=_auth(token)).text,
-                "connections": client.get("/api/admin/source-connections", headers=_auth(token)).text,
-            }
+            out = {}
+            for key, path in (
+                ("collections", "/api/collections"),
+                ("connections", "/api/admin/source-connections"),
+            ):
+                r = client.get(path, headers=_auth(token))
+                assert r.status_code == 200, (path, r.status_code, r.text)
+                out[key] = r.json()
+            return out
 
         before = snapshot()
         assert client.post(URL, json={"text": SAMPLE}, headers=_auth(token)).status_code == 200

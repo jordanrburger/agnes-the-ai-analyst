@@ -1297,6 +1297,12 @@ def get_onboarding_enabled() -> bool:
     return bool(switch_value("onboarding"))
 
 
+def get_agnes_features_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agnes_features"))
+
+
 def get_agent_profiles_enabled() -> bool:
     """Whether the Agent profiles surface (``/agents`` builder, the
     ``/api/v1/agents*`` management + runtime API, and the ``agnes agent`` /
@@ -4094,6 +4100,32 @@ def get_session_analysis_taxonomy_policy() -> MatchPolicy:
         hi=100,
     )
     return MatchPolicy(match_threshold=max(0.5, min(1.0, threshold)), retire_after_cold_refits=retire_after)
+
+
+SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS: dict[str, tuple[int, int, int]] = {
+    "min_conversations": (3, 1, 10_000),
+    "min_users": (2, 1, 1_000),
+    "window_days": (14, 1, 365),
+    "max_sessions_per_update": (25, 1, 200),
+}
+
+
+def get_session_analysis_failure_issues_config() -> dict | None:
+    if get_session_analysis_config() is None:
+        return None
+    from app.switches import switch_value
+
+    if not switch_value("session_analysis_failure_issues"):
+        return None
+    return {
+        key: _clamped_int(
+            get_value("session_analysis", "failure_issues", key, default=default),
+            default=default,
+            lo=lo,
+            hi=hi,
+        )
+        for key, (default, lo, hi) in SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS.items()
+    }
 
 
 def chat_message_max_chars() -> int:

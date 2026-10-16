@@ -1,4 +1,3 @@
-import { Button } from '@keboola/design'
 import { formatTimestamp } from '../../patterns'
 import type { AttentionItem, SetupStep } from '../../patterns/SettingsOverview'
 import {
@@ -331,54 +330,10 @@ export function searchIndex(data: SettingsResponse): SearchEntry[] {
     {
       id: 'history',
       title: 'Change history',
-      where: 'Server config',
+      where: 'Instance settings',
       help: 'Who changed which setting and when',
       href: HISTORY_HREF,
       kind: 'connection' as const,
     },
   ]
-}
-
-export function ClassicConnections({
-  data,
-  area,
-  skip = [],
-}: {
-  data: SettingsResponse
-  area: string
-  skip?: string[]
-}) {
-  const cards = data.cards.filter(
-    (c) => c.area === area && c.group !== 'Not active' && !skip.includes(c.card_id),
-  )
-  if (!cards.length) return null
-  return (
-    <div className="connection">
-      <p className="settings__hint">Still on the classic settings page for now</p>
-      <ul className="tw:m-0 tw:p-0 tw:list-none">
-        {cards.map((c) => {
-          const copy = CARD_COPY[`${c.card_id}:${c.group}`] ?? CARD_COPY[c.card_id]
-          return (
-            <li
-              key={c.card_id + c.group}
-              id={`card-${c.card_id}`}
-              className="tw:flex tw:items-center tw:justify-between tw:gap-4 tw:py-2"
-            >
-              <span className="tw:flex tw:flex-col">
-                <strong className="tw:text-sm">{copy?.title ?? c.title}</strong>
-                <span className="tw:text-xs tw:text-muted-foreground">
-                  {copy?.about ?? c.items.slice(0, 3).join(', ')}
-                </span>
-              </span>
-              <Button variant="secondary" size="small" asChild>
-                <a href={c.href} target="_blank" rel="noopener">
-                  Open classic settings ↗
-                </a>
-              </Button>
-            </li>
-          )
-        })}
-      </ul>
-    </div>
-  )
 }

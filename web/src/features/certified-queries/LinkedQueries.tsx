@@ -1,7 +1,6 @@
-import { Link } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
-import { Note, StateView } from '../../patterns'
+import { AppLink, Note, StateView } from '../../patterns'
 import { certifiedQueriesApi } from './api'
 import { StateBadge } from './columns'
 import { certifiedQueryPath } from './url'
@@ -22,7 +21,7 @@ export function LinkedQueries({ api, metricId }: { api: ApiClient; metricId: str
     <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
       {query.data.map((row) => (
         <li key={row.id} className="tw:flex tw:items-center tw:gap-2">
-          <Link href={certifiedQueryPath(row.slug)}>{row.title}</Link>
+          <AppLink href={certifiedQueryPath(row.slug)}>{row.title}</AppLink>
           <StateBadge state={row.certification.state} />
         </li>
       ))}

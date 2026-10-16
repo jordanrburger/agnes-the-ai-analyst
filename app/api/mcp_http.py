@@ -52,6 +52,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.middleware.single_response import SingleResponseMiddleware
 from src.mcp_tooling import surface_tool_failure_reasons
 
 logger = logging.getLogger(__name__)
@@ -356,8 +357,10 @@ def make_sse_app() -> ASGIApp:
     """Return the Agnes SSE MCP app wrapped with PAT authentication."""
     _register_dynamic_tools()
     return _AuthMiddleware(
-        mcp.sse_app(
-            transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
-            max_request_body_size=MCP_MAX_REQUEST_BODY_SIZE,
+        SingleResponseMiddleware(
+            mcp.sse_app(
+                transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+                max_request_body_size=MCP_MAX_REQUEST_BODY_SIZE,
+            )
         )
     )

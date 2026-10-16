@@ -141,10 +141,12 @@ def test_health_does_not_block_event_loop(seeded_app, monkeypatch):
     app = seeded_app["client"].app
     orig = health_mod._cached_db_schema
     peak = _ConcurrencyPeak()
+    both_inside = threading.Barrier(2)
 
     def slow():
         with peak.track():
-            time.sleep(0.5)  # simulate rebuild-lock contention on the system conn
+            with contextlib.suppress(threading.BrokenBarrierError):
+                both_inside.wait(timeout=2)
             return orig()
 
     monkeypatch.setattr(health_mod, "_cached_db_schema", slow)
@@ -178,10 +180,12 @@ def test_detailed_schema_check_does_not_block_event_loop(seeded_app, monkeypatch
     token = seeded_app["admin_token"]
     orig = health_mod._cached_db_schema
     peak = _ConcurrencyPeak()
+    both_inside = threading.Barrier(2)
 
     def slow():
         with peak.track():
-            time.sleep(0.5)
+            with contextlib.suppress(threading.BrokenBarrierError):
+                both_inside.wait(timeout=2)
             return orig()
 
     monkeypatch.setattr(health_mod, "_cached_db_schema", slow)

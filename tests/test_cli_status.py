@@ -77,6 +77,7 @@ def test_status_shows_running_conversations_against_the_limit(tmp_path, monkeypa
     result = runner.invoke(status_app)
     assert result.exit_code == 0, result.output
     assert "Conversations: 2/5 running" in _clean(result.output)
+    assert "Profile   : default (" in _clean(result.output)
     body = json.loads(runner.invoke(status_app, ["--json"]).output)
     assert body["conversations"] == {"running": 2, "limit": 5}
 

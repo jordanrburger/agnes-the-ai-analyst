@@ -187,6 +187,7 @@ user sees there, and when to send them.
   active days with per-team participation; it never shows anyone's prompt
   text.
 - `/me/memories` — see, add, edit, remove and restore the notes Agnes remembers about them, and turn memory on or off.
+- `/me/personal-agent` — Your artifact agent (account menu, when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
 - `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
 - `/me/issues` — the reports they've filed with "Report a problem" (rail foot
   button or account menu): status, replies and age at a glance, and a detail
@@ -209,6 +210,20 @@ user sees there, and when to send them.
   page as "This build". Linked from the version in the page footer and from
   the account menu ("What's new"). Send anyone asking "what's new / what
   changed / did X ship yet" here.
+- `/features` — **Agnes features** (Help menu), shown only when the instance
+  turned `features.agnes_features` on; otherwise it answers 404 and Help keeps
+  *Documentation*. Plain-language product tour: an overview of every feature
+  area, one page per area under `/features` (chat, company data, metrics,
+  company knowledge, agents, artifacts, data apps, skills and plugins, your
+  own tools, governance, the experimental agent wallet) and one technical
+  article. Each capability shows whether it is on for this instance. Send
+  anyone asking "what can Agnes do / which tool should I use / is X available
+  here" to the overview, then the feature page.
+- `/features/whats-new` — the timeline of what changed in Agnes, by feature
+  area, last 30 days by default with other periods, theme and highlight
+  filters and a weekly histogram; each entry links to the feature page that
+  explains it. Same switch as `/features`. `/whats-new` stays the formal
+  changelog of the running build.
 - `/news` — in-app news and announcements. **Hidden by default**
   (`features.news_enabled`) — it redirects home, and the account menu shows no
   News item, unless the instance turned it back on.

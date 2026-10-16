@@ -752,6 +752,7 @@ class SessionFacetsPgRepository:
         since: datetime | None,
         flag: str | None,
         thread_id: str | None = None,
+        agent_id: str | None = None,
     ) -> list[Any]:
         """The WHERE terms shared by `list_facets` and `count_facets`.
 
@@ -762,6 +763,8 @@ class SessionFacetsPgRepository:
         terms: list[Any] = []
         if thread_id:
             terms.append(table.c.thread_id == thread_id)
+        if agent_id:
+            terms.append(table.c.agent_id == agent_id)
         if source:
             terms.append(table.c.source == source)
         if category == self.UNCLASSIFIED:
@@ -807,6 +810,7 @@ class SessionFacetsPgRepository:
         since: datetime | None = None,
         flag: str | None = None,
         thread_id: str | None = None,
+        agent_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -829,6 +833,7 @@ class SessionFacetsPgRepository:
             since=since,
             flag=flag,
             thread_id=thread_id,
+            agent_id=agent_id,
         ):
             stmt = stmt.where(term)
         stmt = (
@@ -859,6 +864,7 @@ class SessionFacetsPgRepository:
         since: datetime | None = None,
         flag: str | None = None,
         thread_id: str | None = None,
+        agent_id: str | None = None,
     ) -> int:
         """How many rows the same filters match, for paging."""
         stmt = sa.select(sa.func.count()).select_from(SessionFacet.__table__)
@@ -871,6 +877,7 @@ class SessionFacetsPgRepository:
             since=since,
             flag=flag,
             thread_id=thread_id,
+            agent_id=agent_id,
         ):
             stmt = stmt.where(term)
         with self._engine.connect() as conn:
@@ -893,6 +900,28 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             for r in conn.execute(stmt):
                 yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3], "is_probe": r[4]}
+
+    def failing_conversations(self, failure_types: Sequence[str], since: datetime) -> list[dict[str, Any]]:
+        ended = sa.func.coalesce(SessionFacet.conversation_end, SessionFacet.conversation_start).label("ended_at")
+        stmt = (
+            sa.select(
+                SessionFacet.source,
+                SessionFacet.thread_id,
+                SessionFacet.user_id,
+                ended,
+                SessionFacet.failure_type,
+                SessionFacet.task_category,
+                SessionFacet.tools_used,
+                SessionFacet.tool_error_count,
+                SessionFacet.tool_error_count_by_name,
+            )
+            .where(SessionFacet.failure_type.in_(list(failure_types)))
+            .where(SessionFacet.task_succeeded.is_(False))
+            .where(ended >= since)
+            .order_by(ended, SessionFacet.source, SessionFacet.thread_id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
 
     def get(self, source: str, thread_id: str) -> dict[str, Any] | None:
         """One conversation's full facet row, or ``None``.
