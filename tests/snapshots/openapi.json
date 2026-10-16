@@ -49319,7 +49319,17 @@
             "type": "string"
           },
           "digest_local_time": {
+            "description": "Effective local time of the daily digest, HH:MM.",
             "title": "Digest Local Time",
+            "type": "string"
+          },
+          "digest_local_time_source": {
+            "description": "personal (you set it) or instance_default (the instance's default, followed live).",
+            "enum": [
+              "personal",
+              "instance_default"
+            ],
+            "title": "Digest Local Time Source",
             "type": "string"
           },
           "pause_reason": {
@@ -49340,20 +49350,26 @@
             "type": "boolean"
           },
           "timezone": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "description": "Effective IANA time zone of the daily digest.",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "timezone_source": {
+            "description": "personal (you set it) or instance_default (the instance's default, followed live).",
+            "enum": [
+              "personal",
+              "instance_default"
             ],
-            "title": "Timezone"
+            "title": "Timezone Source",
+            "type": "string"
           }
         },
         "required": [
           "auto_follow",
           "digest_local_time",
+          "digest_local_time_source",
+          "timezone",
+          "timezone_source",
           "backfill_state"
         ],
         "title": "PersonalAgentSettings",
@@ -49381,7 +49397,7 @@
                 "type": "null"
               }
             ],
-            "description": "Local time of the daily digest, HH:MM.",
+            "description": "Local time of the daily digest, HH:MM; null goes back to the instance default.",
             "title": "Digest Local Time"
           },
           "paused": {
@@ -49405,7 +49421,7 @@
                 "type": "null"
               }
             ],
-            "description": "IANA time zone name, e.g. Europe/Prague.",
+            "description": "IANA time zone name, e.g. Europe/Prague; null goes back to the instance default.",
             "title": "Timezone"
           }
         },
@@ -137883,7 +137899,7 @@
         ]
       },
       "patch": {
-        "description": "Change automatic following, the digest time or the time zone.",
+        "description": "Change automatic following, the digest time or the time zone; null for either goes back to the instance default.",
         "operationId": "update_settings_api_me_personal_agent_settings_patch",
         "parameters": [
           {

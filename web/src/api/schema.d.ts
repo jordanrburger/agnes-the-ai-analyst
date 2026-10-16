@@ -21026,7 +21026,7 @@ export interface paths {
         head?: never;
         /**
          * Update Settings
-         * @description Change automatic following, the digest time or the time zone.
+         * @description Change automatic following, the digest time or the time zone; null for either goes back to the instance default.
          */
         patch: operations["update_settings_api_me_personal_agent_settings_patch"];
         trace?: never;
@@ -47204,8 +47204,17 @@ export interface components {
             backfill_done_at?: string | null;
             /** Backfill State */
             backfill_state: string;
-            /** Digest Local Time */
+            /**
+             * Digest Local Time
+             * @description Effective local time of the daily digest, HH:MM.
+             */
             digest_local_time: string;
+            /**
+             * Digest Local Time Source
+             * @description personal (you set it) or instance_default (the instance's default, followed live).
+             * @enum {string}
+             */
+            digest_local_time_source: "personal" | "instance_default";
             /**
              * Pause Reason
              * @description Why the agent is not waking: user (you paused it) or budget (monthly cap reached).
@@ -47216,8 +47225,17 @@ export interface components {
              * @default false
              */
             paused: boolean;
-            /** Timezone */
-            timezone?: string | null;
+            /**
+             * Timezone
+             * @description Effective IANA time zone of the daily digest.
+             */
+            timezone: string;
+            /**
+             * Timezone Source
+             * @description personal (you set it) or instance_default (the instance's default, followed live).
+             * @enum {string}
+             */
+            timezone_source: "personal" | "instance_default";
         };
         /** PersonalAgentSettingsUpdate */
         PersonalAgentSettingsUpdate: {
@@ -47225,7 +47243,7 @@ export interface components {
             auto_follow?: boolean | null;
             /**
              * Digest Local Time
-             * @description Local time of the daily digest, HH:MM.
+             * @description Local time of the daily digest, HH:MM; null goes back to the instance default.
              */
             digest_local_time?: string | null;
             /**
@@ -47235,7 +47253,7 @@ export interface components {
             paused?: boolean | null;
             /**
              * Timezone
-             * @description IANA time zone name, e.g. Europe/Prague.
+             * @description IANA time zone name, e.g. Europe/Prague; null goes back to the instance default.
              */
             timezone?: string | null;
         };

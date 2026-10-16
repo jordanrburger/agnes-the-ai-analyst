@@ -28,7 +28,8 @@
     "0324_agents_memory_auto_default",
     "0325_personal_agent_digests",
     "0326_session_failure_issues",
-    "0327_personal_agent_budget_mark"
+    "0327_personal_agent_budget_mark",
+    "0328_pa_digest_defaults"
   ],
-  "stamp": "0329_data_app_deploy_approval"
+  "stamp": "0330_data_app_deploy_approval"
 }

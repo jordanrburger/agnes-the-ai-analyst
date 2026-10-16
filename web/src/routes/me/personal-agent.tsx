@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { agentKeys, personalAgentApi } from '../../features/personal-agent/api'
-import { failureText } from '../../features/personal-agent/format'
+import { failureText, settingsChanges } from '../../features/personal-agent/format'
 import { agentHeader, agentNotes, agentSections } from '../../features/personal-agent/sections'
 import { DetailPage } from '../../patterns'
 import { useFormSections, type FormValues } from '../../patterns/FormPage'
@@ -64,11 +64,8 @@ function PersonalAgentRoute() {
     onError: (e) => toast.error(failureText(e)),
   })
   const saveSettings = async (values: FormValues) => {
-    await api.update({
-      auto_follow: values.auto_follow === true,
-      digest_local_time: String(values.digest_local_time ?? ''),
-      timezone: String(values.timezone ?? ''),
-    })
+    const changes = settings.data ? settingsChanges(settings.data, values) : {}
+    if (Object.keys(changes).length > 0) await api.update(changes)
     await queryClient.invalidateQueries({ queryKey: agentKeys.settings })
   }
 

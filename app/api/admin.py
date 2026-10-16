@@ -4155,6 +4155,44 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Most characters of standing rules one person may keep for their personal agent. Read on every rule change."
             ),
         },
+        "default_digest_time": {
+            "kind": "string",
+            "default": "08:00",
+            "hint": (
+                "Local time, HH:MM, of the daily digest for everyone who has not chosen their own. An invalid value falls back to 08:00. Read on every digest sweep, so a save applies without a restart."
+            ),
+        },
+        "default_timezone": {
+            "kind": "string",
+            "default": "UTC",
+            "hint": (
+                "IANA time zone, e.g. Europe/Prague, of the daily digest for everyone who has not chosen their own. An invalid value falls back to UTC. Read on every digest sweep, so a save applies without a restart."
+            ),
+        },
+        "include_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Group names whose members get the personal artifact agent. Empty means everyone. Names are case-insensitive; a name with no matching group is ignored. Read on every call."
+            ),
+        },
+        "exclude_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Group names whose members do not get the personal artifact agent. Empty means nobody is excluded. Read on every call."
+            ),
+        },
+        "group_precedence": {
+            "kind": "select",
+            "options": ["exclude", "include"],
+            "default": _switch_default_path(("personal_agent", "group_precedence"), "exclude"),
+            "hint": (
+                "Which list wins for a person in both: exclude (default) keeps them out; include lets membership of an include group override the exclusion. With an empty include list exclusions always apply. Read on every call."
+            ),
+        },
     },
     "agents": {
         "run_start_deadline_seconds": {

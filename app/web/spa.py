@@ -132,10 +132,12 @@ def _artifacts_available() -> bool:
     return _artifacts_enabled() and use_pg()
 
 
-def _personal_agent_available() -> bool:
-    from src.artifacts.follows import feature_enabled
+def _personal_agent_available(_request: Request, user: dict[str, Any] | None) -> bool:
+    from src.personal_agent.audience import personal_agent_eligible
 
-    return _artifacts_available() and feature_enabled()
+    if not isinstance(user, dict) or not _artifacts_available():
+        return False
+    return personal_agent_eligible(str(user["id"]))
 
 
 def _chat_page_available(request: Request, user: dict[str, Any] | None) -> bool:
@@ -166,7 +168,6 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "issue_reports": _issue_reporting_available,
     "agent_profiles": get_agent_profiles_enabled,
     "artifacts": _artifacts_available,
-    "personal_artifact_agent": _personal_agent_available,
     "store_moderation": get_store_moderation_enabled,
     "chat_user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,
@@ -181,6 +182,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
+    "personal_artifact_agent": _personal_agent_available,
 }
 NOT_FOUND_GUARDS: Final = frozenset(
     {"metric_governance", "company_decisions", "data_apps", "password_provider", "password_change"}
