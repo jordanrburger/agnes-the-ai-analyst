@@ -153,7 +153,7 @@ change.
 | folder, library or site permission changed | webhook → `sp-delta`, change log or path re-read, re-walk as fallback | minutes | the re-walk: about 45 minutes per million items |
 | person added to or removed from a SharePoint **site group** | 15-minute site-group refresh | up to 15 minutes | 15 minutes |
 | person added to or removed from an **Entra or Microsoft 365 group**, account disabled | per-user membership refresh | about half of the bound | `refresh_interval_hours` + one 15-minute tick: about **2 h 15 min** |
-| new person signs in through SSO for the first time | first snapshot on the next membership run | up to 15 minutes | 15 minutes |
+| new person signs in through SSO for the first time | first snapshot on the next membership run (#4671) | up to 15 minutes | 15 minutes |
 | content edited, added, deleted | webhook → `sp-content-delta` | `extraction.webhook_min_interval_s` (300 s) + about 15 s | 5-minute dispatch |
 | anything missed | ACL Set refresh (`refresh_interval_hours`), reconcile (`reconcile_interval_hours`), daily re-walk | — | — |
 
@@ -199,6 +199,9 @@ Planned improvements:
   tenant-wide `/groups/delta` read with a `/groups` webhook as the trigger.
   Measured on a test tenant, changes appear within 12–67 seconds. It needs the
   Graph application permission `GroupMember.Read.All`, a new consent.
+- #4671 ("first SSO sign-in waits up to ~15 min for the first membership
+  snapshot"): today nothing starts a snapshot at sign-in, so a new person
+  reads no SharePoint document until the next 15-minute membership run.
 - #4640 ("refresh site groups when a drive security webhook fires"): a site
   group change already fires the drive security webhook (about 34 seconds on
   a test tenant), but today the handler does not refresh site groups, so the
@@ -337,7 +340,8 @@ What happens to the connection's collections (#4620; a collection another
 SharePoint connection still routes to is left as it is):
 
 - a collection that holds documents is **kept**, as on a scope untick;
-- an empty collection is soft-deleted;
+- an empty collection, or one an earlier failed removal already soft-deleted,
+  is soft-deleted;
 - in both cases, the grants the permission sync created are deleted; grants
   an admin made stay.
 
