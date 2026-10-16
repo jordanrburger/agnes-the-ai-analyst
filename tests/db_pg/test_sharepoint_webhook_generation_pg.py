@@ -143,6 +143,13 @@ def test_a_burst_of_notifications_queues_one_site_group_refresh_until_it_runs(wo
     site_key = f"sp-membership-part:{world['conn_id']}:site:site:webhook"
     assert keys == [site_key, f"{site_key}:again"]
 
+    with world["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE jobs SET status = 'done' WHERE id = :id"), {"id": queued["id"]})
+    assert _notify(world, "sub-m").status_code == 202
+
+    queued_now = jobs_repo().list(kind="sp-membership-part", status="queued")
+    assert [j["idempotency_key"] for j in queued_now] == [f"{site_key}:again"]
+
 
 def test_notification_for_a_legacy_drive_takes_the_old_path(world, monkeypatch):
     handled = []

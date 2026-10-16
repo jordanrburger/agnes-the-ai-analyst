@@ -140,6 +140,11 @@ def enqueue_site_groups(connection_id: str, site_id: str, *, now: datetime) -> d
 
     payload = {"connection_id": connection_id, "part": {"kind": "site", "site_id": site_id}}
     key = f"{MEMBERSHIP_PART_KIND}:{connection_id}:site:{site_id}:webhook"
+    from src.repositories import jobs_repo
+
+    pending = jobs_repo().list_by_idempotency_prefix(key, statuses=["queued"])
+    if pending:
+        return {**pending[0], "deduped": True}
     run_after = now + SITE_GROUPS_DEBOUNCE
     job = _enqueue(MEMBERSHIP_PART_KIND, payload, key, run_after)
     if job is not None and job.get("deduped") and job.get("status") == "running":
