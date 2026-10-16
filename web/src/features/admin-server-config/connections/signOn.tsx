@@ -16,6 +16,7 @@ type OktaTest = components['schemas']['OktaTestResult']
 type OktaBinding = components['schemas']['OktaBinding']
 type EntraStatus = components['schemas']['EntraSourceStatus']
 type EntraTest = components['schemas']['EntraTestResult']
+type AdminGroupReport = components['schemas']['AdminGroupReport']
 
 const POSTGRES_ONLY = 'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.'
 const NO_VAULT =
@@ -441,13 +442,32 @@ const OKTA_ABOUT =
   "Copy each person's groups from Okta into Agnes, so access follows the groups you already manage. Groups are refreshed every 15 minutes. Sign-in doesn't change."
 const OKTA_KEY = ['server-config', 'okta-group-source']
 
+function withAdminGroup(
+  text: string,
+  login: string,
+  admin: AdminGroupReport | null | undefined,
+): { ok: boolean; text: string } {
+  if (!admin) return { ok: true, text }
+  if (admin.readable === false)
+    return {
+      ok: false,
+      text: `${text} The admin group ${admin.id} cannot be read, so nobody gets Admin from it. ${admin.hint}`,
+    }
+  const who = admin.login_is_member ? `${login} is in it.` : `${login} is not in it.`
+  return { ok: true, text: `${text} Admin group ${admin.name || admin.id}: ${who}` }
+}
+
 function describeOktaTest(t: OktaTest): { ok: boolean; text: string } {
   if (!t.ok)
     return { ok: false, text: t.hint || 'Okta did not accept the test. Check the settings.' }
   const n = t.groups.length
   const base = `${t.login} is in ${n} group${n === 1 ? '' : 's'}.`
   const skipped = t.groups.filter((g) => !g.mirrored).length
-  return { ok: true, text: skipped ? `${base} ${skipped} would be skipped.` : base }
+  return withAdminGroup(
+    skipped ? `${base} ${skipped} would be skipped.` : base,
+    t.login,
+    t.admin_group,
+  )
 }
 
 function OktaConflicts({
@@ -581,6 +601,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
     group_prefix?: string
     groups?: string[]
     membership_mode?: string
+    admin_group?: string
   }): Promise<string> => {
     const body = {
       domain: s.domain,
@@ -850,6 +871,14 @@ function OktaConnection({ api }: { api: ApiClient }) {
                 .filter(Boolean),
             }),
         },
+        {
+          label: 'Admin group',
+          value: s.admin_group,
+          placeholder: '00g1abc',
+          hint: 'Optional. Members of this Okta group (by group ID) get the Admin role; removing them in Okta removes it. Admins added by hand are never removed.',
+          allowEmpty: true,
+          onSave: (v) => saveConfig({ admin_group: v }),
+        },
       ]}
       test={{
         label: 'Test with my login',
@@ -882,7 +911,11 @@ function describeEntraTest(t: EntraTest): { ok: boolean; text: string } {
   const n = t.groups.length
   const base = `${t.login} is in ${n} group${n === 1 ? '' : 's'}.`
   const skipped = t.groups.filter((g) => !g.mirrored).length
-  return { ok: true, text: skipped ? `${base} ${skipped} would be skipped.` : base }
+  return withAdminGroup(
+    skipped ? `${base} ${skipped} would be skipped.` : base,
+    t.login,
+    t.admin_group,
+  )
 }
 
 function EntraConnection({ api }: { api: ApiClient }) {
@@ -916,6 +949,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
     tenant_id?: string
     client_id?: string
     group_prefix?: string
+    admin_group?: string
   }): Promise<string> => {
     const body = {
       tenant_id: s.tenant_id,
@@ -1115,6 +1149,14 @@ function EntraConnection({ api }: { api: ApiClient }) {
           hint: 'Optional. Only groups whose mail (or name, for a group without mail) starts with this are copied.',
           allowEmpty: true,
           onSave: (v) => saveConfig({ group_prefix: v }),
+        },
+        {
+          label: 'Admin group',
+          value: s.admin_group,
+          placeholder: '11111111-2222-3333-4444-555555555555',
+          hint: 'Optional. Members of this Entra group (by group object ID, nested groups included) get the Admin role; removing them in Entra removes it. Admins added by hand are never removed.',
+          allowEmpty: true,
+          onSave: (v) => saveConfig({ admin_group: v }),
         },
       ]}
       keyField={

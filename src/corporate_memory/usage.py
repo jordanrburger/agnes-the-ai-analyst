@@ -49,6 +49,12 @@ def record_retrieved(thread_id: str, hits: Sequence[Mapping], *, user_id: str | 
     return _record(thread_id, lambda: _knowledge_refs(hits), kind=RETRIEVED, user_id=user_id, source=source)
 
 
+def record_cited(thread_id: str, refs: Sequence[tuple[str, int]], *, user_id: str | None, source: str) -> int:
+    from src.repositories.memory_item_usage_pg import RETRIEVED
+
+    return _record(thread_id, refs, kind=RETRIEVED, user_id=user_id, source=source)
+
+
 MANIFEST_MAX_ITEMS = 1000
 
 

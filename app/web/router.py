@@ -69,7 +69,6 @@ from app.instance_config import (
     get_store_moderation_enabled,
     get_studio_enabled,
     get_theme_css_overrides,
-    get_ui_layout,
     get_workspace_dir_name,
     get_workspace_launcher_word,
 )
@@ -907,7 +906,7 @@ templates.env.globals["admin_nav_tabs"] = resolve_section_tabs
 # navigation blanked out, so the parity comparison was between two different
 # chromes. Strips the prefix for the nav only — the URL the browser shows is
 # untouched.
-from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path, is_legacy_mirror_path
+from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path
 
 templates.env.globals["chrome_path"] = canonical_chrome_path
 
@@ -992,11 +991,7 @@ _RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
     # (memory_domain_detail.html).
     "memory_domain": ("/library?section=memory_domain", "All memory"),
     "recipe": ("/library?section=recipe", "All recipes"),
-    # Same reasoning as memory_domain: /apps 302s into the Library under
-    # rail. Apps USED to live in the Files band and this pointed there; they
-    # have had their own band since, so back now opens the band the reader
-    # actually came from.
-    "data_app": ("/library?section=data_app", "All apps"),
+    "data_app": ("/apps", "All apps"),
     "plugin": ("/library?section=plugin", "All plugins"),
     "skill": ("/library?section=skill", "All skills"),
     # "All agents" pointed at the templates band — the one link most likely
@@ -2572,6 +2567,12 @@ def _entity_facet_spec() -> list[tuple[str, str, str]]:
     return out
 
 
+def _admin_uploads_shared() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("library_auto_share_admin_uploads"))
+
+
 def _has_connected_tools(user) -> bool:
     """Whether this reader has already connected Agnes to a tool of theirs.
 
@@ -3251,6 +3252,7 @@ def _render_library(
         # init` actually authenticates with, so holding one IS being
         # connected, however they got there.
         library_connected=_has_connected_tools(user),
+        admin_uploads_shared=_admin_uploads_shared(),
     )
     return templates.TemplateResponse(request, "library.html", ctx)
 
@@ -5044,6 +5046,13 @@ _STATE_BADGE_CLASS = {
 }
 
 
+def _size_current(serialized: dict) -> dict:
+    from src.data_apps import sizes
+
+    name = serialized.get("size") or sizes.DEFAULT_SIZE
+    return {"name": name, "label": sizes.label_for(name, serialized.get("resources"))}
+
+
 def _state_badge_class(state: str) -> str:
     return _STATE_BADGE_CLASS.get(state, "")
 
@@ -5074,51 +5083,6 @@ async def data_apps_list_page(
     from src.repositories import data_apps_repo, users_repo
 
     enabled = feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False)
-    # Rail: the apps inventory lives in the Library's Artifacts band now —
-    # data apps sit among the caller's artifacts (spec 2026-08-12, revised:
-    # rows keep type_key=data_app for the Type facet, but Files is their
-    # home). Redirect ONLY when the Library will actually show the caller an
-    # app row (the same grant-scoped visibility the Library band applies —
-    # owner or granted, no admin god-mode): a caller with nothing visible
-    # would land on a Library whose band never rendered, with nothing
-    # explaining where the inventory went, so they keep this page's
-    # explicit empty state instead (Devin review on this PR). Feature off →
-    # same reasoning, page renders its explanatory note. 302, not 308
-    # (layout/visibility flips must not be cached).
-    if enabled and get_ui_layout() == "rail" and not is_legacy_mirror_path(request.url.path):
-        from app.resource_types import ResourceType
-
-        # Same grant-scoped visibility as the Library band (owner or explicit
-        # grant, no admin god-mode) — the redirect must predict exactly what
-        # the band will render, or an admin with nothing of their own would
-        # bounce onto a Library with no app rows. The grant set is fetched
-        # ONCE, exactly as the band fetches it (`_granted_ids` in
-        # `library_page`) — a per-row `has_explicit_grant` call here was one
-        # grant lookup per registered app on every /apps hit (Devin review
-        # on PR #1278).
-        try:
-            _app_grants = set(
-                resource_grants_repo().list_resource_ids_for_user(user["id"], ResourceType.DATA_APP.value)
-            )
-        except Exception as e:
-            logger.warning("/apps: could not resolve data-app grants: %s", e)
-            _app_grants = set()
-        _visible_any = any(
-            r.get("state") != "linked_hidden" and (r["owner_user_id"] == user["id"] or r["slug"] in _app_grants)
-            # `limit=100000`, matching the Library band. The repo's default
-            # cap is 1000 and it is applied in SQL BEFORE the ownership/grant
-            # filter, so on a large instance an owner's older app drops out of
-            # this predicate while the band would still list it — the redirect
-            # would strand exactly the person it exists to forward.
-            for r in data_apps_repo().list(include_drafts=False, limit=100000)
-        )
-        if _visible_any:
-            # ``data_app`` is its own band (see `_SECTION_LABELS`); apps only
-            # lived in Files before that split. Pointing here at Files sent an
-            # Apps caller to a section that is not theirs — invisible while
-            # the page named nothing, and wrong the moment it names the entry.
-            return RedirectResponse(url="/library?section=data_app", status_code=302)
-
     cfg = get_data_apps_config()
     apps: list[dict] = []
     if enabled:
@@ -5190,9 +5154,23 @@ async def data_app_detail_page(
     can_share = can_manage
 
     owner = users_repo().get_by_id(row["owner_user_id"])
-    serialized = _serialize(row)
+    from app.api.data_apps import _IDLE_TIMEOUT_MAX, _IDLE_TIMEOUT_MIN, _effective_config
+    from src.data_apps import runtime_settings, sizes
+    from src.data_apps.files import FileLimits
+
+    serialized = _serialize(row, include_env=can_manage)
     serialized["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
     serialized["badge_class"] = _state_badge_class(row["state"])
+    env_vars = runtime_settings.stored_env(row.get("env")) if can_manage else {}
+    serialized["env"] = None
+
+    delete_path = f"/api/data-apps/{slug}"
+    if row.get("is_draft") and row.get("parent_app_id"):
+        parent = data_apps_repo().get(row["parent_app_id"])
+        if parent:
+            delete_path = f"/api/data-apps/{parent['slug']}/drafts/{slug}"
+
+    file_limits = FileLimits.from_config(_effective_config())
 
     return templates.TemplateResponse(
         request,
@@ -5200,6 +5178,18 @@ async def data_app_detail_page(
         {
             **_chrome_ctx(request, user),
             "app": serialized,
+            "env_vars": env_vars,
+            "delete_path": delete_path,
+            "idle_timeout_min": _IDLE_TIMEOUT_MIN,
+            "idle_timeout_max": _IDLE_TIMEOUT_MAX,
+            "file_limits": {
+                "max_file_bytes": file_limits.max_file_bytes,
+                "max_files_per_app": file_limits.max_files_per_app,
+                "max_total_bytes_per_app": file_limits.max_total_bytes_per_app,
+            },
+            "sleep_modes": list(runtime_settings.SLEEP_MODES),
+            "size_options": sizes.catalogue(),
+            "size_current": _size_current(serialized),
             "is_owner": is_owner,
             "is_admin": is_admin,
             "can_manage": can_manage,
@@ -5848,7 +5838,7 @@ def _guardrail_thresholds() -> dict[str, int]:
     }
 
 
-@router.get("/store/new", response_class=HTMLResponse)
+@router.get(f"{LEGACY_MIRROR_PREFIX}/store/new", response_class=HTMLResponse, include_in_schema=False)
 async def store_new(
     request: Request,
     user: dict = Depends(get_current_user),
@@ -6552,6 +6542,7 @@ async def admin_package_builder(
     # builder floating on nothing.
     ctx = _build_context(request, user=user)
     ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, None)
+    ctx["admin_uploads_shared"] = _admin_uploads_shared()
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
@@ -6583,6 +6574,7 @@ def admin_package_builder_edit(
     ctx = _build_context(request, user=user)
     ctx["edit_pkg_id"] = package_id
     ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, package_id)
+    ctx["admin_uploads_shared"] = _admin_uploads_shared()
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
@@ -7051,6 +7043,7 @@ def admin_data_sources_page(
     # BigQuery, Jira, uploaded files. Rendered as cards in the SAME list, so
     # "Sources" is every source. See `_source_inventory`.
     ctx["derived_sources"] = inventory["derived"]
+    ctx["admin_uploads_shared"] = _admin_uploads_shared()
     return templates.TemplateResponse(request, "admin_data_sources.html", ctx)
 
 

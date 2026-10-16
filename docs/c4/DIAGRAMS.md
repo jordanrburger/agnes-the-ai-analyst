@@ -1133,7 +1133,7 @@ flowchart LR
   e_apiSourceConnections -->|"Per-user OAuth consent for BigQuery passthrough [OAuth 2.0]"| e_googleWorkspace
   e_apiSourceConnections -->|"Connections; RBAC-filtered views of system tables [SQL]"| e_appState
   e_apiSourceConnections -->|"Introspects a derived MCP source's tools; PKCE for per-user source OAuth…"| e_apiMcpConnector
-  e_apiSourceConnections -->|"Retires a removed SharePoint connection's collections and drops its access and…"| e_apiSharepointAccess
+  e_apiSourceConnections -->|"Releases a removed SharePoint connection's collections and drops its access…"| e_apiSharepointAccess
   e_apiJiraConnector -->|"Issue, comments, attachments, SLA fields and organizations [REST]"| e_jira
   e_apiJiraConnector -->|"Monthly issue parquet and extract.duckdb [File]"| e_extracts
   e_apiJiraConnector -->|"Raw issue JSON and attachments [File]"| e_stateDisk
@@ -1289,7 +1289,7 @@ flowchart LR
   end
   e_sharepoint -->|"Change notifications [HTTPS]"| e_apiCollectionsApi
   e_apiRepositories -->|"BM25 indexes on the DuckDB backend [in-process]"| e_apiKnowledgeSearch
-  e_apiSourceConnections -->|"Retires a removed SharePoint connection's collections and drops its access and…"| e_apiSharepointAccess
+  e_apiSourceConnections -->|"Releases a removed SharePoint connection's collections and drops its access…"| e_apiSharepointAccess
   e_apiKnowledgeApi -->|"Fans one query over collections, knowledge and tables [in-process]"| e_apiKnowledgeSearch
   e_apiKnowledgeApi -->|"Proposal review, item retirement, problem reports queued for the improvement…"| e_wkMemoryCapture
   e_apiKnowledgeApi -->|"memory_items with their usage and dismissals, proposals…"| e_appState

@@ -67,7 +67,11 @@ from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, Cor
 from src.models.company_decisions import CompanyDecision
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
+from src.models.data_app_collaborators import DataAppCollaborator
+from src.models.data_app_deployments import DataAppDeployment
+from src.models.data_app_files import DataAppFile
 from src.models.data_app_tables import DataAppTable
+from src.models.data_app_usage_days import DataAppUsageDay
 from src.models.data_apps import DataApp
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
 from src.models.agent_action_policy import AgentActionTool
@@ -322,7 +326,11 @@ __all__ = [
     "CorpusFileSource",
     "Correction",
     "DataApp",
+    "DataAppCollaborator",
+    "DataAppDeployment",
+    "DataAppFile",
     "DataAppTable",
+    "DataAppUsageDay",
     "DataPackage",
     "DataPackageSemanticModel",
     "DataPackageTable",

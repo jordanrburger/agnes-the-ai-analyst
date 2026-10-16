@@ -3267,6 +3267,63 @@
         "title": "AdminDisableResponse",
         "type": "object"
       },
+      "AdminGroupReport": {
+        "properties": {
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "login_is_member": {
+            "title": "Login Is Member",
+            "type": "boolean"
+          },
+          "member_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Count"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readable"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "member_count",
+          "readable",
+          "login_is_member",
+          "error_code",
+          "hint"
+        ],
+        "title": "AdminGroupReport",
+        "type": "object"
+      },
       "AdminInitialWorkspaceResponse": {
         "description": "Admin-facing view; surfaces sync state + has_token (no secret leak).",
         "properties": {
@@ -18812,6 +18869,111 @@
         "title": "CodeReviewRerun",
         "type": "object"
       },
+      "CollaboratorOut": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "granted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted At"
+          },
+          "granted_by": {
+            "title": "Granted By",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "user",
+              "group"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "role",
+          "granted_by"
+        ],
+        "title": "CollaboratorOut",
+        "type": "object"
+      },
+      "CollaboratorPrincipal": {
+        "properties": {
+          "id": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "user",
+              "group"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "title": "CollaboratorPrincipal",
+        "type": "object"
+      },
+      "CollaboratorsOut": {
+        "properties": {
+          "collaborators": {
+            "items": {
+              "$ref": "#/components/schemas/CollaboratorOut"
+            },
+            "title": "Collaborators",
+            "type": "array"
+          }
+        },
+        "required": [
+          "collaborators"
+        ],
+        "title": "CollaboratorsOut",
+        "type": "object"
+      },
       "CollectionFileListOut": {
         "properties": {
           "files": {
@@ -19876,6 +20038,39 @@
           "data_source"
         ],
         "title": "ConfigureRequest",
+        "type": "object"
+      },
+      "ConfigureResponse": {
+        "properties": {
+          "connection": {
+            "enum": [
+              "verified",
+              "local"
+            ],
+            "title": "Connection",
+            "type": "string"
+          },
+          "data_source": {
+            "enum": [
+              "keboola",
+              "bigquery",
+              "local"
+            ],
+            "title": "Data Source",
+            "type": "string"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data_source",
+          "connection"
+        ],
+        "title": "ConfigureResponse",
         "type": "object"
       },
       "ConfirmBody": {
@@ -21583,6 +21778,17 @@
             "default": "",
             "title": "Repo Url",
             "type": "string"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
           },
           "sleep_mode": {
             "anyOf": [
@@ -23435,9 +23641,244 @@
         "title": "DataAppDeployOut",
         "type": "object"
       },
+      "DataAppDeploymentDetailOut": {
+        "properties": {
+          "approval_state": {
+            "title": "Approval State",
+            "type": "string"
+          },
+          "deploy_check": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deploy Check"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "log_tail": {
+            "title": "Log Tail",
+            "type": "string"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "rollback_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rollback Of"
+          },
+          "sha": {
+            "title": "Sha",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "trigger": {
+            "title": "Trigger",
+            "type": "string"
+          },
+          "triggered_by": {
+            "title": "Triggered By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sha",
+          "mode",
+          "ref",
+          "trigger",
+          "triggered_by",
+          "state",
+          "error",
+          "approval_state",
+          "log_tail"
+        ],
+        "title": "DataAppDeploymentDetailOut",
+        "type": "object"
+      },
+      "DataAppDeploymentOut": {
+        "properties": {
+          "approval_state": {
+            "title": "Approval State",
+            "type": "string"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "rollback_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rollback Of"
+          },
+          "sha": {
+            "title": "Sha",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "trigger": {
+            "title": "Trigger",
+            "type": "string"
+          },
+          "triggered_by": {
+            "title": "Triggered By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sha",
+          "mode",
+          "ref",
+          "trigger",
+          "triggered_by",
+          "state",
+          "error",
+          "approval_state"
+        ],
+        "title": "DataAppDeploymentOut",
+        "type": "object"
+      },
+      "DataAppDeploymentsOut": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "deployments": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppDeploymentOut"
+            },
+            "title": "Deployments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "deployments",
+          "count"
+        ],
+        "title": "DataAppDeploymentsOut",
+        "type": "object"
+      },
       "DataAppDetailOut": {
         "description": "Body of `GET /api/data-apps/{slug}` \u2014 adds the owner/Admin-only\ninlined drafts list and the resource's sharing visibility (the Jinja\ndetail page resolved both itself; this is the first JSON caller).",
         "properties": {
+          "can_edit": {
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
           "cpu_limit": {
             "anyOf": [
               {
@@ -23561,6 +24002,17 @@
             ],
             "title": "External Url"
           },
+          "files_cache_ttl_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files Cache Ttl S"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -23607,6 +24059,16 @@
             ],
             "title": "Last Deploy At"
           },
+          "last_deployment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppLastDeploymentOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "last_request_at": {
             "anyOf": [
               {
@@ -23634,9 +24096,41 @@
             ],
             "title": "Mem Limit"
           },
+          "my_role": {
+            "enum": [
+              "owner",
+              "admin",
+              "collaborator",
+              "viewer"
+            ],
+            "title": "My Role",
+            "type": "string"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "opens_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opens Total"
+          },
+          "opens_unique": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opens Unique"
           },
           "owner_email": {
             "title": "Owner Email",
@@ -23656,6 +24150,17 @@
               }
             ],
             "title": "Parent App Id"
+          },
+          "parent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Slug"
           },
           "reachable": {
             "title": "Reachable",
@@ -23687,6 +24192,16 @@
             ],
             "title": "Repo Url"
           },
+          "resources": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppResources"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "runtime_tag": {
             "anyOf": [
               {
@@ -23697,6 +24212,17 @@
               }
             ],
             "title": "Runtime Tag"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
           },
           "sleep_mode": {
             "anyOf": [
@@ -23759,6 +24285,11 @@
             "title": "Url",
             "type": "string"
           },
+          "usage_tracking": {
+            "default": false,
+            "title": "Usage Tracking",
+            "type": "boolean"
+          },
           "visibility": {
             "enum": [
               "private",
@@ -23784,6 +24315,8 @@
           "reachable",
           "state_label",
           "owner_email",
+          "my_role",
+          "can_edit",
           "visibility"
         ],
         "title": "DataAppDetailOut",
@@ -23829,6 +24362,259 @@
         "title": "DataAppDraftOut",
         "type": "object"
       },
+      "DataAppFileOut": {
+        "properties": {
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "serve_path": {
+            "title": "Serve Path",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "uploaded_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded At"
+          },
+          "uploaded_by": {
+            "title": "Uploaded By",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content_type",
+          "size_bytes",
+          "sha256",
+          "uploaded_by",
+          "serve_path",
+          "url"
+        ],
+        "title": "DataAppFileOut",
+        "type": "object"
+      },
+      "DataAppFilePutOut": {
+        "properties": {
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "serve_path": {
+            "title": "Serve Path",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "uploaded_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded At"
+          },
+          "uploaded_by": {
+            "title": "Uploaded By",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content_type",
+          "size_bytes",
+          "sha256",
+          "uploaded_by",
+          "serve_path",
+          "url",
+          "created"
+        ],
+        "title": "DataAppFilePutOut",
+        "type": "object"
+      },
+      "DataAppFilesOut": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppFileOut"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "files",
+          "count",
+          "total_bytes"
+        ],
+        "title": "DataAppFilesOut",
+        "type": "object"
+      },
+      "DataAppFilesSecretBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "DataAppFilesSecretBody",
+        "type": "object"
+      },
+      "DataAppFilesSecretStatus": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "has_value"
+        ],
+        "title": "DataAppFilesSecretStatus",
+        "type": "object"
+      },
+      "DataAppFilesSecretsStatus": {
+        "properties": {
+          "bucket_configured": {
+            "title": "Bucket Configured",
+            "type": "boolean"
+          },
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppFilesSecretStatus"
+            },
+            "title": "Secrets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "secrets",
+          "bucket_configured"
+        ],
+        "title": "DataAppFilesSecretsStatus",
+        "type": "object"
+      },
+      "DataAppLastDeploymentOut": {
+        "properties": {
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "sha": {
+            "title": "Sha",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "state"
+        ],
+        "title": "DataAppLastDeploymentOut",
+        "type": "object"
+      },
       "DataAppLogsOut": {
         "description": "Body of `GET /api/data-apps/{slug}/logs`.",
         "properties": {
@@ -23846,6 +24632,21 @@
       "DataAppOut": {
         "description": "Body of one row in `GET /api/data-apps` \u2014 adds the owner's email the\nroute resolves alongside `_serialize()` (the Jinja `/apps` list page\nresolved the same lookup itself; this is the first JSON caller).",
         "properties": {
+          "can_edit": {
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
           "cpu_limit": {
             "anyOf": [
               {
@@ -23955,6 +24756,17 @@
             ],
             "title": "External Url"
           },
+          "files_cache_ttl_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files Cache Ttl S"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -24028,9 +24840,41 @@
             ],
             "title": "Mem Limit"
           },
+          "my_role": {
+            "enum": [
+              "owner",
+              "admin",
+              "collaborator",
+              "viewer"
+            ],
+            "title": "My Role",
+            "type": "string"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "opens_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opens Total"
+          },
+          "opens_unique": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opens Unique"
           },
           "owner_email": {
             "title": "Owner Email",
@@ -24050,6 +24894,17 @@
               }
             ],
             "title": "Parent App Id"
+          },
+          "parent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Slug"
           },
           "reachable": {
             "title": "Reachable",
@@ -24081,6 +24936,16 @@
             ],
             "title": "Repo Url"
           },
+          "resources": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppResources"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "runtime_tag": {
             "anyOf": [
               {
@@ -24091,6 +24956,17 @@
               }
             ],
             "title": "Runtime Tag"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
           },
           "sleep_mode": {
             "anyOf": [
@@ -24152,6 +25028,11 @@
           "url": {
             "title": "Url",
             "type": "string"
+          },
+          "usage_tracking": {
+            "default": false,
+            "title": "Usage Tracking",
+            "type": "boolean"
           }
         },
         "required": [
@@ -24168,7 +25049,9 @@
           "effective_description",
           "reachable",
           "state_label",
-          "owner_email"
+          "owner_email",
+          "my_role",
+          "can_edit"
         ],
         "title": "DataAppOut",
         "type": "object"
@@ -24285,6 +25168,17 @@
             ],
             "title": "External Url"
           },
+          "files_cache_ttl_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files Cache Ttl S"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -24377,6 +25271,17 @@
             ],
             "title": "Parent App Id"
           },
+          "parent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Slug"
+          },
           "reachable": {
             "title": "Reachable",
             "type": "boolean"
@@ -24392,6 +25297,31 @@
               }
             ],
             "title": "Redeploy"
+          },
+          "redeploy_required": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redeploy Required"
+          },
+          "redeploy_required_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redeploy Required Fields"
           },
           "repo_branch": {
             "anyOf": [
@@ -24419,6 +25349,16 @@
             ],
             "title": "Repo Url"
           },
+          "resources": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppResources"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "runtime_tag": {
             "anyOf": [
               {
@@ -24429,6 +25369,17 @@
               }
             ],
             "title": "Runtime Tag"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
           },
           "sleep_mode": {
             "anyOf": [
@@ -24490,6 +25441,11 @@
           "url": {
             "title": "Url",
             "type": "string"
+          },
+          "usage_tracking": {
+            "default": false,
+            "title": "Usage Tracking",
+            "type": "boolean"
           }
         },
         "required": [
@@ -24510,11 +25466,125 @@
         "title": "DataAppPatchOut",
         "type": "object"
       },
+      "DataAppResources": {
+        "description": "Container resources an app runs with \u2014 see ``src/data_apps/sizes.py``.",
+        "properties": {
+          "cpus": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpus"
+          },
+          "memory": {
+            "title": "Memory",
+            "type": "string"
+          }
+        },
+        "required": [
+          "memory"
+        ],
+        "title": "DataAppResources",
+        "type": "object"
+      },
+      "DataAppSecretOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "DataAppSecretOut",
+        "type": "object"
+      },
+      "DataAppSecretSetOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "redeploy_required": {
+            "title": "Redeploy Required",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "updated_at",
+          "redeploy_required"
+        ],
+        "title": "DataAppSecretSetOut",
+        "type": "object"
+      },
+      "DataAppSecretUnsetOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "redeploy_required": {
+            "title": "Redeploy Required",
+            "type": "boolean"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "removed",
+          "redeploy_required"
+        ],
+        "title": "DataAppSecretUnsetOut",
+        "type": "object"
+      },
+      "DataAppSecretsListOut": {
+        "properties": {
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppSecretOut"
+            },
+            "title": "Secrets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "secrets"
+        ],
+        "title": "DataAppSecretsListOut",
+        "type": "object"
+      },
       "DataAppStopOut": {
         "description": "Body of `POST /api/data-apps/{slug}/stop`.",
         "properties": {
           "state": {
-            "const": "stopped",
+            "enum": [
+              "created",
+              "stopped"
+            ],
             "title": "State",
             "type": "string"
           }
@@ -24523,6 +25593,148 @@
           "state"
         ],
         "title": "DataAppStopOut",
+        "type": "object"
+      },
+      "DataAppUsageDay": {
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "unique_viewers": {
+            "title": "Unique Viewers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "opens",
+          "unique_viewers"
+        ],
+        "title": "DataAppUsageDay",
+        "type": "object"
+      },
+      "DataAppUsageOut": {
+        "properties": {
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppUsageDay"
+            },
+            "title": "Daily",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/DataAppUsageSummary"
+          },
+          "usage_tracking": {
+            "title": "Usage Tracking",
+            "type": "boolean"
+          },
+          "viewers": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppUsageViewer"
+            },
+            "title": "Viewers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slug",
+          "usage_tracking",
+          "days",
+          "summary",
+          "daily",
+          "viewers"
+        ],
+        "title": "DataAppUsageOut",
+        "type": "object"
+      },
+      "DataAppUsageSummary": {
+        "properties": {
+          "last_opened_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Opened At"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "unique_viewers": {
+            "title": "Unique Viewers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "opens",
+          "unique_viewers"
+        ],
+        "title": "DataAppUsageSummary",
+        "type": "object"
+      },
+      "DataAppUsageViewer": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "last_opened_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Opened At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "opens"
+        ],
+        "title": "DataAppUsageViewer",
         "type": "object"
       },
       "DataPackageDetail": {
@@ -26438,6 +27650,36 @@
         "title": "DeployScriptRequest",
         "type": "object"
       },
+      "DeploymentApproveRequest": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "DeploymentApproveRequest",
+        "type": "object"
+      },
+      "DeploymentNoteRequest": {
+        "properties": {
+          "note": {
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "title": "DeploymentNoteRequest",
+        "type": "object"
+      },
       "DesignSystemCreate": {
         "properties": {
           "description": {
@@ -28333,6 +29575,17 @@
       },
       "EntraConfigBody": {
         "properties": {
+          "admin_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Group"
+          },
           "client_id": {
             "title": "Client Id",
             "type": "string"
@@ -28369,6 +29622,10 @@
       },
       "EntraSourceStatus": {
         "properties": {
+          "admin_group": {
+            "title": "Admin Group",
+            "type": "string"
+          },
           "bound_users": {
             "title": "Bound Users",
             "type": "integer"
@@ -28458,6 +29715,7 @@
           "tenant_id",
           "client_id",
           "group_prefix",
+          "admin_group",
           "secret_present",
           "vault_ready",
           "bound_users",
@@ -28557,6 +29815,16 @@
       },
       "EntraTestResult": {
         "properties": {
+          "admin_group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdminGroupReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
@@ -34369,6 +35637,16 @@
       },
       "GuardrailThresholds": {
         "properties": {
+          "guardrails_enabled": {
+            "default": false,
+            "title": "Guardrails Enabled",
+            "type": "boolean"
+          },
+          "llm_review_ready": {
+            "default": false,
+            "title": "Llm Review Ready",
+            "type": "boolean"
+          },
           "min_body_chars": {
             "title": "Min Body Chars",
             "type": "integer"
@@ -34384,6 +35662,19 @@
           "min_distinct_words": {
             "title": "Min Distinct Words",
             "type": "integer"
+          },
+          "owner_username": {
+            "default": "",
+            "title": "Owner Username",
+            "type": "string"
+          },
+          "title_acronyms": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Title Acronyms",
+            "type": "object"
           }
         },
         "required": [
@@ -42736,6 +44027,17 @@
             ],
             "title": "User Id"
           },
+          "user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Name"
+          },
           "withdrawn_at": {
             "anyOf": [
               {
@@ -43458,6 +44760,17 @@
             ],
             "title": "Decided By"
           },
+          "decided_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Name"
+          },
           "decision_note": {
             "anyOf": [
               {
@@ -43688,6 +45001,17 @@
               }
             ],
             "title": "Decided By"
+          },
+          "decided_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Name"
           },
           "decision_note": {
             "anyOf": [
@@ -47367,6 +48691,17 @@
       },
       "OktaConfigBody": {
         "properties": {
+          "admin_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Group"
+          },
           "client_id": {
             "title": "Client Id",
             "type": "string"
@@ -47448,6 +48783,10 @@
       },
       "OktaSourceStatus": {
         "properties": {
+          "admin_group": {
+            "title": "Admin Group",
+            "type": "string"
+          },
           "bound_users": {
             "title": "Bound Users",
             "type": "integer"
@@ -47564,6 +48903,7 @@
           "group_prefix",
           "groups",
           "membership_mode",
+          "admin_group",
           "key_present",
           "public_jwk",
           "vault_ready",
@@ -47669,6 +49009,16 @@
       },
       "OktaTestResult": {
         "properties": {
+          "admin_group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdminGroupReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "discovery_path": {
             "default": "",
             "title": "Discovery Path",
@@ -49378,6 +50728,89 @@
               }
             ],
             "title": "Description"
+          },
+          "env": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Env"
+          },
+          "files_cache_ttl_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files Cache Ttl S"
+          },
+          "idle_timeout_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle Timeout S"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          },
+          "sleep_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sleep Mode"
+          },
+          "unset_env": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unset Env"
+          },
+          "usage_tracking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Tracking"
           }
         },
         "title": "PatchDataAppRequest",
@@ -56447,6 +57880,20 @@
         "title": "ScopeRemovalOut",
         "type": "object"
       },
+      "SecretValueBody": {
+        "properties": {
+          "value": {
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "SecretValueBody",
+        "type": "object"
+      },
       "SecretsRequest": {
         "properties": {
           "secrets": {
@@ -62504,6 +63951,25 @@
           "t"
         ],
         "title": "SessionTrendPoint",
+        "type": "object"
+      },
+      "SetCollaboratorsRequest": {
+        "properties": {
+          "confirm_owner_data_access": {
+            "default": false,
+            "title": "Confirm Owner Data Access",
+            "type": "boolean"
+          },
+          "principals": {
+            "items": {
+              "$ref": "#/components/schemas/CollaboratorPrincipal"
+            },
+            "maxItems": 200,
+            "title": "Principals",
+            "type": "array"
+          }
+        },
+        "title": "SetCollaboratorsRequest",
         "type": "object"
       },
       "SetCredentialBody": {
@@ -78211,7 +79677,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -84857,7 +86323,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigureResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -85401,6 +86869,183 @@
         "summary": "Dashboard Signals",
         "tags": [
           "admin-dashboard"
+        ]
+      }
+    },
+    "/api/admin/data-app-files-secrets": {
+      "get": {
+        "operationId": "list_data_app_files_secrets_api_admin_data_app_files_secrets_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppFilesSecretsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Data App Files Secrets",
+        "tags": [
+          "admin-data-app-files-secrets"
+        ]
+      }
+    },
+    "/api/admin/data-app-files-secrets/{name}": {
+      "delete": {
+        "operationId": "delete_data_app_files_secret_api_admin_data_app_files_secrets__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Data App Files Secret",
+        "tags": [
+          "admin-data-app-files-secrets"
+        ]
+      },
+      "put": {
+        "operationId": "set_data_app_files_secret_api_admin_data_app_files_secrets__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataAppFilesSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Data App Files Secret",
+        "tags": [
+          "admin-data-app-files-secrets"
         ]
       }
     },
@@ -88083,7 +89728,7 @@
     },
     "/api/admin/group-sources/entra/config": {
       "put": {
-        "description": "Save the directory (tenant) ID, application (client) ID and optional group prefix. Changing the tenant or client ID turns the source off.",
+        "description": "Save the directory (tenant) ID, application (client) ID, optional group prefix and optional admin group. Changing the tenant or client ID turns the source off. `admin_group` is an Entra group object ID (a GUID): its members, nested groups included, get the Admin role (a membership the source writes and removes with the group's); changing it does not turn the source off and takes effect at each person's next refresh. An omitted `admin_group` stays as it is; an empty one clears it.",
         "operationId": "put_entra_config_api_admin_group_sources_entra_config_put",
         "parameters": [
           {
@@ -88484,7 +90129,7 @@
     },
     "/api/admin/group-sources/okta/config": {
       "put": {
-        "description": "Save the Okta domain, client ID, group prefix, membership mode and optional fallback group IDs. Changing the domain, client ID, mode or group IDs turns the source off. Mode `group` discovers groups by prefix and reads their members; `user` (the default) reads each user's groups. Omitted `groups` and `membership_mode` stay as they are.",
+        "description": "Save the Okta domain, client ID, group prefix, membership mode, optional fallback group IDs and optional admin group. Changing the domain, client ID, mode or group IDs turns the source off. Mode `group` discovers groups by prefix and reads their members; `user` (the default) reads each user's groups. `admin_group` is an Okta group ID: its members get the Admin role (a membership the source writes and removes with the group's); changing it does not turn the source off and takes effect at each person's next refresh. Omitted `groups`, `membership_mode` and `admin_group` stay as they are; an empty `admin_group` clears it.",
         "operationId": "put_okta_config_api_admin_group_sources_okta_config_put",
         "parameters": [
           {
@@ -126691,6 +128336,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -127154,7 +128815,7 @@
         ]
       },
       "patch": {
-        "description": "Update an app's description, data identity, and/or declared data\npackages \u2014 owner or Admin.\n\n**description** (hosted or linked): for a **linked** app the stored\n``description`` is refreshed by the ingest sync, and this writes an\noverride the sync won't clobber. For a **hosted** app there is no sync,\nso the same column simply holds its current description: ``POST\n/api/data-apps`` seeds one at create time and this is the only way to\nchange it afterwards. One column serves both because every data-app\nreader already resolves through ``effective_description``\n(``description_override or description``).\n\n**data_identity** (hosted, non-draft only): ``'owner'`` (default \u2014 the\napp reads data with its owner's grants, \"sharing is publication\") or\n``'viewer'`` (the proxy hands the container a per-request viewer token\nand reads are authorized as ``owner \u2229 viewer``, row policies bound to\nthe viewer \u2014 ``app/auth/data_app_viewer.py``). The owner may flip it\nthemselves. Postgres-backed instances only: the column is PG-only (A3),\nso on DuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501 before\nanything else is touched. A reachable app is redeployed synchronously\n(see ``_redeploy_for_data_identity_locked``); the response carries the outcome\nunder ``redeploy``. A draft follows its parent app's identity: it is\nset on the parent and propagated to every draft (their outcomes are\nunder ``redeploy.drafts``), and a direct PATCH on a draft is refused\n(400 ``draft_has_no_data_identity``); linked apps have no container (400, after authz so the\ndistinct code never leaks an app's kind to a caller who'd get 403).\n\n**data_package_ids** (**linked and external-hosted apps only**, issue\n#2554): an **internal-hosted** app sources this declarative claim from\nits own repo's ``agnes-config/tables.json`` at deploy time\n(``src.data_apps.tables_service.apply_tables_file``) \u2014 this write path\nexists for the two shapes that have no repo in Agnes for that hook to\nread: a ``linked`` app has no repo at all, and a ``repo_mode='external'``\napp's repo is cloned by the RUNNER, never fetched into Agnes, so\n``deploy_data_app`` skips the tables hook for it too. An internal-hosted\napp rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``\nrather than silently accepting a value the next deploy would overwrite.\nPostgres-backed instances only: the column is PG-only (A3), so on\nDuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501.",
+        "description": "Update an app's description, data identity, and/or declared data\npackages \u2014 owner or Admin.\n\n**description** (hosted or linked): for a **linked** app the stored\n``description`` is refreshed by the ingest sync, and this writes an\noverride the sync won't clobber. For a **hosted** app there is no sync,\nso the same column simply holds its current description: ``POST\n/api/data-apps`` seeds one at create time and this is the only way to\nchange it afterwards. One column serves both because every data-app\nreader already resolves through ``effective_description``\n(``description_override or description``).\n\n**data_identity** (hosted, non-draft only): ``'owner'`` (default \u2014 the\napp reads data with its owner's grants, \"sharing is publication\") or\n``'viewer'`` (the proxy hands the container a per-request viewer token\nand reads are authorized as ``owner \u2229 viewer``, row policies bound to\nthe viewer \u2014 ``app/auth/data_app_viewer.py``). The owner or an Admin may\nflip it either way; a collaborator may narrow it to ``'viewer'`` but never\nwiden it to ``'owner'`` (403 ``collaborator_cannot_grant_owner_data_access``) \u2014\nthat grant hands every viewer the owner's own data access, so only the\nowner or an Admin may make it. Postgres-backed instances only: the column is PG-only (A3),\nso on DuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501 before\nanything else is touched. A reachable app is redeployed synchronously\n(see ``_redeploy_for_data_identity_locked``); the response carries the outcome\nunder ``redeploy``. A draft follows its parent app's identity: it is\nset on the parent and propagated to every draft (their outcomes are\nunder ``redeploy.drafts``), and a direct PATCH on a draft is refused\n(400 ``draft_has_no_data_identity``); linked apps have no container (400, after authz so the\ndistinct code never leaks an app's kind to a caller who'd get 403).\n\n**data_package_ids** (**linked and external-hosted apps only**, issue\n#2554): an **internal-hosted** app sources this declarative claim from\nits own repo's ``agnes-config/tables.json`` at deploy time\n(``src.data_apps.tables_service.apply_tables_file``) \u2014 this write path\nexists for the two shapes that have no repo in Agnes for that hook to\nread: a ``linked`` app has no repo at all, and a ``repo_mode='external'``\napp's repo is cloned by the RUNNER, never fetched into Agnes, so\n``deploy_data_app`` skips the tables hook for it too. An internal-hosted\napp rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``\nrather than silently accepting a value the next deploy would overwrite.\nPostgres-backed instances only: the column is PG-only (A3), so on\nDuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501.\n\n**Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s``,\n``sleep_mode`` (``recreate``|``pause``) and ``files_cache_ttl_s`` take\neffect live; ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are\nbaked into the container, so the response carries ``redeploy_required``\nand ``redeploy_required_fields`` and a redeploy applies them. ``size`` is\none of ``xsmall``, ``small``, ``medium``, ``large`` and is set by an Admin\nonly (``403 admin_required_for_app_size``; an unknown name is ``422\ninvalid_app_size``); owners read it from ``GET /{slug}`` (``size`` and\n``resources``). ``files_cache_ttl_s`` (0-86400, 0 = off) sets the\n``Cache-Control`` max-age the app's own ``/_files/*`` route sends for\nFiles-feature content; Postgres app-state only (501 otherwise), same as\n``size``. ``env`` is NOT for secrets: it is stored in clear and readable\nby the owner and Admins in ``GET /{slug}``; use\n``PUT /{slug}/secrets/{name}`` for credentials.",
         "operationId": "patch_data_app_api_data_apps__slug__patch",
         "parameters": [
           {
@@ -127222,6 +128883,144 @@
           }
         },
         "summary": "Patch Data App",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/collaborators": {
+      "get": {
+        "description": "The people and groups who can change this app (owner, Admin or a collaborator may read).",
+        "operationId": "list_data_app_collaborators_api_data_apps__slug__collaborators_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaboratorsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Data App Collaborators",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "put": {
+        "description": "Replace the app's collaborators with the listed users and groups \u2014 owner, Admin or a collaborator.\n\nA collaborator can change the app (deploy, settings, secrets, files, tables), share it and manage\ncollaborators, but never delete it. On an app whose data identity is ``owner`` its\ncode runs with the owner's data access, so adding a collaborator needs ``confirm_owner_data_access``\n(409 ``collaborator_needs_confirmation`` otherwise).",
+        "operationId": "set_data_app_collaborators_api_data_apps__slug__collaborators_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCollaboratorsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaboratorsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Data App Collaborators",
         "tags": [
           "data-apps"
         ]
@@ -127306,6 +129105,472 @@
           }
         },
         "summary": "Deploy Data App",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/deployments": {
+      "get": {
+        "operationId": "list_data_app_deployments_api_data_apps__slug__deployments_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppDeploymentsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Data App Deployments",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/deployments/{deployment_id}": {
+      "get": {
+        "operationId": "get_data_app_deployment_api_data_apps__slug__deployments__deployment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppDeploymentDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data App Deployment",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "patch": {
+        "operationId": "set_data_app_deployment_note_api_data_apps__slug__deployments__deployment_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeploymentNoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppDeploymentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Data App Deployment Note",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/deployments/{deployment_id}/approve": {
+      "post": {
+        "operationId": "approve_data_app_deployment_api_data_apps__slug__deployments__deployment_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DeploymentApproveRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppDeploymentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Data App Deployment",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/deployments/{deployment_id}/rollback": {
+      "post": {
+        "operationId": "rollback_data_app_deployment_api_data_apps__slug__deployments__deployment_id__rollback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppDeployOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rollback Data App Deployment",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/deployments/{deployment_id}/unapprove": {
+      "post": {
+        "operationId": "unapprove_data_app_deployment_api_data_apps__slug__deployments__deployment_id__unapprove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppDeploymentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unapprove Data App Deployment",
         "tags": [
           "data-apps"
         ]
@@ -127446,6 +129711,242 @@
           }
         },
         "summary": "Delete Draft",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/files": {
+      "get": {
+        "operationId": "list_data_app_files_api_data_apps__slug__files_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "prefix",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Prefix"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppFilesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Data App Files",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/files/{path}": {
+      "delete": {
+        "operationId": "delete_data_app_file_api_data_apps__slug__files__path__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Data App File",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "put": {
+        "operationId": "put_data_app_file_api_data_apps__slug__files__path__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppFilePutOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Data App File",
         "tags": [
           "data-apps"
         ]
@@ -127699,6 +130200,69 @@
       }
     },
     "/api/data-apps/{slug}/secrets": {
+      "get": {
+        "description": "Names of the secrets stored for an app, never their values \u2014 owner, Admin or collaborator.",
+        "operationId": "list_data_app_secrets_api_data_apps__slug__secrets_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppSecretsListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Data App Secrets",
+        "tags": [
+          "data-apps"
+        ]
+      },
       "put": {
         "operationId": "set_data_app_secrets_api_data_apps__slug__secrets_put",
         "parameters": [
@@ -127765,6 +130329,162 @@
           }
         },
         "summary": "Set Data App Secrets",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/secrets/{name}": {
+      "delete": {
+        "description": "Remove ONE secret \u2014 owner, Admin or collaborator. A running app keeps it until redeployed.",
+        "operationId": "unset_data_app_secret_api_data_apps__slug__secrets__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppSecretUnsetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unset Data App Secret",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "put": {
+        "description": "Set or rotate ONE secret, leaving the others untouched \u2014 owner, Admin or collaborator.\n\nThe value is write-only: no endpoint ever returns it. A running app keeps\nthe previous value until it is redeployed (``redeploy_required``).",
+        "operationId": "set_data_app_secret_api_data_apps__slug__secrets__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretValueBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppSecretSetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Data App Secret",
         "tags": [
           "data-apps"
         ]
@@ -128186,6 +130906,83 @@
           }
         },
         "summary": "Append Data App Table Rows",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/usage": {
+      "get": {
+        "description": "Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.\n\nOwner, collaborator or Admin only. Recorded only while ``usage_tracking`` is on; an app\nwith tracking off answers zeros. An open is one signed-in person loading\nthe app's page, counted at most once per person per 15 minutes.",
+        "operationId": "get_data_app_usage_api_data_apps__slug__usage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppUsageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data App Usage",
         "tags": [
           "data-apps"
         ]
@@ -148029,7 +150826,7 @@
     },
     "/api/store/guardrails": {
       "get": {
-        "description": "The content guardrail's length and word-count floors a submission must clear.",
+        "description": "The content guardrail's floors a submission must clear, whether the automated AI review\ncan run on this instance, and what the upload form needs to preview the published name.",
         "operationId": "guardrail_thresholds_api_store_guardrails_get",
         "parameters": [
           {
@@ -167111,55 +169908,6 @@
           }
         },
         "summary": "My Stack Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/store/new": {
-      "get": {
-        "operationId": "store_new_store_new_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Store New",
         "tags": [
           "web"
         ]

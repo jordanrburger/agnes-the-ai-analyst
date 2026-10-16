@@ -2647,6 +2647,44 @@ def get_data_apps_config() -> dict:
     return cfg
 
 
+DATA_APPS_FILES_BACKENDS: Final = ("s3", "gcs", "local")
+
+
+def data_apps_files_object_store_settings() -> dict[str, str]:
+    from app.utils import get_data_dir
+
+    def _text(name: str) -> str:
+        raw = get_value("data_apps", "object_store", name, default=None)
+        return raw.strip() if isinstance(raw, str) else ""
+
+    return {
+        "backend": _text("backend").lower() or "s3",
+        "bucket": _text("bucket"),
+        "prefix": _text("prefix"),
+        "endpoint_url": _text("endpoint_url"),
+        "region": _text("region"),
+        "root": _text("root") or str(get_data_dir() / "data-apps-files"),
+    }
+
+
+def data_apps_files_object_store_config() -> dict | None:
+    settings = data_apps_files_object_store_settings()
+    backend = settings["backend"]
+    if backend == "local":
+        return {"backend": backend, "root": settings["root"], "prefix": settings["prefix"]}
+    if backend not in DATA_APPS_FILES_BACKENDS:
+        return {"backend": backend, "prefix": settings["prefix"]}
+    if not settings["bucket"]:
+        return None
+    return {
+        "backend": backend,
+        "bucket": settings["bucket"],
+        "prefix": settings["prefix"],
+        "endpoint_url": settings["endpoint_url"] or None,
+        "region": settings["region"] or None,
+    }
+
+
 def session_cookie_domain() -> str | None:
     """``Domain`` attribute for the session cookie (``access_token``), or
     ``None`` for no ``Domain`` attribute at all — i.e. exactly today's
@@ -3264,6 +3302,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_filtered_runs_per_identity_per_hour": 300,
     "max_filtered_cache_bytes_per_artifact": 33554432,
     "viewer_results_per_query": 5,
+    "viewer_query_concurrency_per_reader": 4,
+    "viewer_query_concurrency_total": 8,
     # Floor under the author-set cadence: a document that could refresh every
     # second would turn every reader's tab into a query generator.
     "min_refresh_interval_s": 60,
@@ -3629,12 +3669,17 @@ def artifacts_object_store_credential_source() -> str:
     return _ARTIFACTS_STORE_KEYLESS_SOURCES.get(backend, "not_configured")
 
 
+def _set_or_default(raw: dict, key: str, default: Any) -> Any:
+    value = raw.get(key)
+    return default if value is None else value
+
+
 def artifacts_limits() -> dict:
     raw = dict(_artifacts_section("limits", default={}) or {})
-    out: dict = {k: int(raw.get(k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
+    out: dict = {k: int(_set_or_default(raw, k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
     ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
     out["design_systems"] = {
-        k: (list(ds_raw.get(k, d)) if isinstance(d, list) else int(ds_raw.get(k, d)))
+        k: (list if isinstance(d, list) else int)(_set_or_default(ds_raw, k, d))
         for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()
     }
     return out

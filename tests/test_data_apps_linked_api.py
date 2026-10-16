@@ -670,3 +670,21 @@ def test_two_links_do_not_collide_on_an_empty_source_ref(linked_env):
         assert {a["slug"] for a in repo.list_linked()} >= {"link-a", "link-b"}
     finally:
         conn.close()
+
+
+def test_q_finds_apps_by_every_word_of_name_or_description(linked_env):
+    c, pats = linked_env["client"], linked_env["pats"]
+    admin = _auth(pats["admin1"])
+
+    def slugs(query: str) -> set[str]:
+        r = c.get("/api/data-apps", params={"q": query}, headers=admin)
+        assert r.status_code == 200, r.text
+        return {a["slug"] for a in r.json()}
+
+    assert slugs("SYNCED desc") == {"kbc-sales"}
+    assert slugs("hosted x") == {"hosted-x"}
+    assert slugs("synced sales dashboard") == {"kbc-sales"}
+    assert slugs("synced nothing") == set()
+    assert slugs("") == {"kbc-sales", "hosted-x"}
+    stranger = c.get("/api/data-apps", params={"q": "sales"}, headers=_auth(pats["stranger1"]))
+    assert stranger.json() == []

@@ -336,7 +336,7 @@ class TestTheExternalKey:
 
         row = repo.get(issue["id"])
         assert (row["external_key"], row["status"]) == ("SUP-1", "open")
-        assert (outcome["applied"], outcome["reason"]) == (False, "stale")
+        assert (outcome["applied"], outcome["reason"]) == (False, "other_ticket")
         assert repo.list_comments(issue["id"]) == []
 
 
