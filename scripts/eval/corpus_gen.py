@@ -286,6 +286,7 @@ COMPANY_FILE = Path(__file__).resolve().parents[1] / "bench_memory" / "cbb" / "c
 EVERYONE = "Everyone"
 COMPANY_DOMAIN = "company"
 ABSENT_RATE = 0.12
+DOCUMENT_SPACING_DAYS = 21
 _MONTHS = (
     "January",
     "February",
@@ -398,12 +399,20 @@ def _plan_documents(
     words: dict[str, Any], company: dict[str, Any], assigned: dict[str, dict[str, list[str]]], rng: random.Random
 ) -> list[dict[str, Any]]:
     docs: list[dict[str, Any]] = []
+    anchors = {
+        (kind, subject): date(2026, 1, 5) + timedelta(days=rng.randrange(200))
+        for kind, subjects in words["entities"].items()
+        for subject in subjects
+    }
+    steps: dict[str, int] = {}
     for type_id, doc_type in words["documents"].items():
         audience = domain_audience(doc_type["domain"], company)
         kind = doc_type["subject"]
+        step = steps.get(kind, 0)
+        steps[kind] = step + 1
         for subject in words["entities"][kind]:
             doc_id = f"{type_id}-{vocab.slugify(subject)}"
-            day = date(2026, 1, 5) + timedelta(days=rng.randrange(260))
+            day = anchors[(kind, subject)] + timedelta(days=DOCUMENT_SPACING_DAYS * step)
             sentences: list[str] = []
             facts: list[dict[str, Any]] = []
             for name in doc_type["relations"]:

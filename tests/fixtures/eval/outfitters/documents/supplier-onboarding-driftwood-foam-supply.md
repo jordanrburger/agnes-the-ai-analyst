@@ -1,7 +1,7 @@
 # Supplier onboarding note, Driftwood Foam Supply
 
-Driftwood Foam Supply completed vendor onboarding on 29 March 2026.
+This note closes the onboarding checklist for Driftwood Foam Supply, finished on 9 April 2026.
 
-The contract with Driftwood Foam Supply is owned by Maya Stone in Finance.
+Maya Stone owns the supplier contract with Driftwood Foam Supply.
 
-Tax forms and bank details are on file.
+The vendor record is now active in the payables system.

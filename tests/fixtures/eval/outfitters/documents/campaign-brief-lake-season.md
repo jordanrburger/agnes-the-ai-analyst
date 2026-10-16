@@ -1,7 +1,7 @@
 # Campaign brief, Lake Season
 
-This brief sets out the Lake Season campaign, signed off on 3 April 2026.
+Sales approved the brief for the Lake Season campaign on 8 March 2026.
 
-The Lake Season campaign promotes the Harrier Trekking Pole. Shoppers get 15 percent off during the Lake Season campaign. The Lake Season campaign is led by Devika Patel.
+The Lake Season campaign promotes the Harrier Trekking Pole. The Lake Season campaign offers 15 percent off to shoppers. The Lake Season campaign is led by Devika Patel.
 
-Creative assets are due three weeks before launch.
+Results are reported in the weekly sales review.

@@ -1,7 +1,7 @@
 # Supplier contract summary, Pinecrest Mesh
 
-Finance reviewed the agreement with Pinecrest Mesh on 2 August 2026 and filed this summary.
+Finance reviewed the agreement with Pinecrest Mesh on 14 April 2026 and filed this summary.
 
-Payment terms with Pinecrest Mesh are net 15 from the invoice date. The contract covers Pinecrest Mesh as the supplier of the Pika Camp Chair and the Scree Approach Shoe.
+The signed contract with Pinecrest Mesh sets payment terms of net 15. Under this contract Pinecrest Mesh supplies the Pika Camp Chair and the Scree Approach Shoe.
 
 Renewal talks start ninety days before the term ends.

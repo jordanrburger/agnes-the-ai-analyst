@@ -1,7 +1,7 @@
 # Store review, Foundry Row store
 
-The quarterly review of the Foundry Row store took place on 11 August 2026.
+The quarterly review of the Foundry Row store took place on 26 February 2026.
 
-The latest review scored the Foundry Row store at 3.0 out of 5. Cleo Varga is the operations lead for the Foundry Row store.
+The Foundry Row store was rated 3.0 out of 5 in its latest review. The Foundry Row store reports to Cleo Varga for operations.
 
-Staffing and safety checks passed without findings.
+Follow-up actions are due before the next quarterly walk.

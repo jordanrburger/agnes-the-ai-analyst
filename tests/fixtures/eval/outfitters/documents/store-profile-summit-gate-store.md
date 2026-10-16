@@ -1,5 +1,5 @@
 # Store profile, Summit Gate store
 
-This profile introduces the Summit Gate store to new staff. Last updated 13 April 2026.
+A short profile of the Summit Gate store, updated on 1 July 2026.
 
 The store team meets every Monday morning.

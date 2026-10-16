@@ -1,7 +1,7 @@
 # Supplier profile, Pinecrest Mesh
 
-A short profile of Pinecrest Mesh, one of our gear suppliers, updated on 11 August 2026.
+A short profile of Pinecrest Mesh, one of our gear suppliers, updated on 5 May 2026.
 
-Pinecrest Mesh runs its main workshop out of Bangor.
+Pinecrest Mesh is based in Bangor.
 
-Questions about this supplier go to the purchasing inbox.
+Site visits are arranged through purchasing.

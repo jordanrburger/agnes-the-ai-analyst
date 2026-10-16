@@ -1,7 +1,7 @@
 # Incident report, Gneiss Climbing Harness
 
-Support opened this incident review for the Gneiss Climbing Harness on 12 July 2026.
+This report summarises customer contacts about the Gneiss Climbing Harness up to 5 June 2026.
 
-Incidents on the Gneiss Climbing Harness are routed to Ben Corrigan.
+Ben Corrigan handles incident reports for the Gneiss Climbing Harness.
 
 Affected customers are offered a repair or a replacement.

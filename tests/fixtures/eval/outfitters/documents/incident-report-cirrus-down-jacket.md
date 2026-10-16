@@ -1,7 +1,7 @@
 # Incident report, Cirrus Down Jacket
 
-This report summarises customer contacts about the Cirrus Down Jacket up to 13 April 2026.
+Support opened this incident review for the Cirrus Down Jacket on 2 June 2026.
 
-Returns of the Cirrus Down Jacket trace back to zipper separation. Ada Lindqvist handles incident reports for the Cirrus Down Jacket.
+The main defect reported for the Cirrus Down Jacket is zipper separation. Incidents on the Cirrus Down Jacket are routed to Ada Lindqvist.
 
 The quality team receives a copy of every new report.

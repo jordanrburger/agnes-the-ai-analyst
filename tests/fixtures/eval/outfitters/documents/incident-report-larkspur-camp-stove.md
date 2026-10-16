@@ -1,7 +1,7 @@
 # Incident report, Larkspur Camp Stove
 
-This report summarises customer contacts about the Larkspur Camp Stove up to 11 August 2026.
+Support opened this incident review for the Larkspur Camp Stove on 30 March 2026.
 
-Returns of the Larkspur Camp Stove trace back to strap fraying. Incidents on the Larkspur Camp Stove are routed to Ben Corrigan.
+The main defect reported for the Larkspur Camp Stove is strap fraying. Incidents on the Larkspur Camp Stove are routed to Ben Corrigan.
 
-Affected customers are offered a repair or a replacement.
+The quality team receives a copy of every new report.

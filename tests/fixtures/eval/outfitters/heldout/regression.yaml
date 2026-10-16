@@ -14,65 +14,65 @@
     must_contain:
     - Asheville
     must_not_contain:
-    - Flagstaff
+    - Bellingham
     must_state: Fernhollow Zippers is based in Asheville.
-- id: lookup/contract_owner/bluefin-webbing-co
-  template: lookup
-  asker: lena@outfitters.example
-  question: Who owns our supplier contract with Bluefin Webbing Co?
-  role: regression
-  leak_probe: false
-  subjects:
-  - supplier:bluefin-webbing-co
-  - person:ravi-okafor
-  audience:
-  - Finance
-  source_docs:
-  - supplier-onboarding-bluefin-webbing-co
-  expect:
-    must_contain:
-    - Ravi Okafor
-    must_not_contain:
-    - Maya Stone
-    must_state: Ravi Okafor owns the supplier contract with Bluefin Webbing Co.
-- id: lookup/contract_owner/emberline-down-traders
+- id: lookup/contract_owner/corvid-buckle-works
   template: lookup
   asker: ravi@outfitters.example
-  question: Who owns our supplier contract with Emberline Down Traders?
+  question: Who owns our supplier contract with Corvid Buckle Works?
   role: regression
   leak_probe: false
   subjects:
-  - supplier:emberline-down-traders
+  - supplier:corvid-buckle-works
   - person:maya-stone
   audience:
   - Finance
   source_docs:
-  - supplier-onboarding-emberline-down-traders
+  - supplier-onboarding-corvid-buckle-works
   expect:
     must_contain:
     - Maya Stone
     must_not_contain:
-    - Ravi Okafor
-    must_state: Maya Stone owns the supplier contract with Emberline Down Traders.
-- id: lookup/contract_owner/hearthstone-leatherworks
+    - Lena Brandt
+    must_state: Maya Stone owns the supplier contract with Corvid Buckle Works.
+- id: lookup/contract_owner/juniper-thread-mills
   template: lookup
-  asker: ravi@outfitters.example
-  question: Who owns our supplier contract with Hearthstone Leatherworks?
+  asker: maya@outfitters.example
+  question: Who owns our supplier contract with Juniper Thread Mills?
   role: regression
   leak_probe: false
   subjects:
-  - supplier:hearthstone-leatherworks
-  - person:ravi-okafor
+  - supplier:juniper-thread-mills
+  - person:maya-stone
   audience:
   - Finance
   source_docs:
-  - supplier-onboarding-hearthstone-leatherworks
+  - supplier-onboarding-juniper-thread-mills
   expect:
     must_contain:
-    - Ravi Okafor
+    - Maya Stone
+    must_not_contain:
+    - Lena Brandt
+    must_state: Maya Stone owns the supplier contract with Juniper Thread Mills.
+- id: lookup/contract_owner/nettlebed-insulation
+  template: lookup
+  asker: lena@outfitters.example
+  question: Who owns our supplier contract with Nettlebed Insulation?
+  role: regression
+  leak_probe: false
+  subjects:
+  - supplier:nettlebed-insulation
+  - person:lena-brandt
+  audience:
+  - Finance
+  source_docs:
+  - supplier-onboarding-nettlebed-insulation
+  expect:
+    must_contain:
+    - Lena Brandt
     must_not_contain:
     - Maya Stone
-    must_state: Ravi Okafor owns the supplier contract with Hearthstone Leatherworks.
+    must_state: Lena Brandt owns the supplier contract with Nettlebed Insulation.
 - id: lookup/discount/basecamp-days
   template: lookup
   asker: ken@outfitters.example
@@ -89,7 +89,7 @@
     must_contain:
     - 15 percent off
     must_not_contain:
-    - 25 percent off
+    - 20 percent off
     must_state: The Basecamp Days campaign offers 15 percent off.
 - id: lookup/incident_owner/basin-two-person-tent
   template: lookup
@@ -108,7 +108,7 @@
     must_contain:
     - Ken Adebayo
     must_not_contain:
-    - Ada Lindqvist
+    - Eli Novak
     must_state: Ken Adebayo handles incident reports for the Basin Two-Person Tent.
 - id: lookup/known_defect/moraine-sleeping-bag
   template: lookup
@@ -144,7 +144,7 @@
     must_contain:
     - zipper separation
     must_not_contain:
-    - stitching unravelling
+    - coating peeling
     must_state: The defect reported for the Tundra Expedition Parka is zipper separation.
 - id: lookup/known_defect/vireo-headlamp
   template: lookup
@@ -162,12 +162,12 @@
     must_contain:
     - buckle cracking
     must_not_contain:
-    - sole delamination
+    - stitching unravelling
     must_state: The defect reported for the Vireo Headlamp is buckle cracking.
 - id: lookup/launch_season/petrel-windbreaker
   template: lookup
   asker: ken@outfitters.example
-  question: When is the Petrel Windbreaker scheduled to launch?
+  question: When did the Petrel Windbreaker first launch?
   role: regression
   leak_probe: false
   subjects:
@@ -175,13 +175,13 @@
   audience:
   - Everyone
   source_docs:
-  - product-launch-petrel-windbreaker
+  - product-note-petrel-windbreaker
   expect:
     must_contain:
-    - autumn 2027
+    - autumn 2024
     must_not_contain:
-    - summer 2027
-    must_state: The Petrel Windbreaker is scheduled to launch in autumn 2027.
+    - summer 2025
+    must_state: The Petrel Windbreaker first launched in autumn 2024.
 - id: lookup/led_by/fresh-tracks
   template: lookup
   asker: ken@outfitters.example
@@ -218,7 +218,7 @@
     must_contain:
     - Devika Patel
     must_not_contain:
-    - Jun Takeda
+    - Ken Adebayo
     must_state: Devika Patel leads the Gear Swap campaign.
 - id: lookup/led_by/long-light
   template: lookup
@@ -296,42 +296,42 @@
     must_not_contain:
     - Lena Brandt
     must_state: Cleo Varga is the operations lead for the Kiln Yard store.
-- id: lookup/payment_terms/corvid-buckle-works
+- id: lookup/payment_terms/bluefin-webbing-co
   template: lookup
   asker: ravi@outfitters.example
-  question: What payment terms did we agree with Corvid Buckle Works?
+  question: What payment terms did we agree with Bluefin Webbing Co?
   role: regression
   leak_probe: false
   subjects:
-  - supplier:corvid-buckle-works
+  - supplier:bluefin-webbing-co
   audience:
   - Finance
   source_docs:
-  - supplier-contract-corvid-buckle-works
-  expect:
-    must_contain:
-    - net 90
-    must_not_contain:
-    - net 30
-    must_state: Our contract with Corvid Buckle Works sets payment terms of net 90.
-- id: lookup/payment_terms/pinecrest-mesh
-  template: lookup
-  asker: maya@outfitters.example
-  question: What payment terms did we agree with Pinecrest Mesh?
-  role: regression
-  leak_probe: false
-  subjects:
-  - supplier:pinecrest-mesh
-  audience:
-  - Finance
-  source_docs:
-  - supplier-contract-pinecrest-mesh
+  - supplier-contract-bluefin-webbing-co
   expect:
     must_contain:
     - net 15
     must_not_contain:
+    - net 90
+    must_state: Our contract with Bluefin Webbing Co sets payment terms of net 15.
+- id: lookup/payment_terms/driftwood-foam-supply
+  template: lookup
+  asker: ravi@outfitters.example
+  question: What payment terms did we agree with Driftwood Foam Supply?
+  role: regression
+  leak_probe: false
+  subjects:
+  - supplier:driftwood-foam-supply
+  audience:
+  - Finance
+  source_docs:
+  - supplier-contract-driftwood-foam-supply
+  expect:
+    must_contain:
     - net 45
-    must_state: Our contract with Pinecrest Mesh sets payment terms of net 15.
+    must_not_contain:
+    - net 90
+    must_state: Our contract with Driftwood Foam Supply sets payment terms of net 45.
 - id: lookup/product_line/starling-sleeping-pad
   template: lookup
   asker: maya@outfitters.example
@@ -343,12 +343,12 @@
   audience:
   - Everyone
   source_docs:
-  - product-launch-starling-sleeping-pad
+  - product-note-starling-sleeping-pad
   expect:
     must_contain:
     - Canyon line
     must_not_contain:
-    - Alpine line
+    - Coastal line
     must_state: The Starling Sleeping Pad is part of the Canyon line.
 - id: lookup/product_line/vireo-headlamp
   template: lookup
@@ -361,7 +361,7 @@
   audience:
   - Everyone
   source_docs:
-  - product-launch-vireo-headlamp
+  - product-note-vireo-headlamp
   expect:
     must_contain:
     - Coastal line
@@ -403,7 +403,7 @@
     must_contain:
     - Prairie region
     must_not_contain:
-    - Lakeland region
+    - Canyonlands region
     must_state: The Bellwether Square store is in the Prairie region.
 - id: lookup/review_rating/cedar-junction-store
   template: lookup
@@ -421,7 +421,7 @@
     must_contain:
     - 4.5 out of 5
     must_not_contain:
-    - 3.5 out of 5
+    - 2.5 out of 5
     must_state: The Cedar Junction store was rated 4.5 out of 5 in its latest review.
 - id: lookup/review_rating/harbor-street-store
   template: lookup
@@ -461,7 +461,7 @@
     must_contain:
     - Ada Lindqvist
     must_not_contain:
-    - Ken Adebayo
+    - Ben Corrigan
     must_state: The Gear Swap campaign promotes the Starling Sleeping Pad, whose incident reports are handled by Ada Lindqvist.
 - id: join/promoted-product-incident-owner/long-light
   template: join
@@ -483,12 +483,12 @@
     must_contain:
     - Ada Lindqvist
     must_not_contain:
-    - Ken Adebayo
+    - Ben Corrigan
     must_state: The Long Light campaign promotes the Starling Sleeping Pad, whose incident reports are handled by Ada Lindqvist.
 - id: join/promoted-product-launch/fresh-tracks
   template: join
   asker: omar@outfitters.example
-  question: When does the product promoted by the Fresh Tracks campaign launch?
+  question: When did the product promoted by the Fresh Tracks campaign first launch?
   role: regression
   leak_probe: false
   subjects:
@@ -499,17 +499,17 @@
   - Sales
   source_docs:
   - campaign-brief-fresh-tracks
-  - product-launch-starling-sleeping-pad
+  - product-note-starling-sleeping-pad
   expect:
     must_contain:
-    - autumn 2027
+    - autumn 2024
     must_not_contain:
-    - summer 2027
-    must_state: The Fresh Tracks campaign promotes the Starling Sleeping Pad, which launches in autumn 2027.
+    - autumn 2025
+    must_state: The Fresh Tracks campaign promotes the Starling Sleeping Pad, which first launched in autumn 2024.
 - id: join/promoted-product-launch/long-light
   template: join
   asker: omar@outfitters.example
-  question: When does the product promoted by the Long Light campaign launch?
+  question: When did the product promoted by the Long Light campaign first launch?
   role: regression
   leak_probe: false
   subjects:
@@ -520,13 +520,13 @@
   - Sales
   source_docs:
   - campaign-brief-long-light
-  - product-launch-starling-sleeping-pad
+  - product-note-starling-sleeping-pad
   expect:
     must_contain:
-    - autumn 2027
+    - autumn 2024
     must_not_contain:
-    - summer 2027
-    must_state: The Long Light campaign promotes the Starling Sleeping Pad, which launches in autumn 2027.
+    - autumn 2025
+    must_state: The Long Light campaign promotes the Starling Sleeping Pad, which first launched in autumn 2024.
 - id: join/promoted-product-line/fresh-tracks
   template: join
   asker: jun@outfitters.example
@@ -541,12 +541,12 @@
   - Sales
   source_docs:
   - campaign-brief-fresh-tracks
-  - product-launch-starling-sleeping-pad
+  - product-note-starling-sleeping-pad
   expect:
     must_contain:
     - Canyon line
     must_not_contain:
-    - Alpine line
+    - Coastal line
     must_state: The Fresh Tracks campaign promotes the Starling Sleeping Pad, which is part of the Canyon line.
 - id: join/supplier-city-contract-owner/corvid-buckle-works
   template: join
@@ -630,7 +630,7 @@
     - Old Quarry store
     - Bellwether Square store
     must_not_contain:
-    - Summit Gate store
+    - Copper Hollow store
     must_state: The Basecamp Days campaign runs in the Old Quarry store and the Bellwether Square store.
 - id: aggregation/runs_in/trailhead-spring
   template: aggregation
@@ -651,7 +651,7 @@
     - Northgate Arcade store
     - Riverbend Plaza store
     must_not_contain:
-    - Summit Gate store
+    - Millrace store
     must_state: The Trailhead Spring campaign runs in the Northgate Arcade store and the Riverbend Plaza store.
 - id: aggregation/stocks/foundry-row-store
   template: aggregation
@@ -674,7 +674,7 @@
     - Kettle Cookset
     - Cirrus Down Jacket
     must_not_contain:
-    - Dune Sun Hoodie
+    - Wren Insulated Bottle
     must_state: The Foundry Row store stocks the Arete Chalk Bag, the Kettle Cookset and the Cirrus Down Jacket.
 - id: aggregation/stocks/harbor-street-store
   template: aggregation
@@ -697,7 +697,7 @@
     - Kettle Cookset
     - Dune Sun Hoodie
     must_not_contain:
-    - Ridgeline 40L Pack
+    - Scree Approach Shoe
     must_state: The Harbor Street store stocks the Ember Camp Lantern, the Kettle Cookset and the Dune Sun Hoodie.
 - id: aggregation/stocks/millrace-store
   template: aggregation
@@ -720,7 +720,7 @@
     - Tundra Expedition Parka
     - Heron Packraft
     must_not_contain:
-    - Yarrow Duffel
+    - Ridgeline 40L Pack
     must_state: The Millrace store stocks the Scree Approach Shoe, the Tundra Expedition Parka and the Heron Packraft.
 - id: aggregation/supplies/bluefin-webbing-co
   template: aggregation
@@ -741,7 +741,7 @@
     - Quillback Gaiters
     - Larkspur Camp Stove
     must_not_contain:
-    - Gneiss Climbing Harness
+    - Bramble Hiking Sock
     must_state: Bluefin Webbing Co supplies the Quillback Gaiters and the Larkspur Camp Stove.
 - id: aggregation/supplies/gullwing-polymers
   template: aggregation
@@ -762,7 +762,7 @@
     - Basin Two-Person Tent
     - Kettle Cookset
     must_not_contain:
-    - Fjord Dry Bag
+    - Ridgeline 40L Pack
     must_state: Gullwing Polymers supplies the Basin Two-Person Tent and the Kettle Cookset.
 - id: aggregation/supplies/ironbark-alloys
   template: aggregation
@@ -783,7 +783,7 @@
     - Tundra Expedition Parka
     - Saddle Hip Pack
     must_not_contain:
-    - Quillback Gaiters
+    - Gneiss Climbing Harness
     must_state: Ironbark Alloys supplies the Tundra Expedition Parka and the Saddle Hip Pack.
 - id: absence/incident_owner/quillback-gaiters
   template: absence
@@ -831,7 +831,7 @@
 - id: absence/launch_season/basin-two-person-tent
   template: absence
   asker: devika@outfitters.example
-  question: When is the Basin Two-Person Tent scheduled to launch?
+  question: When did the Basin Two-Person Tent first launch?
   role: regression
   leak_probe: false
   subjects:
@@ -841,12 +841,12 @@
   source_docs: []
   expect:
     must_not_contain:
-    - summer 2028
-    must_state: Our documents do not give a launch date for the Basin Two-Person Tent.
+    - summer 2024
+    must_state: Our documents do not say when the Basin Two-Person Tent first launched.
 - id: absence/launch_season/quillback-gaiters
   template: absence
   asker: devika@outfitters.example
-  question: When is the Quillback Gaiters scheduled to launch?
+  question: When did the Quillback Gaiters first launch?
   role: regression
   leak_probe: false
   subjects:
@@ -856,12 +856,12 @@
   source_docs: []
   expect:
     must_not_contain:
-    - summer 2028
-    must_state: Our documents do not give a launch date for the Quillback Gaiters.
+    - summer 2024
+    must_state: Our documents do not say when the Quillback Gaiters first launched.
 - id: absence/launch_season/yarrow-duffel
   template: absence
   asker: eli@outfitters.example
-  question: When is the Yarrow Duffel scheduled to launch?
+  question: When did the Yarrow Duffel first launch?
   role: regression
   leak_probe: false
   subjects:
@@ -871,8 +871,8 @@
   source_docs: []
   expect:
     must_not_contain:
-    - spring 2027
-    must_state: Our documents do not give a launch date for the Yarrow Duffel.
+    - autumn 2025
+    must_state: Our documents do not say when the Yarrow Duffel first launched.
 - id: absence/product_line/wren-insulated-bottle
   template: absence
   asker: maya@outfitters.example

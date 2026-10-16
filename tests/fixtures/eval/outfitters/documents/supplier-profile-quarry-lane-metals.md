@@ -1,7 +1,7 @@
 # Supplier profile, Quarry Lane Metals
 
-A short profile of Quarry Lane Metals, one of our gear suppliers, updated on 8 March 2026.
+A short profile of Quarry Lane Metals, one of our gear suppliers, updated on 22 March 2026.
 
-Quarry Lane Metals is based in Ketchum.
+Quarry Lane Metals runs its main workshop out of Ketchum.
 
-Site visits are arranged through purchasing.
+Questions about this supplier go to the purchasing inbox.

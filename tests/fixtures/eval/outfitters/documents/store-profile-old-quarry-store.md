@@ -1,7 +1,7 @@
 # Store profile, Old Quarry store
 
-This profile introduces the Old Quarry store to new staff. Last updated 3 August 2026.
+A short profile of the Old Quarry store, updated on 15 July 2026.
 
-The Old Quarry store is managed as part of the Highland region.
+The Old Quarry store belongs to the Highland region.
 
-Opening hours are posted at the entrance.
+The store team meets every Monday morning.

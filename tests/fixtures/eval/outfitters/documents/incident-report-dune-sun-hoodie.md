@@ -1,6 +1,6 @@
 # Incident report, Dune Sun Hoodie
 
-This report summarises customer contacts about the Dune Sun Hoodie up to 24 February 2026.
+Support opened this incident review for the Dune Sun Hoodie on 9 May 2026.
 
 Ken Adebayo handles incident reports for the Dune Sun Hoodie.
 

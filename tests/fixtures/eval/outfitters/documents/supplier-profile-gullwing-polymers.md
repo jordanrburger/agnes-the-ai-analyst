@@ -1,7 +1,7 @@
 # Supplier profile, Gullwing Polymers
 
-A short profile of Gullwing Polymers, one of our gear suppliers, updated on 7 March 2026.
+This profile introduces Gullwing Polymers to the wider team. Last updated 26 March 2026.
 
-Gullwing Polymers is based in Marquette.
+Gullwing Polymers runs its main workshop out of Marquette.
 
-Questions about this supplier go to the purchasing inbox.
+Site visits are arranged through purchasing.

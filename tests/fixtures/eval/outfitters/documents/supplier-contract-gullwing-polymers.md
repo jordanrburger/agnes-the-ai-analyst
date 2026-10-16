@@ -1,7 +1,7 @@
 # Supplier contract summary, Gullwing Polymers
 
-This summary records the commercial terms Finance signed with Gullwing Polymers on 19 March 2026.
+Finance reviewed the agreement with Gullwing Polymers on 5 March 2026 and filed this summary.
 
-Payment terms with Gullwing Polymers are net 45 from the invoice date. Under this contract Gullwing Polymers supplies the Basin Two-Person Tent and the Kettle Cookset.
+The signed contract with Gullwing Polymers sets payment terms of net 45. The contract covers Gullwing Polymers as the supplier of the Basin Two-Person Tent and the Kettle Cookset.
 
-Any change to these terms needs a signed amendment.
+Renewal talks start ninety days before the term ends.

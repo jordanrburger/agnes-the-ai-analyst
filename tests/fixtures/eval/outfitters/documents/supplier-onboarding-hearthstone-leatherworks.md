@@ -1,7 +1,7 @@
 # Supplier onboarding note, Hearthstone Leatherworks
 
-This note closes the onboarding checklist for Hearthstone Leatherworks, finished on 29 May 2026.
+Hearthstone Leatherworks completed vendor onboarding on 11 June 2026.
 
-The contract with Hearthstone Leatherworks is owned by Ravi Okafor in Finance.
+Ravi Okafor owns the supplier contract with Hearthstone Leatherworks.
 
-The vendor record is now active in the payables system.
+Tax forms and bank details are on file.

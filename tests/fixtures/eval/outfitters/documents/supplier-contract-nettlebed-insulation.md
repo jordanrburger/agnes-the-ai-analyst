@@ -1,7 +1,7 @@
 # Supplier contract summary, Nettlebed Insulation
 
-Finance reviewed the agreement with Nettlebed Insulation on 17 April 2026 and filed this summary.
+This summary records the commercial terms Finance signed with Nettlebed Insulation on 13 August 2026.
 
-Payment terms with Nettlebed Insulation are net 15 from the invoice date. The contract covers Nettlebed Insulation as the supplier of the Thistle Rain Pant and the Gneiss Climbing Harness.
+The signed contract with Nettlebed Insulation sets payment terms of net 15. Under this contract Nettlebed Insulation supplies the Thistle Rain Pant and the Gneiss Climbing Harness.
 
-Any change to these terms needs a signed amendment.
+Renewal talks start ninety days before the term ends.

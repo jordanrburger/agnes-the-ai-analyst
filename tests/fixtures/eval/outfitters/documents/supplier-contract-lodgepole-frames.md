@@ -1,7 +1,7 @@
 # Supplier contract summary, Lodgepole Frames
 
-This summary records the commercial terms Finance signed with Lodgepole Frames on 5 January 2026.
+Finance reviewed the agreement with Lodgepole Frames on 23 June 2026 and filed this summary.
 
-The signed contract with Lodgepole Frames sets payment terms of net 45. Under this contract Lodgepole Frames supplies the Fjord Dry Bag and the Harrier Trekking Pole.
+Payment terms with Lodgepole Frames are net 45 from the invoice date. Under this contract Lodgepole Frames supplies the Fjord Dry Bag and the Harrier Trekking Pole.
 
-Renewal talks start ninety days before the term ends.
+Any change to these terms needs a signed amendment.

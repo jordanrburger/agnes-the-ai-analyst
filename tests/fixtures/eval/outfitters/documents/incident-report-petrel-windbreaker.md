@@ -1,7 +1,7 @@
 # Incident report, Petrel Windbreaker
 
-This report summarises customer contacts about the Petrel Windbreaker up to 23 March 2026.
+Support opened this incident review for the Petrel Windbreaker on 8 May 2026.
 
-Returns of the Petrel Windbreaker trace back to valve sticking. Ada Lindqvist handles incident reports for the Petrel Windbreaker.
+Returns of the Petrel Windbreaker trace back to valve sticking. Incidents on the Petrel Windbreaker are routed to Ada Lindqvist.
 
-Affected customers are offered a repair or a replacement.
+The quality team receives a copy of every new report.

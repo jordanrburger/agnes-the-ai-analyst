@@ -1,6 +1,6 @@
 # Supplier onboarding note, Fernhollow Zippers
 
-This note closes the onboarding checklist for Fernhollow Zippers, finished on 21 May 2026.
+This note closes the onboarding checklist for Fernhollow Zippers, finished on 21 June 2026.
 
 The contract with Fernhollow Zippers is owned by Ravi Okafor in Finance.
 

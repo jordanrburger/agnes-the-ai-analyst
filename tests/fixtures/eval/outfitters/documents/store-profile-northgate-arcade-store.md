@@ -1,7 +1,7 @@
 # Store profile, Northgate Arcade store
 
-This profile introduces the Northgate Arcade store to new staff. Last updated 17 September 2026.
+A short profile of the Northgate Arcade store, updated on 18 April 2026.
 
-The Northgate Arcade store is managed as part of the Highland region.
+The Northgate Arcade store belongs to the Highland region.
 
-The store team meets every Monday morning.
+Opening hours are posted at the entrance.

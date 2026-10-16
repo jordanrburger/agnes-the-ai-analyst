@@ -1,7 +1,7 @@
 # Campaign brief, Thaw Out
 
-Sales approved the brief for the Thaw Out campaign on 29 January 2026.
+Sales approved the brief for the Thaw Out campaign on 4 March 2026.
 
-The Thaw Out campaign promotes the Pika Camp Chair. The Thaw Out campaign offers 30 percent off to shoppers. Devika Patel leads the Thaw Out campaign.
+The hero product of the Thaw Out campaign is the Pika Camp Chair. Shoppers get 30 percent off during the Thaw Out campaign. Devika Patel leads the Thaw Out campaign.
 
-Creative assets are due three weeks before launch.
+Results are reported in the weekly sales review.

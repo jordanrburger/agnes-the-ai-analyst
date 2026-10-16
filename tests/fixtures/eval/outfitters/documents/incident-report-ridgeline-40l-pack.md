@@ -1,7 +1,7 @@
 # Incident report, Ridgeline 40L Pack
 
-This report summarises customer contacts about the Ridgeline 40L Pack up to 31 May 2026.
+Support opened this incident review for the Ridgeline 40L Pack on 3 August 2026.
 
-Incidents on the Ridgeline 40L Pack are routed to Ada Lindqvist.
+Ada Lindqvist handles incident reports for the Ridgeline 40L Pack.
 
-Affected customers are offered a repair or a replacement.
+The quality team receives a copy of every new report.

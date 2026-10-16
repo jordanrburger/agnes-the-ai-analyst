@@ -1,7 +1,7 @@
 # Stocking plan, Harbor Street store
 
-This plan fixes the core range at the Harbor Street store from 21 May 2026.
+Operations set the core range for the Harbor Street store on 10 March 2026.
 
-Shelf space at the Harbor Street store is set aside for the Ember Camp Lantern, the Kettle Cookset and the Dune Sun Hoodie.
+The Harbor Street store stocks the Ember Camp Lantern, the Kettle Cookset and the Dune Sun Hoodie.
 
-Replenishment runs weekly from the regional warehouse.
+Seasonal ranges are planned separately.

@@ -1,7 +1,7 @@
 # Campaign rollout plan, Wild Weekend
 
-The rollout plan for the Wild Weekend campaign was fixed on 12 August 2026.
+This plan lists where the Wild Weekend campaign appears, as of 14 June 2026.
 
-The Wild Weekend campaign runs in the Summit Gate store and the Cedar Junction store.
+In-store material for the Wild Weekend campaign goes to the Summit Gate store and the Cedar Junction store.
 
-Window displays go up the week before launch.
+Store teams confirm installation by photo.

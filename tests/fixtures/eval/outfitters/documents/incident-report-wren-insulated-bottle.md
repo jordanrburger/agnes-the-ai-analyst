@@ -1,7 +1,7 @@
 # Incident report, Wren Insulated Bottle
 
-This report summarises customer contacts about the Wren Insulated Bottle up to 18 September 2026.
+Support opened this incident review for the Wren Insulated Bottle on 6 July 2026.
 
-The main defect reported for the Wren Insulated Bottle is pole snapping.
+Returns of the Wren Insulated Bottle trace back to pole snapping.
 
-Affected customers are offered a repair or a replacement.
+The quality team receives a copy of every new report.

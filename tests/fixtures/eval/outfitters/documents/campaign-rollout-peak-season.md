@@ -1,7 +1,7 @@
 # Campaign rollout plan, Peak Season
 
-The rollout plan for the Peak Season campaign was fixed on 16 July 2026.
+The rollout plan for the Peak Season campaign was fixed on 10 March 2026.
 
-The Peak Season campaign runs in the Bellwether Square store and the Northgate Arcade store.
+In-store material for the Peak Season campaign goes to the Bellwether Square store and the Northgate Arcade store.
 
-Window displays go up the week before launch.
+Store teams confirm installation by photo.

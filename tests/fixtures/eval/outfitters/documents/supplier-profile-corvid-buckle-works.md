@@ -1,6 +1,6 @@
 # Supplier profile, Corvid Buckle Works
 
-A short profile of Corvid Buckle Works, one of our gear suppliers, updated on 19 April 2026.
+This profile introduces Corvid Buckle Works to the wider team. Last updated 29 August 2026.
 
 Corvid Buckle Works is based in Duluth.
 

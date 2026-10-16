@@ -1,7 +1,7 @@
 # Supplier onboarding note, Bluefin Webbing Co
 
-Bluefin Webbing Co completed vendor onboarding on 12 September 2026.
+This note closes the onboarding checklist for Bluefin Webbing Co, finished on 15 March 2026.
 
-The contract with Bluefin Webbing Co is owned by Ravi Okafor in Finance.
+Ravi Okafor owns the supplier contract with Bluefin Webbing Co.
 
 The vendor record is now active in the payables system.

@@ -1,7 +1,7 @@
-# Weekly operations sync, 27 March 2026
+# Quarterly planning notes, 29 January 2026
+
+Facilities confirmed the office move is on schedule.
 
 The volunteer trail clean-up day had strong turnout.
 
-Everyone is reminded to complete the annual safety training.
-
-The intranet refresh is in testing and should go live soon.
+The team reviewed open hiring requests and agreed to revisit them next month.

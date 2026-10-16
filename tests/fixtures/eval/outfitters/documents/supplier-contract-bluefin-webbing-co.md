@@ -1,7 +1,7 @@
 # Supplier contract summary, Bluefin Webbing Co
 
-Finance reviewed the agreement with Bluefin Webbing Co on 27 February 2026 and filed this summary.
+This summary records the commercial terms Finance signed with Bluefin Webbing Co on 5 April 2026.
 
-Payment terms with Bluefin Webbing Co are net 15 from the invoice date. Under this contract Bluefin Webbing Co supplies the Quillback Gaiters and the Larkspur Camp Stove.
+The signed contract with Bluefin Webbing Co sets payment terms of net 15. The contract covers Bluefin Webbing Co as the supplier of the Quillback Gaiters and the Larkspur Camp Stove.
 
-Any change to these terms needs a signed amendment.
+Renewal talks start ninety days before the term ends.

@@ -1,7 +1,7 @@
 # Campaign brief, Fresh Tracks
 
-This brief sets out the Fresh Tracks campaign, signed off on 17 September 2026.
+This brief sets out the Fresh Tracks campaign, signed off on 30 May 2026.
 
-The hero product of the Fresh Tracks campaign is the Starling Sleeping Pad. Shoppers get 10 percent off during the Fresh Tracks campaign. Jun Takeda leads the Fresh Tracks campaign.
+The hero product of the Fresh Tracks campaign is the Starling Sleeping Pad. The Fresh Tracks campaign offers 10 percent off to shoppers. The Fresh Tracks campaign is led by Jun Takeda.
 
-Creative assets are due three weeks before launch.
+Results are reported in the weekly sales review.

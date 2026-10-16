@@ -1,7 +1,7 @@
-# Quarterly planning notes, 6 June 2026
+# Weekly operations sync, 29 April 2026
 
-Everyone is reminded to complete the annual safety training.
+Facilities confirmed the office move is on schedule.
 
-Next quarter's planning calendar was shared with team leads.
+The help desk now answers chat requests during store hours.
 
-The team reviewed open hiring requests and agreed to revisit them next month.
+The intranet refresh is in testing and should go live soon.

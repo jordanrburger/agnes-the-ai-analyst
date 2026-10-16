@@ -1,7 +1,7 @@
 # Supplier profile, Juniper Thread Mills
 
-This profile introduces Juniper Thread Mills to the wider team. Last updated 16 August 2026.
+A short profile of Juniper Thread Mills, one of our gear suppliers, updated on 16 July 2026.
 
-Juniper Thread Mills is based in Chattanooga.
+Juniper Thread Mills runs its main workshop out of Chattanooga.
 
 Questions about this supplier go to the purchasing inbox.

@@ -1,7 +1,7 @@
 # Incident report, Ember Camp Lantern
 
-Support opened this incident review for the Ember Camp Lantern on 21 January 2026.
+This report summarises customer contacts about the Ember Camp Lantern up to 10 April 2026.
 
-The main defect reported for the Ember Camp Lantern is sole delamination. Incidents on the Ember Camp Lantern are routed to Ken Adebayo.
+Returns of the Ember Camp Lantern trace back to sole delamination. Ken Adebayo handles incident reports for the Ember Camp Lantern.
 
 Affected customers are offered a repair or a replacement.

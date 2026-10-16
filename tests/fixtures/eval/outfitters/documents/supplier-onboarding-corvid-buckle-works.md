@@ -1,7 +1,7 @@
 # Supplier onboarding note, Corvid Buckle Works
 
-This note closes the onboarding checklist for Corvid Buckle Works, finished on 28 April 2026.
+This note closes the onboarding checklist for Corvid Buckle Works, finished on 18 July 2026.
 
-The contract with Corvid Buckle Works is owned by Maya Stone in Finance.
+Maya Stone owns the supplier contract with Corvid Buckle Works.
 
-Tax forms and bank details are on file.
+The vendor record is now active in the payables system.

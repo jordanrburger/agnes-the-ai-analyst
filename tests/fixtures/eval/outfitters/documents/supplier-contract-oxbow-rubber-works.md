@@ -1,7 +1,7 @@
 # Supplier contract summary, Oxbow Rubber Works
 
-Finance reviewed the agreement with Oxbow Rubber Works on 11 July 2026 and filed this summary.
+This summary records the commercial terms Finance signed with Oxbow Rubber Works on 28 February 2026.
 
-The signed contract with Oxbow Rubber Works sets payment terms of net 15. The contract covers Oxbow Rubber Works as the supplier of the Marten Ski Glove and the Yarrow Duffel.
+Payment terms with Oxbow Rubber Works are net 15 from the invoice date. Under this contract Oxbow Rubber Works supplies the Marten Ski Glove and the Yarrow Duffel.
 
-Renewal talks start ninety days before the term ends.
+Any change to these terms needs a signed amendment.

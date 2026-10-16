@@ -1,7 +1,7 @@
 # Supplier contract summary, Driftwood Foam Supply
 
-Finance reviewed the agreement with Driftwood Foam Supply on 17 February 2026 and filed this summary.
+Finance reviewed the agreement with Driftwood Foam Supply on 30 April 2026 and filed this summary.
 
-The signed contract with Driftwood Foam Supply sets payment terms of net 45. Under this contract Driftwood Foam Supply supplies the Cirrus Down Jacket and the Heron Packraft.
+Payment terms with Driftwood Foam Supply are net 45 from the invoice date. The contract covers Driftwood Foam Supply as the supplier of the Cirrus Down Jacket and the Heron Packraft.
 
-Any change to these terms needs a signed amendment.
+Renewal talks start ninety days before the term ends.

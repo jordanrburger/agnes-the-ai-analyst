@@ -1,7 +1,7 @@
 # Supplier onboarding note, Oxbow Rubber Works
 
-Oxbow Rubber Works completed vendor onboarding on 22 April 2026.
+This note closes the onboarding checklist for Oxbow Rubber Works, finished on 7 February 2026.
 
 The contract with Oxbow Rubber Works is owned by Ravi Okafor in Finance.
 
-The vendor record is now active in the payables system.
+Tax forms and bank details are on file.

@@ -1,7 +1,7 @@
 # Campaign brief, Long Light
 
-This brief sets out the Long Light campaign, signed off on 13 April 2026.
+Sales approved the brief for the Long Light campaign on 8 June 2026.
 
-The Long Light campaign promotes the Starling Sleeping Pad. Shoppers get 25 percent off during the Long Light campaign. Sofia Marquez leads the Long Light campaign.
+The hero product of the Long Light campaign is the Starling Sleeping Pad. The Long Light campaign offers 25 percent off to shoppers. The Long Light campaign is led by Sofia Marquez.
 
-Results are reported in the weekly sales review.
+Creative assets are due three weeks before launch.

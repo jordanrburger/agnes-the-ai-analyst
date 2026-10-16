@@ -90,7 +90,7 @@ values:
   payment_terms: [net 15, net 30, net 45, net 60, net 75, net 90]
   city: [Halifax, Tacoma, Duluth, Missoula, Asheville, Hood River, Flagstaff, Burlington, Bozeman, Boulder, Spokane, Chattanooga, Moab, Bellingham, Marquette, Ketchum, Bangor, Durango]
   product_line: [Summit line, Basecamp line, Trail line, Coastal line, Alpine line, Canyon line]
-  launch_season: [spring 2027, summer 2027, autumn 2027, winter 2027, spring 2028, summer 2028]
+  launch_season: [spring 2024, summer 2024, autumn 2024, spring 2025, summer 2025, autumn 2025]
   defect: [zipper separation, seam leakage, buckle cracking, sole delamination, strap fraying, pole snapping, valve sticking, stitching unravelling, coating peeling, frame warping]
   rating: [2.5 out of 5, 3.0 out of 5, 3.5 out of 5, 4.0 out of 5, 4.5 out of 5]
   region: [Tidewater region, Highland region, Prairie region, Lakeland region, Canyonlands region]
@@ -146,11 +146,11 @@ relations:
     subject: product
     object: {values: launch_season}
     sentences:
-      - The {subject} is scheduled to launch in {object}.
-      - Launch for the {subject} is planned for {object}.
-    question: When is the {subject} scheduled to launch?
-    state: The {subject} is scheduled to launch in {object}.
-    absent: Our documents do not give a launch date for the {subject}.
+      - The {subject} first launched in {object}.
+      - The {subject} has been on sale since its launch in {object}.
+    question: When did the {subject} first launch?
+    state: The {subject} first launched in {object}.
+    absent: Our documents do not say when the {subject} first launched.
   known_defect:
     subject: product
     object: {values: defect}
@@ -243,17 +243,6 @@ relations:
     state: The {subject} campaign runs in the {object}.
 
 documents:
-  supplier-contract:
-    title: Supplier contract summary, {subject}
-    domain: finance
-    subject: supplier
-    relations: [payment_terms, supplies]
-    opening:
-      - This summary records the commercial terms Finance signed with {subject} on {date}.
-      - Finance reviewed the agreement with {subject} on {date} and filed this summary.
-    closing:
-      - Renewal talks start ninety days before the term ends.
-      - Any change to these terms needs a signed amendment.
   supplier-onboarding:
     title: Supplier onboarding note, {subject}
     domain: finance
@@ -265,6 +254,17 @@ documents:
     closing:
       - Tax forms and bank details are on file.
       - The vendor record is now active in the payables system.
+  supplier-contract:
+    title: Supplier contract summary, {subject}
+    domain: finance
+    subject: supplier
+    relations: [payment_terms, supplies]
+    opening:
+      - This summary records the commercial terms Finance signed with {subject} on {date}.
+      - Finance reviewed the agreement with {subject} on {date} and filed this summary.
+    closing:
+      - Renewal talks start ninety days before the term ends.
+      - Any change to these terms needs a signed amendment.
   supplier-profile:
     title: Supplier profile, {subject}
     domain: company
@@ -276,17 +276,17 @@ documents:
     closing:
       - Questions about this supplier go to the purchasing inbox.
       - Site visits are arranged through purchasing.
-  product-launch:
-    title: Product launch note, {subject}
+  product-note:
+    title: Product note, {subject}
     domain: company
     subject: product
     relations: [product_line, launch_season]
     opening:
-      - Launch planning for the {subject} was reviewed on {date}.
-      - This note shares the launch plan for the {subject}, as agreed on {date}.
+      - Merchandising reviewed the {subject} on {date}.
+      - This note summarises the range review of the {subject} held on {date}.
     closing:
-      - Photography and copy are tracked in the launch board.
-      - Store training material follows two weeks before launch.
+      - Photography and copy are tracked in the range board.
+      - Store training material is refreshed every season.
   incident-report:
     title: Incident report, {subject}
     domain: support
@@ -388,8 +388,8 @@ joins:
     first: promotes
     second: launch_season
     link: object
-    question: When does the product promoted by the {first_subject} campaign launch?
-    state: The {first_subject} campaign promotes the {link}, which launches in {answer}.
+    question: When did the product promoted by the {first_subject} campaign first launch?
+    state: The {first_subject} campaign promotes the {link}, which first launched in {answer}.
   - id: promoted-product-incident-owner
     first: promotes
     second: incident_owner

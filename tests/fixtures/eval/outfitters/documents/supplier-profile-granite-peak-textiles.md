@@ -1,6 +1,6 @@
 # Supplier profile, Granite Peak Textiles
 
-This profile introduces Granite Peak Textiles to the wider team. Last updated 23 February 2026.
+A short profile of Granite Peak Textiles, one of our gear suppliers, updated on 4 May 2026.
 
 Granite Peak Textiles is based in Bozeman.
 

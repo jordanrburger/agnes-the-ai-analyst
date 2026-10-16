@@ -1,6 +1,6 @@
 # Incident report, Kettle Cookset
 
-Support opened this incident review for the Kettle Cookset on 17 August 2026.
+Support opened this incident review for the Kettle Cookset on 16 July 2026.
 
 The main defect reported for the Kettle Cookset is strap fraying. Ken Adebayo handles incident reports for the Kettle Cookset.
 

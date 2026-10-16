@@ -1,6 +1,6 @@
 # Supplier onboarding note, Ironbark Alloys
 
-This note closes the onboarding checklist for Ironbark Alloys, finished on 3 April 2026.
+Ironbark Alloys completed vendor onboarding on 5 May 2026.
 
 Lena Brandt owns the supplier contract with Ironbark Alloys.
 

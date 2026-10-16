@@ -1,7 +1,7 @@
 # Supplier onboarding note, Emberline Down Traders
 
-Emberline Down Traders completed vendor onboarding on 11 July 2026.
+Emberline Down Traders completed vendor onboarding on 25 May 2026.
 
-Maya Stone owns the supplier contract with Emberline Down Traders.
+The contract with Emberline Down Traders is owned by Maya Stone in Finance.
 
-The vendor record is now active in the payables system.
+Tax forms and bank details are on file.

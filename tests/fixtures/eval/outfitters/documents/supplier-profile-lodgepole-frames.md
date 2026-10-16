@@ -1,7 +1,7 @@
 # Supplier profile, Lodgepole Frames
 
-A short profile of Lodgepole Frames, one of our gear suppliers, updated on 10 July 2026.
+A short profile of Lodgepole Frames, one of our gear suppliers, updated on 14 July 2026.
 
-Lodgepole Frames is based in Missoula.
+Lodgepole Frames runs its main workshop out of Missoula.
 
-Site visits are arranged through purchasing.
+Questions about this supplier go to the purchasing inbox.

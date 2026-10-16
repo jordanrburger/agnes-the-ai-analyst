@@ -1,7 +1,7 @@
 # Supplier onboarding note, Gullwing Polymers
 
-This note closes the onboarding checklist for Gullwing Polymers, finished on 12 August 2026.
+Gullwing Polymers completed vendor onboarding on 12 February 2026.
 
-The contract with Gullwing Polymers is owned by Lena Brandt in Finance.
+Lena Brandt owns the supplier contract with Gullwing Polymers.
 
-Tax forms and bank details are on file.
+The vendor record is now active in the payables system.

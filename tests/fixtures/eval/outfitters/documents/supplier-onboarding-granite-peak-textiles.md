@@ -1,7 +1,7 @@
 # Supplier onboarding note, Granite Peak Textiles
 
-This note closes the onboarding checklist for Granite Peak Textiles, finished on 16 September 2026.
+This note closes the onboarding checklist for Granite Peak Textiles, finished on 23 March 2026.
 
-The contract with Granite Peak Textiles is owned by Lena Brandt in Finance.
+Lena Brandt owns the supplier contract with Granite Peak Textiles.
 
-The vendor record is now active in the payables system.
+Tax forms and bank details are on file.

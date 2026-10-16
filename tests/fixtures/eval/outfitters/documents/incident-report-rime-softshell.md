@@ -1,7 +1,7 @@
 # Incident report, Rime Softshell
 
-This report summarises customer contacts about the Rime Softshell up to 18 January 2026.
+Support opened this incident review for the Rime Softshell on 10 March 2026.
 
-Returns of the Rime Softshell trace back to buckle cracking. Ben Corrigan handles incident reports for the Rime Softshell.
+The main defect reported for the Rime Softshell is buckle cracking. Incidents on the Rime Softshell are routed to Ben Corrigan.
 
 The quality team receives a copy of every new report.

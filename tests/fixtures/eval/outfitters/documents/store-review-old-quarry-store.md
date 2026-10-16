@@ -1,7 +1,7 @@
 # Store review, Old Quarry store
 
-The quarterly review of the Old Quarry store took place on 3 September 2026.
+Operations walked the Old Quarry store on 3 June 2026 for its periodic review.
 
-The Old Quarry store was rated 2.5 out of 5 in its latest review. The Old Quarry store reports to Cleo Varga for operations.
+The Old Quarry store was rated 2.5 out of 5 in its latest review. Cleo Varga is the operations lead for the Old Quarry store.
 
 Follow-up actions are due before the next quarterly walk.

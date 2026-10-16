@@ -1,7 +1,7 @@
 # Campaign rollout plan, Fresh Tracks
 
-The rollout plan for the Fresh Tracks campaign was fixed on 31 January 2026.
+This plan lists where the Fresh Tracks campaign appears, as of 20 June 2026.
 
-The Fresh Tracks campaign runs in the Foundry Row store and the Riverbend Plaza store.
+In-store material for the Fresh Tracks campaign goes to the Foundry Row store and the Riverbend Plaza store.
 
-Store teams confirm installation by photo.
+Window displays go up the week before launch.

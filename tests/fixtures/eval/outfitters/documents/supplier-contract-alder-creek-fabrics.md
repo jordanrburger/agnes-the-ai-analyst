@@ -1,7 +1,7 @@
 # Supplier contract summary, Alder Creek Fabrics
 
-Finance reviewed the agreement with Alder Creek Fabrics on 13 March 2026 and filed this summary.
+Finance reviewed the agreement with Alder Creek Fabrics on 26 March 2026 and filed this summary.
 
-Under this contract Alder Creek Fabrics supplies the Plover Trail Sandal and the Lichen Merino Base Layer.
+The contract covers Alder Creek Fabrics as the supplier of the Plover Trail Sandal and the Lichen Merino Base Layer.
 
-Renewal talks start ninety days before the term ends.
+Any change to these terms needs a signed amendment.

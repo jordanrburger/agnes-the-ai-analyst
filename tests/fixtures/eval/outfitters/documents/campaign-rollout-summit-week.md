@@ -1,7 +1,7 @@
 # Campaign rollout plan, Summit Week
 
-This plan lists where the Summit Week campaign appears, as of 29 May 2026.
+The rollout plan for the Summit Week campaign was fixed on 3 March 2026.
 
-The Summit Week campaign runs in the Bellwether Square store and the Kiln Yard store.
+In-store material for the Summit Week campaign goes to the Bellwether Square store and the Kiln Yard store.
 
-Window displays go up the week before launch.
+Store teams confirm installation by photo.

@@ -1,6 +1,6 @@
 # Incident report, Harrier Trekking Pole
 
-This report summarises customer contacts about the Harrier Trekking Pole up to 7 May 2026.
+Support opened this incident review for the Harrier Trekking Pole on 14 April 2026.
 
 Returns of the Harrier Trekking Pole trace back to stitching unravelling.
 

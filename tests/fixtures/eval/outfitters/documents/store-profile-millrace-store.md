@@ -1,7 +1,7 @@
 # Store profile, Millrace store
 
-This profile introduces the Millrace store to new staff. Last updated 3 June 2026.
+A short profile of the Millrace store, updated on 25 April 2026.
 
 The Millrace store belongs to the Tidewater region.
 
-The store team meets every Monday morning.
+Opening hours are posted at the entrance.

@@ -1,7 +1,7 @@
 # Supplier onboarding note, Quarry Lane Metals
 
-This note closes the onboarding checklist for Quarry Lane Metals, finished on 14 January 2026.
+This note closes the onboarding checklist for Quarry Lane Metals, finished on 8 February 2026.
 
-Ravi Okafor owns the supplier contract with Quarry Lane Metals.
+The contract with Quarry Lane Metals is owned by Ravi Okafor in Finance.
 
-The vendor record is now active in the payables system.
+Tax forms and bank details are on file.

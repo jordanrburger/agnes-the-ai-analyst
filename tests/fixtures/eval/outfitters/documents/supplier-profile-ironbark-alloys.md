@@ -1,7 +1,7 @@
 # Supplier profile, Ironbark Alloys
 
-This profile introduces Ironbark Alloys to the wider team. Last updated 20 March 2026.
+This profile introduces Ironbark Alloys to the wider team. Last updated 16 June 2026.
 
 Ironbark Alloys runs its main workshop out of Bellingham.
 
-Site visits are arranged through purchasing.
+Questions about this supplier go to the purchasing inbox.

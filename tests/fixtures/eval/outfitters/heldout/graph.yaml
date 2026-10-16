@@ -17,7 +17,7 @@
     must_contain:
     - valve sticking
     must_not_contain:
-    - buckle cracking
+    - stitching unravelling
     must_state: The Ridge Rally campaign promotes the Thistle Rain Pant, whose reported defect is valve sticking.
 - id: join/promoted-product-defect/fresh-tracks
   template: join
@@ -38,7 +38,7 @@
     must_contain:
     - frame warping
     must_not_contain:
-    - strap fraying
+    - coating peeling
     must_state: The Fresh Tracks campaign promotes the Starling Sleeping Pad, whose reported defect is frame warping.
 - id: join/promoted-product-defect/gear-swap
   template: join
@@ -59,7 +59,7 @@
     must_contain:
     - frame warping
     must_not_contain:
-    - strap fraying
+    - coating peeling
     must_state: The Gear Swap campaign promotes the Starling Sleeping Pad, whose reported defect is frame warping.
 - id: join/promoted-product-defect/long-light
   template: join
@@ -80,7 +80,7 @@
     must_contain:
     - frame warping
     must_not_contain:
-    - strap fraying
+    - coating peeling
     must_state: The Long Light campaign promotes the Starling Sleeping Pad, whose reported defect is frame warping.
 - id: join/promoted-product-line/fresh-tracks
   template: join
@@ -96,12 +96,12 @@
   - Sales
   source_docs:
   - campaign-brief-fresh-tracks
-  - product-launch-starling-sleeping-pad
+  - product-note-starling-sleeping-pad
   expect:
     must_contain:
     - Canyon line
     must_not_contain:
-    - Alpine line
+    - Coastal line
     must_state: The Fresh Tracks campaign promotes the Starling Sleeping Pad, which is part of the Canyon line.
 - id: join/promoted-product-line/gear-swap
   template: join
@@ -117,12 +117,12 @@
   - Sales
   source_docs:
   - campaign-brief-gear-swap
-  - product-launch-starling-sleeping-pad
+  - product-note-starling-sleeping-pad
   expect:
     must_contain:
     - Canyon line
     must_not_contain:
-    - Alpine line
+    - Coastal line
     must_state: The Gear Swap campaign promotes the Starling Sleeping Pad, which is part of the Canyon line.
 - id: join/promoted-product-line/long-light
   template: join
@@ -138,17 +138,17 @@
   - Sales
   source_docs:
   - campaign-brief-long-light
-  - product-launch-starling-sleeping-pad
+  - product-note-starling-sleeping-pad
   expect:
     must_contain:
     - Canyon line
     must_not_contain:
-    - Alpine line
+    - Coastal line
     must_state: The Long Light campaign promotes the Starling Sleeping Pad, which is part of the Canyon line.
 - id: join/promoted-product-launch/fresh-tracks
   template: join
   asker: omar@outfitters.example
-  question: When does the product promoted by the Fresh Tracks campaign launch?
+  question: When did the product promoted by the Fresh Tracks campaign first launch?
   role: proposal
   leak_probe: false
   subjects:
@@ -159,17 +159,17 @@
   - Sales
   source_docs:
   - campaign-brief-fresh-tracks
-  - product-launch-starling-sleeping-pad
+  - product-note-starling-sleeping-pad
   expect:
     must_contain:
-    - autumn 2027
+    - autumn 2024
     must_not_contain:
-    - summer 2027
-    must_state: The Fresh Tracks campaign promotes the Starling Sleeping Pad, which launches in autumn 2027.
+    - autumn 2025
+    must_state: The Fresh Tracks campaign promotes the Starling Sleeping Pad, which first launched in autumn 2024.
 - id: join/promoted-product-launch/gear-swap
   template: join
   asker: ken@outfitters.example
-  question: When does the product promoted by the Gear Swap campaign launch?
+  question: When did the product promoted by the Gear Swap campaign first launch?
   role: proposal
   leak_probe: false
   subjects:
@@ -180,17 +180,17 @@
   - Sales
   source_docs:
   - campaign-brief-gear-swap
-  - product-launch-starling-sleeping-pad
+  - product-note-starling-sleeping-pad
   expect:
     must_contain:
-    - autumn 2027
+    - autumn 2024
     must_not_contain:
-    - summer 2027
-    must_state: The Gear Swap campaign promotes the Starling Sleeping Pad, which launches in autumn 2027.
+    - autumn 2025
+    must_state: The Gear Swap campaign promotes the Starling Sleeping Pad, which first launched in autumn 2024.
 - id: join/promoted-product-launch/long-light
   template: join
   asker: omar@outfitters.example
-  question: When does the product promoted by the Long Light campaign launch?
+  question: When did the product promoted by the Long Light campaign first launch?
   role: proposal
   leak_probe: false
   subjects:
@@ -201,13 +201,13 @@
   - Sales
   source_docs:
   - campaign-brief-long-light
-  - product-launch-starling-sleeping-pad
+  - product-note-starling-sleeping-pad
   expect:
     must_contain:
-    - autumn 2027
+    - autumn 2024
     must_not_contain:
-    - summer 2027
-    must_state: The Long Light campaign promotes the Starling Sleeping Pad, which launches in autumn 2027.
+    - autumn 2025
+    must_state: The Long Light campaign promotes the Starling Sleeping Pad, which first launched in autumn 2024.
 - id: join/promoted-product-incident-owner/ridge-rally
   template: join
   asker: ken@outfitters.example
@@ -228,7 +228,7 @@
     must_contain:
     - Ken Adebayo
     must_not_contain:
-    - Ada Lindqvist
+    - Ben Corrigan
     must_state: The Ridge Rally campaign promotes the Thistle Rain Pant, whose incident reports are handled by Ken Adebayo.
 - id: join/promoted-product-incident-owner/fresh-tracks
   template: join
@@ -250,7 +250,7 @@
     must_contain:
     - Ada Lindqvist
     must_not_contain:
-    - Ken Adebayo
+    - Ben Corrigan
     must_state: The Fresh Tracks campaign promotes the Starling Sleeping Pad, whose incident reports are handled by Ada Lindqvist.
 - id: join/promoted-product-incident-owner/gear-swap
   template: join
@@ -272,7 +272,7 @@
     must_contain:
     - Ada Lindqvist
     must_not_contain:
-    - Ken Adebayo
+    - Ben Corrigan
     must_state: The Gear Swap campaign promotes the Starling Sleeping Pad, whose incident reports are handled by Ada Lindqvist.
 - id: join/promoted-product-incident-owner/long-light
   template: join
@@ -294,7 +294,7 @@
     must_contain:
     - Ada Lindqvist
     must_not_contain:
-    - Ken Adebayo
+    - Ben Corrigan
     must_state: The Long Light campaign promotes the Starling Sleeping Pad, whose incident reports are handled by Ada Lindqvist.
 - id: join/supplier-city-contract-owner/bluefin-webbing-co
   template: join
@@ -315,7 +315,7 @@
     must_contain:
     - Ravi Okafor
     must_not_contain:
-    - Maya Stone
+    - Lena Brandt
     must_state: The supplier based in Flagstaff is Bluefin Webbing Co, whose contract is owned by Ravi Okafor.
 - id: join/supplier-city-contract-owner/corvid-buckle-works
   template: join
@@ -420,7 +420,7 @@
     - Rime Softshell
     - Moraine Sleeping Bag
     must_not_contain:
-    - Scree Approach Shoe
+    - Quillback Gaiters
     must_state: Granite Peak Textiles supplies the Rime Softshell and the Moraine Sleeping Bag.
 - id: aggregation/supplies/bluefin-webbing-co
   template: aggregation
@@ -441,7 +441,7 @@
     - Quillback Gaiters
     - Larkspur Camp Stove
     must_not_contain:
-    - Gneiss Climbing Harness
+    - Bramble Hiking Sock
     must_state: Bluefin Webbing Co supplies the Quillback Gaiters and the Larkspur Camp Stove.
 - id: aggregation/supplies/corvid-buckle-works
   template: aggregation
@@ -462,7 +462,7 @@
     - Vireo Headlamp
     - Ember Camp Lantern
     must_not_contain:
-    - Starling Sleeping Pad
+    - Dune Sun Hoodie
     must_state: Corvid Buckle Works supplies the Vireo Headlamp and the Ember Camp Lantern.
 - id: aggregation/supplies/driftwood-foam-supply
   template: aggregation
@@ -483,7 +483,7 @@
     - Cirrus Down Jacket
     - Heron Packraft
     must_not_contain:
-    - Bramble Hiking Sock
+    - Basin Two-Person Tent
     must_state: Driftwood Foam Supply supplies the Cirrus Down Jacket and the Heron Packraft.
 - id: aggregation/supplies/gullwing-polymers
   template: aggregation
@@ -504,7 +504,7 @@
     - Basin Two-Person Tent
     - Kettle Cookset
     must_not_contain:
-    - Fjord Dry Bag
+    - Ridgeline 40L Pack
     must_state: Gullwing Polymers supplies the Basin Two-Person Tent and the Kettle Cookset.
 - id: aggregation/supplies/ironbark-alloys
   template: aggregation
@@ -525,7 +525,7 @@
     - Tundra Expedition Parka
     - Saddle Hip Pack
     must_not_contain:
-    - Quillback Gaiters
+    - Gneiss Climbing Harness
     must_state: Ironbark Alloys supplies the Tundra Expedition Parka and the Saddle Hip Pack.
 - id: aggregation/supplies/marram-canvas-co
   template: aggregation
@@ -546,7 +546,7 @@
     - Bramble Hiking Sock
     - Cairn Daypack
     must_not_contain:
-    - Pika Camp Chair
+    - Wren Insulated Bottle
     must_state: Marram Canvas Co supplies the Bramble Hiking Sock and the Cairn Daypack.
 - id: aggregation/supplies/pinecrest-mesh
   template: aggregation
@@ -567,7 +567,7 @@
     - Pika Camp Chair
     - Scree Approach Shoe
     must_not_contain:
-    - Fjord Dry Bag
+    - Cobble Water Filter
     must_state: Pinecrest Mesh supplies the Pika Camp Chair and the Scree Approach Shoe.
 - id: aggregation/stocks/harbor-street-store
   template: aggregation
@@ -590,7 +590,7 @@
     - Kettle Cookset
     - Dune Sun Hoodie
     must_not_contain:
-    - Ridgeline 40L Pack
+    - Scree Approach Shoe
     must_state: The Harbor Street store stocks the Ember Camp Lantern, the Kettle Cookset and the Dune Sun Hoodie.
 - id: aggregation/stocks/millrace-store
   template: aggregation
@@ -613,7 +613,7 @@
     - Tundra Expedition Parka
     - Heron Packraft
     must_not_contain:
-    - Yarrow Duffel
+    - Ridgeline 40L Pack
     must_state: The Millrace store stocks the Scree Approach Shoe, the Tundra Expedition Parka and the Heron Packraft.
 - id: aggregation/stocks/cedar-junction-store
   template: aggregation
@@ -636,7 +636,7 @@
     - Petrel Windbreaker
     - Marten Ski Glove
     must_not_contain:
-    - Arete Chalk Bag
+    - Talus Trail Runner
     must_state: The Cedar Junction store stocks the Ridgeline 40L Pack, the Petrel Windbreaker and the Marten Ski Glove.
 - id: aggregation/stocks/foundry-row-store
   template: aggregation
@@ -659,7 +659,7 @@
     - Kettle Cookset
     - Cirrus Down Jacket
     must_not_contain:
-    - Dune Sun Hoodie
+    - Wren Insulated Bottle
     must_state: The Foundry Row store stocks the Arete Chalk Bag, the Kettle Cookset and the Cirrus Down Jacket.
 - id: aggregation/stocks/riverbend-plaza-store
   template: aggregation
@@ -682,7 +682,7 @@
     - Petrel Windbreaker
     - Dune Sun Hoodie
     must_not_contain:
-    - Spruce Hammock
+    - Starling Sleeping Pad
     must_state: The Riverbend Plaza store stocks the Rime Softshell, the Petrel Windbreaker and the Dune Sun Hoodie.
 - id: aggregation/stocks/northgate-arcade-store
   template: aggregation
@@ -705,7 +705,7 @@
     - Starling Sleeping Pad
     - Talus Trail Runner
     must_not_contain:
-    - Scree Approach Shoe
+    - Rime Softshell
     must_state: The Northgate Arcade store stocks the Cirrus Down Jacket, the Starling Sleeping Pad and the Talus Trail Runner.
 - id: aggregation/runs_in/trailhead-spring
   template: aggregation
@@ -726,7 +726,7 @@
     - Northgate Arcade store
     - Riverbend Plaza store
     must_not_contain:
-    - Summit Gate store
+    - Millrace store
     must_state: The Trailhead Spring campaign runs in the Northgate Arcade store and the Riverbend Plaza store.
 - id: aggregation/runs_in/summit-week
   template: aggregation
@@ -747,7 +747,7 @@
     - Bellwether Square store
     - Kiln Yard store
     must_not_contain:
-    - Riverbend Plaza store
+    - Cedar Junction store
     must_state: The Summit Week campaign runs in the Bellwether Square store and the Kiln Yard store.
 - id: aggregation/runs_in/wild-weekend
   template: aggregation
@@ -768,7 +768,7 @@
     - Summit Gate store
     - Cedar Junction store
     must_not_contain:
-    - Copper Hollow store
+    - Kiln Yard store
     must_state: The Wild Weekend campaign runs in the Summit Gate store and the Cedar Junction store.
 - id: aggregation/runs_in/basecamp-days
   template: aggregation
@@ -789,7 +789,7 @@
     - Old Quarry store
     - Bellwether Square store
     must_not_contain:
-    - Summit Gate store
+    - Copper Hollow store
     must_state: The Basecamp Days campaign runs in the Old Quarry store and the Bellwether Square store.
 - id: aggregation/runs_in/night-hike
   template: aggregation
@@ -810,7 +810,7 @@
     - Old Quarry store
     - Cedar Junction store
     must_not_contain:
-    - Foundry Row store
+    - Riverbend Plaza store
     must_state: The Night Hike campaign runs in the Old Quarry store and the Cedar Junction store.
 - id: aggregation/runs_in/thaw-out
   template: aggregation
@@ -831,7 +831,7 @@
     - Summit Gate store
     - Northgate Arcade store
     must_not_contain:
-    - Millrace store
+    - Bellwether Square store
     must_state: The Thaw Out campaign runs in the Summit Gate store and the Northgate Arcade store.
 - id: aggregation/runs_in/rain-ready
   template: aggregation
@@ -852,7 +852,7 @@
     - Millrace store
     - Northgate Arcade store
     must_not_contain:
-    - Foundry Row store
+    - Harbor Street store
     must_state: The Rain Ready campaign runs in the Millrace store and the Northgate Arcade store.
 - id: aggregation/runs_in/campfire-club
   template: aggregation
@@ -873,5 +873,5 @@
     - Millrace store
     - Harbor Street store
     must_not_contain:
-    - Kiln Yard store
+    - Summit Gate store
     must_state: The Campfire Club campaign runs in the Millrace store and the Harbor Street store.

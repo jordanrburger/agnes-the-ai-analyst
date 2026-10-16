@@ -1,7 +1,7 @@
 # Campaign brief, Trailhead Spring
 
-This brief sets out the Trailhead Spring campaign, signed off on 21 January 2026.
+This brief sets out the Trailhead Spring campaign, signed off on 14 July 2026.
 
-The Trailhead Spring campaign promotes the Cairn Daypack. The Trailhead Spring campaign offers 10 percent off to shoppers.
+The hero product of the Trailhead Spring campaign is the Cairn Daypack. The Trailhead Spring campaign offers 10 percent off to shoppers.
 
-Results are reported in the weekly sales review.
+Creative assets are due three weeks before launch.

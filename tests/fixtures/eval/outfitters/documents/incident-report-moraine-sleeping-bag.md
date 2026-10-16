@@ -1,7 +1,7 @@
 # Incident report, Moraine Sleeping Bag
 
-This report summarises customer contacts about the Moraine Sleeping Bag up to 5 March 2026.
+Support opened this incident review for the Moraine Sleeping Bag on 23 May 2026.
 
-Returns of the Moraine Sleeping Bag trace back to zipper separation. Ada Lindqvist handles incident reports for the Moraine Sleeping Bag.
+The main defect reported for the Moraine Sleeping Bag is zipper separation. Incidents on the Moraine Sleeping Bag are routed to Ada Lindqvist.
 
-Affected customers are offered a repair or a replacement.
+The quality team receives a copy of every new report.

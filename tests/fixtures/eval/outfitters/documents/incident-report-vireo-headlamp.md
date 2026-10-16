@@ -1,7 +1,7 @@
 # Incident report, Vireo Headlamp
 
-Support opened this incident review for the Vireo Headlamp on 23 January 2026.
+This report summarises customer contacts about the Vireo Headlamp up to 10 March 2026.
 
-Returns of the Vireo Headlamp trace back to buckle cracking. Incidents on the Vireo Headlamp are routed to Ken Adebayo.
+The main defect reported for the Vireo Headlamp is buckle cracking. Ken Adebayo handles incident reports for the Vireo Headlamp.
 
-Affected customers are offered a repair or a replacement.
+The quality team receives a copy of every new report.

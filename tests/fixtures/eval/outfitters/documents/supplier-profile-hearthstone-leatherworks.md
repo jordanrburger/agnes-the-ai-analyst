@@ -1,7 +1,7 @@
 # Supplier profile, Hearthstone Leatherworks
 
-This profile introduces Hearthstone Leatherworks to the wider team. Last updated 25 June 2026.
+A short profile of Hearthstone Leatherworks, one of our gear suppliers, updated on 23 July 2026.
 
-Hearthstone Leatherworks runs its main workshop out of Tacoma.
+Hearthstone Leatherworks is based in Tacoma.
 
-Questions about this supplier go to the purchasing inbox.
+Site visits are arranged through purchasing.

@@ -1,6 +1,6 @@
 # Supplier onboarding note, Kestrel Coatings
 
-Kestrel Coatings completed vendor onboarding on 11 August 2026.
+Kestrel Coatings completed vendor onboarding on 31 May 2026.
 
 Maya Stone owns the supplier contract with Kestrel Coatings.
 
