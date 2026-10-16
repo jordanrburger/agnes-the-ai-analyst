@@ -59,9 +59,29 @@ permissions:
   contents: read
 
 jobs:
+  specs:
+    runs-on: ubuntu-latest
+    outputs:
+      dirs: ${{ steps.list.outputs.dirs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: List the spec dirs
+        id: list
+        run: |
+          dirs="$(find formal -mindepth 2 -maxdepth 2 -name '*.cfg' -printf '%h\n' | sort -u | jq -R . | jq -sc .)"
+          echo "dirs=$dirs" >> "$GITHUB_OUTPUT"
+          echo "$dirs"
+
   tlc:
+    name: tlc (${{ matrix.spec }})
+    needs: specs
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        spec: ${{ fromJSON(needs.specs.outputs.dirs) }}
     env:
       # Pinned TLA+ tools release; bump both together.
       TLA_VERSION: "1.7.4"
@@ -82,11 +102,12 @@ jobs:
             "https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar"
           echo "${TLA_SHA256}  ${TLA_JAR}" | sha256sum -c -
 
-      - name: Model-check every spec dir
+      - name: Model-check ${{ matrix.spec }}
         env:
           FORMAL_SLOW: ${{ github.event_name == 'schedule' && '1' || '' }}
-          FORMAL_CFG_TIMEOUT: "300"
-        run: formal/run_tlc.sh
+          FORMAL_CFG_TIMEOUT: "600"
+          SPEC_DIR: ${{ matrix.spec }}
+        run: formal/run_tlc.sh "$SPEC_DIR"
 
   lean:
     runs-on: ubuntu-latest
