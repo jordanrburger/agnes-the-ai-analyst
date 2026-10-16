@@ -125,6 +125,21 @@ describe('StoreNewRoute', () => {
     expect(upload()).toBeEnabled()
   })
 
+  it('follows the renamed package with the title and checks the new name', async () => {
+    mount({}, false, `${PAGE}?type=skill`)
+    await readPackage()
+    const name = screen.getByRole('textbox', { name: 'Name' })
+    fireEvent.change(name, { target: { value: 'revenue-api' } })
+    expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Revenue API')
+    await waitFor(
+      () =>
+        expect(forms.some((form) => form.get('name') === 'revenue-api' && !form.has('title'))).toBe(
+          true,
+        ),
+      { timeout: 3000 },
+    )
+  })
+
   it('uploads the package and lands on the new listing', async () => {
     const assign = vi.fn()
     vi.stubGlobal('location', { ...window.location, assign })

@@ -15,7 +15,11 @@ import {
 const MB = 1024 * 1024
 const ZIP = { 'application/zip': ['.zip', '.skill'] }
 const PHOTO = { 'image/jpeg': ['.jpg', '.jpeg'], 'image/png': ['.png'], 'image/webp': ['.webp'] }
-const DOCS = { 'application/pdf': ['.pdf'], 'text/markdown': ['.md'], 'text/plain': ['.txt'] }
+const DOCS = {
+  'application/pdf': ['.pdf'],
+  'text/markdown': ['.md', '.markdown'],
+  'text/plain': ['.txt'],
+}
 
 export type ReadState =
   { kind: 'idle' } | { kind: 'reading' } | { kind: 'read' } | { kind: 'error'; message: string }

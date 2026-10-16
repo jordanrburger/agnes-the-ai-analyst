@@ -1,6 +1,7 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { ApiClient } from '../../api/client'
 import { Note, builderErrorText, type BuilderShellContent } from '../../patterns'
 import { storeUploadApi, type PackagePreview } from './api'
@@ -24,6 +25,7 @@ import {
 } from './Sections'
 
 const FLASH_KEY = 'agnes.flash.toast'
+const RECHECK_MS = 600
 const EMPTY_DETAILS: Details = { title: '', name: '', tagline: '', description: '' }
 
 function blockedReason(
@@ -68,7 +70,9 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
   })
   const [submitting, setSubmitting] = useState<'reviewing' | 'uploading' | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [left, setLeft] = useState(false)
   const gen = useRef(0)
+  const checked = useRef({ name: '', category: '', description: '' })
 
   const owner = guardrails.data?.owner_username ?? ''
 
@@ -87,6 +91,7 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
     if (my !== gen.current) return
     const name = result.name ?? ''
     const description = result.description ?? ''
+    checked.current = { name, category: '', description }
     setPkg(result)
     setRead({ kind: 'read' })
     setDetails((previous) => ({
@@ -122,9 +127,57 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
   }
 
   function editDetails(patch: Partial<Details>) {
-    if (patch.title !== undefined) setTitleEdited(true)
-    setDetails((previous) => ({ ...previous, ...patch }))
+    const edited = patch.title === undefined ? titleEdited : patch.title.trim() !== ''
+    setTitleEdited(edited)
+    setDetails((previous) => {
+      const next = { ...previous, ...patch }
+      if (edited || patch.name === undefined) return next
+      return {
+        ...next,
+        title: humanizeName(next.name.trim(), guardrails.data?.title_acronyms ?? {}),
+      }
+    })
   }
+
+  async function recheck(nextFile: File, nextType: EntityType, current: typeof checked.current) {
+    const my = ++gen.current
+    checked.current = current
+    try {
+      const result = await client.preview(nextFile, nextType, {
+        name: current.name,
+        category: current.category,
+      })
+      if (my === gen.current) setPkg(result)
+    } catch (error) {
+      if (my === gen.current) setRead({ kind: 'error', message: uploadError(error) })
+      return
+    }
+    if (nextType !== 'skill' || my !== gen.current) return
+    setLint({ kind: 'running' })
+    try {
+      const run = await client.lint(nextFile, nextType, current.description)
+      if (my === gen.current) setLint({ kind: 'done', findings: lintFindings(run) ?? [] })
+    } catch (error) {
+      if (my === gen.current) setLint({ kind: 'error', message: builderErrorText(error) })
+    }
+  }
+
+  const current = {
+    name: details.name.trim(),
+    category: listing.category,
+    description: details.description,
+  }
+  const stale =
+    read.kind === 'read' &&
+    (current.name !== checked.current.name ||
+      current.category !== checked.current.category ||
+      current.description !== checked.current.description)
+  useEffect(() => {
+    if (!stale || !file || !type) return
+    const timer = setTimeout(() => void recheck(file, type, current), RECHECK_MS)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reruns on the checked values only
+  }, [stale, file, type, current.name, current.category, current.description])
 
   async function aiRejection(upload: File, uploadType: EntityType) {
     try {
@@ -167,6 +220,7 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
     } catch (error) {
       const blocked = blockedEntity(error)
       if (blocked) {
+        flushSync(() => setLeft(true))
         window.location.assign(`/marketplace/flea/${encodeURIComponent(blocked)}`)
         return
       }
@@ -182,6 +236,7 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
     } catch (error) {
       console.warn('Could not queue the upload toast', error)
     }
+    flushSync(() => setLeft(true))
     window.location.assign(`/marketplace/flea/${encodeURIComponent(entityId)}`)
   }
 
@@ -226,6 +281,7 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
 
   const shell: BuilderShellContent = {
     config,
+    dirty: !left && (file !== null || Object.values(details).some((value) => value.trim() !== '')),
     configLabel: 'Submission',
     configHint: 'the package, how it is named, and where it is listed',
     preview: {

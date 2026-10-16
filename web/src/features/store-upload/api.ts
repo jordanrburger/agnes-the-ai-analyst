@@ -26,6 +26,12 @@ export function formBody(fields: Fields): FormData {
   return form
 }
 
+/** The form values the preview checks instead of the ZIP's own. */
+export interface Checked {
+  name?: string
+  category?: string
+}
+
 export interface Upload {
   file: File
   type: string
@@ -58,11 +64,11 @@ export function storeUploadApi(api: ApiClient) {
   return {
     guardrails: (): Promise<GuardrailThresholds> => unwrap(api.GET('/api/store/guardrails')),
     categories: (): Promise<string[]> => unwrap(api.GET('/api/store/categories')),
-    preview: (file: File, type: string): Promise<PackagePreview> =>
+    preview: (file: File, type: string, meta: Checked = {}): Promise<PackagePreview> =>
       unwrap(
         api.POST('/api/store/entities/preview', {
           body: { file: '', type },
-          bodySerializer: () => formBody({ file, type }),
+          bodySerializer: () => formBody({ file, type, ...meta }),
         }),
       ),
     lint: (file: File, type: string, description: string): Promise<DryRun> =>
