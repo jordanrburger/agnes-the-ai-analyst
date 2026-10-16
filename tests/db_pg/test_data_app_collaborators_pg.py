@@ -135,6 +135,37 @@ def test_owner_mode_needs_confirmation_and_records_it(env):
     assert any(r["params"].get("confirm_owner_data_access") is True for r in rows)
 
 
+def test_a_collaborator_cannot_grant_the_app_owner_data_access(env):
+    client, tokens = env["client"], env["tokens"]
+
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    authors = user_groups_repo().create(name="App authors", description="test")
+    for uid in ("owner1", "collab1", "groupie1"):
+        user_group_members_repo().add_member(uid, authors["id"], source="system_seed")
+    resource_grants_repo().create(authors["id"], "data_app_authoring", "data_app_authoring")
+
+    to_viewer = client.patch(
+        "/api/data-apps/cms", json={"data_identity": "viewer"}, headers=_auth(tokens["owner1"])
+    )
+    assert to_viewer.status_code == 200, to_viewer.text
+
+    for who in ("collab1", "groupie1"):
+        refused = client.patch(
+            "/api/data-apps/cms", json={"data_identity": "owner"}, headers=_auth(tokens[who])
+        )
+        assert refused.status_code == 403, (who, refused.text)
+        assert refused.json()["detail"]["error"] == "collaborator_cannot_grant_owner_data_access"
+
+    narrowed = client.patch(
+        "/api/data-apps/cms", json={"data_identity": "viewer"}, headers=_auth(tokens["collab1"])
+    )
+    assert narrowed.status_code == 200, narrowed.text
+
+    ok = client.patch("/api/data-apps/cms", json={"data_identity": "owner"}, headers=_auth(tokens["owner1"]))
+    assert ok.status_code == 200, ok.text
+
+
 @pytest.mark.parametrize(
     ("principal", "code"),
     [

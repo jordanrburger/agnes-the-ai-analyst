@@ -110,6 +110,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
     "user_group_members": ["user_id", "group_id"],
     "data_app_files": ["app_id", "path"],
+    "data_app_collaborators": ["app_id", "principal_type", "principal_id"],
+    "data_app_usage_days": ["app_id", "day", "user_id"],
     "sync_state": ["table_id"],
     "instance_templates": ["key"],
     "view_ownership": ["view_name"],

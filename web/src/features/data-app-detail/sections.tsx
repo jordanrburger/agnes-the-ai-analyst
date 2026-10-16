@@ -25,7 +25,9 @@ import {
 import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
+import { Link } from '@tanstack/react-router'
 import {
+  AppLink,
   CodeBlock,
   ConfirmAction,
   FactList,
@@ -454,7 +456,7 @@ function LogsSection({
           </ClipboardButton>
           {canChat && (
             <Button asChild variant="secondary" size="small">
-              <a href={chatHref(logsChatPrompt(app, logs.data.logs))}>Debug in chat</a>
+              <AppLink href={chatHref(logsChatPrompt(app, logs.data.logs))}>Debug in chat</AppLink>
             </Button>
           )}
         </div>
@@ -1080,7 +1082,9 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
           </InfoTip>
           {ctx.canManage && (
             <span>
-              <a href="#identity">Change who the data is read as</a>
+              <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="identity">
+                Change who the data is read as
+              </Link>
             </span>
           )}
         </Block>
@@ -1108,7 +1112,11 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
       <FactList facts={facts} />
       {ctx.canManage && app.visibility === 'private' && (
         <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-          Not shared with any group yet — see <a href="#access">People &amp; access</a>.
+          Not shared with any group yet — see{' '}
+          <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="access">
+            People &amp; access
+          </Link>
+          .
         </span>
       )}
     </div>

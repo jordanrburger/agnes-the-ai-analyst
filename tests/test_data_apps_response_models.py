@@ -51,7 +51,15 @@ def _app_row(**overrides: object) -> dict:
 
 def test_data_app_out_keeps_every_field_serialize_returns():
     row = _app_row()
-    expected = {**_serialize(row, {"subdomain_base": ""}), "owner_email": "owner@example.com", "cover_url": None}
+    expected = {
+        **_serialize(row, {"subdomain_base": ""}),
+        "owner_email": "owner@example.com",
+        "cover_url": None,
+        "my_role": "owner",
+        "can_edit": True,
+        "opens_total": None,
+        "opens_unique": None,
+    }
 
     dumped = DataAppOut.model_validate(expected).model_dump()
 
@@ -64,6 +72,8 @@ def test_data_app_detail_out_keeps_drafts_and_visibility():
         **_serialize(row, {"subdomain_base": ""}),
         "owner_email": "owner@example.com",
         "visibility": "shared",
+        "my_role": "owner",
+        "can_edit": True,
         "drafts": [{"id": "draft_1", "slug": "my-app--init", "branch": "init", "state": "stopped", "url": "https://x"}],
     }
 

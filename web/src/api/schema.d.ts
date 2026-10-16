@@ -17348,10 +17348,10 @@ export interface paths {
         get: operations["list_data_app_collaborators_api_data_apps__slug__collaborators_get"];
         /**
          * Set Data App Collaborators
-         * @description Replace the app's collaborators with the listed users and groups — owner or Admin only.
+         * @description Replace the app's collaborators with the listed users and groups — owner, Admin or a collaborator.
          *
-         *     A collaborator can change the app (deploy, settings, secrets, files, tables) but never delete it,
-         *     change who it is shared with, or manage collaborators. On an app whose data identity is ``owner`` its
+         *     A collaborator can change the app (deploy, settings, secrets, files, tables), share it and manage
+         *     collaborators, but never delete it. On an app whose data identity is ``owner`` its
          *     code runs with the owner's data access, so adding a collaborator needs ``confirm_owner_data_access``
          *     (409 ``collaborator_needs_confirmation`` otherwise).
          */

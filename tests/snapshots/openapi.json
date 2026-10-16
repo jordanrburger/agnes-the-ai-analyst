@@ -79544,7 +79544,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -128818,7 +128818,7 @@
         ]
       },
       "put": {
-        "description": "Replace the app's collaborators with the listed users and groups \u2014 owner or Admin only.\n\nA collaborator can change the app (deploy, settings, secrets, files, tables) but never delete it,\nchange who it is shared with, or manage collaborators. On an app whose data identity is ``owner`` its\ncode runs with the owner's data access, so adding a collaborator needs ``confirm_owner_data_access``\n(409 ``collaborator_needs_confirmation`` otherwise).",
+        "description": "Replace the app's collaborators with the listed users and groups \u2014 owner, Admin or a collaborator.\n\nA collaborator can change the app (deploy, settings, secrets, files, tables), share it and manage\ncollaborators, but never delete it. On an app whose data identity is ``owner`` its\ncode runs with the owner's data access, so adding a collaborator needs ``confirm_owner_data_access``\n(409 ``collaborator_needs_confirmation`` otherwise).",
         "operationId": "set_data_app_collaborators_api_data_apps__slug__collaborators_put",
         "parameters": [
           {

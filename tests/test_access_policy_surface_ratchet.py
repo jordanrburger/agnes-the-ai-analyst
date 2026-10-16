@@ -775,6 +775,18 @@ EXEMPT: frozenset[str] = frozenset(
         # catalog_table_detail, fixed in this task -- applies its own
         # effective_schema post-filter after calling it. ────────────────
         "app/api/v2_schema.py::build_schema_uncached",
+        # app/services/library_app_tables.py::visible_app_tables -- lists
+        # app-owned tables (#3463) for the unified Library: view/table name,
+        # description, column NAMES, row_count and size_bytes counters, and
+        # the owning app/user. Its `get_accessible_tables` hit is the same
+        # RBAC visibility gate `/api/v2/schema` applies, narrowing which
+        # declared views the caller may even see -- not a data read. It
+        # never returns a row, a parquet, or a stored profile's
+        # min/max/sample_values/top_values; a policy on one of these tables
+        # constrains what its SQL may read when actually queried through
+        # `/api/query` (policy-wired), the same reasoning as `_metric`
+        # above.
+        "app/services/library_app_tables.py::visible_app_tables",
     }
 )
 
