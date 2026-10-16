@@ -13,6 +13,7 @@ the pre-C6 instant grant rather than a 501.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -642,7 +643,7 @@ def test_deleting_an_agent_withdraws_its_pending_shares(tmp_path, monkeypatch, p
 
 def test_decline_reason_reaches_the_owner_once_and_clears_when_seen(tmp_path, monkeypatch, pg_engine):
     sent: list[tuple[str, str]] = []
-    monkeypatch.setattr("app.services.agent_share_notify.threading.Thread", _InlineThread)
+    monkeypatch.setattr("app.services.agent_share_notify.threading", SimpleNamespace(Thread=_InlineThread))
     monkeypatch.setattr(
         "src.artifacts.share_notify.send_user_email", lambda user, subject, text, html: sent.append(("email", text))
     )
