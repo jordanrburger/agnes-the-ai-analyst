@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,7 +33,7 @@ from services.session_pipeline.lib import CONVERSATION_TURN_TYPES, parse_jsonl, 
 from services.session_processors.telemetry_merge import store_owns_file
 from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
 from src.corporate_memory.llm_client import build_memory_extractor, configured_memory_model
-from src.session_analysis.extract import extract_facets
+from src.session_analysis.extract import FacetExtractionError, extract_facets, provider_refusal
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import render_transcript
 from src.session_analysis.record import (
@@ -103,12 +104,12 @@ class MemoryCaptureIncomplete(RuntimeError):
     pass
 
 
-def _guarded_capture(thread_id: str, capture: Callable[[], CaptureStatus]) -> CaptureStatus | None:
+def _guarded_capture(thread_id: str, capture: Callable[[], CaptureStatus]) -> CaptureStatus:
     try:
         return capture()
     except Exception:
-        logger.exception("memory-signals: capture failed for analyst/%s", thread_id)
-        return None
+        logger.exception("memory-signals: could not record the capture for analyst/%s", thread_id)
+        return CaptureStatus.PENDING
 
 
 def _settle_capture(thread_id: str, status: CaptureStatus | None) -> None:
@@ -121,9 +122,9 @@ def _settle_capture(thread_id: str, status: CaptureStatus | None) -> None:
 def _pending_refs(thread_id: str, conversation_end: Any) -> list[dict[str, Any]] | None:
     try:
         pending = pending_captures("analyst", [thread_id]).get(thread_id)
-    except Exception:
+    except Exception as exc:
         logger.exception("memory-signals: could not read capture state for analyst/%s", thread_id)
-        return None
+        raise MemoryCaptureIncomplete(f"capture state for analyst/{thread_id} is unreadable") from exc
     if pending is None or pending[0] != conversation_end:
         return None
     return pending[1]
@@ -156,6 +157,8 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
     messages: list[Message] = []
     tool_names: list[str] = []
     tool_errors = 0
+    tool_names_by_id: dict[str, str] = {}
+    errors_by_name: Counter[str] = Counter()
     user_turns = 0
     timestamps: list[datetime] = []
     model: str | None = None
@@ -192,6 +195,8 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
             messages.append(Message(role="tool", content=""))
             if turn.get("is_error"):
                 tool_errors += 1
+                tool_use_id = str(turn.get("tool_use_id") or turn.get("toolUseId") or "")
+                errors_by_name[tool_names_by_id.get(tool_use_id, "unknown")] += 1
             continue
 
         msg = turn.get("message") or {}
@@ -234,8 +239,11 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
         for block in content_blocks:
             if isinstance(block, dict) and block.get("type") == "tool_use":
                 tool_names.append(str(block.get("name") or "unknown"))
+                if block.get("id"):
+                    tool_names_by_id[str(block["id"])] = tool_names[-1]
             if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error"):
                 tool_errors += 1
+                errors_by_name[tool_names_by_id.get(str(block.get("tool_use_id") or ""), "unknown")] += 1
 
     message_tuple = tuple(messages)
     transcript = render_transcript(message_tuple)
@@ -252,6 +260,7 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
         tool_call_count=len(tool_names),
         tool_names=tuple(tool_names),
         tool_error_count=tool_errors,
+        tool_error_count_by_name=dict(errors_by_name),
         # The JSONL carries no run-status field; absence of evidence is not
         # an error, so this stays clean and the LLM verdict decides.
         last_run_status=None,
@@ -403,13 +412,19 @@ class FacetsProcessor:
 
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.
-        facets = extract_facets(
-            record,
-            self._extractor,
-            model=self._model,
-            timeout_s=_call_budget(),
-            knowledge_signals=self._knowledge_signals,
-        )
+        try:
+            facets = extract_facets(
+                record,
+                self._extractor,
+                model=self._model,
+                timeout_s=_call_budget(),
+                knowledge_signals=self._knowledge_signals,
+            )
+        except FacetExtractionError as exc:
+            refusal = provider_refusal(exc, self._model)
+            if refusal is None:
+                raise
+            raise refusal from refusal.cause
         stored = repo.upsert(facets.to_row())
         if not stored:
             # See SessionFacetsRepositoryPg.upsert: a concurrent pass already

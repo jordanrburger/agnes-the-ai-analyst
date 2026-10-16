@@ -339,6 +339,28 @@ class CorpusChunksRepository:
         ).fetchall()
         return {r[0]: list(r[1]) for r in rows if r[1] is not None}
 
+    def list_missing_embeddings(self, *, after_id: str | None, limit: int) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT id, text FROM corpus_chunks "
+            "WHERE embedding IS NULL AND text IS NOT NULL AND text <> '' AND id > ? "
+            "ORDER BY id LIMIT ?",
+            [after_id or "", limit],
+        ).fetchall()
+        return [{"id": r[0], "text": r[1]} for r in rows]
+
+    def set_missing_embeddings(self, vectors: dict[str, list[float]]) -> int:
+        for embedding in vectors.values():
+            if len(embedding) != _EMBED_DIM:
+                raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(embedding)}")
+        updated = 0
+        for chunk_id, embedding in vectors.items():
+            row = self.conn.execute(
+                "UPDATE corpus_chunks SET embedding = ? WHERE id = ? AND embedding IS NULL RETURNING id",
+                [list(embedding), chunk_id],
+            ).fetchone()
+            updated += 1 if row else 0
+        return updated
+
     def search_candidates(
         self, scope: ReadScope, query: str, *, limit: int, path_prefix: str | None = None
     ) -> list[dict[str, Any]]:

@@ -68,7 +68,8 @@ def test_the_sample_is_exactly_the_declared_required_set(source_type):
 def test_the_sample_config_validates(source_type):
     """i.e. the declared required set is SUFFICIENT — a caller who supplies
     exactly what `specs` lists gets a connection, not a 400."""
-    validate_connection_config(source_type, dict(COMPLETE_CONFIGS[source_type]))
+    sample = COMPLETE_CONFIGS[source_type]
+    assert validate_connection_config(source_type, dict(sample)).items() >= sample.items()
 
 
 @pytest.mark.parametrize("source_type", connection_source_types())

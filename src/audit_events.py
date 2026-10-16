@@ -218,6 +218,16 @@ CATALOG: dict[str, AuditEvent] = {
         "session-analysis Audit view. Cataloged like session_analysis.run: it "
         "spends money (one LLM call) and overwrites the conversation's stored verdict.",
     ),
+    "session_analysis.failure_issue.filed": AuditEvent(
+        "session_analysis.failure_issue.filed",
+        "system",
+        "Session analysis filed an issue report for a recurring tool failure or capability gap.",
+    ),
+    "session_analysis.failure_issue.evidence_appended": AuditEvent(
+        "session_analysis.failure_issue.evidence_appended",
+        "system",
+        "Session analysis added newly failing conversations to its open issue for a recurring failure.",
+    ),
     "session_analysis.run": AuditEvent(
         "session_analysis.run",
         "system",
@@ -417,6 +427,9 @@ CATALOG: dict[str, AuditEvent] = {
     "rebuild_registry": AuditEvent("rebuild_registry", "mutation", "The table registry was rebuilt."),
     "register_table": AuditEvent("register_table", "mutation", "A table was registered."),
     "session.upload": AuditEvent("session.upload", "mutation", "A session file was uploaded."),
+    "session.private": AuditEvent(
+        "session.private", "mutation", "An analyst marked one of their Claude Code or Codex sessions private, erasing its content."
+    ),
     "session.retract": AuditEvent(
         "session.retract", "mutation", "An analyst removed a session transcript they had uploaded."
     ),
@@ -1244,7 +1257,7 @@ CATALOG: dict[str, AuditEvent] = {
     "connection.test": AuditEvent(
         "connection.test",
         "mutation",
-        "The server config page reported the result of a connection test an admin ran (a key or an address).",
+        "The Instance settings page reported the result of a connection test an admin ran (a key or an address).",
     ),
     "chat.session.tail_ticket_issue": AuditEvent(
         "chat.session.tail_ticket_issue",
@@ -2074,6 +2087,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin moved a semantic-layer proposal to memory: the semantic proposal closed and a memory proposal opened.",
     ),
+    "memory.evidence_superseded": AuditEvent(
+        "memory.evidence_superseded",
+        "mutation",
+        "A conversation re-read at a newer signal prompt version withdrew the proposal evidence it no longer "
+        "supports and re-pointed the rest to the new signals.",
+    ),
     "memory.source_gap_promoted": AuditEvent(
         "memory.source_gap_promoted",
         "mutation",
@@ -2302,6 +2321,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A deploy applied an app's agnes-config/tables.json declarations "
         "(task F — src/data_apps/tables_service.py::apply_tables_file).",
+    ),
+    "data_app.credentials_rotate": AuditEvent(
+        "data_app.credentials_rotate",
+        "mutation",
+        "An internal non-draft hosted app renewed its runtime and container git credentials by redeploy.",
+    ),
+    "data_app.credential_expiring": AuditEvent(
+        "data_app.credential_expiring",
+        "mutation",
+        "A hosted app credential is near expiry and was not renewed by the rotation sweep.",
     ),
     "data_app.tables_compact": AuditEvent(
         "data_app.tables_compact",
@@ -2900,6 +2929,31 @@ CATALOG: dict[str, AuditEvent] = {
         "personal_agent.settings.update",
         "mutation",
         "A user changed their personal artifact agent settings (automatic following, digest time, time zone).",
+    ),
+    "personal_agent.missed.report": AuditEvent(
+        "personal_agent.missed.report",
+        "mutation",
+        "A user reported a change their personal artifact agent judged unimportant as one it should have told them about.",
+    ),
+    "personal_agent.rule.set": AuditEvent(
+        "personal_agent.rule.set",
+        "mutation",
+        "A user's chat turn proposed a standing rule for their personal artifact agent; it takes effect only when the user confirms it (the rule text is not recorded).",
+    ),
+    "personal_agent.rule.remove": AuditEvent(
+        "personal_agent.rule.remove",
+        "mutation",
+        "A user's chat turn proposed removing a standing rule of their personal artifact agent; it takes effect only when the user confirms it.",
+    ),
+    "personal_agent.rule.confirm": AuditEvent(
+        "personal_agent.rule.confirm",
+        "mutation",
+        "A user confirmed a proposed standing rule or removal for their personal artifact agent with their own credential.",
+    ),
+    "personal_agent.rule.reject": AuditEvent(
+        "personal_agent.rule.reject",
+        "mutation",
+        "A user rejected a proposed standing rule or removal for their personal artifact agent.",
     ),
     "artifact.watch.list_all": AuditEvent(
         "artifact.watch.list_all", "read", "An admin listed every user's watches on an artifact (support)."

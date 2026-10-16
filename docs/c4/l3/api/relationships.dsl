@@ -168,6 +168,7 @@ apiSourceConnections -> snowflake "Catalog discovery" "DuckDB Snowflake extensio
 apiSourceConnections -> googleWorkspace "Per-user OAuth consent for BigQuery passthrough" "OAuth 2.0"
 apiSourceConnections -> appState "Connections; RBAC-filtered views of system tables" "SQL"
 apiSourceConnections -> apiMcpConnector "Introspects a derived MCP source's tools; PKCE for per-user source OAuth" "in-process"
+apiSourceConnections -> apiSharepointAccess "Releases a removed SharePoint connection's collections and drops its access and crawl state" "in-process"
 
 apiJiraConnector -> jira "Issue, comments, attachments, SLA fields and organizations" "REST"
 apiJiraConnector -> extracts "Monthly issue parquet and extract.duckdb" "File"

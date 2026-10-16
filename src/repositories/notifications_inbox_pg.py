@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 _COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at, resolution, resolved_by"
 
@@ -42,28 +42,53 @@ class NotificationsInboxPgRepository:
         target_id: str | None = None,
     ) -> bool:
         with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text(
-                    "INSERT INTO notifications "
-                    "(id, user_id, kind, title, body, url, target_type, target_id, event_key) "
-                    "SELECT CAST(:id AS text), CAST(:uid AS text), CAST(:kind AS text), CAST(:title AS text), "
-                    "CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), CAST(:tid AS text), CAST(:ek AS text) "
-                    "WHERE EXISTS (SELECT 1 FROM users WHERE id = :uid) "
-                    "ON CONFLICT (user_id, event_key) DO NOTHING"
-                ),
-                {
-                    "id": uuid.uuid4().hex,
-                    "uid": user_id,
-                    "kind": kind,
-                    "title": title,
-                    "body": body,
-                    "url": url,
-                    "tt": target_type,
-                    "tid": target_id,
-                    "ek": event_key,
-                },
+            return self.add_on(
+                conn,
+                user_id=user_id,
+                kind=kind,
+                title=title,
+                event_key=event_key,
+                body=body,
+                url=url,
+                target_type=target_type,
+                target_id=target_id,
             )
-            return bool(result.rowcount)
+
+    def add_on(
+        self,
+        conn: Connection,
+        *,
+        user_id: str,
+        kind: str,
+        title: str,
+        event_key: str,
+        body: str | None = None,
+        url: str | None = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
+    ) -> bool:
+        result = conn.execute(
+            sa.text(
+                "INSERT INTO notifications "
+                "(id, user_id, kind, title, body, url, target_type, target_id, event_key) "
+                "SELECT CAST(:id AS text), CAST(:uid AS text), CAST(:kind AS text), CAST(:title AS text), "
+                "CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), CAST(:tid AS text), CAST(:ek AS text) "
+                "WHERE EXISTS (SELECT 1 FROM users WHERE id = :uid) "
+                "ON CONFLICT (user_id, event_key) DO NOTHING"
+            ),
+            {
+                "id": uuid.uuid4().hex,
+                "uid": user_id,
+                "kind": kind,
+                "title": title,
+                "body": body,
+                "url": url,
+                "tt": target_type,
+                "tid": target_id,
+                "ek": event_key,
+            },
+        )
+        return bool(result.rowcount)
 
     def upsert_rolling(
         self,

@@ -417,7 +417,6 @@ def test_materialize_query_warns_on_survived_scratch_when_exception_raised(tmp_p
 
     warned: list[str] = []
     monkeypatch.setattr(sapi, "warn_if_scratch_survived", lambda path: warned.append(path))
-    monkeypatch.setattr(kbe, "warn_if_scratch_survived", sapi.warn_if_scratch_survived, raising=False)
 
     def fake_prepare(table_id, *, export_filter=None, export_timeout=None):
         return {

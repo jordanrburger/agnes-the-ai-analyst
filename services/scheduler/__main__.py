@@ -623,6 +623,18 @@ def _artifact_event_sequence_schedule() -> "str | None":
     return "every 1m"
 
 
+def _personal_agent_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no personal-agent-sweep row")
+        return None
+    return "every 1m"
+
+
 def _artifact_follow_maintenance_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -802,6 +814,30 @@ def _session_topics_schedule() -> "str | None":
     if cfg is None:
         return None
     return _seconds_to_schedule(_read_positive_int("SCHEDULER_SESSION_TOPICS_INTERVAL"))
+
+
+def _session_failure_issues_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_analysis_failure_issues_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_analysis_failure_issues_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: failed to read session_analysis.failure_issues config")
+        return None
+    return "daily 06:30"
+
+
+def _corpus_chunks_embed_schedule() -> "str | None":
+    try:
+        from src.ingest.embeddings import embedding_extra_installed
+
+        installed = embedding_extra_installed()
+    except Exception:
+        logger.exception("scheduler: could not tell whether the embeddings extra is installed")
+        return None
+    return "every 15m" if installed else None
 
 
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this
@@ -1008,6 +1044,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "session-topics-assign",
         "idempotency_key": "session-topics-assign",
     },
+    "session-failure-issues": {
+        "kind": "session-failure-issues",
+        "idempotency_key": "session-failure-issues",
+    },
+    "corpus-chunks-embed": {
+        "kind": "corpus-chunks-embed",
+        "idempotency_key": "corpus-chunks-embed",
+    },
     # Artifact expiry reminders (spec 2026-09-26 §1). Postgres only — the
     # notice outbox is a Postgres-only table; the handler also no-ops while
     # `artifacts.enabled` is off, which it reads live on every tick.
@@ -1022,6 +1066,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifact-follow-maintenance": {
         "kind": "artifact-follow-maintenance",
         "idempotency_key": "artifact-follow-maintenance",
+    },
+    "personal-agent-sweep": {
+        "kind": "personal-agent-sweep",
+        "idempotency_key": "personal-agent-sweep",
     },
     "certified-queries-check": {
         "kind": "certified-queries-check",
@@ -1350,6 +1398,7 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         # Fixed daily slot, not an interval env var — 06:15 is free (offset
         # from audit-prune 05:30 / retention-prune 05:45 above).
         ("data-app-tables-compact", "daily 06:15", "/api/data-apps/compact-tables", "POST", 600),
+        ("data-app-credential-rotate", "daily 06:30", "/api/data-apps/rotate-credentials", "POST", 600),
         # Artifacts GC (Task 8, spec §6, §18): drains the two-phase
         # blob-deletion outbox, expires reserved versions whose upload
         # never landed, and reconciles the bucket against the metadata
@@ -1543,6 +1592,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     # _session_topics_schedule) — omitted entirely when
     # session_analysis.clustering is off, same registration discipline as
     # the two facets rows above.
+    corpus_embed_sched = _corpus_chunks_embed_schedule()
+    if corpus_embed_sched is not None:
+        jobs.append(
+            (
+                "corpus-chunks-embed",
+                corpus_embed_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["corpus-chunks-embed"],
+            )
+        )
+
     topics_assign_sched = _session_topics_schedule()
     if topics_assign_sched is not None:
         jobs.append(
@@ -1553,6 +1615,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["session-topics-assign"],
+            )
+        )
+
+    failure_issues_sched = _session_failure_issues_schedule()
+    if failure_issues_sched is not None:
+        jobs.append(
+            (
+                "session-failure-issues",
+                failure_issues_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-failure-issues"],
             )
         )
 
@@ -1594,6 +1669,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifact-follow-maintenance"],
+            )
+        )
+
+    personal_agent_sweep_sched = _personal_agent_sweep_schedule()
+    if personal_agent_sweep_sched is not None:
+        jobs.append(
+            (
+                "personal-agent-sweep",
+                personal_agent_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["personal-agent-sweep"],
             )
         )
 

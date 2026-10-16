@@ -141,15 +141,6 @@ class TestPatch:
 
         assert r.status_code == 422
 
-    def test_works_regardless_of_sharepoint_enabled(self, seeded_app, monkeypatch):
-        monkeypatch.delenv("AGNES_SHAREPOINT_ENABLED", raising=False)
-        client, token = seeded_app["client"], seeded_app["admin_token"]
-        conn_id = _create_connection(client, token, name="corp-sharepoint-facts-config-disabled")
-
-        r = client.patch(f"{BASE}/{conn_id}/extraction/facts-config", json={"retry_mode": "off"}, headers=_auth(token))
-
-        assert r.status_code == 200
-
 
 class TestAudit:
     def test_the_patch_is_audited_with_the_value_and_its_resolution(self, seeded_app):

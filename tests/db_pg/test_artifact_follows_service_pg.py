@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 import sqlalchemy as sa
 
@@ -449,6 +451,17 @@ def test_manual_follow_of_expired_follow_respects_cap(env, pg_engine, monkeypatc
     assert raised.value.code == "follow_limit_reached"
 
 
+def test_manual_follow_enqueues_provisioning(env, pg_engine):
+    from src.artifacts.follows import follow_manual
+
+    pub = _artifact(env)
+    follow_manual(READER, pub["id"])
+
+    with pg_engine.connect() as conn:
+        queued = conn.execute(sa.text("SELECT payload_json FROM jobs WHERE kind = 'personal-agent-provision'")).all()
+    assert READER in [json.loads(row[0])["user_id"] for row in queued]
+
+
 def test_unfollow_cancels_earlier_recipient_events_but_not_later_ones(env, pg_engine):
     from app.api.sharing import add_artifact_user_grant
     from src.artifacts.events import assign_positions
@@ -536,3 +549,59 @@ def test_navigation_carrying_authorization_does_not_follow(env, pg_engine):
     owner = {"id": OWNER}
     headers = {**NAVIGATION, "authorization": "Bearer pat"}
     assert follow_on_open(headers=headers, actor=owner, user=owner, artifact=artifact, read_only=False) is None
+
+
+def test_person_outside_the_audience_gets_no_follow_but_their_actions_still_record_events(env, pg_engine, monkeypatch):
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.follows import follow_manual
+    from src.repositories import user_group_members_repo, user_groups_repo
+    from tests.db_pg._personal_agent_wake_util import setting_overrides
+
+    muted = user_groups_repo().create(name="Contractors", created_by="admin1")
+    user_group_members_repo().add_member(OTHER, muted["id"], source="admin", added_by="admin1")
+    setting_overrides(monkeypatch)["exclude_groups"] = ["contractors"]
+    pub = _artifact(env)
+
+    env.create_comment(actor={"id": READER}, artifact_id=pub["id"], body="Look", mentions=[OTHER])
+    env.create_comment(actor={"id": OTHER}, artifact_id=pub["id"], body="Seen")
+
+    assert pub["id"] in _follows(pg_engine, READER)
+    assert _follows(pg_engine, OTHER) == {}
+    assert len(_events(pg_engine, pub["id"], "comment")) == 2
+    with pytest.raises(ArtifactError) as raised:
+        follow_manual(OTHER, pub["id"])
+    assert raised.value.code == "personal_artifact_agent_not_available"
+    with pg_engine.connect() as conn:
+        queued = [json.loads(row[0]).get("user_id") for row in conn.execute(sa.text("SELECT payload_json FROM jobs"))]
+    assert OTHER not in queued
+
+
+def test_backfill_skipped_while_excluded_runs_after_reinclusion(env, pg_engine, monkeypatch):
+    from datetime import UTC, datetime
+
+    from src.artifacts.follows import backfill_follows, run_maintenance_job
+    from src.repositories import personal_agent_settings_repo, user_group_members_repo, user_groups_repo
+    from tests.db_pg._personal_agent_wake_util import setting_overrides
+
+    seed = _artifact(env)
+    _follow([READER], seed["id"], "open")
+    muted = user_groups_repo().create(name="Muted", created_by="admin1")
+    user_group_members_repo().add_member(READER, muted["id"], source="admin", added_by="admin1")
+    settings = setting_overrides(monkeypatch)
+    settings["exclude_groups"] = ["Muted"]
+
+    assert backfill_follows(READER, days=30, now=datetime.now(UTC)) == 0
+    assert personal_agent_settings_repo().get(READER)["backfill_state"] == "pending"
+
+    settings["exclude_groups"] = []
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM jobs WHERE kind = 'artifact-follow-backfill'"))
+    run_maintenance_job({})
+    with pg_engine.connect() as conn:
+        queued = [
+            json.loads(row[0]).get("user_id")
+            for row in conn.execute(sa.text("SELECT payload_json FROM jobs WHERE kind = 'artifact-follow-backfill'"))
+        ]
+    assert READER in queued
+    backfill_follows(READER, days=30, now=datetime.now(UTC))
+    assert personal_agent_settings_repo().get(READER)["backfill_state"] == "done"

@@ -127,7 +127,7 @@ def test_library_table_scrolls_inside_its_wrapper(open_page, seeded_app, viewpor
 
 
 def test_admin_activity_kpi_cards_wrap_inside_the_viewport(open_page, seeded_app):
-    page = open_page("/admin/activity", PHONE, seeded_app["admin_token"])
+    page = open_page("/_legacy/admin/activity", PHONE, seeded_app["admin_token"])
     page.wait_for_function("document.getElementById('kpi-events').textContent.trim() !== '—'")
 
     assert page.evaluate(_SCROLL_OVERFLOW) <= 0
@@ -196,7 +196,7 @@ def test_agent_builder_header_and_section_summary_fit_the_phone(open_page, seede
 
 
 def test_login_form_comes_first_and_footer_does_not_cover_it(open_page):
-    page = open_page("/login", PHONE, None)
+    page = open_page("/_legacy/login", PHONE, None)
     page.wait_for_selector(".login-card h2")
 
     assert page.evaluate(_SCROLL_OVERFLOW) <= 0
@@ -218,7 +218,7 @@ def test_login_form_comes_first_and_footer_does_not_cover_it(open_page):
 
 
 def test_login_keeps_the_fixed_footer_on_a_desktop_viewport(open_page):
-    page = open_page("/login", {"width": 1440, "height": 900}, None)
+    page = open_page("/_legacy/login", {"width": 1440, "height": 900}, None)
     page.wait_for_selector(".login-card h2")
 
     assert page.evaluate(_SCROLL_OVERFLOW) <= 0

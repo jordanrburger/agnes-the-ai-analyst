@@ -80,6 +80,14 @@ class CompanyDecisionsPgRepository:
         with self._engine.connect() as conn:
             return self._one(conn, decision_id)
 
+    def get_many(self, decision_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+        ids = list(dict.fromkeys(decision_ids))
+        if not ids:
+            return {}
+        stmt = sa.select(self._t).where(self._t.c.id.in_(ids))
+        with self._engine.connect() as conn:
+            return {row["id"]: dict(row) for row in conn.execute(stmt).mappings()}
+
     def list_visible(
         self,
         *,
@@ -98,8 +106,8 @@ class CompanyDecisionsPgRepository:
         stmt = sa.select(t).where(t.c.status.in_(list(statuses)))
         if domain_id is not None:
             stmt = stmt.where(t.c.domain_id == domain_id)
-        if q and q.strip():
-            like = _like(q)
+        for term in (q or "").split():
+            like = _like(term)
             stmt = stmt.where(sa.or_(t.c.title.ilike(like, escape="\\"), t.c.statement.ilike(like, escape="\\")))
         if not admin:
             reach: list[Any] = []

@@ -12,13 +12,14 @@ from pathlib import Path
 
 from scripts.ci import mq_triage
 from scripts.ci.ci_scope import MAIN_SUITE, PG_SUITE
-from scripts.ci.queue_test_record import COLLECTED, DONE
+from scripts.ci.queue_test_files import COLLECTED, DONE
 from scripts.ci.shard_files import discover
 
 DESCRIPTION = "Plan which test files a PR re-runs before it may re-enter the merge queue after failing in it."
 ARTIFACT_PREFIX = "queue-tests-"
 NO_RETEST = frozenset({mq_triage.CAUSED_BY_AHEAD, mq_triage.QUEUE_CONFLICT})
 FAILED_ONLY = frozenset({mq_triage.INFRA_CRASH, mq_triage.FLAKY_SINGLE})
+REMOVALS_READ = 20
 
 
 def node_file(node_id: str) -> str:
@@ -76,10 +77,11 @@ def universe(repo: Path) -> set[str]:
 
 
 _LATEST_REMOVAL = """
-query($owner: String!, $name: String!, $number: Int!) {
+query($owner: String!, $name: String!, $number: Int!, $removals: Int!, $before: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT], last: 1) {
+      timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT], last: $removals, before: $before) {
+        pageInfo { hasPreviousPage startCursor }
         nodes { ... on RemovedFromMergeQueueEvent { reason } }
       }
     }
@@ -89,9 +91,17 @@ query($owner: String!, $name: String!, $number: Int!) {
 
 
 def latest_removal_reason(gh: mq_triage.GitHub, number: int) -> str | None:
-    data = gh.graphql(_LATEST_REMOVAL, owner=gh.owner, name=gh.name, number=number)
-    nodes = data["repository"]["pullRequest"]["timelineItems"]["nodes"]
-    return nodes[0]["reason"].lower() if nodes else None
+    before: str | None = None
+    while True:
+        data = gh.graphql(
+            _LATEST_REMOVAL, owner=gh.owner, name=gh.name, number=number, removals=REMOVALS_READ, before=before
+        )
+        timeline = data["repository"]["pullRequest"]["timelineItems"]
+        reasons = [node["reason"].lower() for node in timeline["nodes"]]
+        reason = next((r for r in reversed(reasons) if r not in mq_triage.MANUAL_REASONS), None)
+        if reason is not None or not timeline["pageInfo"]["hasPreviousPage"]:
+            return reason
+        before = timeline["pageInfo"]["startCursor"]
 
 
 def plan(gh: mq_triage.GitHub, number: int, cfg: mq_triage.Config, repo: Path) -> tuple[bool, list[str] | None, str]:

@@ -1296,6 +1296,12 @@ def get_onboarding_enabled() -> bool:
     return bool(switch_value("onboarding"))
 
 
+def get_agnes_features_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agnes_features"))
+
+
 def get_agent_profiles_enabled() -> bool:
     """Whether the Agent profiles surface (``/agents`` builder, the
     ``/api/v1/agents*`` management + runtime API, and the ``agnes agent`` /
@@ -3257,6 +3263,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_filtered_runs_per_identity_per_hour": 300,
     "max_filtered_cache_bytes_per_artifact": 33554432,
     "viewer_results_per_query": 5,
+    "viewer_query_concurrency_per_reader": 4,
+    "viewer_query_concurrency_total": 8,
     # Floor under the author-set cadence: a document that could refresh every
     # second would turn every reader's tab into a query generator.
     "min_refresh_interval_s": 60,
@@ -3622,12 +3630,17 @@ def artifacts_object_store_credential_source() -> str:
     return _ARTIFACTS_STORE_KEYLESS_SOURCES.get(backend, "not_configured")
 
 
+def _set_or_default(raw: dict, key: str, default: Any) -> Any:
+    value = raw.get(key)
+    return default if value is None else value
+
+
 def artifacts_limits() -> dict:
     raw = dict(_artifacts_section("limits", default={}) or {})
-    out: dict = {k: int(raw.get(k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
+    out: dict = {k: int(_set_or_default(raw, k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
     ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
     out["design_systems"] = {
-        k: (list(ds_raw.get(k, d)) if isinstance(d, list) else int(ds_raw.get(k, d)))
+        k: (list if isinstance(d, list) else int)(_set_or_default(ds_raw, k, d))
         for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()
     }
     return out
@@ -4006,6 +4019,7 @@ SESSION_ANALYSIS_CLUSTERING_BOUNDS: dict[str, tuple[int, int, int]] = {
     "min_conversations": (100, 10, 100_000),
     "max_topics": (500, 2, 2000),
     "refit_interval_days": (7, 1, 365),
+    "cold_refit_interval_days": (30, 1, 3650),
     "random_seed": (42, 0, 2**31 - 1),
     "max_embed_per_run": (2000, 1, 50_000),
 }
@@ -4073,6 +4087,32 @@ def get_session_analysis_clustering_config() -> dict | None:
     resolved["refit_drift_threshold"] = max(_DRIFT_THRESHOLD_LO, min(_DRIFT_THRESHOLD_HI, drift))
 
     return resolved
+
+
+SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS: dict[str, tuple[int, int, int]] = {
+    "min_conversations": (3, 1, 10_000),
+    "min_users": (2, 1, 1_000),
+    "window_days": (14, 1, 365),
+    "max_sessions_per_update": (25, 1, 200),
+}
+
+
+def get_session_analysis_failure_issues_config() -> dict | None:
+    if get_session_analysis_config() is None:
+        return None
+    from app.switches import switch_value
+
+    if not switch_value("session_analysis_failure_issues"):
+        return None
+    return {
+        key: _clamped_int(
+            get_value("session_analysis", "failure_issues", key, default=default),
+            default=default,
+            lo=lo,
+            hi=hi,
+        )
+        for key, (default, lo, hi) in SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS.items()
+    }
 
 
 def chat_message_max_chars() -> int:

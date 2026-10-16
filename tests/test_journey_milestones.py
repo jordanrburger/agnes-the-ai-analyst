@@ -47,18 +47,25 @@ def test_mark_journey_by_email_never_raises_into_the_caller(monkeypatch):
     onboarding tick, never the message the user actually sent."""
     from app.services import journey
 
+    lookups = []
+
     def boom():
+        lookups.append("users_repo")
         raise RuntimeError("repo down")
 
     monkeypatch.setattr("src.repositories.users_repo", boom, raising=False)
-    journey.mark_journey_by_email("someone@example.com", first_asked=True)  # must not raise
+    journey.mark_journey_by_email("someone@example.com", first_asked=True)
+    assert lookups == ["users_repo"]
 
 
-def test_mark_journey_by_email_is_a_no_op_without_an_email():
+def test_mark_journey_by_email_is_a_no_op_without_an_email(monkeypatch):
     from app.services import journey
 
+    lookups = []
+    monkeypatch.setattr("src.repositories.users_repo", lambda: lookups.append("users_repo"), raising=False)
     journey.mark_journey_by_email(None, first_asked=True)
     journey.mark_journey_by_email("", first_asked=True)
+    assert lookups == []
 
 
 # --- 2. dismissing is not completing ----------------------------------------

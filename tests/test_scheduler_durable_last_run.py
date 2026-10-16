@@ -9,6 +9,7 @@ keyed enqueue jobs, audit noise + wasted requests for the HTTP jobs).
 from __future__ import annotations
 
 import json
+import logging
 
 from services.scheduler import __main__ as sched
 
@@ -49,13 +50,18 @@ def test_load_tolerates_corrupt_file(tmp_path, monkeypatch):
     assert sched._load_last_run({"a"}) == {"a": None}
 
 
-def test_persist_is_atomic_and_best_effort(tmp_path, monkeypatch):
-    # Point at a path whose parent cannot be created (a file where a dir is
-    # expected) → persist must swallow the error, not raise.
+def test_persist_is_atomic_and_best_effort(tmp_path, monkeypatch, caplog):
     blocker = tmp_path / "blocker"
     blocker.write_text("x")
     monkeypatch.setattr(sched, "_LAST_RUN_PATH", blocker / "state" / "last_run.json")
-    sched._persist_last_run({"a": "2026-01-01T00:00:00"})  # must not raise
+    with caplog.at_level(logging.WARNING, logger=sched.logger.name):
+        sched._persist_last_run({"a": "2026-01-01T00:00:00"})
+
+    warnings = [r for r in caplog.records if r.name == sched.logger.name and r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "could not persist last_run" in warnings[0].getMessage()
+    assert blocker.read_text() == "x"
+    assert sched._load_last_run({"a"}) == {"a": None}
 
 
 def test_persist_tmp_filename_is_per_process(tmp_path, monkeypatch):

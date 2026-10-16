@@ -149,7 +149,8 @@ def test_usage_breakdown_for_month_out_of_range_period_excludes_rows(repo):
 
 
 def test_empty_batch_noop(repo):
-    repo.insert_batch([])
+    assert repo.insert_batch([]) is None
+    assert repo.list_for_agent("a1") == []
 
 
 def test_list_for_agent_limit(repo):

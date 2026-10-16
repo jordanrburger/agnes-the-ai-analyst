@@ -36,6 +36,21 @@ def get_decision(user: Any, decision_id: str, *, person_credential: bool) -> dic
     return row
 
 
+def visible_predecessors(user: Any, rows: list[dict[str, Any]], *, person_credential: bool) -> dict[str, dict[str, Any]]:
+    view = visibility(user, person_credential=person_credential)
+    predecessor_ids = {row["supersedes_id"] for row in rows if row.get("supersedes_id")}
+    fetched = company_decisions_repo().get_many(predecessor_ids)
+    found = {
+        predecessor_id: predecessor if can_see(view, predecessor) else None
+        for predecessor_id, predecessor in fetched.items()
+    }
+    return {
+        row["id"]: found[row["supersedes_id"]]
+        for row in rows
+        if found.get(row.get("supersedes_id")) is not None
+    }
+
+
 def _person_row(user: Any, decision_id: str) -> dict[str, Any]:
     return get_decision(user, decision_id, person_credential=True)
 
@@ -95,6 +110,8 @@ def record(user: Any, payload: dict[str, Any], *, supersedes_id: str | None = No
     on_behalf = decider_id != actor
     if on_behalf and not user_holds_rights(decider_id, domain_id):
         raise DecisionError("decider_lacks_decision_rights", 422)
+    if on_behalf and predecessor is not None and not user_holds_rights(decider_id, predecessor["domain_id"]):
+        raise DecisionError("decider_lacks_decision_rights", 422)
     now = datetime.now(UTC)
     decided_at = _aware(payload.get("decided_at") or now)
     if decided_at > now + _FUTURE_SLACK:
@@ -130,19 +147,30 @@ def record(user: Any, payload: dict[str, Any], *, supersedes_id: str | None = No
     return created, [r["id"] for r in rejected]
 
 
+def _confirm_refusal(user: Any, row: dict[str, Any], owned: set[str] | None) -> str | None:
+    actor = person_id(user)
+    if actor is None or row["decided_by_user_id"] != actor:
+        return "not_the_decider"
+    if not owns(owned, row["domain_id"]):
+        return "decision_rights_required"
+    if row["supersedes_id"] is not None:
+        predecessor = company_decisions_repo().get(row["supersedes_id"])
+        if predecessor is not None and not owns(owned, predecessor["domain_id"]):
+            return "decision_rights_required"
+    return None
+
+
+def may_confirm(user: Any, row: dict[str, Any], owned: set[str] | None) -> bool:
+    return row["status"] == PENDING and _confirm_refusal(user, row, owned) is None
+
+
 def confirm(user: Any, decision_id: str) -> dict[str, Any]:
     row = _person_row(user, decision_id)
     actor = person_id(user)
-    if actor is None or row["decided_by_user_id"] != actor:
-        raise DecisionError("not_the_decider", 403)
-    owned = owned_domain_ids(user)
-    if not owns(owned, row["domain_id"]):
-        raise DecisionError("decision_rights_required", 403)
+    refusal = _confirm_refusal(user, row, owned_domain_ids(user))
+    if refusal is not None:
+        raise DecisionError(refusal, 403)
     repo = company_decisions_repo()
-    if row["supersedes_id"] is not None:
-        predecessor = repo.get(row["supersedes_id"])
-        if predecessor is not None and not owns(owned, predecessor["domain_id"]):
-            raise DecisionError("decision_rights_required", 403)
     try:
         confirmed = repo.confirm(decision_id)
     except DecisionStateError as exc:

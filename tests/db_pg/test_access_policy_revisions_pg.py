@@ -15,7 +15,6 @@ already owns "the migration and the model agree".
 from __future__ import annotations
 
 import threading
-import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -202,38 +201,62 @@ def _acquire_in_thread(repo, table_id: str, *, timeout: float = 5.0) -> bool:
 
 
 def test_policy_write_lock_serializes_two_writers_on_the_same_table(pg_engine, monkeypatch):
-    """Two concurrent savers of ONE table's policy never interleave: the
-    second waits for the first to commit, so "policy written" and "revision
-    appended" stay in the same order for both."""
+    import sqlalchemy as sa
+
+    from tests._wait import wait_until
+
     repo = _make_repo(pg_engine, monkeypatch)
 
     events: list[str] = []
-    events_lock = threading.Lock()
-    ready = threading.Barrier(2, timeout=15)
+    holding = threading.Event()
+    release = threading.Event()
     failures: list[BaseException] = []
 
-    def _worker(name: str) -> None:
-        try:
-            ready.wait()
-            with repo.policy_write_lock("orders"):
-                with events_lock:
-                    events.append(f"enter:{name}")
-                time.sleep(0.2)
-                with events_lock:
-                    events.append(f"exit:{name}")
-        except BaseException as exc:  # pragma: no cover - surfaced below
-            failures.append(exc)
+    def _guarded(body):
+        def run() -> None:
+            try:
+                body()
+            except BaseException as exc:  # noqa: BLE001
+                failures.append(exc)
 
-    threads = [threading.Thread(target=_worker, args=(n,), daemon=True) for n in ("a", "b")]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(20)
+        return run
+
+    def _hold() -> None:
+        with repo.policy_write_lock("orders"):
+            events.append("enter:a")
+            holding.set()
+            release.wait(15)
+            events.append("exit:a")
+
+    def _contend() -> None:
+        with repo.policy_write_lock("orders"):
+            events.append("enter:b")
+
+    def _queued_advisory_locks() -> int:
+        with repo._engine.connect() as probe:
+            return probe.execute(
+                sa.text(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+                    "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+                )
+            ).scalar()
+
+    holder = threading.Thread(target=_guarded(_hold), daemon=True)
+    holder.start()
+    assert holding.wait(15), "the holder never acquired the lock"
+    contender = threading.Thread(target=_guarded(_contend), daemon=True)
+    contender.start()
+    try:
+        wait_until(lambda: _queued_advisory_locks() == 1, timeout=10)
+        assert events == ["enter:a"]
+    finally:
+        release.set()
+        holder.join(20)
+        contender.join(20)
 
     assert not failures, failures
-    assert not any(t.is_alive() for t in threads), "a writer never got the lock"
-    # Intervals must not overlap — whoever entered first also exited first.
-    assert [e.split(":")[0] for e in events] == ["enter", "exit", "enter", "exit"], events
+    assert not holder.is_alive() and not contender.is_alive(), "a writer never got the lock"
+    assert events == ["enter:a", "exit:a", "enter:b"]
 
 
 def test_policy_write_lock_does_not_block_a_different_table(pg_engine, monkeypatch):

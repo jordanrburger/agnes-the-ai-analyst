@@ -644,8 +644,6 @@ class IssueReportsPgRepository:
     ) -> dict[str, Any]:
         """Apply one inbound snapshot from the external tracker, atomically.
 
-        ``reason`` is ``"applied"``, ``"stale"`` or ``"unknown_issue"``.
-
         **Removals apply whatever the fence decides**, and last, after this
         snapshot's own comments are in. A removal is monotonic — the tracker
         never gives a deleted id back — so there is no ordering for the fence
@@ -675,8 +673,6 @@ class IssueReportsPgRepository:
         column's note in ``src/models/issue_reports.py``.
         """
         with self._engine.begin() as conn:
-            # The ticket the report points at BEFORE this snapshot, which the
-            # UPDATE below may overwrite: what a removal is checked against.
             # Locked, so no unlink or refile can land between this read and
             # the removals; the report first, the order every writer of these
             # rows takes (`clear_external_link`, `mark_upload_external`).
@@ -698,7 +694,15 @@ class IssueReportsPgRepository:
                     issue_id,
                     external_key or "unnamed",
                 )
-                return self._not_applied("stale")
+                return self._not_applied("resolved_unlinked")
+            if prior_key is not None and external_key is not None and external_key != prior_key:
+                logger.warning(
+                    "support change for %s from %s ignored: the report is linked to %s",
+                    issue_id,
+                    external_key,
+                    prior_key,
+                )
+                return self._not_applied("other_ticket", linked_key=prior_key)
             previous = (
                 {"status": prior["status"], "replies_closed": prior["external_replies_closed"]} if prior else None
             )
@@ -769,27 +773,25 @@ class IssueReportsPgRepository:
                 },
             ).rowcount
             if not applied:
-                exists = conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id"), {"id": issue_id}).scalar()
-                outcome: dict[str, Any] = self._not_applied("stale" if exists else "unknown_issue")
+                outcome: dict[str, Any] = self._not_applied("stale" if prior else "unknown_issue")
             else:
                 outcome = {
                     **self._apply_snapshot_comments(conn, issue_id, comments),
                     "previous": previous,
                     "current": current,
                 }
-            outcome["attachments_removed"], files = self._apply_removals(
-                conn, issue_id, removed_attachments, external_key, prior_key
-            )
+            outcome["attachments_removed"], files = self._apply_removals(conn, issue_id, removed_attachments)
         # After the commit, never inside it: a rollback would otherwise leave
         # a row that still says the bytes are here with the bytes gone.
         unlink_removed_files(issue_id, files)
         return outcome
 
     @staticmethod
-    def _not_applied(reason: str) -> dict[str, Any]:
+    def _not_applied(reason: str, *, linked_key: str | None = None) -> dict[str, Any]:
         return {
             "applied": False,
             "reason": reason,
+            "linked_key": linked_key,
             "comments_added": 0,
             "attachments_added": 0,
             "last_new_support_comment_id": None,
@@ -922,9 +924,7 @@ class IssueReportsPgRepository:
         }
 
     @staticmethod
-    def _apply_removals(
-        conn: Any, issue_id: str, external_ids: Sequence[str], external_key: str | None, current_key: str | None
-    ) -> tuple[int, list[tuple[str, str]]]:
+    def _apply_removals(conn: Any, issue_id: str, external_ids: Sequence[str]) -> tuple[int, list[tuple[str, str]]]:
         """Tombstone every file support removed, on THIS report only.
 
         Returns how many rows were newly removed, and EVERY removed row the
@@ -944,12 +944,6 @@ class IssueReportsPgRepository:
         file, and must not lose it to this push.
         """
         if not external_ids:
-            return 0, []
-        # **Only from the ticket the report points at now.** A tracker id is
-        # that ticket's; after an unlink and a refile, a late push from the
-        # old ticket must not tombstone (or teach the report) ids the new one
-        # may reuse. A push naming no key is taken as the current ticket's.
-        if external_key is not None and current_key is not None and external_key != current_key:
             return 0, []
         params = {"issue": issue_id, "ids": list(external_ids)}
         # Remembered on the report, for an upload whose tracker id is not
@@ -1127,11 +1121,15 @@ class IssueReportsPgRepository:
             ).first()
         return (int(row[0]), int(row[1])) if row else (0, 0)
 
-    def mark_attachment_error(self, attachment_id: str, *, error: str | None) -> None:
+    def mark_attachment_error(self, attachment_id: str, *, error: str | None) -> bool:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE issue_comment_attachments SET fetch_error = :err WHERE id = :id"),
-                {"id": attachment_id, "err": error},
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_comment_attachments SET fetch_error = :err WHERE id = :id AND stored_path IS NULL"
+                    ),
+                    {"id": attachment_id, "err": error},
+                ).rowcount
             )
 
     # -- uploads: the files a reporter attached to their OWN comment ----

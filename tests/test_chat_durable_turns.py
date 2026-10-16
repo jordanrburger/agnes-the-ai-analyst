@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
@@ -490,7 +491,7 @@ def test_a_shutdown_budget_that_expires_after_the_flag_leaves_it_for_the_success
     fake = durable(mgr._repo)
 
     async def slow_teardown(sandbox_id):
-        await asyncio.sleep(30)
+        await asyncio.Event().wait()
 
     monkeypatch.setattr(mgr, "_terminate_within_deadline", slow_teardown)
 
@@ -907,42 +908,44 @@ def test_cleanup_after_a_successor_took_over_leaves_the_successors_reference_alo
 
 
 def test_a_blocked_renewal_fences_the_session_once_the_lease_has_lapsed(tmp_path, durable, monkeypatch):
-    import time
-
     provider = VerifyingProvider()
     mgr = _manager(tmp_path, provider)
     fake = durable(mgr._repo)
     monkeypatch.setattr(durable_turns, "OPERATION_TIMEOUT_SECONDS", 0.05)
+    release = threading.Event()
+    returned: list[bool] = []
 
     def blocked(*args, **kwargs):
-        time.sleep(0.4)
+        release.wait(5)
+        returned.append(True)
         return True
 
     async def run():
         session, _ws, live = await _open(mgr)
         fake.renew_owner = blocked
         live.owner_renewed_at -= 10_000
-        started = time.monotonic()
         await mgr._durable.renew(session.id, live)
-        return live.fenced, session.id in mgr._live, time.monotonic() - started
+        result = (live.fenced, session.id in mgr._live, returned == [])
+        release.set()
+        return result
 
-    fenced, hosted, elapsed = asyncio.run(run())
-    assert (fenced, hosted) == (True, False)
-    assert elapsed < 0.35
+    fenced, hosted, renewal_still_blocked = asyncio.run(run())
+    assert (fenced, hosted, renewal_still_blocked) == (True, False, True)
     for handle in provider.spawned:
         handle.emit_eof()
 
 
 def test_a_blocked_finalization_does_not_block_the_event_loop_and_writes_nothing(tmp_path, durable, monkeypatch):
-    import time
-
     provider = VerifyingProvider()
     mgr = _manager(tmp_path, provider)
     fake = durable(mgr._repo)
     monkeypatch.setattr(durable_turns, "OPERATION_TIMEOUT_SECONDS", 0.05)
+    release = threading.Event()
+    returned: list[bool] = []
 
     def blocked(*args, **kwargs):
-        time.sleep(0.4)
+        release.wait(5)
+        returned.append(True)
         raise RuntimeError("never committed")
 
     monkeypatch.setattr(fake, "finalize_outcome", blocked)
@@ -950,22 +953,16 @@ def test_a_blocked_finalization_does_not_block_the_event_loop_and_writes_nothing
     async def run():
         session, _ws, live = await _open(mgr)
         await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
-        ticks = 0
         live.handle.emit({"type": "assistant_message", "content": "an answer"})
-
-        async def ticker():
-            nonlocal ticks
-            while live.turn_in_flight:
-                ticks += 1
-                await asyncio.sleep(0.01)
-
-        await asyncio.wait_for(ticker(), 5)
+        assert await _wait_until(lambda: not live.turn_in_flight)
+        finalizer_still_blocked = returned == []
         rows = [m.role for m in mgr._repo.list_messages(session.id)]
+        release.set()
         await _stop(mgr, provider)
-        return ticks, rows
+        return finalizer_still_blocked, rows
 
-    ticks, rows = asyncio.run(run())
-    assert ticks >= 2
+    finalizer_still_blocked, rows = asyncio.run(run())
+    assert finalizer_still_blocked
     assert rows == ["user"]
 
 
@@ -1005,16 +1002,15 @@ def test_a_crash_whose_old_sandbox_cannot_be_verified_stops_before_spawning_or_r
 def test_a_finalizer_delayed_past_the_deadline_still_wins_over_a_done_that_arrives_meanwhile(
     tmp_path, durable, monkeypatch
 ):
-    import time
-
     provider = VerifyingProvider()
     mgr = _manager(tmp_path, provider)
     fake = durable(mgr._repo)
     monkeypatch.setattr(durable_turns, "OPERATION_TIMEOUT_SECONDS", 0.05)
     real = fake.finalize_outcome
+    release = threading.Event()
 
     def slow(*args, **kwargs):
-        time.sleep(0.3)
+        release.wait(5)
         return real(*args, **kwargs)
 
     monkeypatch.setattr(fake, "finalize_outcome", slow)
@@ -1024,9 +1020,12 @@ def test_a_finalizer_delayed_past_the_deadline_still_wins_over_a_done_that_arriv
         await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
         live.handle.emit({"type": "assistant_message", "content": "a late answer"})
         live.handle.emit({"type": "done"})
-        await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
-        await _wait_until(lambda: fake.turn(session.id, "t1")["outcome"] is not None)
-        await asyncio.sleep(0.1)
+        assert await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        outcome_before_the_finalizer = fake.turn(session.id, "t1")["outcome"]
+        release.set()
+        assert await _wait_until(lambda: not mgr._durable._finalizing)
+        assert await _wait_until(lambda: fake.turn(session.id, "t1")["outcome"] is not None)
+        assert outcome_before_the_finalizer is None
         turn = dict(fake.turn(session.id, "t1"))
         await _stop(mgr, provider)
         return turn
@@ -1037,15 +1036,14 @@ def test_a_finalizer_delayed_past_the_deadline_still_wins_over_a_done_that_arriv
 
 
 def test_a_finalizer_that_fails_after_done_leaves_the_turn_failed_not_pending(tmp_path, durable, monkeypatch):
-    import time
-
     provider = VerifyingProvider()
     mgr = _manager(tmp_path, provider)
     fake = durable(mgr._repo)
     monkeypatch.setattr(durable_turns, "OPERATION_TIMEOUT_SECONDS", 0.05)
+    release = threading.Event()
 
     def slow_failure(*args, **kwargs):
-        time.sleep(0.3)
+        release.wait(5)
         raise RuntimeError("database went away")
 
     monkeypatch.setattr(fake, "finalize_outcome", slow_failure)
@@ -1055,7 +1053,9 @@ def test_a_finalizer_that_fails_after_done_leaves_the_turn_failed_not_pending(tm
         await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
         live.handle.emit({"type": "assistant_message", "content": "an answer"})
         live.handle.emit({"type": "done"})
-        await _wait_until(lambda: fake.turn(session.id, "t1")["outcome"] is not None)
+        assert await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        release.set()
+        assert await _wait_until(lambda: fake.turn(session.id, "t1")["outcome"] is not None)
         turn = dict(fake.turn(session.id, "t1"))
         await _stop(mgr, provider)
         return turn
@@ -1115,15 +1115,14 @@ def test_a_takeover_closes_a_turn_that_ended_without_an_outcome(tmp_path, durabl
 
 
 def test_releasing_a_chat_cancels_and_forgets_its_pending_finalizations(tmp_path, durable, monkeypatch):
-    import time
-
     provider = VerifyingProvider()
     mgr = _manager(tmp_path, provider)
     fake = durable(mgr._repo)
     monkeypatch.setattr(durable_turns, "OPERATION_TIMEOUT_SECONDS", 0.05)
+    release = threading.Event()
 
     def blocked(*args, **kwargs):
-        time.sleep(0.3)
+        release.wait(5)
         raise RuntimeError("never committed")
 
     monkeypatch.setattr(fake, "finalize_outcome", blocked)
@@ -1136,6 +1135,7 @@ def test_releasing_a_chat_cancels_and_forgets_its_pending_finalizations(tmp_path
         tracked = len(mgr._durable._finalizing)
         await mgr._durable.release_chat(session.id)
         left = dict(mgr._durable._finalizing)
+        release.set()
         await _stop(mgr, provider)
         return tracked, left
 
@@ -1234,26 +1234,32 @@ def test_recovery_announces_the_outcome_it_actually_wrote(tmp_path, durable):
     assert [(f["turn_id"], f.get("outcome")) for f in frames] == [("t1", "failed"), ("t2", None)]
 
 
-def test_a_finalizer_that_commits_after_the_deadline_announces_its_outcome_as_late(tmp_path, durable, monkeypatch):
-    import time
-
+def test_a_finalizer_that_commits_after_the_deadline_announces_its_outcome_as_late(
+    tmp_path, durable, monkeypatch, caplog
+):
     provider = VerifyingProvider()
     mgr = _manager(tmp_path, provider)
     fake = durable(mgr._repo)
     monkeypatch.setattr(durable_turns, "OPERATION_TIMEOUT_SECONDS", 0.05)
     real = fake.finalize_outcome
+    release = threading.Event()
 
     def slow(*args, **kwargs):
-        time.sleep(0.3)
+        release.wait(5)
         return real(*args, **kwargs)
 
     monkeypatch.setattr(fake, "finalize_outcome", slow)
+
+    def _deadline_passed() -> bool:
+        return any("recording the outcome of turn t1" in r.getMessage() for r in caplog.records)
 
     async def run():
         session, ws, live = await _open(mgr)
         await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
         live.handle.emit({"type": "assistant_message", "content": "a late answer"})
-        await _wait_until(lambda: any(f.get("late") for f in ws.sent))
+        assert await _wait_until(_deadline_passed)
+        release.set()
+        assert await _wait_until(lambda: any(f.get("late") for f in ws.sent))
         late = [f for f in ws.sent if f.get("type") == "turn_state" and f.get("late")]
         await _stop(mgr, provider)
         return late

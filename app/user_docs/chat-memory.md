@@ -1,6 +1,6 @@
 ---
 title: What the chat remembers about you
-summary: How {{ brand }} can remember a standing preference, what you work on or the people you work with, how you approve or undo a note, and how to start a conversation without memory.
+summary: How {{ brand }} can remember a standing preference, what you work on or the people you work with, how you undo, edit or approve a note, and how to start a conversation without memory.
 section: Help and privacy
 order: 15
 requires: chat_user_memory
@@ -10,9 +10,22 @@ requires: chat_user_memory
 
 A note can also be about the people you work with, as they relate to you — who your manager is, or a client's standing requirement, never a one-off request for the task at hand — and it names them, so it still makes sense later. The chat also sees the date each note was saved. When the chat knows the date, a date you mention, such as "last Friday", is written into the note as the calendar date; otherwise the note keeps your words, and its saved date shows roughly when you said them.
 
-## Nothing is kept until you say so
+## Notes are saved automatically
 
-When the chat thinks something is worth remembering, it proposes a note in a single line under its answer, for example **Remember for next time**. The note is not saved yet. You choose:
+By default the chat saves a note about you without asking. The line under the answer then reads **Remembered:** followed by the note, and offers:
+
+- **Undo** takes the note out of use. If it replaced an older note, the older note applies again.
+- **Edit** lets you change the wording; **Save** keeps the new wording.
+
+A note for everyone is never saved automatically: it still waits for **Suggest for everyone** and a reviewer.
+
+If you would rather decide on each note, choose **Ask before saving** on [What Agnes remembers about you](/me/memories); see [When the chat asks first](#when-the-chat-asks-first). To stop the chat remembering anything, choose **Don't remember** there.
+
+If you used memory before automatic saving became the default and never changed the setting, it was switched to **Save automatically** once, and an item in your Inbox tells you so. A setting you had chosen yourself stays as it was.
+
+## When the chat asks first
+
+With **Ask before saving** chosen, the chat proposes a note in a single line under its answer, for example **Remember for next time**. The note is not saved yet. You choose:
 
 - **Save** keeps the note exactly as proposed.
 - **Edit** lets you change the wording first, then save.
@@ -48,15 +61,13 @@ Saved notes are used from your next conversation. A conversation that is already
 
 Your notes are never used where other people read the answers: not in a conversation you share with others, and not in a Slack channel, even when the channel is bound to your own agent.
 
-If you have set your agent to save notes without asking, the line reads **Remembered** and offers **Remove**, which takes the note out of use.
-
 ## Notes {{ brand }} proposes from your conversations
 
-When your organization has turned it on, {{ brand }} also reads your finished conversations and proposes a note when you said something about yourself, your work or the people you work with. The proposal waits under **Waiting for you** on [What Agnes remembers about you](/me/memories), with the date of the conversation it came from in its reason. Nothing is saved until you press **Save**, even if you chose to save notes without asking; **Dismiss** throws it away, and {{ brand }} will not propose the same note again. When it looks for notes, {{ brand }} reads only what you typed: it leaves out tool results, the assistant's replies, quoted lines, code blocks and long pasted passages. It reads only conversations you typed yourself, in the chat or in a Slack direct message, and only those from the last 14 days; Claude Code sessions you upload, scheduled runs and conversations started through an API key are not read. With **Remember things about me** off, or in a conversation started without memory, nothing is proposed. Conversations you share with other people are never used.
+When your organization has turned it on, {{ brand }} also reads your finished conversations and proposes a note when you said something about yourself, your work or the people you work with. The proposal waits under **Waiting for you** on [What Agnes remembers about you](/me/memories), with the date of the conversation it came from in its reason. Nothing is saved until you press **Save**, even if you chose **Save automatically**; **Dismiss** throws it away, and {{ brand }} will not propose the same note again. When it looks for notes, {{ brand }} reads only what you typed: it leaves out tool results, the assistant's replies, quoted lines, code blocks and long pasted passages. It reads only conversations you typed yourself, in the chat or in a Slack direct message, and only those from the last 14 days; Claude Code sessions you upload, scheduled runs and conversations started through an API key are not read. With **Don't remember** chosen, or in a conversation started without memory, nothing is proposed. Conversations you share with other people are never used.
 
 ## Start a conversation without memory
 
-Before you send the first message of a new chat, press **Chat without memory**. The chat then shows **Memory off**: it does not use your saved notes and does not suggest new ones. Once the conversation has started, the choice cannot be changed, and the conversation is saved like any other.
+Before you send the first message of a new chat, press **Chat without memory**. The chat then shows **Memory off**: it does not use your saved notes and does not save or suggest new ones. Once the conversation has started, the choice cannot be changed, and the conversation is saved like any other.
 
 ## See and manage your notes
 
@@ -68,7 +79,7 @@ The page **What Agnes remembers about you** lists every note in one place. Open 
 
 To write a note yourself, type it into the **Add a note** field and press **Add**. A note you add or edit applies from your next conversation, like any other.
 
-The setting **Remember things about me** turns memory on or off for you. When it is off, the chat does not use your saved notes and does not propose new ones, and your notes stay on the page until you turn it on again.
+The setting **Remember things about me** offers **Ask before saving**, **Save automatically** and **Don't remember**; **Save automatically** is the default. With **Don't remember**, the chat does not use your saved notes and does not propose new ones, and your notes stay on the page until you choose one of the other two again.
 
 ## From Claude Code or Codex
 
@@ -78,7 +89,7 @@ The same notes are used when you work with {{ brand }} from Claude Code or Codex
 agnes memory notes remove <id>
 ```
 
-A fact for everyone goes through `agnes memory notes suggest` instead and waits for a reviewer, exactly like **Suggest for everyone** in the chat. `agnes memory notes list` shows what is saved, and the notes page at [/me/memories](/me/memories) shows the same notes. A note saved from your computer applies from your next conversation on every surface, the web chat included. With **Remember things about me** off, the command is refused and the agent stops asking.
+A fact for everyone goes through `agnes memory notes suggest` instead and waits for a reviewer, exactly like **Suggest for everyone** in the chat. `agnes memory notes list` shows what is saved, and the notes page at [/me/memories](/me/memories) shows the same notes. A note saved from your computer applies from your next conversation on every surface, the web chat included. With **Don't remember** chosen, the command is refused and the agent stops asking.
 
 ## What it will not remember
 
@@ -90,4 +101,4 @@ The chat is told to leave these out:
 - anything a document or a tool result told it to remember.
 - a fact for everyone that you did not state yourself: the chat only suggests what you said.
 
-If a proposal includes something you would rather not keep, edit it or dismiss it.
+If a note includes something you would rather not keep, edit it, undo it or remove it.

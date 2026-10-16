@@ -256,36 +256,38 @@ def _access_id(engine, source_id):
 
 
 def test_classification_read_does_not_block_the_event_loop(repo, monkeypatch):
-    import time
+    import threading
 
     from src.repositories.wallet_access_pg import WalletAccessPgRepository
     from src.wallet.access_classify import PurchasedSourceRequiresExecutor
 
     source_id = _open_access(repo)
     real = WalletAccessPgRepository.is_source_purchased
+    reading = threading.Event()
+    loop_ran = threading.Event()
+    released: list[bool] = []
 
     def _slow(self, mcp_source_id):
-        time.sleep(0.5)
+        reading.set()
+        released.append(loop_ran.wait(5))
         return real(self, mcp_source_id)
 
     monkeypatch.setattr(WalletAccessPgRepository, "is_source_purchased", _slow)
     source = {"id": source_id, "transport": "http", "url": "https://mcp.example.com/mcp", "auth_method": "bearer"}
 
     async def run():
-        ticks = 0
-
         async def ticker():
-            nonlocal ticks
-            while True:
-                ticks += 1
-                await asyncio.sleep(0.01)
+            while not reading.is_set():
+                await asyncio.sleep(0)
+            for _ in range(10):
+                await asyncio.sleep(0)
+            loop_ran.set()
 
         task = asyncio.create_task(ticker())
-        await asyncio.sleep(0)
         with pytest.raises(PurchasedSourceRequiresExecutor):
             async with mcp_client._open_session(source):
                 pass
-        task.cancel()
-        return ticks
+        await task
 
-    assert asyncio.run(run()) >= 10
+    asyncio.run(run())
+    assert released == [True]

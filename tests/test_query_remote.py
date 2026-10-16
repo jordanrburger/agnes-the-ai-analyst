@@ -47,7 +47,7 @@ def test_accumulate_exact_limit_does_not_raise():
     """Exactly hitting the limit is allowed (rejection is strictly over)."""
     limit = 4 * 1024**3
     accumulate_session_bq_bytes("sess3", 4 * 1024**3, limit_bytes=limit)
-    # No exception raised — equal is still allowed
+    assert _per_session_bq_bytes["sess3"] == limit
 
 
 def test_separate_sessions_tracked_independently():
@@ -63,7 +63,8 @@ def test_separate_sessions_tracked_independently():
 def test_zero_limit_disables_cap():
     """Setting limit_bytes=0 disables the cap (no exception on any scan size)."""
     accumulate_session_bq_bytes("sess4", 100 * 1024**3, limit_bytes=0)
-    # No exception raised
+    accumulate_session_bq_bytes("sess4", 100 * 1024**3, limit_bytes=0)
+    assert _per_session_bq_bytes["sess4"] == 200 * 1024**3
 
 
 # ---------------------------------------------------------------------------

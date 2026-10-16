@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -37,6 +38,20 @@ class SlotLost(RuntimeError):
     pass
 
 
+def while_connection_exists(handler: Callable[[dict], Any]) -> Callable[[dict], Any]:
+    @functools.wraps(handler)
+    def run(payload: dict) -> Any:
+        from src.repositories import source_connections_repo
+
+        connection_id = str(payload["connection_id"])
+        if source_connections_repo().get(connection_id) is None:
+            logger.info("sharepoint job skipped: connection %s is gone", connection_id)
+            return {"status": "connection_removed", "connection_id": connection_id}
+        return handler(payload)
+
+    return run
+
+
 async def _hold_slot_while(backend: Any, holder: str, work: Coroutine[Any, Any, Any]) -> Any:
     task = asyncio.ensure_future(work)
     while True:
@@ -50,6 +65,7 @@ async def _hold_slot_while(backend: Any, holder: str, work: Coroutine[Any, Any, 
             raise SlotLost(f"walk slot moved away from {holder}")
 
 
+@while_connection_exists
 def run_sp_acl_walk(payload: dict) -> dict | Deferred:
     from app.coordination import coordination
     from connectors.sharepoint.access.walk import run_walk_slice
@@ -123,6 +139,7 @@ def enqueue_catchup_extraction(connection_id: str) -> None:
     )
 
 
+@while_connection_exists
 def run_sp_membership_refresh(payload: dict) -> dict | Deferred:
     from connectors.sharepoint.access.memberships import connection_sites
 
@@ -142,6 +159,7 @@ def run_sp_membership_refresh(payload: dict) -> dict | Deferred:
     return Deferred(run_after=datetime.now(UTC) + CHAIN_INTERVAL)
 
 
+@while_connection_exists
 def run_sp_membership_part(payload: dict) -> dict:
     from connectors.sharepoint.access.memberships import refresh_part
 
@@ -188,6 +206,7 @@ def enqueue_membership_refresh(connection_id: str, *, once: bool = False) -> dic
     return result
 
 
+@while_connection_exists
 def run_sp_delta(payload: dict) -> dict | Deferred:
     try:
         return _run_sp_delta(str(payload["connection_id"]), str(payload["drive_id"]))
@@ -249,6 +268,7 @@ def _path_phase_inline(connection_id: str, drive_id: str) -> dict:
     return stats
 
 
+@while_connection_exists
 def run_sp_content_delta(payload: dict) -> dict | Deferred:
     from connectors.sharepoint.content_delta import run_content_delta
 
@@ -267,6 +287,7 @@ def run_sp_content_delta(payload: dict) -> dict | Deferred:
     return result
 
 
+@while_connection_exists
 def run_sp_acl_refresh(payload: dict) -> dict:
     from connectors.sharepoint.access.acl_refresh import run_acl_refresh
 
@@ -286,6 +307,7 @@ def run_sp_acl_refresh(payload: dict) -> dict:
         publish_invalidation()
 
 
+@while_connection_exists
 def run_sp_reconcile(payload: dict) -> dict:
     from connectors.sharepoint.access.reconcile import run_reconcile
 

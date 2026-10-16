@@ -1266,6 +1266,16 @@ def data_app_create(slug: str, name: str, description: str = "") -> dict:
     the user picks "Publish". Deploying an empty repo fails with
     ``deploy_empty_repo``.
 
+    The `git_url` returned here never carries a credential. To push from
+    outside the chat sandbox, ask `data_app_git_credential`: a PAT client
+    (agnes CLI, or a local agnes MCP server signed in with a PAT) or the
+    browser gets a URL with a push credential valid for 24 hours, limited
+    to this app's repository; one minted by a PAT is revoked with that PAT. An MCP client
+    connected through OAuth (a connector) gets a URL without a credential;
+    git asks for credentials: any username and the user's Agnes personal
+    access token as the password, or the git credential helper. Never ask
+    the user to paste the token into chat.
+
     Args:
         slug:        URL-safe id, unique per instance (``[a-z0-9-]``).
         name:        Human-readable title shown in the UI.
@@ -1297,8 +1307,19 @@ def data_app_create_draft(slug: str, branch: str = "init") -> dict:
     Returns ``{"id", "slug", "branch", "git_clone_url"}`` — the draft's slug and
     the clone URL. From a chat sandbox the URL is the credential-free relay
     (``$AGNES_SERVER_BASE/data-apps.git/<slug>``) and no push credential is
-    minted; from any other client it embeds a 24-hour push credential. Mirrors
+    minted. Mirrors
     ``POST /api/data-apps/{slug}/drafts`` and ``agnes app draft create``.
+
+    From a PAT client (agnes CLI, or a local agnes MCP server signed in with a PAT) or the browser,
+    the URL embeds a push credential valid for 24 hours, limited to this app's
+    repository. A credential minted by a PAT is revoked with that PAT.
+
+    From an MCP client connected through OAuth (a connector), the URL
+    has no embedded credential and no push credential is minted. Git asks for
+    credentials: use any username and your Agnes personal access token as the
+    password, or store it in your git credential helper. Alternatively, run
+    `agnes app git-credential <slug>` in a terminal. Never ask the user to paste
+    the token into chat.
     """
     try:
         return api_post_json(f"/api/data-apps/{slug}/drafts", {"branch": branch})
@@ -1331,7 +1352,7 @@ def data_app_delete_draft(slug: str, draft_slug: str) -> dict:
 
 @tool(read_only=False)
 def data_app_git_credential(slug: str) -> dict:
-    """Mint a fresh git push credential for a data app — app owner or Admin only.
+    """Get the git clone URL for a data app — app owner or Admin only.
 
     From a chat sandbox this mints nothing and returns the credential-free
     relay URL (``$AGNES_SERVER_BASE/data-apps.git/<slug>``), so a push token
@@ -1341,14 +1362,20 @@ def data_app_git_credential(slug: str) -> dict:
         slug: The app's slug (a prod app; drafts push through the same
               parent-repo credential).
 
-    Returns ``{"git_clone_url": "..."}`` with an embedded, time-scoped push
-    credential. Mirrors ``POST /api/data-apps/{slug}/git-credential`` and
+    Returns ``{"git_clone_url": "..."}``. Mirrors
+    ``POST /api/data-apps/{slug}/git-credential`` and
     ``agnes app git-credential``.
 
-    For clients outside the chat sandbox (an analyst's own machine, an
-    external MCP client) the URL embeds a live 24-hour push credential,
-    pinned to the app's slug, usable for git only, and dead with the token
-    that minted it. Revoke the parent PAT if a transcript leaks.
+    From a PAT client (agnes CLI, or a local agnes MCP server signed in with a PAT) or the browser,
+    the URL embeds a push credential valid for 24 hours, limited to this app's
+    repository. A credential minted by a PAT is revoked with that PAT.
+
+    From an MCP client connected through OAuth (a connector), the URL
+    has no embedded credential and no push credential is minted. Git asks for
+    credentials: use any username and your Agnes personal access token as the
+    password, or store it in your git credential helper. Alternatively, run
+    `agnes app git-credential <slug>` in a terminal. Never ask the user to paste
+    the token into chat.
     """
     try:
         return api_post_json(f"/api/data-apps/{slug}/git-credential", {})

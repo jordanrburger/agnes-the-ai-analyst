@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 import secrets
 import time
+import uuid
 from dataclasses import asdict, dataclass
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -158,20 +159,77 @@ def reset_notebook(agent_id: str) -> None:
     agent_memories_repo().delete_for_agent(agent_id)
 
 
-def read_notebook(agent_id: str) -> Notebook:
-    from app.api.kai import _active_notes_in_budget
+class NotebookNotDelivered(RuntimeError):
+    pass
+
+
+def note_ids(agent_id: str) -> set[str]:
+    from src.repositories import agent_memories_repo
+
+    return {str(note["id"]) for note in agent_memories_repo().list_for_agent(agent_id)}
+
+
+def active_note_count(agent_id: str) -> int:
+    from src.repositories import agent_memories_repo
+
+    return len(agent_memories_repo().list_active(agent_id))
+
+
+def backdate_notes(ids: set[str], moment: datetime) -> int:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    if not ids:
+        return 0
+    statement = sa.text("UPDATE agent_memories SET created_at = :moment WHERE id IN :ids").bindparams(
+        sa.bindparam("ids", expanding=True)
+    )
+    with get_engine().begin() as conn:
+        return int(conn.execute(statement, {"moment": moment, "ids": sorted(ids)}).rowcount or 0)
+
+
+def next_conversation(user: BenchUser) -> Any:
+    from app.chat.types import ChatSession, Surface
+
+    return ChatSession(
+        id=f"bench-read-{uuid.uuid4().hex}",
+        user_email=user.email,
+        surface=Surface.WEB,
+        slack_channel_id=None,
+        slack_thread_ts=None,
+        title=None,
+        started_at=datetime.now(UTC),
+        last_message_at=None,
+        message_count=0,
+        archived=False,
+        agent_id=user.agent_id,
+    )
+
+
+def read_notebook(user: BenchUser) -> Notebook:
+    from app.api.kai import _active_notes_in_budget, _user_memory_agent, _user_memory_arcname, _user_memory_members
     from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
     from app.chat.user_memory_rules import render_user_memory_rules
     from src.repositories import agent_memories_repo
 
-    from src.repositories import agents_repo
-
-    active = agent_memories_repo().list_active(agent_id)
-    delivered = _active_notes_in_budget(agents_repo().get_by_id(agent_id), None)
+    session = next_conversation(user)
+    agent = _user_memory_agent(session, {"id": user.user_id, "email": user.email})
+    if agent is None:
+        raise NotebookNotDelivered(
+            f"{user.email}'s notebook does not reach a new conversation: check the chat_user_memory switch, "
+            "agent profiles and Postgres app state on the bench instance"
+        )
+    rendered = _user_memory_members(session, agent).get(_user_memory_arcname())
+    if rendered is None:
+        raise NotebookNotDelivered(f"{user.email}'s agnes_memory.md was not rendered (memory off or a render error)")
+    write_mode = agent.get("memory_write_mode") or "propose"
+    active = agent_memories_repo().list_active(user.agent_id)
+    delivered = _active_notes_in_budget(agent, session)
     shadowed = select_in_budget(active, _MEMORY_BUDGET_CHARS)[1]
     return Notebook(
-        text=render_user_memory_rules(delivered),
-        all_notes_text=render_user_memory_rules(active),
+        text=rendered.decode("utf-8"),
+        all_notes_text=render_user_memory_rules(active, write_mode=write_mode),
         active_notes=len(active),
         delivered_notes=len(delivered),
         shadowed_notes=len(shadowed),
@@ -242,7 +300,6 @@ SANDBOX_NETWORK = "agnes-bench-kaisbx"
 
 def reap_stale_sandboxes(max_age_s: float) -> int:
     import subprocess
-    from datetime import UTC, datetime
 
     listing = subprocess.run(
         [

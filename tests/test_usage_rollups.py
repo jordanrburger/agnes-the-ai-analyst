@@ -399,16 +399,16 @@ class TestMarketplaceItemWindow:
         DEFAULT current_timestamp on every rebuild, so an existing key that's
         merely upserted (not freshly inserted) must not keep its original
         timestamp forever."""
-        import time
-
         conn = _fresh_db(tmp_path, monkeypatch)
         _seed_curated_plugin(conn, "myplug")
         today = datetime.now(timezone.utc).replace(hour=10, minute=0, second=0, microsecond=0)
         _seed_event(conn, occurred_at=today, tool_name="Skill", skill_name="myplug:design", event_id="e1")
         UsageRepository(conn).rebuild_rollups(since_day=today.date())
+        conn.execute(
+            "UPDATE usage_marketplace_item_window SET refreshed_at = TIMESTAMP '2000-01-01 00:00:00' WHERE name='design'"
+        )
         first = conn.execute("SELECT refreshed_at FROM usage_marketplace_item_window WHERE name='design'").fetchone()[0]
 
-        time.sleep(0.01)
         _seed_event(conn, occurred_at=today, tool_name="Skill", skill_name="myplug:design", event_id="e2")
         UsageRepository(conn).rebuild_rollups(since_day=today.date())
         second = conn.execute("SELECT refreshed_at FROM usage_marketplace_item_window WHERE name='design'").fetchone()[

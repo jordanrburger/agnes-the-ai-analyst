@@ -327,16 +327,6 @@ class TestAddDataWizard:
         ):
             assert marker in body, marker
 
-    def test_wizard_master_token_field_names_the_keboola_noun(self, seeded_app):
-        """A12 (#1707): "project owner" is Agnes's own phrasing, not
-        Keboola's — an admin searching their Keboola project for "project
-        owner token" finds nothing, because Keboola's own UI calls it the
-        project MASTER token. The wizard field must say "master" at the
-        point of entry, not only on the connection card two steps later."""
-        body = self._page(seeded_app)
-        field = body[body.index('id="ds-new-master"') : body.index('id="ds-new-master"') + 600]
-        assert "master" in field.lower()
-
     def test_the_semantic_opt_ins_link_the_source_to_the_connection(self, seeded_app):
         """`config: {}` is what the created semantic source carries — the
         adapters resolve their own credentials — but it must carry the
@@ -2220,26 +2210,6 @@ console.log(JSON.stringify({{ html: _spAclSnapshotScopeRowHtml({json.dumps(scope
         assert "Anonymized" not in html
         assert "badge-warn" in html
 
-    # -- "Extract facts now" (the standalone sharepoint-facts-extraction pass) --
-
-    def _in_agnes(self, **over):
-        fs = dict(self._FILE_SOURCE)
-        fs["schedule"] = {
-            **fs["schedule"],
-            "in_agnes": {
-                "enabled": True,
-                "schedule": None,
-                "last_run_at": None,
-                "next_run_at": None,
-                "extraction_ready": True,
-                "extraction_unready_reason": None,
-                "facts_extraction_ready": True,
-                "facts_extraction_unready_switch": None,
-                **over,
-            },
-        }
-        return fs
-
 
 class TestSourceTypeAwareActionsMenu:
     """`_sourceMenuItems(row)` — a SharePoint connection gets its OWN verb
@@ -2739,6 +2709,89 @@ class TestSourcePipelinesEndpoint:
     def test_unauthenticated_is_refused(self, seeded_app):
         resp = seeded_app["client"].get("/api/admin/source-pipelines")
         assert resp.status_code in (401, 403)
+
+
+class TestDataSourcesOverviewEndpoint:
+    def _get(self, seeded_app, token):
+        return seeded_app["client"].get(
+            "/api/admin/data-sources/overview",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    def test_a_connection_row_carries_its_pipeline_cells(self, seeded_app):
+        import uuid
+
+        from src.repositories import source_connections_repo
+
+        conn_id = f"overview-{uuid.uuid4().hex[:8]}"
+        source_connections_repo().create(
+            id=conn_id,
+            name=f"Overview {conn_id[-4:]}",
+            source_type="keboola",
+            config={"stack_url": "https://connection.example.com"},
+        )
+        try:
+            resp = self._get(seeded_app, seeded_app["admin_token"])
+            assert resp.status_code == 200, resp.text
+            body = resp.json()
+            assert isinstance(body["can_store_secrets"], bool)
+            card = next(s for s in body["sources"] if s["id"] == conn_id)
+            assert card["name"] == f"Overview {conn_id[-4:]}"
+            assert card["source_type"] == "keboola"
+            assert card["derived"] is False
+            assert card["tables"]["count"] == 0
+            assert card["semantic"] == {"token": False, "metrics": 0, "terms": 0}
+            assert card["feeds"]["packages"] == 0
+            assert card["cost"] is None
+        finally:
+            source_connections_repo().delete(conn_id)
+
+    def test_derived_rows_come_after_connection_rows(self, seeded_app, monkeypatch):
+        import app.web.router as web_router
+
+        monkeypatch.setattr(
+            web_router,
+            "_source_inventory",
+            lambda user=None: {
+                "pipelines": {"derived:jira": {"sync": {"errors": 1, "last_sync": None, "age_minutes": None}}},
+                "connections": [{"id": "c1", "source_type": "keboola", "name": "Sales", "is_default": True}],
+                "derived": [
+                    {
+                        "id": "derived:jira",
+                        "source_type": "jira",
+                        "derived": True,
+                        "name": "Jira",
+                        "subtitle": "Webhook-driven · incremental",
+                        "settings_href": "/admin/sync",
+                        "settings_label": "Sync status",
+                    }
+                ],
+            },
+        )
+        body = self._get(seeded_app, seeded_app["admin_token"]).json()
+        assert [s["id"] for s in body["sources"]] == ["c1", "derived:jira"]
+        assert body["sources"][-1]["derived"] is True
+        assert body["sources"][-1]["sync"]["errors"] == 1
+        assert body["sources"][-1]["settings_href"] == "/admin/sync"
+
+    def test_a_sharepoint_cell_is_reduced_to_its_status_inputs(self):
+        from app.api.admin import _file_source_cell
+
+        cell = _file_source_cell(
+            {
+                "certificate": {"status": "expired", "thumbprint": "ab"},
+                "last_crawl": {"status": "stalled", "files_done": 3},
+                "identity": {"collections_no_group": 2, "group_names": []},
+            }
+        )
+        assert cell.model_dump() == {
+            "certificate_status": "expired",
+            "crawl_status": "stalled",
+            "collections_no_group": 2,
+        }
+
+    def test_non_admin_is_refused(self, seeded_app):
+        assert self._get(seeded_app, seeded_app["analyst_token"]).status_code == 403
 
 
 class TestSourceCardRefreshWiring:

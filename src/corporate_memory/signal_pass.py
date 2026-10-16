@@ -41,6 +41,11 @@ class SignalPassError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class SignalDrop:
+    reason: str
+
+
+@dataclass(frozen=True)
 class MemorySignalDraft:
     signal_ordinal: int
     signal_kind: str
@@ -192,9 +197,25 @@ def run_signal_pass(
     policy: str | None = None,
     other_subjects: Sequence[str] = (),
 ) -> MemorySignalDraft | None:
+    outcome = draft_or_drop(
+        record, ref, ordinal, extractor, timeout_s=timeout_s, policy=policy, other_subjects=other_subjects
+    )
+    return outcome if isinstance(outcome, MemorySignalDraft) else None
+
+
+def draft_or_drop(
+    record: ConversationRecord,
+    ref: KnowledgeSignalRef,
+    ordinal: int,
+    extractor: StructuredExtractor,
+    *,
+    timeout_s: float | None = None,
+    policy: str | None = None,
+    other_subjects: Sequence[str] = (),
+) -> MemorySignalDraft | SignalDrop:
     excerpt = build_excerpt(record.messages, ref.turn_ids)
     if not excerpt.strip():
-        return None
+        return SignalDrop("empty_excerpt")
     try:
         with llm_context(
             workload="corporate_memory",
@@ -218,21 +239,23 @@ def run_signal_pass(
 
     statement = payload.get("statement")
     statement = statement.strip() if isinstance(statement, str) else ""
-    if not statement or len(statement) > MAX_STATEMENT_CHARS:
-        return None
+    if not statement:
+        return SignalDrop("empty_statement")
+    if len(statement) > MAX_STATEMENT_CHARS:
+        return SignalDrop("statement_too_long")
     if unsupported_numbers(statement, excerpt):
-        return None
+        return SignalDrop("unsupported_number")
     quote = payload.get("evidence_quote")
     quote = quote.strip() if isinstance(quote, str) else ""
     if not quote or len(quote.split()) < MIN_EVIDENCE_WORDS:
-        return None
+        return SignalDrop("quote_too_short")
     collapsed_quote = _collapse(quote)
     indices = excerpt_indices(ref.turn_ids, len(record.messages))
     quoted = [i for i in indices if collapsed_quote in _collapse(record.messages[i].content)]
     if not quoted:
-        return None
+        return SignalDrop("quote_not_in_excerpt")
     if ref.kind in USER_EVIDENCE_KINDS and not any(record.messages[i].role == "user" for i in quoted):
-        return None
+        return SignalDrop("quote_not_in_user_turn")
     audience = payload.get("audience_hint")
     return MemorySignalDraft(
         signal_ordinal=ordinal,
