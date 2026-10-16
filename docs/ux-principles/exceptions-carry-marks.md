@@ -12,7 +12,7 @@
 
 **Enforcement:**
 
-- spa: `StatusMark` passed `quiet` in a list draws nothing for a settled row (decision D32), so a list built on it follows the rule. Whether a list passes `quiet` is review only (`agnes-reviewer-ui`).
+- spa: `StatusMark` passed `quiet` in a list draws nothing for a settled row (decision D32), so a list built on it follows the rule. Whether a list passes `quiet`, and every collection not built on it, is review only (`agnes-reviewer-ui`).
 - jinja: review only.
 
 **Known gaps:**

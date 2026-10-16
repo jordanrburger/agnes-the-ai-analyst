@@ -72,8 +72,9 @@ PR rather than letting it land ungated.
    baseline records for its file. The baseline lists only the pages that
    predate the guard and only shrinks; when you migrate one, lower or drop its
    entries and the totals in the test. A look the DS and the patterns cannot
-   produce is a pattern change (`.claude/rules/frontend-patterns.md`) and is
-   reported to #3131, not hand-styled in the feature.
+   produce follows the ladder in `.claude/rules/frontend-patterns.md` →
+   *When nothing fits* (compose, extend, then ask), not hand-styled in the
+   feature.
 4. **Compose the route from an archetype** in `web/src/patterns/`
    (`IndexPage`, `DetailPage`, `FormPage`, `ProseView`, `SettingsOverview`, `SettingsArea`) — a route file is data
    hooks plus one archetype, never hand-built layout
@@ -207,7 +208,8 @@ facet is applied. The pure logic lives in `web/src/patterns/facets.ts`.
 
 `Facet` models the legacy toolbar's basic multi-select only. Its
 search-spanning and toggle modes are not there yet; the first page that needs
-one adds it to `web/src/patterns/` as a pattern change.
+one extends `Facet` (the ladder in `.claude/rules/frontend-patterns.md` →
+*When nothing fits*).
 
 An **exclusive** facet — single-choice, always one value selected, no way to
 clear it, modeled on the ARIA APG automatic-activation Tabs pattern rather

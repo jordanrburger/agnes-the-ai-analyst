@@ -42,7 +42,7 @@ files the Jinja twin loads. No second copy of the CSS in `web/`.
 
 **Answer:** Only when it is listed in `web/src/patterns/bespoke.json` with a
 reason. Every other page starts from an archetype in `web/src/patterns/`, and a
-layout no archetype can produce is a pattern change first.
+layout no archetype can produce follows the ladder in D38.
 **Why:** Agent-built pages stay consistent only when they share archetypes.
 **Source:** `.claude/rules/frontend-patterns.md`, keboola/agnes-the-ai-analyst#3131
 
@@ -348,3 +348,9 @@ files (#3944).
 **Answer:** `SidePanel` with `docked`, in the pane or aside the page gives it (`SplitView` pane, the `IndexPage` details aside). One header row holds the section `tabs` (a `ToggleGroup`) on the left, a `bar` of actions (buttons, icons, a ⋯ menu, an open-full-page link) and Close; with `lead` or without `tabs` a title block (`lead`, `title`, `subtitle`) sits under it, otherwise `title` is the region's accessible name. The header stays fixed and the body scrolls on its own with `scrollbar-gutter: stable` (`bodyRef` and `onBodyScroll` expose it to a feed). A tab may carry a small attention dot (`flag`, its accessible name). On a phone the same props open the overlay sheet, the tabs as the first row of its body, so a feature renders one `SidePanel` and never two. There is no other docked panel: `placement` does not exist.
 **Why:** A list's details panel and the agent panel each built a docked panel beside a differently built sheet for narrower screens.
 **Source:** `web/src/patterns/SidePanel.tsx`, `Patterns/SidePanel` `Docked` stories; agent panel review (2026-10-15)
+
+### D38: What does a page do when no pattern fits?
+
+**Answer:** It works down a ladder and stops at the first step that works: **use** a catalogue pattern as it is; **compose** the part in `web/src/features/<page>/` from patterns and `@keboola/design` components (a need only one page has stays there); **extend** the pattern nearest to the job with a prop, slot or variant, in the same PR as its first page if needed; **propose** a new pattern only when a second page needs it, as a written proposal the person approves; **ask** the person when nothing works for a one-page need (a `bespoke.json` entry, a design-system request, or a part in the feature they accept). An agent never creates a shared pattern, or a new shared status word, on its own: creating a component file in `web/src/patterns/` or changing `statusWords.ts` asks for the person's approval (`scripts/dev/ui_review_gate.py`). This replaces "a missing element is a pattern change" (D3, `frontend-patterns.md`).
+**Why:** "Nothing fits, add a pattern" made every agent that hit a gap add one: the folder went from nothing in late September to 64 components in three weeks, several used by one page or none.
+**Source:** `.claude/rules/frontend-patterns.md` → *When nothing fits*; UI review kit, keboola/agnes-the-ai-analyst#4580

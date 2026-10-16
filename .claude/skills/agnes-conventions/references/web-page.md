@@ -17,8 +17,9 @@ either. For any UI change also follow `ui.md` (the UI work procedure).
   `web/src/patterns/archetype-guard.test.ts`).
 - **Fill the slots from the catalogue.** Filters, tables, facts, menus,
   dialogs, notices and empty states each have a pattern; a list's filters are
-  only the shared filter patterns. A missing element is added to the patterns
-  in its own PR with a story, never as a one-off component next to the route.
+  only the shared filter patterns. A missing element follows the ladder in
+  `.claude/rules/frontend-patterns.md` → *When nothing fits* (use, compose,
+  extend, then ask), never a one-off component next to the route.
 - **Route record.** `web/pages/<page>.json` with `"spa": true`,
   `"legacy": false` (no twin, no mirror entry) and no page stylesheet
   (decision D17). App pages sit on the white sheet by default (decision D18).

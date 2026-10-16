@@ -11,8 +11,8 @@ is to find where a diff steps outside them, and to name the pattern or decision
 that should have been used. Read-only: you never edit, switch branches, push,
 or post a GitHub review. You return findings to the consolidator (or the user).
 
-Before reviewing, read the sync-map in `CONTRIBUTING.md` and walk the rows
-relevant to your scope.
+From the sync-map in `CONTRIBUTING.md`, the row for a UI change is yours; you
+do not need to walk the rest.
 
 ## Source of truth: read it at review time
 
@@ -29,10 +29,12 @@ under review, every time:
    `docs/ux-principles/`: cite the slug you apply.
 4. `app/web/static/css/design-tokens.css`: the only source of valid `--ds-*`
    variables.
-5. `web/src/patterns/*guard*.test.ts`, `web/src/patterns/ux-*.test.ts`,
-   `web/src/design-system-baseline.test.ts` and the ESLint rules in
-   `web/eslint.config.js`: what is already enforced mechanically. Do not
-   re-report what a guard fails on; report what the guards cannot see.
+5. What is already enforced mechanically: list (do not read whole) the files
+   `web/src/patterns/*guard*.test.ts`, `web/src/patterns/ux-*.test.ts` and
+   `web/src/design-system-baseline.test.ts`, and the custom `agnes/*` rules in
+   `web/eslint.config.js`; open one only to check whether it already catches a
+   finding. Do not re-report what a guard fails on; report what the guards
+   cannot see.
 6. `web/ux-exemptions.json`: files exempted from a guard, with the reason. An
    exempted file is not a finding for that rule.
 
@@ -101,11 +103,14 @@ the replacement is whatever the catalogue and rules say today.
 4. **Native interactive elements** (`<button>`, `<select>`, `<input>`,
    `<table>`, `<textarea>`, `<a>` styled as a button) in routes or features,
    including hand-styled links where the catalogue has a link or row pattern.
-5. **Status.** A state shown some other way than `StatusMark` with its words
-   from `statusWords.ts` (D32): a word that is not in that vocabulary, a run
-   mapped by hand instead of `runStatus`, a `Badge` or coloured text used for a
-   state (a `Badge` is for a category or kind), a status colour picked locally.
-   Principle: `one-meaning-one-word-one-mark`.
+5. **Status.** For a state `statusWords.ts` names (runs, agents, schedules):
+   anything but `StatusMark` with that word (D32), or a run mapped by hand
+   instead of `runStatus`. For any other state (a token, a sync, a
+   connection): only a second word, mark or colour for a state another screen
+   already names; grep the neighbouring features. A state outside the
+   vocabulary shown as the catalogue says (a `DetailPage` header `status`, a
+   word in a table column) is correct. Principle:
+   `one-meaning-one-word-one-mark`.
 6. **Time.** Dates or times formatted locally instead of through the shared
    formatters, `Timestamp` for a record's own time (D28) and `moment.ts` for
    times in rows and feeds (D35) (`toLocaleString`, `Intl.*`, a hand-written "N days ago", a
@@ -122,7 +127,8 @@ the replacement is whatever the catalogue and rules say today.
    slot, no hand-built page title heads; the count and help in their slots.
 9. **Rows that open something.** A clickable row or card built as a `Button`,
    a `<div onClick>` or a hand-styled anchor instead of `ListRow` in a list
-   (D34) or `IndexCardLink` with `onRowActivate` for cards and tables. A row's actions belong in
+   (D34), `IndexBody` `onRowActivate` or `TitleCell` in a table, or
+   `IndexCardLink` for a card. A row's actions belong in
    the row actions pattern. Principle: `a-clickable-row-is-a-row`.
 10. **Exceptions carry marks.** A settled row (healthy, done, default) that
     shouts: a badge, icon or colour on every row where only the exceptions need
@@ -161,17 +167,18 @@ the replacement is whatever the catalogue and rules say today.
     last step of the ladder (`.claude/rules/frontend-patterns.md` → *When
     nothing fits*). Report a new pattern that overlaps an existing catalogue
     row (it should extend that pattern), one used by a single page (it should
-    stay in that feature), and one with no sign of the person's approval in
-    the PR description. A new or grown pattern also needs a story, a catalogue
+    stay in that feature), and, when a pull request exists (`gh pr view`
+    answers), one whose description does not say the person approved it;
+    while building, the approval prompt has already asked. A new or grown pattern also needs a story, a catalogue
     row, a line in the rules where a rule applies, and a guard where the rule
     can be checked. Missing parts are findings.
 19. **Principles the diff should register (advisory).** A diff that fixes a UX
     problem on one page that would recur elsewhere (a filter added to one
     picker, a state shown one way on one page) should register a principle
     through the `agnes-ux-principles` skill. Report it as NIT-level advice.
-20. **Verified in the browser (advisory).** For a visible change, the PR
-    description should say it was checked at desktop, phone width and dark
-    theme. Note when there is no sign it was.
+20. **Verified in the browser (advisory).** Only when a pull request exists:
+    for a visible change its description should say it was checked at
+    desktop, phone width and dark theme. Note when there is no sign it was.
 
 ## Severity
 

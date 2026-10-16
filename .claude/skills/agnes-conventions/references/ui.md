@@ -9,15 +9,22 @@ Hooks (`scripts/dev/ui_review_gate.py`, wired in `.claude/settings.json` and,
 for Codex, `.codex/hooks.json`) make this the default rather than a choice:
 
 - **Before the first UI edit.** An edit to a UI file is refused until the agent
-  making it (the main session, or each subagent on its own) has read
-  `web/src/patterns/README.md` and this file in this session.
-- **Before finishing a turn.** When UI files differ from the merge base with
-  main (committed or not) and `agnes-reviewer-ui` has not reviewed that exact
-  state, the turn cannot end until the agent runs it and fixes what it finds.
-  It asks once per turn, so a review that leaves something unfixed never traps
-  the session; the agent tells the person what was left and why. A small
-  change (under 20 changed lines since the last review, no new file) waits:
-  it is reviewed with the next bigger change, or by `/agnes-review`.
+  making it (the main session, or each subagent on its own) has read this file
+  and, for `web/src/`, `web/src/patterns/README.md`, or for a Jinja template or
+  static file, `web-page.md`, in this session (the Read tool or `cat`/`sed` on
+  the path both count). Vendored files, images, `web/src/api/`, tests and
+  stories are not gated.
+- **Before finishing a turn.** When the turn edited UI files and the UI files
+  edited on this branch since the last `agnes-reviewer-ui` review add up to 20
+  changed lines or a new file, the turn is held once: the agent runs the
+  reviewer as a subagent, fixes what it finds, and tells the person what it
+  left and why; those fixes count as reviewed. A smaller change waits and adds
+  up, across sessions on the same branch, until it is reviewed with the next
+  bigger change or by `/agnes-review`. Only files an agent edited count, so a
+  pull, merge or branch switch never holds a turn.
+- **New shared patterns and status words.** Creating a component file in
+  `web/src/patterns/` or changing `statusWords.ts` asks for the person's
+  approval (in Codex the first attempt is refused with an instruction to ask).
 
 ## Procedure
 
@@ -39,15 +46,17 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
    `.claude/rules/frontend-patterns.md` → *When nothing fits*: compose the part
    in `web/src/features/<page>/` from patterns and design-system components;
    failing that, extend the pattern nearest to the job with a prop, slot or
-   variant. A new pattern is the last step: never create one on your own. Stop
+   variant (it may ship in the same PR as this page). A new pattern is the last
+   step, only when a second page needs it: never create one on your own. Stop
    and give the person a proposal (the need, the catalogue rows you tried and
-   why each falls short, the pages that would use it, a name and props); the
-   gate asks for their approval when you create a file in `web/src/patterns/`.
-   An approved pattern or extension is its own PR with a story, a catalogue
-   row, a line in the rules where a rule applies, and a guard where the rule
-   can be checked.
-5. **Status.** Show a state only with `StatusMark` and the words in
-   `web/src/patterns/statusWords.ts` (D32); map a run with `runStatus`, pass
+   why each falls short, the pages that would use it, a name and props). If
+   only this page needs it and it cannot be composed, stop and ask the same
+   way. An approved new pattern is its own PR; a new pattern or an extension
+   comes with a story, a catalogue row, a line in the rules where a rule
+   applies, and a guard where the rule can be checked (D38).
+5. **Status.** Show a state the vocabulary names (runs, agents, schedules)
+   only with `StatusMark` and the words in `web/src/patterns/statusWords.ts`
+   (D32); map a run with `runStatus`, pass
    `quiet` in a list. A `Badge` is for a category or kind, never a state. Never invent a
    word, a colour or an icon for a state; if the state you need has no name
    yet, ask the person (step 4). One meaning, one word, one mark.

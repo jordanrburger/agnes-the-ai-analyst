@@ -143,19 +143,25 @@ A page need is met by the first of these that works:
    built only from patterns and `@keboola/design` components, with no native
    elements, page CSS or restyle. A need only one page has stays here.
 3. **Extend** the pattern that already does the nearest job: a prop, slot or
-   variant, in its own PR, re-checking the pages built on it.
+   variant, re-checking the pages built on it. It may land in the same PR as
+   the first page that needs it (D27).
 4. **Propose** a new pattern, only when the first three fail and a second page
    needs the same thing. An agent never creates one on its own: it stops and
    gives the person a proposal (the need, the catalogue rows it tried and why
    each falls short, the pages that would use it, a name and props), and the
-   person decides. Creating a file in `web/src/patterns/` asks for their
-   explicit approval (`scripts/dev/ui_review_gate.py`).
+   person decides. Creating a component file in `web/src/patterns/`, or
+   changing the shared status words, asks for their explicit approval
+   (`scripts/dev/ui_review_gate.py`).
+5. **Ask** when none of these works and only one page needs it (it cannot be
+   composed and no second page needs it): stop and give the person the same
+   proposal. They choose between a `bespoke.json` entry, a design-system
+   request, or a part in the feature they accept.
 
 A local component that re-implements what a pattern does (its own table,
 dialog, status, filter bar, row or empty state) is none of these and is never
-right. An approved new pattern, or an extension, lands in
-`web/src/patterns/` in its own PR, with its own story and a row in the
-catalogue (`web/src/patterns/README.md`). The catalogue row is enforced by
+right. An approved new pattern lands in `web/src/patterns/` in its own PR;
+a new pattern or an extension comes with its own story and a row in the
+catalogue (`web/src/patterns/README.md`). Decision D38 records this ladder. The catalogue row is enforced by
 `web/src/patterns/catalogue-coverage.test.ts`, the story by
 `web/src/patterns/stories-coverage.test.ts` and published at
 <https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → *Patterns

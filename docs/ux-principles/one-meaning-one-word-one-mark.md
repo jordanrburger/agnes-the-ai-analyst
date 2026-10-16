@@ -2,7 +2,7 @@
 
 **Status:** accepted
 
-**Rule:** A state is shown the same way everywhere: one meaning has one word and one mark, taken from the shared status vocabulary, and a page never invents a word, colour or icon for a state.
+**Rule:** A state is shown the same way everywhere: one meaning has one word and one mark. A state the shared vocabulary names (`statusWords.ts`: runs, agents, schedules) uses that word and mark; any other state uses the same word every other screen uses for it, and a page never invents a second word, colour or icon for a state that already has one.
 
 **Applies to:** every status a person reads in the UI: a run, sync, connection, approval, sharing or health state, in tables, cards, page-head facts, detail sections, panels and history lists, and the words that name the same state in buttons, filters and messages.
 
@@ -12,7 +12,7 @@
 
 **Enforcement:**
 
-- spa: `StatusMark` with the words in `web/src/patterns/statusWords.ts` implements the rule (decision D32 in `.claude/rules/frontend-decisions.md`). The guard `web/src/patterns/status-glyph-guard.test.ts` fails a route or feature that imports a status glyph itself. A state with no word yet is a question for the person who owns the patterns, never a local word. The rest is review (`agnes-reviewer-ui`).
+- spa: `StatusMark` with the words in `web/src/patterns/statusWords.ts` implements the rule for the states it names (decision D32 in `.claude/rules/frontend-decisions.md`). The guard `web/src/patterns/status-glyph-guard.test.ts` fails a route or feature that imports a status glyph itself. Everything else (a state outside the vocabulary shown with two different words, a coloured status word) is review only (`agnes-reviewer-ui`); adding a word to the vocabulary needs the person's approval.
 - jinja: review only. A Jinja page keeps its current status markup until it is ported to React.
 
 **Known gaps:**

@@ -12,7 +12,7 @@
 
 **Enforcement:**
 
-- spa: a row in a list is a `ListRow` (decision D34), a card is an `IndexCardLink` with `onRowActivate`. The guard `web/src/patterns/list-row-guard.test.ts` fails a `Button` whose class names a row in a route or feature. The rest is review (`agnes-reviewer-ui`).
+- spa: a row in a list is a `ListRow` (decision D34); a table row opens through `IndexBody`'s `onRowActivate` or a `TitleCell` link; a card is an `IndexCardLink`. The guard `web/src/patterns/list-row-guard.test.ts` fails a `Button` whose class names a row in a route or feature. Everything else is review only (`agnes-reviewer-ui`).
 - jinja: review only.
 
 **Known gaps:**

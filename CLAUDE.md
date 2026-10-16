@@ -591,7 +591,7 @@ Per-instance offering is narrowed by `auth.providers` (see `config/instance.yaml
 
 ### Web pages
 
-**Before planning any page or UI change, read the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md)**, then [`.claude/rules/frontend-patterns.md`](.claude/rules/frontend-patterns.md) and [`.claude/rules/frontend-decisions.md`](.claude/rules/frontend-decisions.md). Those rules load on their own only once a file under `web/` is edited, which is after the layout is decided. Two hooks (`scripts/dev/ui_review_gate.py`) hold every UI change to this: an edit to a UI file is refused until the agent has read the catalogue and the UI playbook (`.claude/skills/agnes-conventions/references/ui.md`), and a turn that changed UI files cannot end until `agnes-reviewer-ui` has reviewed them.
+**Before planning any page or UI change, read the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md)**, then [`.claude/rules/frontend-patterns.md`](.claude/rules/frontend-patterns.md) and [`.claude/rules/frontend-decisions.md`](.claude/rules/frontend-decisions.md). Those rules load on their own only once a file under `web/` is edited, which is after the layout is decided. Hooks (`scripts/dev/ui_review_gate.py`) hold UI work to this: an edit to a UI file is refused until the agent has read the catalogue and the UI playbook (`.claude/skills/agnes-conventions/references/ui.md`), a new shared pattern or status word asks for the person's approval, and a turn whose UI edits on the branch add up to 20 lines or a new file since the last review is held once for `agnes-reviewer-ui`.
 
 UI changes also follow the **UX principles** (`docs/ux-principles/`, indexed in `.claude/rules/ux-principles.md`): user-facing rules such as a quick filter on any list past 6 items, enforced by the shared patterns or a CI guard; add or change one with the `agnes-ux-principles` skill.
 
@@ -700,7 +700,7 @@ the right tool:
 **Agents** (`.claude/agents/`): `agnes-reviewer-rules`, `agnes-reviewer-adversarial`,
 `agnes-reviewer-architecture`, `agnes-reviewer-rbac`, `agnes-reviewer-parity`,
 `agnes-reviewer-ui` (UI consistency, on `web/src/`, `app/web/templates/`,
-`app/web/static/`: required before a turn that changed them ends, and in `/agnes-review`) + `agnes-review-consolidator` (the review team), `agnes-builder` (implementer),
+`app/web/static/`: run before a turn with a real UI change ends, and in `/agnes-review`) + `agnes-review-consolidator` (the review team), `agnes-builder` (implementer),
 `agnes-decomposer` + `agnes-integrator` (the build team),
 `agnes-releaser` (release), `agnes-e2e-tester` (E2E/smoke verification).
 
