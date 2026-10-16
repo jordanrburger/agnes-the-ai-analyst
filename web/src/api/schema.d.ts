@@ -37043,6 +37043,24 @@ export interface components {
             /** Keboola Url */
             keboola_url?: string | null;
         };
+        /** ConfigureResponse */
+        ConfigureResponse: {
+            /**
+             * Connection
+             * @enum {string}
+             */
+            connection: "verified" | "local";
+            /**
+             * Data Source
+             * @enum {string}
+             */
+            data_source: "keboola" | "bigquery" | "local";
+            /**
+             * Status
+             * @constant
+             */
+            status: "ok";
+        };
         /** ConfirmBody */
         ConfirmBody: {
             /**
@@ -61022,7 +61040,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ConfigureResponse"];
                 };
             };
             /** @description Not authenticated */

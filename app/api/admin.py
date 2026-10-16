@@ -4441,8 +4441,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 5000,
                     "hint": (
-                        "Most rows one live-data query of an artifact returns (1 to 50000). A query's own "
-                        "max_rows is clamped to it. Read per call."
+                        "Most rows one live-data query of an artifact returns (1 to 50000). A query without "
+                        "its own max_rows gets this many; a declared max_rows is clamped to it. Read per call."
                     ),
                 },
                 "max_result_bytes": {
@@ -10038,6 +10038,12 @@ class UpdateTableRequest(BaseModel):
         return v
 
 
+class ConfigureResponse(BaseModel):
+    status: Literal["ok"]
+    data_source: Literal["keboola", "bigquery", "local"]
+    connection: Literal["verified", "local"]
+
+
 class ConfigureRequest(BaseModel):
     data_source: str  # "keboola" | "bigquery" | "local"
     keboola_token: str | None = None
@@ -15534,7 +15540,7 @@ def unregister_table(
         _schedule_bq_materialize(background)
 
 
-@router.post("/configure")
+@router.post("/configure", response_model=ConfigureResponse)
 def configure_instance(
     request: ConfigureRequest,
     background: BackgroundTasks,

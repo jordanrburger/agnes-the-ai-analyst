@@ -1217,6 +1217,12 @@ def test_the_runner_is_capped_by_the_instance_limits(svc, repos, live, runner, l
     assert {c["max_rows"] for c in runner.calls} == {25}
     assert {c["timeout_s"] for c in runner.calls} == {limits["query_timeout_s"]}
 
+    limits["max_rows_per_query"] = 50_000
+    runner.calls.clear()
+    raised = _artifact(svc, repos, mode="shared", queries=[QUERIES[0], {**QUERIES[1], "max_rows": 100}])
+    live.refresh_shared(raised, actor_user_id="u1")
+    assert {c["sql"]: c["max_rows"] for c in runner.calls} == {QUERIES[0]["sql"]: 50_000, QUERIES[1]["sql"]: 100}
+
 
 def test_the_daily_refresh_counter_is_charged_and_capped(svc, repos, live, limits):
     limits["max_refreshes_per_day"] = 1

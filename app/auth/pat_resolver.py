@@ -476,7 +476,7 @@ def resolve_token_to_user(
     typ = payload.get("typ")
     co_session_id = payload.get("chat_session_id")
 
-    if typ == "co_session" or co_session_id:
+    if typ in ("co_session", "agent_session") or co_session_id:
         # Route chat-session reads through the repo factory so co-session
         # resolution works on either backend (DuckDB or Postgres). The old
         # path read these tables off the always-DuckDB system connection, so on
@@ -513,6 +513,8 @@ def resolve_token_to_user(
             from src.agent_scope_intersection import resolve_caller_authority
             from src.repositories import agents_repo, users_repo
 
+            if not co_session_id:
+                return None, "invalid_token"
             session = chat_session_repo().get_session(co_session_id)
             if session is None:
                 return None, "invalid_token"
