@@ -7249,8 +7249,6 @@ def _source_inventory(user: dict | None = None) -> dict:
     """Every source on this instance: its pipeline strip, and the cards that
     have no connection row of their own.
 
-    ``{"pipelines": {source_id: cells}, "derived": [row, …], "connections": [row, …]}``.
-
     **Pipelines.** Four cells per source — tables, sync, semantic layer, who
     it feeds — computed server-side because each one is a fold over a
     different table and the client would otherwise need four more round-trips
