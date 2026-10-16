@@ -8,6 +8,7 @@ MAX_CONSTRAINTS_PER_TOOL = 10
 MAX_ALLOWED_VALUES = 50
 MAX_ARGUMENT_NAME = 64
 MAX_STRING_VALUE = 512
+MAX_SAFE_INTEGER = 2**53 - 1
 
 ACTION_MODE_PROFILE = "agent-action"
 
@@ -31,6 +32,10 @@ def _is_scalar(value: Any) -> bool:
     return isinstance(value, (int, float))
 
 
+def _unsafe_integer(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and abs(value) > MAX_SAFE_INTEGER
+
+
 def validate_constraints(tool_id: str, raw: Any) -> dict[str, dict[str, Any]]:
     if raw is None:
         return {}
@@ -50,6 +55,10 @@ def validate_constraints(tool_id: str, raw: Any) -> dict[str, dict[str, Any]]:
         if FIXED in rule:
             if not _is_scalar(rule[FIXED]):
                 raise InvalidActionPolicy(f"fixed value of {name!r} on {tool_id!r} must be a string, number or boolean")
+            if _unsafe_integer(rule[FIXED]):
+                raise InvalidActionPolicy(
+                    f"fixed value of {name!r} on {tool_id!r} is an integer beyond +/-{MAX_SAFE_INTEGER}"
+                )
             cleaned[name] = {FIXED: rule[FIXED]}
             continue
         values = rule[ALLOWED]
@@ -59,6 +68,10 @@ def validate_constraints(tool_id: str, raw: Any) -> dict[str, dict[str, Any]]:
             )
         if not all(_is_scalar(v) for v in values):
             raise InvalidActionPolicy(f"allowed values of {name!r} on {tool_id!r} must be strings, numbers or booleans")
+        if any(_unsafe_integer(v) for v in values):
+            raise InvalidActionPolicy(
+                f"allowed values of {name!r} on {tool_id!r} include an integer beyond +/-{MAX_SAFE_INTEGER}"
+            )
         cleaned[name] = {ALLOWED: list(values)}
     return cleaned
 

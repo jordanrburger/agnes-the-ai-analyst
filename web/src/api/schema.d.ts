@@ -31940,6 +31940,11 @@ export interface components {
             source_name: string;
             /** Tool Id */
             tool_id: string;
+            /**
+             * Usable In Action Mode
+             * @default true
+             */
+            usable_in_action_mode: boolean;
         };
         /** ActionToolsResponse */
         ActionToolsResponse: {

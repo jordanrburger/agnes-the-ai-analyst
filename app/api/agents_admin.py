@@ -712,6 +712,20 @@ def _validated_action_policy(
             tools[tool_id] = tool
     if unknown:
         raise _err(400, "unknown_action_tool", f"not an enabled passthrough tool: {sorted(unknown)}")
+    from app.api.mcp_policy import uses_personal_login
+
+    shared_login = sorted(
+        tool_id
+        for tool_id, tool in tools.items()
+        if not uses_personal_login(mcp_sources_repo().get(tool.get("source_id")) or {})
+    )
+    if shared_login:
+        raise _err(
+            422,
+            "action_tool_needs_personal_sign_in",
+            f"an action runs with the reader's own sign-in, but these tools belong to connections with a shared "
+            f"login: {shared_login}",
+        )
     for tool_id, constraints in policy.items():
         schema = tools[tool_id].get("input_schema")
         properties = schema.get("properties") if isinstance(schema, dict) else None
@@ -1133,6 +1147,7 @@ class ActionToolOut(BaseModel):
     description: str | None = None
     input_schema: dict[str, Any] | None = None
     mutating: bool = False
+    usable_in_action_mode: bool = True
 
 
 class ActionToolsResponse(BaseModel):
@@ -1154,14 +1169,15 @@ def list_agent_action_tools(
     from app.api.agent_tool_approvals import _reachable_passthrough_tools
     from src.wallet.access_classify import without_purchased
 
-    source_names = {
-        s["id"]: s.get("name") or s["id"] for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))
-    }
+    from app.api.mcp_policy import uses_personal_login
+
+    sources = {s["id"]: s for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))}
     tools = []
-    for tool in _reachable_passthrough_tools(agent):
-        source_name = source_names.get(tool.get("source_id"))
-        if source_name is None:
+    for tool in _reachable_passthrough_tools(agent, ignore_action_policy=True):
+        source = sources.get(tool.get("source_id"))
+        if source is None:
             continue
+        source_name = source.get("name") or source["id"]
         schema = tool.get("input_schema")
         tools.append(
             {
@@ -1172,6 +1188,7 @@ def list_agent_action_tools(
                 "description": tool.get("description"),
                 "input_schema": schema if isinstance(schema, dict) else None,
                 "mutating": bool(tool.get("mutating")),
+                "usable_in_action_mode": uses_personal_login(source),
             }
         )
     tools.sort(key=lambda t: (t["source_name"], t["name"]))

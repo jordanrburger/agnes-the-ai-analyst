@@ -2,6 +2,7 @@
   'use strict';
 
   var KEY = 'actionpolicy';
+  var FILTER_FROM = 6;
   var esc = function (s) { return window.BuilderShell.esc(s); };
   var S = null;
   var gen = 0;
@@ -73,8 +74,8 @@
     }
     if (kind === 'string') return typeof value === 'string';
     if (kind === 'boolean') return typeof value === 'boolean';
-    if (kind === 'integer') return typeof value === 'number' && Math.floor(value) === value;
-    return typeof value === 'number';
+    if (kind === 'integer') return Number.isSafeInteger(value);
+    return typeof value === 'number' && (!Number.isInteger(value) || Number.isSafeInteger(value));
   }
 
   function ruleFits(spec, kind, rule) {
@@ -87,6 +88,8 @@
   function encode(spec, kind, v) {
     return kind === 'enum' ? String(spec.enum.indexOf(v)) : rawOf(v);
   }
+
+  function dis() { return S && S.busy ? ' disabled' : ''; }
 
   function optionLabel(v) { return typeof v === 'string' ? JSON.stringify(v) : rawOf(v); }
 
@@ -136,7 +139,7 @@
     if (o && typeof o.isCollapsed === 'function') hostCollapsed = o.isCollapsed;
     S = null;
     if (!isOwner(a) || !a.id) return Promise.resolve();
-    S = { agent: a, state: 'loading', err: '', msg: '', warnings: [], busy: false, view: null, policy: null };
+    S = { agent: a, state: 'loading', err: '', msg: '', warnings: [], busy: false, view: null, policy: null, q: '' };
     var g = gen;
     return Promise.all([api(agentUrl('')), api(agentUrl('/action-tools'))]).then(function (res) {
       if (g !== gen || !S) return;
@@ -154,15 +157,38 @@
   }
 
   function reloadTools(a) {
-    if (!S || S.state !== 'ready' || S.agent.id !== a.id) return Promise.resolve();
+    if (!S || S.state !== 'ready' || S.busy || S.agent.id !== a.id) return Promise.resolve();
     var g = gen;
-    var pending;
-    try { pending = compose(); } catch (_e) { pending = S.policy; }
+    var pending = null;
+    try { pending = compose(); } catch (_e) { pending = null; }
+    S.busy = true;
+    refresh();
     return api(agentUrl('/action-tools')).then(function (res) {
       if (g !== gen || !S) return;
-      S.view = buildState(pending, (res && res.tools) || []);
+      var next = buildState(pending || S.policy, (res && res.tools) || []);
+      if (!pending) carryDrafts(S.view, next);
+      S.view = next;
+      S.busy = false;
       refresh();
-    }).catch(function () {});
+    }).catch(function () {
+      if (g !== gen || !S) return;
+      S.busy = false;
+      refresh();
+    });
+  }
+
+  function carryDrafts(prev, next) {
+    next.models.forEach(function (m) {
+      var old = prev.byId[m.tool.tool_id];
+      if (!old) return;
+      Object.keys(m.drafts).forEach(function (name) {
+        if (old.drafts[name]) m.drafts[name] = old.drafts[name];
+      });
+    });
+    next.on = {};
+    Object.keys(prev.on).forEach(function (id) {
+      if (prev.on[id] && (next.byId[id] || S.policy[id])) next.on[id] = true;
+    });
   }
 
   function close() {
@@ -183,19 +209,19 @@
 
   function valueInputHtml(arg, attrs, current) {
     if (arg.kind === 'enum') {
-      return '<select ' + attrs + '>' + arg.spec.enum.map(function (v, i) {
+      return '<select ' + attrs + dis() + '>' + arg.spec.enum.map(function (v, i) {
         return optionHtml(String(i), optionLabel(v), current === String(i));
       }).join('') + '</select>';
     }
     if (arg.kind === 'boolean') {
-      return '<select ' + attrs + '>' + optionHtml('true', 'true', current === 'true') +
+      return '<select ' + attrs + dis() + '>' + optionHtml('true', 'true', current === 'true') +
         optionHtml('false', 'false', current === 'false') + '</select>';
     }
     if (arg.kind === 'integer' || arg.kind === 'number') {
-      return '<input type="number" step="' + (arg.kind === 'integer' ? '1' : 'any') + '" ' + attrs +
+      return '<input type="number" step="' + (arg.kind === 'integer' ? '1' : 'any') + '" ' + attrs + dis() +
         ' value="' + esc(current) + '" autocomplete="off">';
     }
-    return '<input type="text" maxlength="512" ' + attrs + ' value="' + esc(current) + '" autocomplete="off">';
+    return '<input type="text" maxlength="512" ' + attrs + dis() + ' value="' + esc(current) + '" autocomplete="off">';
   }
 
   function allowedInputHtml(arg, base, draft) {
@@ -203,11 +229,11 @@
       var options = arg.kind === 'boolean' ? [true, false] : arg.spec.enum;
       return '<div class="ag-row-desc">' + options.map(function (v, i) {
         var raw = arg.kind === 'boolean' ? rawOf(v) : String(i);
-        return '<label class="ag-sch-en"><input type="checkbox" ' + base + ' data-ap-opt="' + esc(raw) + '"' +
+        return '<label class="ag-sch-en"><input type="checkbox" ' + base + ' data-ap-opt="' + esc(raw) + '"' + dis() +
           (draft.allowed.indexOf(raw) >= 0 ? ' checked' : '') + '> ' + esc(optionLabel(v)) + '</label>';
       }).join(' ') + '</div>';
     }
-    return '<textarea rows="3" ' + base + ' data-ap-list placeholder="One value per line">' +
+    return '<textarea rows="3" ' + base + dis() + ' data-ap-list placeholder="One value per line">' +
       esc(draft.allowed.join('\n')) + '</textarea>';
   }
 
@@ -216,33 +242,40 @@
     var label = '<strong>' + esc(arg.name) + '</strong> <span class="ag-hint">' +
       esc(arg.kind === 'enum' ? 'one of a fixed list' : arg.kind || (arg.spec && arg.spec.type) || 'any') + '</span>' +
       (arg.spec && arg.spec.description ? '<div class="ag-row-desc">' + esc(arg.spec.description) + '</div>' : '');
+    var base = 'data-ap-tool="' + tid + '" data-ap-arg="' + esc(arg.name) + '"';
+    if (model.kept[arg.name]) return '<div class="ag-field">' + label + lockedHtml(model, arg.name, base) + '</div>';
     if (!arg.kind) {
       return '<div class="ag-field">' + label +
         '<span class="ag-hint">Not constrainable here: only text, number, yes/no and fixed-list arguments can be limited.</span></div>';
     }
     var draft = model.drafts[arg.name];
-    var base = 'data-ap-tool="' + tid + '" data-ap-arg="' + esc(arg.name) + '"';
-    var body = '<select ' + base + ' data-ap-mode>' +
+    var body = '<select ' + base + dis() + ' data-ap-mode>' +
       optionHtml('none', 'Anything the agent decides', draft.mode === 'none') +
       optionHtml('fixed', 'Always this value', draft.mode === 'fixed') +
       optionHtml('allowed', 'One of these values', draft.mode === 'allowed') + '</select>';
     if (draft.mode === 'fixed') body += valueInputHtml(arg, base + ' data-ap-fixed', draft.fixed);
     if (draft.mode === 'allowed') body += allowedInputHtml(arg, base, draft);
-    var keptNote = model.kept[arg.name]
-      ? '<div class="ag-note ag-note--warn">Saved as ' + esc(JSON.stringify(model.kept[arg.name])) +
-        ', which this form cannot show. It stays as it is unless you choose a different restriction above.</div>'
-      : '';
-    return '<div class="ag-field">' + label + body + keptNote + '</div>';
+    return '<div class="ag-field">' + label + body + '</div>';
+  }
+
+  function lockedHtml(model, name, base) {
+    return '<div class="ag-note ag-note--warn">Kept as saved: ' + esc(JSON.stringify(model.kept[name])) +
+      '. This form cannot edit it.</div>' +
+      '<button type="button" class="cc-btn" ' + base + ' data-ap-drop' + dis() + '>Remove this restriction</button>';
   }
 
   function toolHtml(model) {
     var t = model.tool;
     var on = !!S.view.on[t.tool_id];
     var base = 'data-ap-tool="' + esc(t.tool_id) + '"';
+    var usable = t.usable_in_action_mode !== false;
     var head = '<div class="ag-row"><div class="ag-row-body">' +
-      '<label class="ag-sch-en"><input type="checkbox" ' + base + ' data-ap-toggle' + (on ? ' checked' : '') + '> ' +
+      '<label class="ag-sch-en"><input type="checkbox" ' + base + ' data-ap-toggle' + (on ? ' checked' : '') +
+      (S.busy || (!usable && !on) ? ' disabled' : '') + '> ' +
       '<strong>' + esc(t.name) + '</strong></label>' +
       (t.mutating ? ' <span class="ag-hint">changes data</span>' : '') +
+      (usable ? '' : '<div class="ag-note ag-note--warn">Not usable in an action: this connection uses one shared login, and an action always signs in as the reader.' +
+        (on ? ' Untick it to save.' : '') + '</div>') +
       (t.description ? '<div class="ag-row-desc">' + esc(t.description) + '</div>' : '') +
       '</div></div>';
     if (!on) return head;
@@ -258,7 +291,10 @@
     });
     if (extra.length) {
       body += '<div class="ag-note ag-note--warn">Saved limits this form cannot show, kept as they are: ' +
-        extra.map(function (n) { return esc(n + ' ' + JSON.stringify(model.kept[n])); }).join('; ') + '</div>';
+        extra.map(function (n) { return esc(n + ' ' + JSON.stringify(model.kept[n])); }).join('; ') + '</div>' +
+        extra.map(function (n) {
+          return '<button type="button" class="cc-btn" data-ap-tool="' + esc(t.tool_id) + '" data-ap-arg="' + esc(n) + '" data-ap-drop' + dis() + '>Remove ' + esc(n) + '</button>';
+        }).join(' ');
     }
     return head + '<div class="ag-sch-form">' + body + '</div>';
   }
@@ -266,10 +302,33 @@
   function orphanHtml(id) {
     var base = 'data-ap-tool="' + esc(id) + '"';
     return '<div class="ag-row"><div class="ag-row-body">' +
-      '<label class="ag-sch-en"><input type="checkbox" ' + base + ' data-ap-toggle' + (S.view.on[id] ? ' checked' : '') + '> ' +
+      '<label class="ag-sch-en"><input type="checkbox" ' + base + ' data-ap-toggle' + (S.view.on[id] ? ' checked' : '') + dis() + '> ' +
       '<strong>' + esc(id) + '</strong></label>' +
       '<div class="ag-row-desc">Saved, but the agent cannot reach this tool right now. Its limits are kept as they are; untick to remove it.</div>' +
       '</div></div>';
+  }
+
+  function toolsHtml() {
+    var q = S.q.trim().toLowerCase();
+    var models = S.view.models.filter(function (m) {
+      if (!q) return true;
+      return [m.tool.name, m.tool.description, m.tool.source_name].join(' ').toLowerCase().indexOf(q) >= 0;
+    });
+    var groups = {};
+    var order = [];
+    models.forEach(function (m) {
+      var name = m.tool.source_name;
+      if (!groups[name]) { groups[name] = []; order.push(name); }
+      groups[name].push(m);
+    });
+    if (order.length) {
+      return order.map(function (name) {
+        return '<h4 class="ag-row-name">' + esc(name) + '</h4>' + groups[name].map(toolHtml).join('');
+      }).join('');
+    }
+    return S.view.models.length
+      ? '<p class="ag-row-desc">No tool matches the filter.</p>'
+      : '<p class="ag-row-desc">This agent reaches no connected tools. Connect an MCP server and give the agent access to it first.</p>';
   }
 
   function body() {
@@ -282,25 +341,16 @@
     }
     if (S.state === 'loading') return intro + '<p class="ag-row-desc">Loading…</p>';
     if (S.state === 'error') return intro + '<div class="ag-sch-err">' + esc(S.err) + '</div>';
-    var models = S.view.models;
-    var groups = {};
-    var order = [];
-    models.forEach(function (m) {
-      var name = m.tool.source_name;
-      if (!groups[name]) { groups[name] = []; order.push(name); }
-      groups[name].push(m);
-    });
-    var list = order.length
-      ? order.map(function (name) {
-        return '<h4 class="ag-row-name">' + esc(name) + '</h4>' + groups[name].map(toolHtml).join('');
-      }).join('')
-      : '<p class="ag-row-desc">This agent reaches no connected tools. Connect an MCP server and give the agent access to it first.</p>';
+    var filter = S.view.models.length > FILTER_FROM
+      ? '<input type="text" class="ag-search" data-ap-q placeholder="Filter tools" value="' + esc(S.q) + '" autocomplete="off"' + dis() + '>'
+      : '';
+    var list = filter + '<div data-ap-tools>' + toolsHtml() + '</div>';
     var orphans = S.view.orphans.map(orphanHtml).join('');
     var warnings = S.warnings.length
       ? '<div class="ag-note ag-note--warn">' + S.warnings.map(esc).join('<br>') + '</div>' : '';
     return intro + list + orphans + warnings +
       '<div class="ag-sch-foot">' +
-        '<button type="button" class="cc-btn cc-btn--primary" data-ap-save' + (S.busy ? ' disabled' : '') + '>' +
+        '<button type="button" class="cc-btn cc-btn--primary" data-ap-save' + dis() + '>' +
           (S.busy ? 'Saving…' : 'Save action policy') + '</button>' +
         '<span class="ag-hint" data-ap-msg' + (S.msg ? '' : ' hidden') + '>' + esc(S.msg) + '</span>' +
       '</div>' +
@@ -325,12 +375,7 @@
 
   function refresh() {
     var host = document.querySelector('[data-ap-body]');
-    if (host && S) {
-      host.innerHTML = body();
-      if (S.busy) {
-        Array.prototype.forEach.call(host.querySelectorAll('input,select,textarea,button'), function (el) { el.disabled = true; });
-      }
-    }
+    if (host && S) host.innerHTML = body();
     var sec = document.querySelector('[data-sec="' + KEY + '"]');
     var sum = sec && sec.querySelector('.ag-sec-sum');
     if (sum) sum.textContent = summary();
@@ -375,7 +420,7 @@
         }
         var lines = (arg.kind === 'enum' || arg.kind === 'boolean')
           ? d.allowed
-          : d.allowed.filter(function (s) { return s !== ''; });
+          : d.allowed.filter(function (s) { return s.trim() !== ''; });
         if (!lines.length) throw new Error(model.tool.name + ' / ' + arg.name + ': give at least one allowed value');
         rules[arg.name] = { allowed: lines.map(function (raw) { return typed(arg, raw); }) };
       });
@@ -419,9 +464,20 @@
 
   document.addEventListener('click', function (ev) {
     if (!S || !ev.target.closest) return;
+    var drop = ev.target.closest('[data-ap-drop]');
+    if (drop && !drop.disabled && !S.busy) { onDrop(drop); return; }
     var t = ev.target.closest('[data-ap-save]');
     if (t && !t.disabled) save();
   });
+
+  function onDrop(el) {
+    var model = modelOf(el);
+    var name = el.getAttribute('data-ap-arg');
+    if (!model || !name) return;
+    delete model.kept[name];
+    clearMessages();
+    refresh();
+  }
 
   function onChange(ev) {
     var el = ev.target;
@@ -453,6 +509,12 @@
 
   function onInput(ev) {
     var el = ev.target;
+    if (S && !S.busy && S.view && el.hasAttribute && el.hasAttribute('data-ap-q')) {
+      S.q = el.value;
+      var host = document.querySelector('[data-ap-tools]');
+      if (host) host.innerHTML = toolsHtml();
+      return;
+    }
     if (!S || S.busy || !S.view || !el.hasAttribute || !el.hasAttribute('data-ap-tool')) return;
     var model = modelOf(el);
     var draft = model && model.drafts[el.getAttribute('data-ap-arg')];

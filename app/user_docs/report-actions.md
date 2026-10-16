@@ -52,7 +52,7 @@ with the people who will run the report's action.
 Open the agent and expand **Action policy**. It lists every tool the agent can
 reach through its connections.
 
-1. Tick the tools the action may call. An action can call nothing else. Keep
+1. Tick the tools the action may call. Tools of a connection that uses one shared login cannot be ticked, because an action always signs in as the reader. An action can call nothing else. Keep
    the list as short as the job allows, ideally one tool.
 2. For each argument the tool takes, choose how far the agent may decide:
    - **Anything the agent decides**: no limit.

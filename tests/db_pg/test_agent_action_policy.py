@@ -306,6 +306,33 @@ class TestPolicyApi:
         assert row["mutating"] is True
         assert row["input_schema"]["properties"] == {"channel": {"type": "string"}}
 
+        sibling = _tool(uuid.uuid4().hex[:6], "sibling")
+        shared = _tool(uuid.uuid4().hex[:6], "shared", scope="shared")
+        saved = client.put(
+            f"/api/v1/agents/{agent_id}",
+            json={"action_policy": {tool["tool_id"]: {}}},
+            headers=_auth(token),
+        )
+        assert saved.status_code == 200, saved.text
+        again = client.get(f"/api/v1/agents/{agent_id}/action-tools", headers=_auth(token)).json()["tools"]
+        by_id = {t["tool_id"]: t for t in again}
+        assert sibling["tool_id"] in by_id
+        assert by_id[sibling["tool_id"]]["usable_in_action_mode"] is True
+        assert by_id[shared["tool_id"]]["usable_in_action_mode"] is False
+        refused_shared = client.put(
+            f"/api/v1/agents/{agent_id}",
+            json={"action_policy": {shared["tool_id"]: {}}},
+            headers=_auth(token),
+        )
+        assert refused_shared.status_code == 422, refused_shared.text
+        assert refused_shared.json()["detail"]["code"] == "action_tool_needs_personal_sign_in"
+        unsafe = client.put(
+            f"/api/v1/agents/{agent_id}",
+            json={"action_policy": {tool["tool_id"]: {"n": {"fixed": 2**60}}}},
+            headers=_auth(token),
+        )
+        assert unsafe.status_code == 400, unsafe.text
+
         users_repo().create(id="other1", email="other@test.com", name="Other")
         other = create_access_token("other1", "other@test.com")
         refused = client.get(f"/api/v1/agents/{agent_id}/action-tools", headers=_auth(other))
