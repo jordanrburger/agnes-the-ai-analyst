@@ -161,8 +161,8 @@ change.
 subscriptions, created with security notifications included
 (`includesecuritywebhooks`), and through delta reads. The webhook handler
 (`connectors/sharepoint/access/webhook_route.py`) only records that the drive
-needs a read and enqueues `sp-delta` (permissions) and `sp-content-delta`
-(content). A 5-minute dispatcher (`sp-freshness-dispatch`) is the backstop for
+needs a read and enqueues `sp-delta` (permissions), `sp-content-delta`
+(content) and a site-group refresh of the drive's site (see below). A 5-minute dispatcher (`sp-freshness-dispatch`) is the backstop for
 a lost notification. Microsoft must reach the instance's public URL; an
 instance it cannot reach runs on the 5-minute dispatch alone.
 
