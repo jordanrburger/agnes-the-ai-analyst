@@ -25,7 +25,7 @@ class World:
             repo.create(
                 action="create",
                 subject="bench",
-                payload={"statement": f"Bench statement {i}.", "domain_ids": ["d1"], "audience": "all"},
+                payload={"statement": f"Bench statement {i}.", "domain_ids": ["d1"], "scope": "all"},
             )
             for i in range(n)
         ]

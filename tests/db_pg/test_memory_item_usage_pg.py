@@ -28,7 +28,7 @@ def repos(pg_engine_with_schema, monkeypatch, tmp_path):
             title=item_id,
             statement=f"{item_id} statement",
             entities=[],
-            audience="all",
+            scope="all",
             domain_ids=["md_finance"],
             provenance="proposal",
             proposal_id=None,

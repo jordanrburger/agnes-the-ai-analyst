@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -50,7 +52,7 @@ def _payload(statement=NEW, **extra):
         "statement": statement,
         "entities": [],
         "domain_ids": ["md_company"],
-        "audience": "all",
+        "scope": "all",
         "conflict_item_ids": [],
         **extra,
     }
@@ -827,7 +829,7 @@ def test_semantic_proposals_are_never_claimed(world):
                 "INSERT INTO improvement_proposals (id, target_kind, action, status, subject, payload) "
                 "VALUES ('prop_semantic', 'semantic_model', 'update', 'drafted', 'margin', CAST(:p AS jsonb))"
             ),
-            {"p": '{"statement": "BENCH-NEW margin", "audience": "all"}'},
+            {"p": '{"statement": "BENCH-NEW margin", "scope": "all"}'},
         )
     executor = _executor()
     stats = _run(executor)
@@ -861,7 +863,7 @@ def _two_user_evidence(world):
 def _items_with(text):
     from src.repositories import memory_items_repo
 
-    return [row for row in memory_items_repo().list_active_for_delivery() if text in str(row.get("statement"))]
+    return [row for row in memory_items_repo().list_active_for_delivery(reader=MemoryReader.organisation()) if text in str(row.get("statement"))]
 
 
 def test_verified_with_auto_policy_applies_the_proposal(world):
@@ -961,7 +963,7 @@ def test_resolve_conflict_losers_are_never_regression_checks(world):
     assert _latest(proposal["id"])["regression_check_ids"] == [kept["id"]]
 
 
-@pytest.mark.parametrize("payload", [{"audience": "group:g_finance"}, {"domain_ids": ["md_deleted"]}])
+@pytest.mark.parametrize("payload", [{"scope": "group:g_finance"}, {"domain_ids": ["md_deleted"]}])
 def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(world, payload):
     from src.repositories import memory_checks_repo, memory_domains_repo
 
@@ -1204,7 +1206,7 @@ def test_evaluating_applied_and_semantic_proposals_are_skipped(world):
                 "INSERT INTO improvement_proposals (id, target_kind, action, status, subject, payload) "
                 "VALUES ('prop_semantic', 'semantic_model', 'update', 'drafted', 'margin', CAST(:p AS jsonb))"
             ),
-            {"p": '{"statement": "BENCH-NEW margin", "audience": "all"}'},
+            {"p": '{"statement": "BENCH-NEW margin", "scope": "all"}'},
         )
     eligible, skipped = _eligible([evaluating["id"], applied["id"], "prop_semantic", "prop_missing"])
     assert eligible == []

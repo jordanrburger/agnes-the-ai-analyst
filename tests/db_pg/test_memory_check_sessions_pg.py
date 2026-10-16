@@ -37,7 +37,7 @@ def _evaluating_update(world, statement="BENCH-NEW Bench is the is_bench flag.")
         action="update",
         subject="bench",
         target_id=item_id,
-        payload={"title": "Bench", "statement": statement, "domain_ids": ["md_company"], "audience": "all"},
+        payload={"title": "Bench", "statement": statement, "domain_ids": ["md_company"], "scope": "all"},
     )
     proposals.claim_for_evaluation(limit=10)
     checks = memory_checks_repo()
@@ -272,9 +272,9 @@ def test_only_an_everyone_audience_is_checkable():
     from src.corporate_memory.check_sessions import check_audience
 
     granted = frozenset({"md_company"})
-    assert check_audience({"audience": "group:g_finance"}, domain_ids=granted) is None
-    everyone = check_audience({"audience": "all"}, domain_ids=granted)
-    assert everyone.groups == frozenset() and everyone.domain_ids == granted and not everyone.restricted
+    assert check_audience({"scope": "group:g_finance"}, domain_ids=granted) is None
+    everyone = check_audience({"scope": "all"}, domain_ids=granted)
+    assert everyone.reader.group_ids == frozenset() and everyone.domain_ids == granted and not everyone.restricted
 
 
 def test_a_check_sees_only_the_domains_everyone_reaches(world):

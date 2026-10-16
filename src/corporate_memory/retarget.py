@@ -61,7 +61,7 @@ def retarget_to_memory(proposal_id: str, *, actor_id: str, statement: str | None
                 "title": source["subject"],
                 "statement": text,
                 "entities": [],
-                "audience": "all",
+                "scope": "all",
                 "domain_ids": list(dict.fromkeys(domain_ids)),
                 "conflict_item_ids": [],
                 "retargeted_from": proposal_id,

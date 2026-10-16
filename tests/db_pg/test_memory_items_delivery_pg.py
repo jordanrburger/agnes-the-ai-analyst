@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import pytest
 
 pytestmark = pytest.mark.pg
@@ -30,7 +32,7 @@ def _approve(proposals, *, action="create", target_id=None, users=("u1",), state
             "title": "definition of bench",
             "statement": statement,
             "entities": [],
-            "audience": "all",
+            "scope": "all",
             "domain_ids": ["md_finance"],
             "conflict_item_ids": [],
         },
@@ -54,7 +56,7 @@ def test_only_active_items_are_listed_for_delivery_in_id_order(store):
     first = _approve(proposals)
     second = _approve(proposals, statement="Utilisation is billable hours over capacity.")
     items.retire(second["id"])
-    listed = items.list_active_for_delivery()
+    listed = items.list_active_for_delivery(reader=MemoryReader.organisation())
     assert [i["id"] for i in listed] == [first["id"]]
     assert listed[0]["revision"] == 1
     assert listed[0]["domain_ids"] == ["md_finance"]

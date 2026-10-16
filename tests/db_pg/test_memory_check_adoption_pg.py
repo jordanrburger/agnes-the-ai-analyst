@@ -24,7 +24,7 @@ def _payload(**overrides):
         "title": "definition of bench",
         "statement": "Bench means the is_bench flag.",
         "entities": ["is_bench"],
-        "audience": "all",
+        "scope": "all",
         "domain_ids": ["md_finance"],
         "conflict_item_ids": [],
     }
@@ -38,7 +38,7 @@ def _item(items, item_id):
         title="definition of bench",
         statement="Bench means the is_bench flag.",
         entities=[],
-        audience="all",
+        scope="all",
         domain_ids=["md_finance"],
         provenance="proposal",
         proposal_id=None,

@@ -139,7 +139,7 @@ def _propose_retire(item: Mapping, days: int, moment: datetime) -> str | None:
             "reason": STALE_REASON.format(days=days),
             "domain_ids": list(item["domain_ids"]),
             "conflict_item_ids": [],
-            "audience": item["audience"],
+            "scope": item["scope"],
         }
         return proposals.create(
             action="retire",
@@ -212,7 +212,7 @@ def _propose_update(
             "title": current["title"],
             "statement": current["statement"],
             "entities": list(current.get("entities") or []),
-            "audience": current["audience"],
+            "scope": current["scope"],
             "domain_ids": list(current["domain_ids"]),
             "conflict_item_ids": [],
             "reason": UPDATE_REASON.format(question=first["question"]),

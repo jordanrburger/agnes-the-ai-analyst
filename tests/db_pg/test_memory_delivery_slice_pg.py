@@ -148,7 +148,7 @@ def _candidate_payload(statement, audience="all"):
         "statement": statement,
         "entities": [],
         "domain_ids": ["md_company"],
-        "audience": audience,
+        "scope": audience,
         "conflict_item_ids": [],
     }
 

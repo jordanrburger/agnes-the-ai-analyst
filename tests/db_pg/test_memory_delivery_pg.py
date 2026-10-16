@@ -49,7 +49,7 @@ def world(pg_engine_with_schema, monkeypatch, tmp_path):
                 "title": statement[:40],
                 "statement": statement,
                 "entities": [],
-                "audience": audience,
+                "scope": audience,
                 "domain_ids": list(domains),
                 "conflict_item_ids": [],
             },
@@ -81,7 +81,7 @@ def test_a_user_receives_items_in_their_granted_domains_and_groups(world):
     sales_group_item = world("Sales targets are set quarterly.", domains=["md_finance"], audience=_group("Sales"))
     fin1 = audience_for({"id": "fin1", "email": "fin1@example.com"})
     both1 = audience_for({"id": "both1", "email": "both1@example.com"})
-    assert _gid("Finance") in fin1.groups and _gid("Sales") not in fin1.groups
+    assert _gid("Finance") in fin1.reader.group_ids and _gid("Sales") not in fin1.reader.group_ids
     assert _ids(select_items(fin1)) == [finance_item]
     assert set(_ids(select_items(both1))) == {finance_item, sales_item, sales_group_item}
     assert _ids(select_items(both1, domain_id="md_sales")) == [sales_item]
@@ -127,7 +127,7 @@ def test_an_agent_principal_is_narrowed_to_its_scope_and_both_peoples_groups(wor
     )
     audience = audience_for(agent)
     assert audience.restricted is True
-    assert _gid("Finance") in audience.groups and _gid("Sales") not in audience.groups
+    assert _gid("Finance") in audience.reader.group_ids and _gid("Sales") not in audience.reader.group_ids
     assert _ids(select_items(audience)) == [finance_item]
 
 
@@ -146,7 +146,7 @@ def test_a_co_session_gets_only_items_every_participant_may_see(world):
     )
     audience = audience_for(co_session)
     assert audience.restricted is True
-    assert _gid("Finance") in audience.groups and _gid("Sales") not in audience.groups
+    assert _gid("Finance") in audience.reader.group_ids and _gid("Sales") not in audience.reader.group_ids
     assert _ids(select_items(audience)) == [finance_item]
 
 
@@ -192,7 +192,7 @@ def test_a_shared_agent_carries_its_owners_domain_scope(world):
         caller_email="sales2@example.com",
     )
     audience = audience_for(agent)
-    assert audience.groups == frozenset({_gid("Sales")})
+    assert audience.reader.group_ids == frozenset({_gid("Sales")})
     assert audience.domain_ids == frozenset({"md_finance"})
     assert _ids(select_items(audience)) == [open_item]
 

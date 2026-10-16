@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import time
 from datetime import UTC, datetime
 
@@ -128,7 +130,7 @@ def test_the_bench_example_end_to_end(world):
     assert stats["created"] == 1
     assert (proposal["action"], proposal["status"]) == ("create", "drafted")
     assert proposal["payload"]["domain_ids"] == ["md_staffing"]
-    assert proposal["payload"]["audience"] == "all"
+    assert proposal["payload"]["scope"] == "all"
     assert [(e["user_id"], e["thread_id"]) for e in proposal["evidence"]] == [("fin1", "teach-1")]
 
     executor = _executor()
@@ -189,5 +191,5 @@ def test_the_bench_example_under_auto_policy(world):
     assert decided["status"] == "applied"
     assert decided["policy_decision"] == "auto"
     assert decided["decided_by"] is None
-    [item] = [i for i in memory_items_repo().list_active_for_delivery() if i.get("proposal_id") == proposal["id"]]
+    [item] = [i for i in memory_items_repo().list_active_for_delivery(reader=MemoryReader.organisation()) if i.get("proposal_id") == proposal["id"]]
     assert item["statement"] == TAUGHT

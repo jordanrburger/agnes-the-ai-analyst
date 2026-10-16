@@ -70,7 +70,7 @@ def _evaluating_update(world):
         action="update",
         subject="bench",
         target_id=item_id,
-        payload={"title": "Bench", "statement": CANDIDATE, "domain_ids": ["md_company"], "audience": "all"},
+        payload={"title": "Bench", "statement": CANDIDATE, "domain_ids": ["md_company"], "scope": "all"},
     )
     proposals.claim_for_evaluation(limit=10)
     checks = memory_checks_repo()

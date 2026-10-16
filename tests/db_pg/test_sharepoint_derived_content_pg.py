@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from unittest.mock import patch
 
 import pytest
@@ -155,7 +157,7 @@ def test_auto_apply_waits_for_the_chat_marks_and_the_item_carries_their_files(wo
     _mark_turn("teach-2", "t2", [])
     assert auto_apply_if_allowed(proposal["id"]) is not None
     assert improvement_proposals_repo().get(proposal["id"])["status"] == "applied"
-    [item] = [i for i in memory_items_repo().list_active_for_delivery() if i.get("proposal_id") == proposal["id"]]
+    [item] = [i for i in memory_items_repo().list_active_for_delivery(reader=MemoryReader.organisation()) if i.get("proposal_id") == proposal["id"]]
     assert item["statement"] == TAUGHT
     files = dependencies.files_for(SubjectKind.MEMORY_REVISION, [memory_revision_subject_id(item)])
     assert files == FileSet(frozenset({SP_FILE}))

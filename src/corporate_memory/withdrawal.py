@@ -69,7 +69,7 @@ def _propose_retire(conn: Connection, item: dict, signal: dict, reasons: Reasons
         "reason": reasons.retire,
         "domain_ids": list(item["domain_ids"]),
         "conflict_item_ids": [],
-        "audience": "all",
+        "scope": "all",
     }
     return proposals.create(
         action="retire",
@@ -93,7 +93,7 @@ def _propose_revert(conn: Connection, item: dict, revision: dict, signal: dict, 
         "title": revision["title"],
         "statement": revision["statement"],
         "entities": list(revision.get("entities") or []),
-        "audience": revision["audience"],
+        "scope": revision["scope"],
         "domain_ids": list(revision["domain_ids"]),
         "conflict_item_ids": [],
         "reason": reasons.revert.format(revision=revision["revision"]),

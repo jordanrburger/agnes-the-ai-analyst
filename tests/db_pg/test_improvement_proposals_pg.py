@@ -38,7 +38,7 @@ def _payload(domains=("md_finance",)):
         "title": "definition of bench",
         "statement": "Bench means the is_bench flag.",
         "entities": ["is_bench"],
-        "audience": "all",
+        "scope": "all",
         "domain_ids": list(domains),
     }
 

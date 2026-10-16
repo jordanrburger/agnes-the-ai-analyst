@@ -33,7 +33,7 @@ def _payload(statement, domain_ids=("md_finance",)):
         "title": "fiscal year",
         "statement": statement,
         "entities": [],
-        "audience": "all",
+        "scope": "all",
         "domain_ids": list(domain_ids),
         "conflict_item_ids": [],
     }
@@ -111,7 +111,7 @@ def test_an_item_whose_only_evidence_is_one_note_gets_a_retire_proposal(store):
         "reason": REASON,
         "domain_ids": ["md_finance"],
         "conflict_item_ids": [],
-        "audience": "all",
+        "scope": "all",
     }
     (evidence,) = retire["evidence"]
     assert evidence["evidence_kind"] == "withdrawal"
@@ -468,7 +468,7 @@ def test_a_revision_without_a_proposal_counts_as_live_support(store):
         title="fiscal year",
         statement="Our fiscal year starts in July.",
         entities=[],
-        audience="all",
+        scope="all",
         domain_ids=["md_finance"],
         provenance="legacy",
         proposal_id=None,

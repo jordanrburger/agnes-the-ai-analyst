@@ -182,7 +182,7 @@ class _Run:
             "title": decision.title,
             "statement": decision.statement,
             "entities": _entities(signal),
-            "audience": "all",
+            "scope": "all",
             "audience_hint": signal.get("audience_hint"),
             "domain_ids": domain_ids,
             "conflict_item_ids": list(decision.conflict_item_ids),

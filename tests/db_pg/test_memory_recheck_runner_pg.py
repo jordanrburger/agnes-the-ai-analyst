@@ -192,7 +192,7 @@ def test_an_edited_approval_is_not_marked_verified_and_is_queued_for_a_recheck(w
         "title": "Bench",
         "statement": BENCH,
         "entities": [],
-        "audience": "all",
+        "scope": "all",
         "domain_ids": ["md_company"],
         "conflict_item_ids": [],
     }
@@ -242,7 +242,7 @@ def test_a_verdict_never_lands_on_a_revision_approved_mid_run(world):
                 title=current["title"],
                 statement="Bench is anyone without hours.",
                 entities=[],
-                audience="all",
+                scope="all",
                 domain_ids=current["domain_ids"],
                 proposal_id=None,
                 created_by="admin1",

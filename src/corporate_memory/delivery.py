@@ -9,10 +9,11 @@ from typing import Any
 from app.instance_config import get_memory_config
 from src.corporate_memory.candidates import CANDIDATE_ID_PREFIX
 from src.corporate_memory.overlay import CandidateOverlay, CheckDelivery, apply_overlay
+from src.corporate_memory.scope import ALL, MemoryReader
 from src.memory_rules import item_identity, one_line
 from src.repositories import use_pg
 
-AUDIENCE_ALL = "all"
+AUDIENCE_ALL = ALL
 GROUP_PREFIX = "group:"
 CHARS_PER_TOKEN = 4
 RECENT_USE_DAYS = 30
@@ -21,7 +22,7 @@ ITEM_ACTIVE = "active"
 
 @dataclass(frozen=True)
 class DeliveryAudience:
-    groups: frozenset[str]
+    reader: MemoryReader
     domain_ids: frozenset[str] | None
     restricted: bool = False
     dismissed: frozenset[str] = frozenset()
@@ -45,15 +46,6 @@ def delivery_enabled() -> bool:
     return get_memory_config() is not None and use_pg()
 
 
-def _audience_matches(audience: DeliveryAudience, target: str) -> bool:
-    if target == AUDIENCE_ALL:
-        return True
-    if not target.startswith(GROUP_PREFIX):
-        return False
-    group = target[len(GROUP_PREFIX) :]
-    return bool(group) and group in audience.groups
-
-
 def _granted(audience: DeliveryAudience, domain_id: str) -> bool:
     return audience.domain_ids is None or domain_id in audience.domain_ids
 
@@ -61,7 +53,7 @@ def _granted(audience: DeliveryAudience, domain_id: str) -> bool:
 def admits(audience: DeliveryAudience, item: Mapping, *, domain_id: str | None = None) -> bool:
     if item.get("status") != ITEM_ACTIVE or item.get("id") in audience.dismissed:
         return False
-    if not _audience_matches(audience, str(item.get("audience") or "")):
+    if not audience.reader.admits(str(item.get("scope") or "")):
         return False
     domains = {str(d) for d in item.get("domain_ids") or []}
     if domain_id is not None:
@@ -109,7 +101,8 @@ def bundle_item(item: Mapping) -> dict:
         "revision": item["revision"],
         "title": item.get("title") or "",
         "content": item.get("statement") or "",
-        "audience": item.get("audience") or AUDIENCE_ALL,
+        "scope": item.get("scope") or ALL,
+        "audience": item.get("scope") or ALL,
         "domain_ids": list(item.get("domain_ids") or []),
         "updated_at": updated.isoformat() if isinstance(updated, datetime) else updated,
     }
@@ -177,7 +170,7 @@ def audience_for(subject: Any) -> DeliveryAudience:
             group_ids = frozenset(members.list_groups_for_user(person))
             shared = group_ids if shared is None else shared & group_ids
         return DeliveryAudience(
-            groups=shared or frozenset(),
+            reader=MemoryReader.member(shared or ()),
             domain_ids=frozenset(subject.intersection.get(ResourceType.MEMORY_DOMAIN.value, frozenset())),
             restricted=True,
             dismissed=dismissed_by_all(people),
@@ -185,13 +178,15 @@ def audience_for(subject: Any) -> DeliveryAudience:
         )
     user_id = subject.get("id") if isinstance(subject, dict) else None
     if not user_id or not users_repo().get_by_id(user_id):
-        return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(), restricted=True, scope=scope)
-    groups = frozenset(members.list_groups_for_user(user_id))
+        return DeliveryAudience(
+            reader=MemoryReader.member(()), domain_ids=frozenset(), restricted=True, scope=scope
+        )
+    reader = MemoryReader.member(members.list_groups_for_user(user_id))
     dismissed = dismissed_by_all([user_id])
     if is_user_admin(user_id):
-        return DeliveryAudience(groups=groups, domain_ids=None, dismissed=dismissed, scope=scope)
+        return DeliveryAudience(reader=reader, domain_ids=None, dismissed=dismissed, scope=scope)
     granted = resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.MEMORY_DOMAIN.value)
-    return DeliveryAudience(groups=groups, domain_ids=frozenset(granted), dismissed=dismissed, scope=scope)
+    return DeliveryAudience(reader=reader, domain_ids=frozenset(granted), dismissed=dismissed, scope=scope)
 
 
 def memory_items_rows_for(item_ids: Sequence[str | None]) -> dict[str, dict]:
@@ -200,7 +195,8 @@ def memory_items_rows_for(item_ids: Sequence[str | None]) -> dict[str, dict]:
     wanted = {i for i in item_ids if i}
     if not wanted:
         return {}
-    return {row["id"]: row for row in memory_items_repo().list_active_for_delivery() if row["id"] in wanted}
+    rows = memory_items_repo().list_active_for_delivery(reader=MemoryReader.organisation())
+    return {row["id"]: row for row in rows if row["id"] in wanted}
 
 
 def select_items(
@@ -208,7 +204,8 @@ def select_items(
 ) -> list[dict]:
     from src.repositories import memory_items_repo
 
-    rows = apply_overlay(memory_items_repo().list_active_for_delivery(), overlay)
+    base_reader = audience.reader if overlay is None else MemoryReader.organisation()
+    rows = apply_overlay(memory_items_repo().list_active_for_delivery(reader=base_reader), overlay)
     return sharepoint_readable(audience, [item for item in rows if admits(audience, item, domain_id=domain_id)], overlay)
 
 
@@ -251,4 +248,4 @@ def domain_bundle_from(audience: DeliveryAudience, domain: Mapping, items: Seque
 def domain_bundle(audience: DeliveryAudience, domain: Mapping) -> tuple[str, list[dict]]:
     from src.repositories import memory_items_repo
 
-    return domain_bundle_from(audience, domain, memory_items_repo().list_active_for_delivery())
+    return domain_bundle_from(audience, domain, memory_items_repo().list_active_for_delivery(reader=audience.reader))

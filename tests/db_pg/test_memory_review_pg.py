@@ -27,7 +27,7 @@ def _payload(**overrides):
         "title": "definition of bench",
         "statement": "Bench means the is_bench flag.",
         "entities": ["is_bench"],
-        "audience": "all",
+        "scope": "all",
         "domain_ids": ["md_finance"],
         "conflict_item_ids": [],
     }
@@ -41,7 +41,7 @@ def _item(items, item_id="mem_1", statement="Bench means the is_bench flag."):
         title="definition of bench",
         statement=statement,
         entities=[],
-        audience="all",
+        scope="all",
         domain_ids=["md_finance"],
         provenance="proposal",
         proposal_id=None,
@@ -317,8 +317,8 @@ def test_an_unknown_policy_decision_is_refused(store):
     ("edits", "code"),
     [
         ({"statement": "   "}, "empty_statement"),
-        ({"audience": "everyone"}, "invalid_audience"),
-        ({"audience": "group:Finance"}, "invalid_audience"),
+        ({"scope": "everyone"}, "invalid_scope"),
+        ({"scope": "group:Finance"}, "invalid_scope"),
         ({"domain_ids": ["md_missing"]}, "unknown_domain"),
     ],
 )

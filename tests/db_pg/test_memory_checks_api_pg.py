@@ -59,7 +59,7 @@ def _propose(domains=("md_finance",), statement="Bench means the is_bench flag."
             "title": "definition of bench",
             "statement": statement,
             "entities": [],
-            "audience": "all",
+            "scope": "all",
             "domain_ids": list(domains),
             "conflict_item_ids": [],
         },

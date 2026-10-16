@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL, is_check_runner
 from src.corporate_memory.delivery import AUDIENCE_ALL, DeliveryAudience, delivery_enabled, memory_items_rows_for
 from src.corporate_memory.overlay import CheckDelivery, OverlayError, build_overlay
+from src.corporate_memory.scope import MemoryReader
 
 logger = logging.getLogger(__name__)
 EVALUATING = "evaluating"
@@ -39,13 +40,13 @@ def live_domain_ids(domain_ids: Iterable[str]) -> frozenset[str]:
 
 
 def check_audience(payload: Mapping, *, domain_ids: frozenset[str]) -> DeliveryAudience | None:
-    if str(payload.get("audience") or AUDIENCE_ALL) != AUDIENCE_ALL:
+    if str(payload.get("scope") or AUDIENCE_ALL) != AUDIENCE_ALL:
         return None
     named = frozenset(str(d) for d in payload.get("domain_ids") or ())
     readers = (named & domain_ids) | live_domain_ids(named - domain_ids)
     if named and not readers:
         return None
-    return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(domain_ids) | readers)
+    return DeliveryAudience(reader=MemoryReader.member(()), domain_ids=frozenset(domain_ids) | readers)
 
 
 def rules_fingerprint(files: Mapping[str, str]) -> str:

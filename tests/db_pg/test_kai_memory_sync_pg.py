@@ -278,7 +278,7 @@ def _approve_with_kai_evidence(external_id):
             "title": "active customer",
             "statement": statement,
             "entities": [],
-            "audience": "all",
+            "scope": "all",
             "domain_ids": ["md_finance"],
             "conflict_item_ids": [],
         },

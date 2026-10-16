@@ -11,6 +11,7 @@ from src.corporate_memory.check_adoption import adopt_checks
 from src.corporate_memory.checks import request_item_rechecks
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.policy import policy_decision as decide_policy
+from src.corporate_memory.scope import KIND_GROUP, Scope
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo, user_groups_repo
@@ -33,7 +34,6 @@ from src.sharepoint_access.manifest import memory_revision_subject_id
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_AUDIENCE_PREFIX = "group:"
 REVISING_ACTIONS = frozenset({"create", "update", "resolve_conflict"})
 POLICY_DECISIONS = frozenset({"review", "auto"})
 
@@ -50,12 +50,14 @@ def _validate(action: str, payload: dict[str, Any]) -> None:
         return
     if not payload["statement"]:
         raise ReviewError("empty_statement", 422)
-    audience = payload["audience"]
-    if audience == "all":
-        return
-    group_id = audience[len(ALLOWED_AUDIENCE_PREFIX) :] if audience.startswith(ALLOWED_AUDIENCE_PREFIX) else ""
-    if not group_id or user_groups_repo().get(group_id) is None:
-        raise ReviewError("invalid_audience", 422)
+    try:
+        scope = Scope.parse(payload["scope"])
+    except ValueError:
+        raise ReviewError("invalid_scope", 422) from None
+    if not scope.organisational:
+        raise ReviewError("invalid_scope", 422)
+    if scope.kind == KIND_GROUP and user_groups_repo().get(scope.group_id) is None:
+        raise ReviewError("invalid_scope", 422)
 
 
 def _require_curated(curated: set[str] | None, *domain_sets: Sequence[str]) -> None:
@@ -97,7 +99,7 @@ def _apply(
         "title": payload["title"] or proposal["subject"],
         "statement": payload["statement"],
         "entities": payload["entities"],
-        "audience": payload["audience"],
+        "scope": payload["scope"],
         "domain_ids": payload["domain_ids"],
         "proposal_id": proposal["id"],
         "created_by": actor_id,

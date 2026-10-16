@@ -180,7 +180,7 @@ def test_a_kai_note_that_contradicts_an_item_becomes_a_resolve_conflict_proposal
             title="fiscal year",
             statement=statement,
             entities=[],
-            audience="all",
+            scope="all",
             domain_ids=["md_finance"],
             provenance="proposal",
             proposal_id=None,

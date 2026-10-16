@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
+from src.corporate_memory.scope import MemoryReader, Scope
 from src.models.improvement_proposals import ImprovementProposalEvidence
 from src.models.knowledge import MemoryDomain
 from src.models.memory_items import (
@@ -28,7 +29,7 @@ VERIFICATION_UNVERIFIED = "unverified"
 VERIFICATION_FAILING = "failing"
 _OPEN_PROPOSAL_STATUSES = "('drafted', 'evaluating', 'unverified', 'verified')"
 _DUE_FOR_RECHECK = sa.text(
-    "SELECT i.id, i.current_revision AS revision, r.audience, i.recheck_requested_at IS NOT NULL AS requested "
+    "SELECT i.id, i.current_revision AS revision, r.scope, i.recheck_requested_at IS NOT NULL AS requested "
     "FROM memory_items i JOIN memory_item_revisions r ON r.item_id = i.id AND r.revision = i.current_revision "
     "WHERE i.status = 'active' "
     "AND EXISTS (SELECT 1 FROM memory_checks c WHERE c.item_id = i.id AND c.status = 'active') "
@@ -122,7 +123,7 @@ class MemoryItemsPgRepository:
         title: str,
         statement: str,
         entities: Sequence[str] | None,
-        audience: str,
+        scope: str,
         domain_ids: Sequence[str],
         provenance: str,
         proposal_id: str | None,
@@ -130,6 +131,7 @@ class MemoryItemsPgRepository:
         legacy_required: bool = False,
         conn: Connection | None = None,
     ) -> dict:
+        parsed = Scope.parse(scope)
         with self._conn(conn) as c:
             domains = self._check_domains(c, domain_ids)
             c.execute(
@@ -139,6 +141,7 @@ class MemoryItemsPgRepository:
                     current_revision=1,
                     provenance=provenance,
                     legacy_required=legacy_required,
+                    **parsed.columns(),
                 )
             )
             self._insert_revision(
@@ -148,7 +151,7 @@ class MemoryItemsPgRepository:
                 title=title,
                 statement=statement,
                 entities=list(entities or []),
-                audience=audience,
+                scope=str(parsed),
                 domain_ids=domains,
                 proposal_id=proposal_id,
                 created_by=created_by,
@@ -163,12 +166,13 @@ class MemoryItemsPgRepository:
         title: str,
         statement: str,
         entities: Sequence[str] | None,
-        audience: str,
+        scope: str,
         domain_ids: Sequence[str],
         proposal_id: str | None,
         created_by: str | None,
         conn: Connection | None = None,
     ) -> dict:
+        parsed = Scope.parse(scope)
         with self._conn(conn) as c:
             row = c.execute(
                 sa.select(self._items.c.current_revision, self._items.c.status)
@@ -186,7 +190,7 @@ class MemoryItemsPgRepository:
                 title=title,
                 statement=statement,
                 entities=list(entities or []),
-                audience=audience,
+                scope=str(parsed),
                 domain_ids=domains,
                 proposal_id=proposal_id,
                 created_by=created_by,
@@ -194,7 +198,7 @@ class MemoryItemsPgRepository:
             c.execute(
                 sa.update(self._items)
                 .where(self._items.c.id == item_id)
-                .values(current_revision=revision, updated_at=sa.func.now())
+                .values(current_revision=revision, updated_at=sa.func.now(), **parsed.columns())
             )
             self._set_domains(c, item_id, domains)
             return self._get(c, item_id)
@@ -240,7 +244,8 @@ class MemoryItemsPgRepository:
             revisions.c.title,
             revisions.c.statement,
             revisions.c.entities,
-            revisions.c.audience,
+            revisions.c.scope,
+            revisions.c.scope.label("audience"),
             revisions.c.proposal_id,
         ).join(
             revisions,
@@ -322,8 +327,12 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             return int(conn.execute(sa.select(sa.func.count()).select_from(self._items)).scalar() or 0)
 
-    def list_active_for_delivery(self) -> list[dict]:
-        stmt = self._select_current().where(self._items.c.status == ITEM_ACTIVE).order_by(self._items.c.id)
+    def list_active_for_delivery(self, *, reader: MemoryReader) -> list[dict]:
+        stmt = (
+            self._select_current()
+            .where(self._items.c.status == ITEM_ACTIVE, reader.item_clause(self._items))
+            .order_by(self._items.c.id)
+        )
         with self._engine.connect() as conn:
             return self._rows(conn, stmt)
 
