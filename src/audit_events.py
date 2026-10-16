@@ -1254,7 +1254,7 @@ CATALOG: dict[str, AuditEvent] = {
     "connection.test": AuditEvent(
         "connection.test",
         "mutation",
-        "The server config page reported the result of a connection test an admin ran (a key or an address).",
+        "The Instance settings page reported the result of a connection test an admin ran (a key or an address).",
     ),
     "chat.session.tail_ticket_issue": AuditEvent(
         "chat.session.tail_ticket_issue",

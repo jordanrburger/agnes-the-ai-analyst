@@ -36,6 +36,8 @@ RULE_STATES: tuple[str, ...] = ("proposed", "active", "rejected", "applied")
 RULE_ACTIONS: tuple[str, ...] = ("set", "remove")
 DISPOSITION_VALUES: tuple[str, ...] = ("messaged", "digest", "unimportant", "inaccessible")
 DIGEST_RUN_STATES: tuple[str, ...] = ("composing", "ready", "delivered", "empty")
+NOTICE_KINDS: tuple[str, ...] = ("mention", "share")
+NOTICE_STATES: tuple[str, ...] = ("open", "agent", "fallback", "cancelled")
 
 _NOW = sql_text("CURRENT_TIMESTAMP")
 _EMPTY_OBJECT = sql_text("'{}'::jsonb")
@@ -56,6 +58,7 @@ class PersonalAgent(Base):
     state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'active'"))
     checkpoint_position: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=sql_text("0"))
     paused_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    budget_notice_period: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
 
@@ -78,6 +81,7 @@ class PersonalAgentBatch(Base):
     claim_token: Mapped[str | None] = mapped_column(String, nullable=True)
     dispositions: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=_EMPTY_OBJECT)
     read_deps: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=_EMPTY_ARRAY)
+    undecided_wakes: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sql_text("0"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -293,3 +297,28 @@ class PersonalAgentWakeStart(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
 
     __table_args__ = (Index("ix_personal_agent_wake_starts_user_started", "user_id", "started_at"),)
+
+
+class PersonalAgentNotice(Base):
+    __tablename__ = "personal_agent_notices"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    event_id: Mapped[str] = mapped_column(String, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    artifact_id: Mapped[str] = mapped_column(String, nullable=False)
+    mention_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    level: Mapped[str | None] = mapped_column(String, nullable=True)
+    actor_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'open'"))
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
+
+    __table_args__ = (
+        CheckConstraint(_in("kind", NOTICE_KINDS), name="ck_personal_agent_notices_kind"),
+        CheckConstraint(_in("state", NOTICE_STATES), name="ck_personal_agent_notices_state"),
+        UniqueConstraint("user_id", "event_id", name="uq_personal_agent_notices_event"),
+        Index("ix_personal_agent_notices_due", "due_at", postgresql_where=sql_text("state = 'open'")),
+        Index("ix_personal_agent_notices_mention", "mention_id"),
+    )

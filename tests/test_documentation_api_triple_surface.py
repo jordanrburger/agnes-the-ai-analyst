@@ -2109,11 +2109,22 @@ _EXEMPT: dict[str, str] = {
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
     ),
+    "/api/auth/login-options": (
+        "web-page-only read backing the signed-out /login* SPA pages (#3132) — "
+        "which sign-in providers the instance offers and its branding; a CLI "
+        "or MCP caller is already signed in, so it has no other surface"
+    ),
     "/api/setup-advanced": (
         "web-page-only read backing the /setup-advanced SPA migration (#3132) — "
         "shipped reference text with the instance brand and workspace folder "
         "name filled in; the guide is for people reading a page, so it has no "
         "CLI or MCP surface"
+    ),
+    "/api/setup/install": (
+        "web-page-only read backing the /setup SPA migration (#3132) — the "
+        "server URL, version, CLI profile name and setup script the CLI install "
+        "page shows; the CLI and MCP callers are already installed, so it has "
+        "no other surface"
     ),
     "/api/store/guardrails": (
         "web-page-only read backing the /store/examples SPA migration — the "
@@ -2911,6 +2922,11 @@ _EXEMPT: dict[str, str] = {
         "surfaces that already have one (`agnes admin list-tables`, `agnes admin "
         "sync`, `agnes admin data-package list`), assembled in the shape one "
         "browser card draws"
+    ),
+    "/api/admin/data-sources/overview": (
+        "the same /admin/data-sources fold as /api/admin/source-pipelines, joined to "
+        "its connection rows and typed for the SPA head of that page. No analyst "
+        "CLI/MCP analogue for the same reason: every fact in it already has one"
     ),
     # SharePoint connect wizard (spec 2026-08-27 §13.2) — admin-only browse
     # and scope-confirmation primitives feeding the wizard's step 2/3, with
@@ -3973,6 +3989,24 @@ _EXEMPT: dict[str, str] = {
         "human-awareness surface (self-upgrade's 'what changed'), not an "
         "agent task, mirroring the exempt `GET /whats-new` web page it reads "
         "the same parse as"
+    ),
+    "/api/agnes-features": (
+        "web-page-only read backing the /features overview: bundled product "
+        "content a person reads, with per-caller availability of each "
+        "capability; not an agent task, so no MCP tool, and no CLI analogue "
+        "(the CLI reads the formal changelog with `agnes changelog`)"
+    ),
+    "/api/agnes-features/news": (
+        "web-page-only read backing the /features/whats-new timeline: the "
+        "reviewed edition of business news a person filters by period and "
+        "theme, a human-awareness surface like `/api/whats-new` but not the "
+        "release changelog, so no `agnes changelog` flag and no MCP tool"
+    ),
+    "/api/agnes-features/{slug}": (
+        "web-page-only read backing /features/<page>: one bundled product "
+        "article as typed blocks for the React renderer; the chat agent "
+        "answers 'how do I...?' from `/documentation`, which these articles "
+        "deliberately do not feed, so no CLI command or MCP tool"
     ),
     "/api/news": (
         "web-page-only read backing the /news SPA migration (#3132): the "

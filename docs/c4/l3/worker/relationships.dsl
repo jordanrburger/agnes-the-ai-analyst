@@ -40,10 +40,10 @@ wkPersonalAgent -> anthropic "Wake tool loop on Claude with SDK retries off" "HT
 wkPersonalAgent -> vertex "Wake tool loop on Claude on Vertex with application default credentials" "HTTPS"
 wkPersonalAgent -> apiLlmObservability "One trace per wake model call" "in-process"
 wkPersonalAgent -> apiArtifactsService "Reads the event feed and artifact text, diffs, comments and versions as the owner without admin rights" "in-process"
-wkPersonalAgent -> apiNotify "In-app notification of a message the agent decided to send" "in-process"
+wkPersonalAgent -> apiNotify "In-app notification of a message the agent decided to send, or the standard mention or share notice when no agent message covered it" "in-process"
 wkPersonalAgent -> wkDeliveries "Slack and Telegram sends of high-importance messages" "in-process"
 wkPersonalAgent -> gwAgentRuns "Opens and closes the agent run of a wake" "in-process"
-wkPersonalAgent -> appState "personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules and the spend ledger" "SQL"
+wkPersonalAgent -> appState "personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices" "SQL"
 
 wkDeliveries -> webhookReceivers "HMAC-signed POST to an owner-registered URL, IP pinned after a public-address check" "HTTPS"
 wkDeliveries -> slack "Artifact watch digests" "HTTPS"

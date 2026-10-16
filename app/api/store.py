@@ -1759,16 +1759,33 @@ class GuardrailThresholds(BaseModel):
     min_command_description_chars: int
     min_distinct_words: int
     min_body_chars: int
+    guardrails_enabled: bool = False
+    llm_review_ready: bool = False
+    title_acronyms: dict[str, str] = {}
+    owner_username: str = ""
 
 
 @router.get("/guardrails", response_model=GuardrailThresholds)
 async def guardrail_thresholds(user: dict = Depends(get_current_user)) -> GuardrailThresholds:
-    """The content guardrail's length and word-count floors a submission must clear."""
+    """The content guardrail's floors a submission must clear, whether the automated AI review
+    can run on this instance, and what the upload form needs to preview the published name."""
+    from app.instance_config import get_guardrails_enabled, get_guardrails_llm_provider_ready
+    from src.store_naming import TITLE_ACRONYMS, sanitize_username
+
+    try:
+        owner_username = sanitize_username(user.get("email") or "")
+    except ValueError:
+        owner_username = ""
+    enabled = get_guardrails_enabled()
     return GuardrailThresholds(
         min_description_chars=get_guardrails_min_description_chars(),
         min_command_description_chars=get_guardrails_min_command_description_chars(),
         min_distinct_words=get_guardrails_min_distinct_words(),
         min_body_chars=get_guardrails_min_body_chars(),
+        guardrails_enabled=enabled,
+        llm_review_ready=enabled and get_guardrails_llm_provider_ready(),
+        title_acronyms=dict(TITLE_ACRONYMS),
+        owner_username=owner_username,
     )
 
 

@@ -425,6 +425,59 @@ def test_python_is_uv_tool_install_uv_tool_dir_nonzero_exit(monkeypatch):
     assert su._python_is_uv_tool_install() is False
 
 
+_WIN_PROFILE = "C:\\Users\\analyst\\AppData"
+_WIN_UV_TOOL_ROOT = _WIN_PROFILE + "\\Roaming\\uv\\tools"
+_WIN_PACKAGED_ROAMING = _WIN_PROFILE + "\\Local\\Packages\\Claude_1a2b3c4d5e6f7\\LocalCache\\Roaming"
+
+
+def _as_windows_with_uv_tool_root(monkeypatch, prefix: str) -> None:
+    monkeypatch.setattr("cli.commands.self_upgrade.sys.platform", "win32")
+    monkeypatch.setenv("APPDATA", _WIN_PROFILE + "\\Roaming")
+    monkeypatch.setenv("LOCALAPPDATA", _WIN_PROFILE + "\\Local")
+    monkeypatch.setattr(
+        "cli.commands.self_upgrade.shutil.which", lambda name: "C:\\uv\\uv.exe" if name == "uv" else None
+    )
+    monkeypatch.setattr(
+        "cli.commands.self_upgrade.subprocess.run",
+        lambda *a, **kw: MagicMock(returncode=0, stdout=f"{_WIN_UV_TOOL_ROOT}\n"),
+    )
+    monkeypatch.setattr("cli.commands.self_upgrade.sys.prefix", prefix)
+    monkeypatch.setattr("cli.commands.self_upgrade.sys.base_prefix", "C:\\Python312")
+    monkeypatch.setattr("cli.commands.self_upgrade._is_editable_install", lambda: False)
+    monkeypatch.setattr("cli.commands.self_upgrade._in_pipx_venv", lambda: False)
+
+
+@pytest.mark.no_routing_override
+def test_windows_packaged_app_redirected_uv_tool_venv_is_uv_tool(monkeypatch):
+    from cli.commands import self_upgrade as su
+
+    _as_windows_with_uv_tool_root(monkeypatch, _WIN_PACKAGED_ROAMING + "\\uv\\tools\\agnes-the-ai-analyst")
+    assert su._classify_install_method() == ("uv-tool", {})
+
+
+@pytest.mark.no_routing_override
+def test_windows_literal_uv_tool_prefix_is_uv_tool_when_realpath_follows_the_redirect(monkeypatch):
+    from cli.commands import self_upgrade as su
+
+    literal = _WIN_UV_TOOL_ROOT + "\\agnes-the-ai-analyst"
+    _as_windows_with_uv_tool_root(monkeypatch, literal)
+    redirected = {literal: _WIN_PACKAGED_ROAMING + "\\uv\\tools\\agnes-the-ai-analyst"}
+    monkeypatch.setattr("cli.commands.self_upgrade.os.path.realpath", lambda p: redirected.get(p, p))
+    assert su._classify_install_method() == ("uv-tool", {})
+
+
+@pytest.mark.no_routing_override
+@pytest.mark.parametrize(
+    "prefix",
+    ["C:\\work\\project\\.venv", _WIN_PACKAGED_ROAMING + "\\project\\.venv"],
+)
+def test_windows_venv_outside_uv_tool_root_stays_venv(monkeypatch, prefix):
+    from cli.commands import self_upgrade as su
+
+    _as_windows_with_uv_tool_root(monkeypatch, prefix)
+    assert su._classify_install_method() == ("venv", {})
+
+
 # ---------------------------------------------------------------------------
 # _classify_install_method — routing + refuse (FIX 2)
 # ---------------------------------------------------------------------------

@@ -384,7 +384,7 @@ Good to know:
   access, `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` files show as unavailable and
   are tried again later; ask your administrator. When conversion does not
   happen, the assistant is told the file could not be read. An administrator can
-  turn the conversion off or change its limits in server configuration.
+  turn the conversion off or change its limits in Instance settings.
 - Two conversations can each have their own file with the same name, for
   example `data.csv`. Each conversation reads its own, and adding a file in
   one never changes the other's. Adding a file with the same name to the
@@ -555,4 +555,4 @@ web chat; {{ brand }} posts a link to continue there when that happens.
 
 ## Long messages
 
-One message can contain up to 100,000 characters by default. Longer messages are refused with a message-too-long notice and are not added to the conversation. Upload large documents as files instead. Your admin can change this limit in [Server config](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.
+One message can contain up to 100,000 characters by default. Longer messages are refused with a message-too-long notice and are not added to the conversation. Upload large documents as files instead. Your admin can change this limit in [Instance settings](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.

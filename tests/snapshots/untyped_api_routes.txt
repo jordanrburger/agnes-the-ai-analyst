@@ -155,7 +155,6 @@ PATCH /api/admin/sharepoint/connections/{connection_id}/scopes/bulk
 PATCH /api/collections/{collection_id}
 POST /api/admin/analytics/migrate
 POST /api/admin/cache-warmup/run
-POST /api/admin/configure
 POST /api/admin/data-packages
 POST /api/admin/data-packages/builder/turn
 POST /api/admin/data-packages/{pkg_id}/restore
@@ -168,8 +167,6 @@ POST /api/admin/graph/stats/rebuild
 POST /api/admin/initial-workspace/sync-if-configured
 POST /api/admin/issues/{issue_id}/resolve
 POST /api/admin/issues/{issue_id}/unlink-external
-POST /api/admin/mcp-sources/builder/turn
-POST /api/admin/mcp-sources/preview-introspect
 POST /api/admin/memory-domain-suggestions/{sid}/approve
 POST /api/admin/memory-domain-suggestions/{sid}/reject
 POST /api/admin/memory-domains

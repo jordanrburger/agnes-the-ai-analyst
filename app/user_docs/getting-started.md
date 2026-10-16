@@ -162,7 +162,10 @@ are typing):
   — the product tour and this user guide.
 - **Take {{ brand }} to your tools** — the steps for connecting an AI tool
   you already use, in [How {{ brand }} works](/how-it-works#connect).
-- **What's new**, and **News** if your instance has news turned on.
+- **What's new** — what changed in the version your instance runs — and
+  **News** if your instance has news turned on. When your instance has
+  [Agnes features](/features) turned on, Help also
+  explains what {{ brand }} can do and what is new in plain language.
 - **Keyboard shortcuts** — the shortcuts for Search, a new chat, collapsing
   the navigation and opening Help.
 - **Start over onboarding** — or, for an admin whose instance is not set up

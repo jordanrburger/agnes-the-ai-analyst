@@ -867,12 +867,47 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many filtered runs one backing account or viewer may start per hour across all reports. 0 means no cap.",
     },
+    "artifacts.limits.viewer_query_concurrency_per_reader": {
+        "label": "Parallel live-data queries per reader",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many of a report's live-data queries one reader's refresh runs at once, 1 to 16. It never "
+        "exceeds one fewer than the per-user concurrent scan limit. Applies to the next refresh.",
+    },
+    "artifacts.limits.viewer_query_concurrency_total": {
+        "label": "Parallel live-data queries in total",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many live-data queries all readers' refreshes run at once on one server process, 1 to 64. "
+        "A query waits for a free slot up to the query timeout, then reports itself busy. Raise it together "
+        "with the machine's memory and CPU. Applies to the next refresh.",
+    },
     "artifacts.limits.viewer_results_per_query": {
         "label": "Per-reader results kept per query",
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
         "help": "How many recent per-reader results of each query stay inspectable by id, 1 to 50.",
+    },
+    "artifacts.limits.max_rows_per_query": {
+        "label": "Rows per live-data query",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most rows one live-data query of a report returns, 1 to 50,000. A query that names no "
+        "max_rows gets this many; one that does gets the lower of the two.",
+    },
+    "artifacts.limits.max_result_bytes": {
+        "label": "Largest live-data result",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The largest result one live-data query of a report may store, 64 KiB to 32 MiB. "
+        "A larger result is refused. Results are parsed in server memory on every read, so raise it only "
+        "as far as reports need.",
     },
     "artifacts.limits.max_filtered_cache_bytes_per_artifact": {
         "label": "Filtered result cache per report",
@@ -1595,6 +1630,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Metric approvals, the Metrics catalog and verified numbers in Artifacts. Off by default.",
+        "control": "toggle",
+    },
+    "features.agnes_features": {
+        "label": "Agnes features pages",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
     "features.knowledge_digests_enabled": {
@@ -2971,7 +3014,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Personal artifact agent",
         "tier": "advanced",
-        "help": "Model a newly created personal agent is pinned to. Existing agents keep the model they were created with.",
+        "help": "Model every personal agent uses for its background wakes. Chat with the agent uses the instance default model.",
     },
     "personal_agent.autonomous_budget_usd": {
         "label": "Personal agent monthly budget",
@@ -3039,13 +3082,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Most personal agent wakes running at the same time on this instance.",
     },
-    "personal_agent.max_messages_per_day": {
-        "label": "Messages per person per day",
-        "area": "server",
-        "group": "Personal artifact agent",
-        "tier": "advanced",
-        "help": "Most messages a personal agent sends its owner in a day; the daily digest does not count.",
-    },
     "personal_agent.rules_max_chars": {
         "label": "Standing rules size",
         "area": "server",
@@ -3053,6 +3089,41 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "characters",
         "help": "Most characters of standing rules one person's personal agent keeps.",
+    },
+    "personal_agent.default_digest_time": {
+        "label": "Default digest time",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Local time, HH:MM, of the daily digest for everyone who has not chosen their own.",
+    },
+    "personal_agent.default_timezone": {
+        "label": "Default digest time zone",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "IANA time zone, e.g. Europe/Prague, of the daily digest for everyone who has not chosen their own.",
+    },
+    "personal_agent.include_groups": {
+        "label": "Personal agent for these groups",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Only members of these groups get a personal artifact agent. Group names, case-insensitive; empty means everyone.",
+    },
+    "personal_agent.exclude_groups": {
+        "label": "No personal agent for these groups",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Members of these groups get no personal artifact agent. Their follows, rules and agent are kept and automation resumes when they are no longer excluded.",
+    },
+    "personal_agent.group_precedence": {
+        "label": "When a person is in both lists",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "exclude keeps a person in both lists out; include lets membership of an include group win. An empty include list never overrides an exclusion.",
     },
     "features.personal_agent_digest_enabled": {
         "label": "Send the daily personal agent digest",

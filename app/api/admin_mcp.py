@@ -1877,7 +1877,7 @@ def _oauth_redirect_uri() -> str:
             detail={
                 "error": "public_url_not_configured",
                 "message": "no public URL is configured for this server — required to build the OAuth "
-                "redirect_uri. Set one at /admin/server-config (Server config, server.public_url), "
+                "redirect_uri. Set one at /admin/server-config (Instance settings, server.public_url), "
                 "then retry.",
             },
         )
@@ -2325,7 +2325,7 @@ class PreviewIntrospectRequest(BaseModel):
         return _validate_auth_method(v) if v is not None else None
 
 
-@router.post("/mcp-sources/preview-introspect")
+@router.post("/mcp-sources/preview-introspect", response_model=MCPSourceIntrospection)
 async def preview_introspect_mcp_source(
     payload: PreviewIntrospectRequest,
     user: dict = Depends(require_admin),

@@ -489,7 +489,7 @@ class TestRailCollapsePreference:
         # assertions below would fail for the wrong reason.
         monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
         c = seeded_app["client"]
-        for path in ("/admin/mcp-sources/new", "/admin/data-packages/new", "/admin/linked-apps"):
+        for path in ("/_legacy/admin/mcp-sources/new", "/admin/data-packages/new", "/admin/linked-apps"):
             resp = c.get(path, headers=self._auth(seeded_app["admin_token"]))
             assert resp.status_code == 200, f"{path} → {resp.status_code}"
             text = resp.text

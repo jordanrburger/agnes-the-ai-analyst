@@ -743,6 +743,7 @@ Named multi-project source connections (Keboola, Databricks, Snowflake, SharePoi
   - → `googleWorkspace` Google Workspace — Per-user OAuth consent for BigQuery passthrough [OAuth 2.0]
   - → `appState` App state — Connections; RBAC-filtered views of system tables [SQL]
   - → `apiMcpConnector` Universal MCP connector — Introspects a derived MCP source's tools; PKCE for per-user source OAuth [in-process]
+  - → `apiSharepointAccess` SharePoint read scope — Retires a removed SharePoint connection's collections and drops its access and crawl state [in-process]
 - Used by:
   - ← `jira` Atlassian Jira — Signed issue webhooks [HTTPS]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — Per-user data-source credentials [HTTPS]
@@ -916,6 +917,7 @@ The one place that decides which corpus files, chunks, claims and aliases a call
   - → `apiPatResolver` Caller resolution — Takes the human caller and the admin bypass from the authenticated request [in-process]
   - → `coordination` Coordination backend — Clears every replica's readable-ACL-Set cache on sp-readability-invalidate [Redis]
 - Used by:
+  - ← `apiSourceConnections` Source connections — Retires a removed SharePoint connection's collections and drops its access and crawl state [in-process]
   - ← `apiCollectionsApi` Collections and fact graph API — Scopes file lists, previews, search, folder authorization and reindex counts to what the caller may read [in-process]
   - ← `apiKnowledgeSearch` Knowledge search — Scopes chunk search and digest reads [in-process]
   - ← `apiKnowledgeApi` Corporate memory and knowledge API — Gates memory and digest delivery on their sources [in-process]
@@ -1423,7 +1425,7 @@ Write-only PUT and DELETE plus presence-only GET for datasource credentials, the
 
 *Component · FastAPI*
 
-/api/me\* (onboarding and its milestones, stats, phone enrolment), the notification inbox, the Telegram link, browser loopback CLI login, the CLI wheel and install script, the Cowork bundle and setup tokens, headless MCP connect, /llms.txt, the workspace CLAUDE.md, welcome and managed prompts, the initial workspace template, the connector manifest, news (sanitized admin HTML), documentation and what's new. A template clone URL is SSRF-validated before git runs.
+/api/me\* (onboarding and its milestones, stats, phone enrolment), the notification inbox, the Telegram link, browser loopback CLI login, the CLI wheel and install script, the Cowork bundle and setup tokens, headless MCP connect, /llms.txt, the workspace CLAUDE.md, welcome and managed prompts, the initial workspace template, the connector manifest, news (sanitized admin HTML), documentation, what's new and the bundled Agnes features pages. A template clone URL is SSRF-validated before git runs.
 
 - Uses:
   - → `apiWorkspaceTemplates` Workspace templates and prompts — Initial workspace template and CLAUDE.md rendering [in-process]
@@ -1525,7 +1527,7 @@ One record per model call fanned out to a structured log line, the Postgres llm_
 
 *Component · FastAPI*
 
-Report-a-problem REST with attachments, mirrored to an external tracker, the inbound /api/support/changes receiver and the support secret endpoints. Postgres-only; the receiver checks the push secret before it resolves any repository and answers 200 only once every change it applies is durable, and with per-change results names each change it refused.
+Report-a-problem REST with attachments, mirrored to an external tracker, the inbound /api/support/changes receiver and the support secret endpoints. Postgres-only; the receiver checks the push secret before it resolves any repository and answers 200 only once every change it applies is durable, and with per-change results names each change it refused and each it ignored.
 
 - Uses:
   - → `apiNotify` Notifications and operator mirrors — Mirrors reports and comments to the tracker [in-process]
@@ -1565,7 +1567,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `gwAgentRuns` Agent runs — Notifies the owner when a run needs attention [in-process]
   - ← `wkRuntime` Job runtime — admin-queue-notifications and sharepoint-crawl-watch [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Retries undelivered support reports and comments [in-process]
-  - ← `wkPersonalAgent` Personal artifact agent — In-app notification of a message the agent decided to send [in-process]
+  - ← `wkPersonalAgent` Personal artifact agent — In-app notification of a message the agent decided to send, or the standard mention or share notice when no agent message covered it [in-process]
   - ← `wkDeliveries` Outbound deliveries — In-app notifications for mentions, expiry and agent results [in-process]
   - ← `wkSessionAnalysis` Session facet analysis — Mirrors the issue reports it files for recurring tool failures [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Notifies the author of a review verdict [in-process]
@@ -2089,17 +2091,17 @@ Handlers for agent_run (a durable agent run on the agent lane, registered only o
 
 *Component · Python*
 
-Autonomous wakes of each person's personal agent behind the personal_artifact_agent switch: personal-agent-provision creates the agent and its binding, personal-agent-sweep claims one durable batch of feed events per person (positions fixed at claim, one open batch each, wake and concurrency limits), personal-agent-wake runs a bounded Messages tool loop with server-side read tools evaluated as the owner without admin rights, a durable spend reservation before every model call and no write path to artifacts or rules, and finalizes dispositions, outbox, digest, notes, the agent run and the checkpoint in one transaction, personal-agent-digest composes the once-a-day digest per local date without a model call, and personal-agent-deliver rechecks access and pause before an inbox, Slack or Telegram send and reconciles a half-delivered inbox entry by its event key. Rules are written only by the interactive MCP tools in the API.
+Autonomous wakes of each person's personal agent behind the personal_artifact_agent switch: personal-agent-provision creates the agent and its binding, personal-agent-sweep claims one durable batch of feed events per person (positions fixed at claim, one open batch each, wake and concurrency limits), personal-agent-wake runs a bounded Messages tool loop with server-side read tools evaluated as the owner without admin rights, a durable spend reservation before every model call and no write path to artifacts or rules, and finalizes dispositions, outbox, digest, notes, the agent run and the checkpoint in one transaction, personal-agent-digest composes the once-a-day digest per local date without a model call, personal-agent-deliver rechecks access and pause before an inbox, Slack or Telegram send and writes the inbox entry together with its claim on the mention or share notice in one transaction, and the sweep, whatever the switch, sends the standard notice for a mention or share no agent message covered within five minutes. Rules are written only by the interactive MCP tools in the API.
 
 - Uses:
   - → `anthropic` Anthropic API — Wake tool loop on Claude with SDK retries off [HTTPS]
   - → `vertex` Google Vertex AI — Wake tool loop on Claude on Vertex with application default credentials [HTTPS]
   - → `apiLlmObservability` LLM observability and cost — One trace per wake model call [in-process]
   - → `apiArtifactsService` Artifacts service — Reads the event feed and artifact text, diffs, comments and versions as the owner without admin rights [in-process]
-  - → `apiNotify` Notifications and operator mirrors — In-app notification of a message the agent decided to send [in-process]
+  - → `apiNotify` Notifications and operator mirrors — In-app notification of a message the agent decided to send, or the standard mention or share notice when no agent message covered it [in-process]
   - → `wkDeliveries` Outbound deliveries — Slack and Telegram sends of high-importance messages [in-process]
   - → `gwAgentRuns` Agent runs — Opens and closes the agent run of a wake [in-process]
-  - → `appState` App state — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules and the spend ledger [SQL]
+  - → `appState` App state — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices [SQL]
 - Used by:
   - ← `wkRuntime` Job runtime — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
 
@@ -2854,7 +2856,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwVoice` Voice call endpoints — voice_calls rows [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, wallet and voice call rows [SQL]
-  - ← `wkPersonalAgent` Personal artifact agent — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules and the spend ledger [SQL]
+  - ← `wkPersonalAgent` Personal artifact agent — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices [SQL]
   - ← `wkDeliveries` Outbound deliveries — Delivery outbox, watch channels and agent webhooks [SQL]
   - ← `wkKeboola` Keboola connector — table_registry, source_connections and connection secrets; sync_state [SQL]
   - ← `wkBigQuery` BigQuery connector — bq_metadata_cache and table_registry [SQL]

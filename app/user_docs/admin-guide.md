@@ -49,8 +49,8 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual |
-| Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Instance settings](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual. Removing a SharePoint connection also removes its document permission data and deletes the collections that no other SharePoint connection uses |
+| Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
 Each source card on [Data sources](/admin/data-sources) shows the source's
@@ -225,16 +225,17 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   amber seven days before and red once it has passed, and a sync the host
   rejects says which token to check instead of a bare git error.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
-  tools to people. **+ Connect an MCP server** opens a catalog of popular
-  servers; pick one, connect it, choose which of its tools to turn on and
-  grant it to groups in one pass. A list at the top of the panel shows where
-  you are: **Connect**, **Choose tools**, **Who can use it** and **Done**, or
-  **Connect**, **Client details** and **Sign-in ready** for a service that
-  signs people in through OAuth. A step you skip, such as granting access
-  later, stays unticked on the last screen. A server that is not listed is
-  added by its URL from the catalog's footer. A service that signs each person in through
+  tools to people. **+ Connect an MCP server** opens a builder: describe the
+  server in the conversation on the left and it fills in the configuration on
+  the right, which you can also edit by hand — **Connection**,
+  **Authentication**, **Tools** and **Access**. **Check connection** reads the
+  tools the server offers; read-only tools arrive on, tools that write or are
+  not marked arrive off. Groups you add get the read-only tools you turned on;
+  tools that write stay admin-only until you allow them per tool on the source
+  page. **Register** saves the source and opens its page, or its sign-in page
+  for a service that signs people in through OAuth. A service that signs each person in through
   OAuth needs the instance's public URL first: set `public_url` under
-  **Server** in [Server config](/admin/server-config).
+  **Server** in [Instance settings](/admin/server-config).
   A server added by URL that signs people in through OAuth is registered
   without a connection check, because it answers only to a signed-in account.
   It is shared with **Everyone** as soon as it is registered: everyone sees it
@@ -311,9 +312,9 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   Open a submission to read its review findings, override a blocked review,
   rescan it or download its bundle.
 
-## 8. Server configuration
+## 8. Instance settings
 
-[Server config](/admin/server-config) holds the instance's settings: feature
+[Instance settings](/admin/server-config) holds the instance's settings: feature
 switches, limits and sign-in providers. Most changes apply as soon as you
 save. When a change needs a restart, the save confirmation tells you and
 offers a button to restart what needs it, for example **Restart scheduler
@@ -324,15 +325,30 @@ instead of storing an empty one.
 
 The overview's **Chat** line names the model the most recent chat turn ran
 on and warns when that model is not a current one. The model itself is set
-where the chat engine is deployed, not in Server config, so pass the warning
+where the chat engine is deployed, not in Instance settings, so pass the warning
 to whoever runs the server.
 
 To stop uploaded collection images from leaving the instance for text extraction,
 turn off **Transcribe images with AI** (`extraction.image_transcription.enabled`) in
-[Server config](/admin/server-config). It is on by default and changes apply to
+[Instance settings](/admin/server-config). It is on by default and changes apply to
 subsequent images without a restart. Disabled images stay pending; reprocess
 them after turning it on to make their text searchable. Image transcription
 uses the same provider selection as scanned-PDF OCR.
+
+When a reader opens a report that shows each reader their own data, its
+queries run in parallel on the server under two limits in
+[Server config](/admin/server-config), both applied from the next refresh
+without a restart. **Parallel live-data queries per reader**
+(`artifacts.limits.viewer_query_concurrency_per_reader`, default 4) caps one
+reader across everything they have open, and always leaves them one of their
+concurrent query slots. **Parallel live-data queries in total**
+(`artifacts.limits.viewer_query_concurrency_total`, default 8) caps all
+readers together on one server process. A query that finds no free slot
+waits up to the live-data query timeout, then shows the server as busy and
+keeps its last numbers. Higher limits load reports faster but use more
+memory and CPU, so raise the total together with the server's size, and
+lower it if the server slows down or runs out of memory when many people
+open reports at once.
 
 The **Restart processes** card on the same page restarts the scheduler,
 the worker, the API or the gateway without host access. Use it after a
@@ -350,7 +366,7 @@ restarts`.
 
 The Slack bot's secrets (`SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and, for
 Socket Mode, `SLACK_APP_TOKEN`) are saved on the **Slack bot** card in
-[Server config](/admin/server-config) and kept only in the secrets vault;
+[Instance settings](/admin/server-config) and kept only in the secrets vault;
 those three environment variables are not read (`SLACK_TRANSPORT` still is).
 A saved, replaced or removed secret applies without a restart. With Socket
 Mode, a new app or bot token reconnects within seconds and removing either
@@ -444,7 +460,7 @@ its feature is switched on.
 
 This applies only when you have connected SharePoint. The **SharePoint read
 model** setting ("How SharePoint access is decided", `sharepoint.read_model`,
-under Privacy in [Server config](/admin/server-config)) decides what a
+under Privacy in [Instance settings](/admin/server-config)) decides what a
 person's right to read a SharePoint document is based on. It has two values.
 
 - **`collection`** (the default): a SharePoint document is readable by
@@ -723,7 +739,7 @@ permissions* also shows, per walked library, the change generation
 requested and applied, when permissions and content were last read, the
 time since which a permission read has been failing, and the last reconcile.
 
-**Settings** (under Privacy in [Server config](/admin/server-config)):
+**Settings** (under Privacy in [Instance settings](/admin/server-config)):
 `sharepoint.access.rate_limit_ru_per_minute` (default 1,000) caps how much
 of the tenant's Microsoft Graph budget {{ brand }} uses per minute, and is
 lowered automatically for a while after Microsoft answers "too many
@@ -769,7 +785,7 @@ service account and set the kind to Session telemetry.
 Permanently deleting an account deletes the telemetry sessions it owns.
 Sessions follow the transcript retention window
 (`retention.session_transcripts_days` in
-[Server config](/admin/server-config)), counted from the last data
+[Instance settings](/admin/server-config)), counted from the last data
 received for a session; raw received batches are kept for 7 days.
 
 ### Where telemetry sessions appear
@@ -879,7 +895,7 @@ and `/api/admin/telemetry/identities`.
   [Knowledge and memory](/documentation/corporate-memory).
 - [Issue reports](/admin/issues): problems people reported. If you turn on
   **failure_issues** under session analysis in
-  [Server config](/admin/server-config), {{ brand }} also files a report
+  [Instance settings](/admin/server-config), {{ brand }} also files a report
   when the same tool keeps failing, or the assistant keeps being unable to do
   something, across several people's conversations. Such a report is from
   `system:session-analysis`, links each conversation on

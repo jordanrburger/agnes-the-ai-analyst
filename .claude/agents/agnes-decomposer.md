@@ -26,9 +26,12 @@ removes or changes behaviour names the tests it deletes or updates
 
 Derived from the sync-map — surfaces that must change together go in ONE task:
 
-1. **Parity siblings** — `src/repositories/X.py` + `src/repositories/X_pg.py` +
-   their `src/repositories/__init__.py` `_REGISTRY` registration + the
-   `tests/db_pg/test_<cluster>_contract.py` case. One task.
+1. **Parity siblings** — for a frozen pre-A3 pair, `src/repositories/X.py` +
+   `src/repositories/X_pg.py` + their `src/repositories/__init__.py`
+   `_REGISTRY` registration + the `tests/db_pg/test_<cluster>_contract.py`
+   case. One task. A new repository is `X_pg.py` alone, registered
+   Postgres-only, with no DuckDB sibling and no contract test; it and its
+   `_REGISTRY` entry are still one task.
 2. **A migration step** — the `migrations/versions/*` Alembic revision + its
    marker file in `migrations/shipped/` + `src/db_pg.py`
    `Base.metadata` (never a new `src/db.py` `_vN_to_v(N+1)` step — the DuckDB

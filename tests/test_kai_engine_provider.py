@@ -2417,15 +2417,6 @@ def test_a_failed_stop_is_not_reported_as_a_successful_one(caplog):
     del logging, caplog
 
 
-def test_the_admin_banner_labels_the_engine_secret():
-    """`secret_status` reports `kai_host_jwt_secret`; without a label the row
-    renders the raw snake_case key instead of the env var an operator sets."""
-    tpl = Path("app/web/templates/admin_server_config.html").read_text()
-    labels = tpl[tpl.index("const CHAT_SECRET_LABELS") :]
-    labels = labels[: labels.index("};")]
-    assert "kai_host_jwt_secret" in labels and "KAI_HOST_JWT_SECRET" in labels
-
-
 # ---------------------------------------------------------------------------
 # AskUserQuestion — the round-trip, not a rubber stamp (#2151)
 # ---------------------------------------------------------------------------

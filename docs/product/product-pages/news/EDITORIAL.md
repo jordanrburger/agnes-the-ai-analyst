@@ -1,6 +1,10 @@
 # Editorial rules for the Agnes business news timeline
 
-Entries follow `news.schema.json`. Reader: a business user back from holiday.
+Entries follow `news.schema.json` and live in `app/agnes_features/news.json`,
+which ships in the image and is what the Agnes features pages read. Each entry's
+source references live apart, in `provenance.json` next to this file, keyed by
+the entry `id`; the two files are edited in the same PR and never duplicated.
+Reader: a business user back from holiday.
 
 ## Inclusion
 
@@ -48,16 +52,17 @@ Entries follow `news.schema.json`. Reader: a business user back from holiday.
 - Dates: an entry states only what was available on its `date`. A later
   milestone gets its own entry, or its clause is dated in the summary
   ("since 2 Sep, …").
-- `link`: the most specific product page section, `<slug>#<anchor>` with
-  slugs p01-ask-agnes, p02-trusted-data, p03-trusted-numbers,
-  p04-company-knowledge, p05-agents, p06-artifacts, p07-data-apps,
-  p08-skills-and-plugins, p09-your-tools, p10-governance, p11-agent-wallet,
-  t-technical-deep-dive; anchors why, can-do, looks, controls, how, build,
-  extend, next, more.
+- `link`: the most specific page section, an app path `/features/<slug>#<anchor>`
+  with slugs ask-agnes, company-data, metrics, company-knowledge, agents,
+  artifacts, data-apps, skills-and-plugins, your-tools, governance,
+  agent-wallet, technical (`/features#<anchor>` for the overview); anchors why,
+  can-do, looks, controls, how, build, extend, next, more. The `pillar` code
+  of the entry stays pNN and maps to the page slug above in the same order.
 - Titles: outcome, not mechanism ("Share an artifact with named people", not
   "artifact_user_grants table"). Summaries: 1–2 sentences, plain language,
   in English, UI labels as they appear in the product.
-- `source_refs`: `{file: "CHANGELOG.md", ref: "## [1.5.0] - 2026-10-06 / Added", quote: "<first 120 chars of the bullet>"}` or `{file: "changelog.d/<name>.md", ref: "<commit sha>"}`.
+- `source_refs` (in `provenance.json`, keyed by the entry `id`, never in
+  `news.json`): `{file: "CHANGELOG.md", ref: "## [1.5.0] - 2026-10-06 / Added", quote: "<first 120 chars of the bullet>"}` or `{file: "changelog.d/<name>.md", ref: "<commit sha>"}`.
 
 ## Never
 
