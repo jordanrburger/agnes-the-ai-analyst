@@ -407,12 +407,6 @@
     "src/routes/documentation/index.tsx": {
       "a": 2
     },
-    "src/routes/features/$slug.tsx": {
-      "a": 3
-    },
-    "src/routes/features/index.tsx": {
-      "a": 2
-    },
     "src/routes/features/whats-new.tsx": {
       "a": 3
     },

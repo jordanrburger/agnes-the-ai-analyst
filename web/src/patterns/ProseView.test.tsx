@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../api/errors'
 import type { QueryLike } from './IndexPage'
@@ -417,5 +417,42 @@ describe('ProseView — typed blocks', () => {
     expect(image).toHaveAttribute('loading', 'lazy')
     expect(image).toHaveAttribute('width', '800')
     expect(screen.getByText('Cap')).toBeInTheDocument()
+  })
+})
+
+describe('ProseView — wide diagrams', () => {
+  const WIDE = [
+    'flowchart LR',
+    ...[
+      'Company systems',
+      'Agnes catalog',
+      'Access rules',
+      'Agent profile',
+      'Chat answer',
+      'Shared artifact',
+    ].map((label, index) => `    n${index}["${label} stage"]`),
+    '    n0 -->|"data and documents"| n1 -->|"only what is granted"| n2 -->|"scoped tools"| n3',
+    '    n3 -->|"answers"| n4 -->|"publishes"| n5',
+  ].join('\n')
+
+  it('keeps the natural pixel size of a diagram wider than the column and scrolls it', async () => {
+    render(
+      <ProseView<Doc>
+        query={{ data: { title: 'Guide', markdown: '' }, isPending: false, isError: false }}
+        header={(doc) => ({ title: doc.title })}
+        blocks={() => [{ kind: 'diagram', source: WIDE, caption: 'A long pipeline' }]}
+        loading="Loading"
+        notFound={<p>missing</p>}
+      />,
+    )
+    const scroll = screen.getByRole('group', { name: 'A long pipeline' })
+    await waitFor(() => expect(scroll.querySelector('svg[viewBox]')).not.toBeNull())
+    const svg = scroll.querySelector('svg[viewBox]') as SVGSVGElement
+    const viewBoxWidth = Number(svg.getAttribute('viewBox')?.split(/\s+/)[2])
+    expect(viewBoxWidth).toBeGreaterThan(614)
+    expect(Number(svg.getAttribute('width'))).toBe(Math.round(viewBoxWidth))
+    expect(svg.getAttribute('width')).not.toBe('100%')
+    expect(svg.style.maxWidth).toBe('')
+    expect(scroll.tabIndex).toBe(0)
   })
 })

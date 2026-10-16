@@ -120,6 +120,6 @@ def _mermaid_body(d: Diagram) -> str:
             out.append(f"    {ids[a]} --> {ids[b]}")
     agnes = [ids[n] for n in d.nodes if short_name(n) == "agnes"]
     if agnes:
-        out.append("    classDef agnes fill:#ecfdf5,stroke:#047857,stroke-width:2px,color:#064e3b")
+        out.append("    classDef agnes stroke-width:3px")
         out.append(f"    class {','.join(agnes)} agnes")
     return "\n".join(out)
