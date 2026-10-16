@@ -96,7 +96,8 @@ def _kinds(world) -> dict[str, list[str]]:
     from src.repositories import jobs_repo
 
     return {
-        kind: [j["idempotency_key"] for j in jobs_repo().list(kind=kind)] for kind in ("sp-delta", "sp-content-delta")
+        kind: [j["idempotency_key"] for j in jobs_repo().list(kind=kind)]
+        for kind in ("sp-delta", "sp-content-delta", "sp-membership-part")
     }
 
 
@@ -118,8 +119,29 @@ def test_notification_for_a_managed_drive_bumps_the_generation_and_queues_both_s
     assert _kinds(world) == {
         "sp-delta": [f"sp-delta:{conn_id}:drive-managed"],
         "sp-content-delta": [f"sp-content-delta:{conn_id}:drive-managed"],
+        "sp-membership-part": [f"sp-membership-part:{conn_id}:site:site:webhook"],
     }
     assert world["recorder"].creates == []
+
+
+def test_a_burst_of_notifications_queues_one_site_group_refresh_until_it_runs(world):
+    from src.repositories import jobs_repo
+
+    _mark_managed(world, "drive-managed")
+    for _ in range(3):
+        assert _notify(world, "sub-m").status_code == 202
+    [queued] = jobs_repo().list(kind="sp-membership-part")
+    assert queued["payload_json"]["part"] == {"kind": "site", "site_id": "site"}
+    assert queued["run_after"] > queued["created_at"]
+
+    with world["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE jobs SET status = 'running' WHERE id = :id"), {"id": queued["id"]})
+    assert _notify(world, "sub-m").status_code == 202
+    assert _notify(world, "sub-m").status_code == 202
+
+    keys = sorted(j["idempotency_key"] for j in jobs_repo().list(kind="sp-membership-part"))
+    site_key = f"sp-membership-part:{world['conn_id']}:site:site:webhook"
+    assert keys == [site_key, f"{site_key}:again"]
 
 
 def test_notification_for_a_legacy_drive_takes_the_old_path(world, monkeypatch):
@@ -134,7 +156,7 @@ def test_notification_for_a_legacy_drive_takes_the_old_path(world, monkeypatch):
     assert _notify(world, "sub-l").status_code == 202
 
     assert handled == [(world["conn_id"], ["sub-l"])]
-    assert _kinds(world) == {"sp-delta": [], "sp-content-delta": []}
+    assert _kinds(world) == {"sp-delta": [], "sp-content-delta": [], "sp-membership-part": []}
     assert _requested_gen(world, "drive-legacy") == 0
 
 
@@ -204,7 +226,7 @@ def test_collection_mode_keeps_the_legacy_webhook_path_and_the_subscription_reco
     result = asyncio.run(ensure_subscriptions(source_connections_repo().get(world["conn_id"])))
 
     assert handled == [["sub-m"]]
-    assert _kinds(world) == {"sp-delta": [], "sp-content-delta": []}
+    assert _kinds(world) == {"sp-delta": [], "sp-content-delta": [], "sp-membership-part": []}
     assert result["created"] == 0 and world["recorder"].creates == []
     records = _config(world["conn_id"])["webhook_subscriptions"]
     assert [r["subscription_id"] for r in records] == ["sub-m", "sub-l"]
