@@ -67,7 +67,7 @@ function statusFacts(status: AgentStatus): Fact[] {
 }
 
 function zoneOptions(settings: AgentSettings): SelectOption[] {
-  const names = new Set<string>(Intl.supportedValuesOf('timeZone'))
+  const names = new Set<string>([...Intl.supportedValuesOf('timeZone'), 'UTC'])
   if (settings.timezone_source === 'personal') names.add(settings.timezone)
   const zones = [...names].sort().map((name) => ({ value: name, label: name.replace(/_/g, ' ') }))
   const inherited = settings.timezone_source === 'instance_default' ? ` (${settings.timezone})` : ''
