@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -536,3 +537,29 @@ def test_kai_engine_session_never_respawns_for_a_profile_change(manager, monkeyp
         await attach_task
 
     asyncio.run(_run())
+
+
+def test_a_paused_chat_resumes_with_its_refreshed_plugins(manager, marketplace_session, monkeypatch):  # noqa: F811
+    state = marketplace_session
+
+    async def run():
+        session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
+        live = await manager._spawn_live(session)
+        try:
+            await manager.send_user_message(session.id, "first turn")
+            state.handle.emit({"type": "assistant_message", "text": "answer"})
+            state.handle.emit({"type": "done"})
+            assert await _wait_until(lambda: not live.turns_undone and state.handle.pump_parked)
+            manager._provider.pause = AsyncMock()
+            manager._provider.resume = AsyncMock(return_value=state.handle)
+            await manager._pause_live(live)
+            state.access["subscriptions"] = set()
+
+            await manager._resume_live(live)
+            await manager.send_user_message(session.id, "second turn after the grants changed")
+            assert any(b"second turn" in payload for payload in state.handle._stdin_buf)
+        finally:
+            await manager.kill(session.id, reason="test_done")
+            state.handle.emit_eof()
+
+    asyncio.run(run())

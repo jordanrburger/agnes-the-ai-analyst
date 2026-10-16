@@ -4907,7 +4907,16 @@ class ChatManager:
                 if live.session_dir is None:
                     await self._respawn_fresh(live)
                     return
-                await asyncio.to_thread(self._workdir_mgr.refresh_session_marketplace, session, live.session_dir)
+                fingerprint = await asyncio.to_thread(
+                    self._workdir_mgr.refresh_session_marketplace, session, live.session_dir
+                )
+                if fingerprint is not None and session.sandbox_id:
+                    await asyncio.to_thread(
+                        self._workdir_mgr.save_session_marketplace_snapshot,
+                        session.id,
+                        session.sandbox_id,
+                        fingerprint,
+                    )
             try:
                 handle = await self._provider.resume(
                     sandbox_id=session.sandbox_id,
@@ -5142,28 +5151,32 @@ class ChatManager:
                 exc_info=True,
             )
 
-    def _restore_harvested_outputs(self, session: ChatSession, session_dir: Path) -> None:
+    def _restore_harvested_outputs(self, session: ChatSession, session_dir: Path) -> bool:
         """Put the session's harvested artifacts back into ``<session_dir>/
         outputs`` before the runner boots (``_spawn_runner``, docker only —
-        the engine packs its own tarball). Idempotent and cheap for a plain
-        respawn whose host dir already holds the files; what it is FOR is the
-        first native spawn after a handoff from the engine, whose files
-        survive only as harvested objects. Never raises."""
+        the engine packs its own tarball). True when every restorable file is
+        in place (nothing to restore counts), False when a store or write
+        failure left something behind, so the next spawn tries again.
+        Never raises."""
         try:
             from app.chat import artifact_harvest
             from src.repositories import agent_artifacts_repo
 
             rows = agent_artifacts_repo().list_for_session(session.id)
             if not rows:
-                return
+                return True
             store = artifact_harvest.object_store()
             if store is None:
-                return
-            restored = runtime_handoff.restore_harvested_outputs(session.id, session_dir, rows=rows, store=store)
+                return True
+            restored, failed = runtime_handoff.restore_harvested_outputs(
+                session.id, session_dir, rows=rows, store=store, report_failures=True
+            )
             if restored:
                 logger.info("restored %d harvested output(s) into the workspace of %s", len(restored), session.id)
+            return not failed
         except Exception:
             logger.warning("restoring harvested outputs for %s failed — continuing", session.id, exc_info=True)
+            return False
 
     async def _resume_from_row(self, session: ChatSession) -> LiveSession | None:
         """Post-restart resume: no LiveSession in memory, but repo row has refs.
@@ -5949,9 +5962,9 @@ class ChatManager:
             # writes into it exactly once, under runtime_handoff's no-follow
             # rules, never on an ordinary spawn. Marked durably first so a
             # crash mid-restore cannot turn into a restore on every spawn.
-            runtime_handoff.mark(session.id, runtime_handoff.MARK_OUTPUTS_RESTORED)
-            runtime_handoff.unmark(session.id, runtime_handoff.MARK_HANDOFF_FROM_ENGINE)
-            await asyncio.to_thread(self._restore_harvested_outputs, session, session_dir)
+            if await asyncio.to_thread(self._restore_harvested_outputs, session, session_dir):
+                runtime_handoff.mark(session.id, runtime_handoff.MARK_OUTPUTS_RESTORED)
+                runtime_handoff.unmark(session.id, runtime_handoff.MARK_HANDOFF_FROM_ENGINE)
         if session.is_co_session:
             # SR-5: NO seed fallback for co-sessions. A mint failure re-raises
             # and aborts the spawn — never inject a seed token (which carries no
@@ -10174,6 +10187,7 @@ class ChatManager:
                 payload,
             )
             if result.status in (FINALIZE_APPLIED, FINALIZE_ALREADY):
+                self._note_engine_answer(live.chat_id)
                 return True
             if result.status in (FINALIZE_FENCED, FINALIZE_FAILED):
                 logger.warning("session %s: dropped a write for turn %s (%s)", live.chat_id, turn_id, result.status)

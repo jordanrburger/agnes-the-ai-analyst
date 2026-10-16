@@ -177,7 +177,8 @@ def restore_harvested_outputs(
     *,
     rows: Iterable[dict[str, Any]],
     store: Any,
-) -> list[str]:
+    report_failures: bool = False,
+) -> Any:
     """Write the session's harvested artifacts into ``<session_dir>/outputs``.
 
     ``rows`` are ``agent_artifacts`` rows in creation order (``filename``,
@@ -208,6 +209,7 @@ def restore_harvested_outputs(
         )
         return []
     written: list[str] = []
+    failed: list[str] = []
     for name, row in newest.items():
         dest = outputs / name
         try:
@@ -221,6 +223,7 @@ def restore_harvested_outputs(
                 logger.warning(
                     "runtime handoff: harvested object %s for %s is gone — skipping", row["object_key"], session_id
                 )
+                failed.append(name)
                 continue
             outputs.mkdir(parents=True, exist_ok=True)
             fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
@@ -231,7 +234,8 @@ def restore_harvested_outputs(
             written.append(name)
         except Exception:
             logger.warning("runtime handoff: restoring %s for %s failed — skipping", name, session_id, exc_info=True)
-    return written
+            failed.append(name)
+    return (written, failed) if report_failures else written
 
 
 def full_history_markdown(messages: Iterable[Any], *, max_chars: int = FULL_HISTORY_MAX_CHARS) -> str:

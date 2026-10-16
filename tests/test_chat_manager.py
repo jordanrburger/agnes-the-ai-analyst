@@ -8104,7 +8104,7 @@ def test_resume_from_row_hands_an_engine_conversation_over_to_the_native_runtime
         monkeypatch.setattr(mgr, "_harvest_from_engine_before_handoff", fake_harvest)
         restored: list[tuple[str, Path]] = []
         monkeypatch.setattr(
-            mgr, "_restore_harvested_outputs", lambda sess, session_dir: restored.append((sess.id, session_dir))
+            mgr, "_restore_harvested_outputs", lambda sess, session_dir: restored.append((sess.id, session_dir)) or True
         )
 
         live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
@@ -8211,7 +8211,9 @@ def test_harvested_outputs_are_restored_only_on_the_first_spawn_after_a_handoff(
         monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))  # durable handoff markers live under DATA_DIR
         mgr = _make_pause_manager(tmp_path)
         restored: list[str] = []
-        monkeypatch.setattr(mgr, "_restore_harvested_outputs", lambda sess, session_dir: restored.append(sess.id))
+        monkeypatch.setattr(
+            mgr, "_restore_harvested_outputs", lambda sess, session_dir: restored.append(sess.id) or True
+        )
         plain = mgr._repo.create_session(user_email="plain@example.test", surface=Surface.WEB)
         await mgr.attach(plain.id, FakeWS())
         assert restored == []
@@ -8289,7 +8291,9 @@ def test_outputs_restore_is_decided_from_durable_state(tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))  # durable handoff markers live under DATA_DIR
         mgr = _make_pause_manager(tmp_path)
         restored: list[str] = []
-        monkeypatch.setattr(mgr, "_restore_harvested_outputs", lambda sess, session_dir: restored.append(sess.id))
+        monkeypatch.setattr(
+            mgr, "_restore_harvested_outputs", lambda sess, session_dir: restored.append(sess.id) or True
+        )
         engine_born = mgr._repo.create_session(
             user_email="born@example.test", surface=Surface.WEB, session_id="1b8a1c9e-7d2f-4e5a-9c3b-1f2e3d4c5b6b"
         )
@@ -8319,5 +8323,54 @@ def test_restore_excerpt_stops_at_the_first_overflow_instead_of_skipping_a_middl
         assert excerpt and "NEW-QUESTION" in excerpt
         assert "OLD-QUESTION" not in excerpt
         assert full and "OLD-QUESTION" in full and "NEW-QUESTION" in full
+
+    asyncio.run(run())
+
+
+def test_a_durably_finalized_engine_answer_also_marks_the_seed_consumed(tmp_path, monkeypatch):
+    async def run():
+        from app.chat import runtime_handoff
+        from app.chat.durable_turns import FINALIZE_APPLIED
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_pause_manager(tmp_path)
+        mgr._provider = _EngineShapedProvider()
+        session = mgr._repo.create_session(user_email="durable@example.test", surface=Surface.WEB)
+        live = LiveSession(
+            chat_id=session.id,
+            user_email=session.user_email,
+            state=SessionState.ACTIVE,
+            handle=FakeHandle(),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
+        )
+        monkeypatch.setattr(mgr._durable, "tracks", lambda live, turn_id: True)
+        monkeypatch.setattr(mgr._durable, "finalize", AsyncMock(return_value=SimpleNamespace(status=FINALIZE_APPLIED)))
+
+        assert await mgr._append_assistant(live, content="answered", turn_id="turn-1") is True
+        assert runtime_handoff.marked(session.id, runtime_handoff.MARK_ENGINE_SEEDED)
+
+    asyncio.run(run())
+
+
+def test_a_failed_outputs_restore_is_retried_on_the_next_spawn(tmp_path, monkeypatch):
+    async def run():
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_pause_manager(tmp_path)
+        outcomes = iter([False, True, True])
+        attempts: list[str] = []
+
+        def restore(sess, session_dir):
+            attempts.append(sess.id)
+            return next(outcomes)
+
+        monkeypatch.setattr(mgr, "_restore_harvested_outputs", restore)
+        engine_born = mgr._repo.create_session(
+            user_email="retry@example.test", surface=Surface.WEB, session_id="2b8a1c9e-7d2f-4e5a-9c3b-1f2e3d4c5b6c"
+        )
+        for reason in ("first", "second", "third"):
+            await mgr.attach(engine_born.id, FakeWS())
+            await mgr.kill(engine_born.id, reason=reason)
+        assert attempts == [engine_born.id, engine_born.id]
 
     asyncio.run(run())
