@@ -180,6 +180,9 @@
     {% elif _status == 'rejected' %}
       This file was rejected during processing, so it is not searchable. Re-ingest it
       from the collection page once the cause is fixed.
+    {% elif _status == 'needs_review' and (file.processing_detail or {}).get('reingest_will_not_help') %}
+      {{ instance_brand_short or 'Agnes' }} saved the table but cannot query it. Re-ingesting
+      will not help, contact your {{ instance_brand_short or 'Agnes' }} operator.
     {% elif _status == 'needs_review' %}
       This file needs review before it is searchable. An admin can re-ingest it from
       the collection page.
