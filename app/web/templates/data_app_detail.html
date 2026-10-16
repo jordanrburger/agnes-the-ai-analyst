@@ -372,7 +372,6 @@
   {% if not app.is_draft %}
     {% set _ = _tabs.append({'label': 'Data', 'data_tab': 'data', 'active': False}) %}
     {% set _ = _tabs.append({'label': 'Files', 'data_tab': 'files', 'active': False}) %}
-    {% set _ = _tabs.append({'label': 'Usage', 'data_tab': 'usage', 'active': False}) %}
   {% endif %}
   {% set _ = _tabs.append({'label': 'Logs', 'data_tab': 'logs', 'active': False}) %}
 
@@ -568,17 +567,6 @@
           </div>
         </div>
         <p class="dda-result" id="dda-files-result" role="status" hidden></p>
-      </div>
-    </section>
-
-    <section class="dda-panel" id="dda-panel-usage" data-panel="usage" role="tabpanel" tabindex="0" aria-label="Usage" hidden>
-      <div class="dda-card">
-        <div class="dda-card-head">
-          <div>
-            <h3>Usage</h3>
-            <p class="dda-lede">How often the app is opened and by whom.</p>
-          </div>
-        </div>
       </div>
     </section>
     {% endif %}
