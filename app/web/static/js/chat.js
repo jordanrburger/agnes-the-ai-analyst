@@ -4846,7 +4846,7 @@ function _transcriptPartsLines(m) {
  *  "couldn't copy it". */
 async function fetchTranscriptMarkdown(chatId, title) {
   const exportMeta = _sessionsCache.find(s => s.id === chatId);
-  const exportNewestFirst = !!exportMeta && exportMeta.agent_thread === "main";
+  const exportNewestFirst = exportMeta ? exportMeta.agent_thread === "main" : !!$("rail-agents");
   const res = await fetch(
     `/api/chat/sessions/${encodeURIComponent(chatId)}/messages${exportNewestFirst ? "?direction=backward&limit=200" : ""}`,
   );
@@ -7723,7 +7723,7 @@ let _olderHistoryLoading = false;
 
 async function _fetchHistory(chatId) {
   const meta = _sessionsCache.find(s => s.id === chatId);
-  const newestFirst = !!meta && meta.agent_thread === "main";
+  const newestFirst = meta ? meta.agent_thread === "main" : !!$("rail-agents");
   const body = await api(
     `/api/chat/sessions/${chatId}/messages${newestFirst ? "?direction=backward&limit=50" : ""}`,
   );
