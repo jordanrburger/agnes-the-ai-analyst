@@ -3446,7 +3446,7 @@ def artifacts_origin(host: str | None = None) -> str:
     name = str((artifacts_config().get("host") if host is None else host) or "").strip().lower().rstrip(".")
     if not name:
         return ""
-    if not name.endswith(".localhost"):
+    if name != "localhost" and not name.endswith(".localhost"):
         return f"https://{name}"
     try:
         parts = urlsplit(get_public_url())
