@@ -40,8 +40,15 @@ def _counts() -> dict[str, int]:
 
 
 def _shared_or_memory_off(thread_id: str) -> bool:
+    from app.chat.agent_profile import memory_audience_is_public
+
     session = chat_session_repo().get_session(thread_id)
-    return session is None or bool(session.memory_off) or bool(session.is_co_session)
+    return (
+        session is None
+        or bool(session.memory_off)
+        or bool(session.is_co_session)
+        or memory_audience_is_public(session)
+    )
 
 
 def capturing_agent(record: ConversationRecord, *, arrived_at: datetime | None) -> dict | None:

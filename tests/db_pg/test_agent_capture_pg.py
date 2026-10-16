@@ -185,3 +185,28 @@ def test_erasing_a_caller_or_deleting_the_agent_removes_what_their_lessons_left(
     _store(named["id"], "chat-two", "Revenue excludes test orders.", user_id="owner")
     erase_lessons_of_agent(named["id"])
     assert _agent_rows() == []
+
+
+def test_a_slack_channel_thread_teaches_the_agent_nothing(world, monkeypatch):
+    import dataclasses
+
+    import src.corporate_memory.agent_capture as agent_capture
+    from app.chat.types import Surface
+    from src.corporate_memory.agent_capture import capturing_agent
+    from src.repositories import chat_session_repo
+
+    monkeypatch.setattr(agent_capture, "agent_capture_on", lambda: True)
+    named = world["named"]
+    private = chat_session_repo().create_session(
+        user_email="caller@example.com", surface=Surface.WEB, agent_id=named["id"]
+    )
+    channel = chat_session_repo().create_session(
+        user_email="caller@example.com",
+        surface=Surface.SLACK_THREAD,
+        slack_channel_id="C1",
+        slack_thread_ts="1.0",
+        agent_id=named["id"],
+    )
+    record = _record(named["id"])
+    assert capturing_agent(dataclasses.replace(record, thread_id=private.id), arrived_at=END)["id"] == named["id"]
+    assert capturing_agent(dataclasses.replace(record, thread_id=channel.id), arrived_at=END) is None

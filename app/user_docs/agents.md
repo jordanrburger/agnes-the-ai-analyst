@@ -381,8 +381,8 @@ the lesson itself, never who said it. A lesson meant for the whole
 organization, with no personal details in it, also goes to your organization's
 review, marked with the agent it was learned in, so a lesson nobody approves
 here is not lost. Delete a lesson and it is not proposed again. Conversations
-with your own default chat are not affected, and an agent whose mode is `off`
-keeps nothing.
+with your own default chat are not affected, a Slack channel thread teaches the
+agent nothing, and an agent whose mode is `off` keeps nothing.
 
 There is no page for memories yet: you review them, and see the current mode
 (`agnes agent show <slug>`), with the CLI commands below. The listing shows who
