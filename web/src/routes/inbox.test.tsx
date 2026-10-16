@@ -16,6 +16,7 @@ import {
 import { hasOpenDialog } from '../features/notifications/openDialog'
 import { inboxTiming } from '../features/notifications/InboxPage'
 import { InboxTestProviders } from '../features/notifications/testProviders'
+import { handoff } from './__root'
 
 const PAGE = '/inbox'
 const LIST = '/api/notifications'
@@ -151,6 +152,7 @@ function mount(
     routes: [
       { path: PAGE, spa: true },
       { path: '/me/issues', spa: true, stylesheets: ['/static/css/issues.css?v=1'] },
+      { path: '/chat', spa: true },
     ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [at] }))
@@ -433,6 +435,57 @@ describe('Inbox', () => {
     expect(within(region).queryByRole('heading', { name: 'My reports' })).not.toBeInTheDocument()
     expect(region.querySelector('[data-pane-host]')).not.toBeNull()
     expect(within(region).getByRole('link', { name: /Open full page/ })).toBeInTheDocument()
+  })
+
+  it('loads the page a pane link leads to in full, so its own frame and rail come with it', async () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    const report = {
+      id: 'i1',
+      number: 42,
+      title: 'Export button does nothing',
+      status: 'open',
+      created_by: '1',
+      created_by_email: 'ada@example.com',
+      external_key: null,
+      external_category: null,
+      external_error: null,
+      last_activity_at: '2026-09-20T10:00:00Z',
+      created_at: '2026-09-20T09:00:00Z',
+    }
+    handlers.set('GET /api/issues/mine', () =>
+      json({ data: [report], count: 1, categorizes: true }),
+    )
+    handlers.set('GET /api/issues/i1', () =>
+      json({
+        ...report,
+        kind: 'bug',
+        body: 'Clicking Export shows a spinner forever.',
+        source_surface: 'web',
+        page_url: null,
+        context_json: { chat_session_id: 's-77' },
+        comment_count: 0,
+        comments: [],
+        max_upload_bytes: 50_000_000,
+      }),
+    )
+    const router = mount(
+      [],
+      [
+        [
+          item('s1', 'Support replied to your report', {
+            kind: 'issue_support_reply',
+            url: '/me/issues?report=i1',
+            read_at: '2026-10-07T08:00:00Z',
+          }),
+        ],
+      ],
+      { at: `${PAGE}?tab=updates&item=s1` },
+    )
+    const region = await screen.findByRole('region', { name: 'Support replied to your report' })
+    await userEvent.click(await within(region).findByRole('link', { name: 's-77' }))
+    await waitFor(() => expect(go).toHaveBeenCalledWith('/chat?session=s-77'))
+    expect(router.state.location.pathname).toBe(PAGE)
+    go.mockRestore()
   })
 
   it('loads the hosted page stylesheet while it is open, and marks a linked item read', async () => {
