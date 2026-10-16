@@ -428,7 +428,7 @@ function SearchableSelect({
   errors,
   onChange,
 }: {
-  spec: Extract<FieldSpec, { kind: 'select' }>
+  spec: Extract<FormField, { kind: 'select' }>
   help: ReactNode
   value: FormValue
   errors: readonly unknown[]
