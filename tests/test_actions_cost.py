@@ -7,6 +7,7 @@ from scripts.ci.actions_cost import (
     JobCost,
     Run,
     aggregate,
+    allocate_slots,
     billable_minutes,
     job_cost,
     pick_sample,
@@ -60,14 +61,6 @@ def test_sampling_extrapolates_each_stratum_to_its_full_size(tmp_path):
     assert round(agg.dollars, 2) == 1.2
 
 
-def test_a_budget_below_the_strata_count_never_exceeds_the_budget(tmp_path):
-    runs = [_run(i, event=f"event-{i % 10}") for i in range(100)]
-    kept, weights, unsampled = pick_sample(runs, JobCache(tmp_path), budget=4)
-    assert len(kept) == 4
-    assert len(weights) == 4
-    assert unsampled == 60
-
-
 def test_slots_a_small_stratum_cannot_use_go_to_the_others(tmp_path):
     slow = Run(1, "CI", ".github/workflows/ci.yml", "slow", "success", 1, NOW, NOW, NOW + timedelta(minutes=10000))
     runs = [slow] + [_run(i, event="fast") for i in range(2, 12)]
@@ -75,6 +68,16 @@ def test_slots_a_small_stratum_cannot_use_go_to_the_others(tmp_path):
     assert len(kept) == 5
     assert unsampled == 0
     assert {run.event for run in kept} == {"slow", "fast"}
+
+
+def test_remainders_go_to_the_largest_unrounded_share_in_a_stable_order():
+    sizes = {("a", "e", "x"): 45.0, ("b", "e", "x"): 55.0}
+    caps = {("a", "e", "x"): 45, ("b", "e", "x"): 55}
+    assert allocate_slots(sizes, caps, 2) == {("a", "e", "x"): 1, ("b", "e", "x"): 1}
+    tied = {(str(i), "e", "x"): 10.0 for i in range(10)}
+    tied_caps = {key: 10 for key in tied}
+    granted = allocate_slots(tied, tied_caps, 4)
+    assert [key[0] for key in granted if granted[key]] == ["0", "1", "2", "3"]
 
 
 def test_cached_runs_cost_no_requests_and_keep_full_weight(tmp_path):

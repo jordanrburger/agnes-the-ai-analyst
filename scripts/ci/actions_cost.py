@@ -266,23 +266,29 @@ def run_size(run: Run) -> float:
 def allocate_slots(
     sizes: dict[tuple[str, str, str], float], caps: dict[tuple[str, str, str], int], slots: int
 ) -> dict[tuple[str, str, str], int]:
-    granted = {key: 0 for key in sizes}
-    open_keys = {key for key in sizes if caps[key] > 0}
-    remaining = slots
-    while remaining > 0 and open_keys:
+    shares: dict[tuple[str, str, str], float] = {}
+    open_keys = sorted(key for key in sizes if caps[key] > 0)
+    remaining = float(min(slots, sum(caps[key] for key in open_keys)))
+    while open_keys:
         total = sum(sizes[key] for key in open_keys)
-        raw = {key: remaining * sizes[key] / total for key in open_keys}
-        whole = {key: min(int(raw[key]), caps[key] - granted[key]) for key in open_keys}
-        if sum(whole.values()) == 0:
-            by_remainder = sorted(open_keys, key=lambda key: (raw[key] - int(raw[key]), sizes[key]), reverse=True)
-            for key in by_remainder[:remaining]:
-                granted[key] += 1
-            remaining = 0
+        capped = [key for key in open_keys if remaining * sizes[key] / total >= caps[key]]
+        if not capped:
+            for key in open_keys:
+                shares[key] = remaining * sizes[key] / total
             break
-        for key, count in whole.items():
-            granted[key] += count
-        remaining -= sum(whole.values())
-        open_keys = {key for key in open_keys if granted[key] < caps[key]}
+        for key in capped:
+            shares[key] = float(caps[key])
+            remaining -= caps[key]
+        open_keys = [key for key in open_keys if key not in capped]
+    granted = {key: int(shares.get(key, 0.0)) for key in sizes}
+    leftover = min(slots, sum(caps.values())) - sum(granted.values())
+    by_remainder = sorted(shares, key=lambda key: (-(shares[key] - granted[key]), -sizes[key], key))
+    for key in by_remainder:
+        if leftover <= 0:
+            break
+        if shares[key] - granted[key] > 0 and granted[key] < caps[key]:
+            granted[key] += 1
+            leftover -= 1
     return granted
 
 
