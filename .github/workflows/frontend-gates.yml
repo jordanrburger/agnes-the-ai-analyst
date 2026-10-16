@@ -2,8 +2,7 @@ name: Frontend gates
 
 # Pixel parity + accessibility gates for the web UI (web/gates/). They run
 # against a plain dev-mode uvicorn (LOCAL_DEV_MODE=1 seeds an admin), so no
-# Docker, no secrets. Not yet in the required-checks set: a repository admin
-# adds "frontend-gates" to the ruleset once it has been green for a few days.
+# Docker, no secrets.
 on:
   pull_request:
     branches: [main, integration]
