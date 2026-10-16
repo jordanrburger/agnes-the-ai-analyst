@@ -1066,7 +1066,7 @@ run is a dry-run (payload printed to the job log only). Manual test:
 
 ## CI test results in Keboola Storage
 
-Every CI run keeps its shard JUnit reports as `ci-results-*` artifacts for 30 days. When CI completes, `.github/workflows/ci-test-results.yml` (a `workflow_run` workflow, so a cancelled merge-queue run is recorded too) stores them in Keboola Storage through `scripts/ci/test_results_upload.py`: table `test_results` (one row per test result; on merge-queue runs only failed, errored and passed-on-rerun rows, on `main` pushes, nightly and manual runs every row) and table `changed_files` (the files each merge-queue run changed). The upload is skipped while its secret is not set, and it never affects the gate.
+Every CI run keeps its shard JUnit reports as `ci-results-*` artifacts for 30 days. When CI completes, `.github/workflows/ci-test-results.yml` (a `workflow_run` workflow, so a cancelled merge-queue run is recorded too) stores them in Keboola Storage through `scripts/ci/test_results_upload.py`: table `test_results` (one row per test result; on merge-queue runs only failed, errored and passed-on-rerun rows (every row for the non-blocking full-suite `cq-plus-*` jobs), on `main` pushes, nightly and manual runs every row) and table `changed_files` (the files each merge-queue run changed). The upload is skipped while its secret is not set, and it never affects the gate.
 
 One-time setup, by a person with access to the chosen Keboola project:
 
