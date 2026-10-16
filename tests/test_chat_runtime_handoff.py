@@ -144,3 +144,22 @@ def test_restore_refuses_a_symlinked_outputs_dir_and_symlinked_targets(tmp_path:
     (linked_file_session / "outputs" / "victim.txt").symlink_to(victim)
     assert restore_harvested_outputs("s", linked_file_session, rows=rows, store=_Store({"k": b"evil"})) == []
     assert victim.read_bytes() == b"untouched"
+
+
+def test_markers_are_durable_per_chat_and_contained(tmp_path: Path, monkeypatch):
+    """Handoff decisions survive a process restart because they read tiny
+    marker files under DATA_DIR, keyed by a validated chat id."""
+    from app.chat.runtime_handoff import MARK_ENGINE_SEEDED, MARK_OUTPUTS_RESTORED, mark, marked, unmark
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    assert marked("chat_ab12cd34ef56", MARK_ENGINE_SEEDED) is False
+    mark("chat_ab12cd34ef56", MARK_ENGINE_SEEDED)
+    assert marked("chat_ab12cd34ef56", MARK_ENGINE_SEEDED) is True
+    assert marked("chat_ab12cd34ef56", MARK_OUTPUTS_RESTORED) is False
+    unmark("chat_ab12cd34ef56", MARK_ENGINE_SEEDED)
+    assert marked("chat_ab12cd34ef56", MARK_ENGINE_SEEDED) is False
+    written = list((tmp_path / "chat_runtime").rglob("*"))
+    assert all(p.resolve().is_relative_to((tmp_path / "chat_runtime").resolve()) for p in written)
+    assert marked("../escape", MARK_ENGINE_SEEDED) is False
+    mark("../escape", MARK_ENGINE_SEEDED)
+    assert not (tmp_path / "escape").exists() and not (tmp_path / "chat_runtime" / ".." / "escape").exists()

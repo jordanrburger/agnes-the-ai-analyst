@@ -7,7 +7,9 @@ host to supply exactly three things; this module is all three:
 
 - **A session token.** ``POST /api/kai/sessions`` mints the short-lived HS256
   JWT the engine verifies on every call. Its claims *are* the principal the
-  engine runs under (``sub`` → user, ``tenant`` → deployment, ``scope_id`` →
+  engine runs under (``sub`` → user, ``tenant`` → deployment, ``scope_id`` → the
+  engine's key for the chat (``runtime_handoff.engine_chat_key``: the session id, or
+  its uuid alias for a docker-born ``chat_<hex>`` one) →
   this chat session), plus a ``downstream_credential`` the engine hands back
   to us when it needs per-turn tickets. Agnes owns the chat-session id, so the
   same call creates the ``chat_sessions`` row and returns its id — the caller
@@ -1737,6 +1739,11 @@ def _uploads_dir_for(session: Any) -> Path | None:
     return user_uploads_dir(user_email)
 
 
+#: Upper bound on the files the host ``outputs/`` walk considers for the
+#: engine workspace: the walk runs on every engine workspace fetch.
+_SESSION_OUTPUTS_MAX_FILES = 2000
+
+
 def _session_outputs_members(session: Any, *, budget_bytes: int) -> dict[str, Path]:
     """``outputs/<rel>`` archive members from the host session dir, within
     ``budget_bytes``. Empty for a co-session (no personal workspace), for a
@@ -1759,7 +1766,16 @@ def _session_outputs_members(session: Any, *, budget_bytes: int) -> dict[str, Pa
         return {}
     root = outputs.resolve()
     candidates: list[tuple[float, int, str, Path]] = []
+    scanned = 0
     for path in outputs.rglob("*"):
+        scanned += 1
+        if scanned > _SESSION_OUTPUTS_MAX_FILES:
+            logger.warning(
+                "kai workspace: outputs/ of %s exceeds %d entries; the rest is not packed",
+                chat_id,
+                _SESSION_OUTPUTS_MAX_FILES,
+            )
+            break
         if any(part.startswith(".") for part in path.relative_to(outputs).parts):
             continue
         if path.is_symlink() or not path.is_file():

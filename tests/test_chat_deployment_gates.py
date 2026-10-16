@@ -512,10 +512,12 @@ def test_openai_harness_requires_the_docker_provider(monkeypatch):
     """``chat.harness=openai-agents`` runs the SDK inside the docker sandbox;
     the kai-agent engine brings its own harness, so the combination is a
     misconfiguration the boot gate refuses instead of silently ignoring."""
+    from app import switches
     from app.chat.config import ChatConfig
     from app.main import _chat_harness_ok
 
     monkeypatch.delenv("TESTING", raising=False)
+    monkeypatch.setattr(switches, "switch_value", lambda name: True)
     assert _chat_harness_ok(ChatConfig(enabled=True, harness="openai-agents", provider="kai-agent")) is False
     assert _chat_harness_ok(ChatConfig(enabled=True, harness="openai-agents", provider="docker")) is True
     assert _chat_harness_ok(ChatConfig(enabled=True, harness="claude-code", provider="kai-agent")) is True
@@ -532,3 +534,17 @@ def test_anthropic_key_gate_is_skipped_only_for_the_docker_openai_harness(monkey
     monkeypatch.delenv("TESTING", raising=False)
     assert _chat_anthropic_key_ok(ChatConfig(enabled=True, harness="openai-agents", provider="kai-agent")) is False
     assert _chat_anthropic_key_ok(ChatConfig(enabled=True, harness="openai-agents", provider="docker")) is True
+
+
+def test_openai_harness_requires_the_native_agent_runtime_switch(monkeypatch):
+    """With the switch off every model call would 404 at the broker; refuse
+    the harness at boot instead of booting into a chat that fails every turn."""
+    from app import switches
+    from app.chat.config import ChatConfig
+    from app.main import _chat_harness_ok
+
+    monkeypatch.delenv("TESTING", raising=False)
+    monkeypatch.setattr(switches, "switch_value", lambda name: False)
+    assert _chat_harness_ok(ChatConfig(enabled=True, harness="openai-agents", provider="docker")) is False
+    monkeypatch.setattr(switches, "switch_value", lambda name: True)
+    assert _chat_harness_ok(ChatConfig(enabled=True, harness="openai-agents", provider="docker")) is True

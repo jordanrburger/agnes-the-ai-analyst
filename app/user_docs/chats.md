@@ -288,10 +288,6 @@ up.
   rows, then use the action bar that appears to pin, unpin, archive, restore or
   delete them together.
 
-Archiving also stops the conversation's running work. If {{ brand }} cannot
-confirm that it stopped, the archive request fails and the conversation stays
-available so you can retry.
-
 **Archive versus delete.** Archive puts a conversation away: it leaves the
 active list, and you can bring it back with **Restore** from the archived
 view. Delete removes it for good: the conversation, its messages, the

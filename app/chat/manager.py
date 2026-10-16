@@ -1658,12 +1658,6 @@ class ChatManager:
         # by their last caller, so this never grows past the number of
         # sessions harvesting right now.
         self._harvest_gates: dict[str, _HarvestGate] = {}
-        # Cross-runtime handoff state (app/chat/runtime_handoff.py): the
-        # transcript the engine's first turn of a docker-born conversation is
-        # seeded with, and the sessions whose next docker spawn restores the
-        # outputs harvested from their engine sandbox. Both consumed once.
-        self._engine_history_seeds: dict[str, str] = {}
-        self._pending_output_restores: set[str] = set()
         self._agent_job_turns = agent_job_turns.BoundTurns()
         self._cancel_evidence_tasks: set[asyncio.Task] = set()
         self._run_dispatch: dict[tuple[str, str], tuple[str, str | None]] = {}
@@ -4996,21 +4990,15 @@ class ChatManager:
         harvested = 0
         if previous == "kai-agent":
             harvested = await self._harvest_from_engine_before_handoff(session)
-            self._pending_output_restores.add(session.id)
+            # Durable, so the restore survives a restart between this
+            # handoff and the spawn that performs it (_spawn_runner).
+            runtime_handoff.mark(session.id, runtime_handoff.MARK_HANDOFF_FROM_ENGINE)
         else:
             await self._release_foreign_docker_sandbox(session)
-            # The engine has no transcript of this chat yet: hand it the
-            # persisted one on its first turn (KaiEngineProvider's
-            # history_seed hook pops it — app/main.py wires the two).
-            try:
-                seed, _full = self._build_restore_bundle(session)
-            except Exception:
-                logger.warning(
-                    "runtime handoff: could not build the engine history seed for %s", session.id, exc_info=True
-                )
-                seed = None
-            if seed:
-                self._engine_history_seeds[session.id] = seed
+            # The engine's first-turn transcript seed is not queued here: it
+            # is derived lazily from durable facts (engine_history_seed), so a
+            # chat whose docker ref was already reaped, or a restart before
+            # the first message, loses nothing.
         logger.info(
             "runtime handoff: session %s continues on %s (was %s, ref %s, %d file(s) harvested first)",
             session.id,
@@ -5085,12 +5073,51 @@ class ChatManager:
             )
             return 0
 
-    def pop_engine_history_seed(self, chat_id: str) -> str | None:
-        """The transcript queued for the engine's first turn of a conversation
-        handed over from the docker provider, consumed once; ``None`` for
-        every other chat. The engine provider's ``history_seed`` hook reads
-        this (wired in app/main.py)."""
-        return self._engine_history_seeds.pop(chat_id, None)
+    def engine_history_seed(self, chat_id: str) -> str | None:
+        """The transcript the engine's turn of a docker-born conversation is
+        seeded with, or ``None``. Read by ``KaiEngineProvider``'s
+        ``history_seed`` hook on every turn (wired in app/main.py).
+
+        Decided from durable facts, never from per-process memory: the chat
+        id is not one the engine minted (``chat_<hex>``), the engine has not
+        answered it yet (``MARK_ENGINE_SEEDED``, stamped by
+        ``_note_engine_answer`` when the first assistant turn is persisted
+        under this provider), and this manager runs the engine provider.
+        So a conversation whose docker ref was reaped long before the
+        switch, or a restart between opening the chat and sending to it,
+        still hands the engine the history. The excerpt names no staged
+        file — the engine sandbox has none.
+        """
+        if self._current_runtime() != "kai-agent" or runtime_handoff.is_engine_born(chat_id):
+            return None
+        if runtime_handoff.marked(chat_id, runtime_handoff.MARK_ENGINE_SEEDED):
+            return None
+        session = self._repo.get_session(chat_id)
+        if session is None:
+            return None
+        try:
+            excerpt, _full = self._build_restore_bundle(session, history_file=False)
+        except Exception:
+            logger.warning("runtime handoff: could not build the engine history seed for %s", chat_id, exc_info=True)
+            return None
+        return excerpt or None
+
+    def _note_engine_answer(self, chat_id: str) -> None:
+        """The engine has persisted its first answer for a docker-born chat:
+        from now on it holds the transcript itself, so the seed stops."""
+        if self._current_runtime() == "kai-agent" and not runtime_handoff.is_engine_born(chat_id):
+            if not runtime_handoff.marked(chat_id, runtime_handoff.MARK_ENGINE_SEEDED):
+                runtime_handoff.mark(chat_id, runtime_handoff.MARK_ENGINE_SEEDED)
+
+    def _outputs_restore_pending(self, session: ChatSession) -> bool:
+        """Whether this docker spawn must put the harvested outputs back:
+        the conversation came from the engine — born there (uuid id) or
+        handed over from it — and no docker spawn has restored them yet."""
+        if runtime_handoff.marked(session.id, runtime_handoff.MARK_OUTPUTS_RESTORED):
+            return False
+        return runtime_handoff.is_engine_born(session.id) or runtime_handoff.marked(
+            session.id, runtime_handoff.MARK_HANDOFF_FROM_ENGINE
+        )
 
     async def _release_foreign_docker_sandbox(self, session: ChatSession) -> None:
         """Best-effort release of a docker container a conversation left
@@ -5187,11 +5214,11 @@ class ChatManager:
         cancelled_run = await self._refuse_cancelled_respawn(session.id, sandbox_id=session.sandbox_id)
         if cancelled_run is not None:
             raise AgentRunCancelled(session.id, cancelled_run)
-        if self._action_resume_rejected(session):
+        handoff = self._foreign_runtime_ref(session)
+        if self._action_resume_rejected(session) and handoff is None:
             await self._destroy_old_sandbox(session)
             self._repo.clear_sandbox_ref(session.id)
             return await self._spawn_live(session)
-        handoff = self._foreign_runtime_ref(session)
         if handoff is not None:
             # The ref was left by the other chat runtime (provider switch):
             # never offered to this provider's resume(), which cannot speak
@@ -5216,10 +5243,10 @@ class ChatManager:
         if session.is_co_session:
             parts = self._repo.get_session_participants(session.id)
             emails = [p.user_email for p in parts if p.left_at is None]
-            from src.grant_intersection import compute_grant_intersection
-
-            inter = compute_grant_intersection(emails, self._repo._conn)
             if native_workspace:
+                from src.grant_intersection import compute_grant_intersection
+
+                inter = compute_grant_intersection(emails, self._repo._conn)
                 # The docker provider mounts this directory: refresh it in
                 # place BEFORE the container resumes so the resumed runner
                 # sees the current intersection-scoped marketplace.
@@ -5242,6 +5269,9 @@ class ChatManager:
         if session.is_co_session and not native_workspace:
             # The engine provider packs its own workspace, so the ephemeral
             # dir is rebuilt fresh after a successful resume, as on main.
+            from src.grant_intersection import compute_grant_intersection
+
+            inter = compute_grant_intersection(emails, self._repo._conn)
             session_dir = self._workdir_mgr.prepare_ephemeral_session_dir(session.id, emails, inter)
         if not session.is_co_session and is_action_mode_session(session):
             emails = []
@@ -5480,8 +5510,13 @@ class ChatManager:
         # them — mirrors _resume_live's legacy branch / _resume_from_row's
         # legacy branch: skipping this leaks a billable microVM forever
         # (clear_sandbox_ref nulls sandbox_paused_at too, so the
-        # paused-TTL reaper can never find it either).
-        await self._destroy_old_sandbox(session)
+        # paused-TTL reaper can never find it either). A ref the other
+        # runtime left is handed over instead (runtime_handoff).
+        handoff = self._foreign_runtime_ref(session)
+        if handoff is not None:
+            await self._handoff_from_foreign_runtime(session, previous=handoff)
+        else:
+            await self._destroy_old_sandbox(session)
         self._repo.clear_sandbox_ref(chat_id)
         # The old runner's broker tickets only ever lived in a relay
         # process this gateway just destroyed — revoke before the fresh
@@ -5711,7 +5746,12 @@ class ChatManager:
         """The bounded restored-conversation excerpt (see ``_build_restore_bundle``)."""
         return self._build_restore_bundle(session)[0]
 
-    def _build_restore_bundle(self, session: ChatSession) -> tuple[str | None, str | None]:
+    #: How many persisted turns the complete transcript may carry.
+    _FULL_HISTORY_MAX_MESSAGES = 2000
+
+    def _build_restore_bundle(
+        self, session: ChatSession, *, history_file: bool = True
+    ) -> tuple[str | None, str | None]:
         """Markdown transcript of the persisted conversation for a FRESH sandbox.
 
         Returns ``(excerpt, full_history)``: the excerpt goes into the agent's
@@ -5742,16 +5782,18 @@ class ChatManager:
 
         Returns ``None`` when there is nothing to restore (fresh session).
         """
-        msgs = self._repo.list_recent_messages(session.id)
+        msgs = self._repo.list_recent_messages(session.id, limit=self._FULL_HISTORY_MAX_MESSAGES)
         if not msgs:
             return None, None
+        beyond_window = len(msgs) >= self._FULL_HISTORY_MAX_MESSAGES
         allowed: set[str] | None = None
         if session.is_co_session:
             parts = self._repo.get_session_participants(session.id)
             allowed = {p.user_email for p in parts if p.left_at is None}
         blocks: list[str] = []
         total = 0
-        truncated = False
+        truncated = beyond_window
+        excerpt_full = False
         eligible: list[Any] = []
         # msgs is already newest-first; accumulate under the budget, then
         # restore chronological order below.
@@ -5769,13 +5811,19 @@ class ChatManager:
             if not content:
                 continue
             eligible.append(msg)
-            if total + len(content) > self._RESTORE_TOTAL_CHAR_CAP and blocks:
-                truncated = True
+            if excerpt_full:
                 continue  # keep walking: the full transcript needs every eligible turn
             if len(content) > self._RESTORE_MSG_CHAR_CAP:
                 content = content[: self._RESTORE_MSG_CHAR_CAP] + "\n…[truncated]"
                 truncated = True
             block = f"**{label}:**\n{content}"
+            if total + len(block) > self._RESTORE_TOTAL_CHAR_CAP and blocks:
+                # The excerpt is the newest CONTIGUOUS tail: once a turn does
+                # not fit, nothing older is added either, so an answer never
+                # appears without the question it answered.
+                truncated = True
+                excerpt_full = True
+                continue
             total += len(block)
             blocks.append(block)
         if not blocks:
@@ -5794,12 +5842,21 @@ class ChatManager:
 
             eligible.reverse()
             full_history = runtime_handoff.full_history_markdown(eligible) or None
-            if full_history:
+            if full_history and beyond_window:
+                full_history = full_history.replace(
+                    "## Complete conversation transcript\n\n",
+                    "## Complete conversation transcript\n\n"
+                    f"(Only the newest {self._FULL_HISTORY_MAX_MESSAGES} persisted turns are included.)\n\n",
+                    1,
+                )
+            if full_history and history_file:
                 header += (
                     "This excerpt is bounded and omits or shortens older turns; the "
                     f"complete transcript is staged at {SANDBOX_CONTEXT_HISTORY} — read "
                     "it when an earlier turn matters.\n\n"
                 )
+            elif not history_file:
+                header += "This excerpt is bounded and omits or shortens older turns.\n\n"
         return header + "\n\n".join(blocks) + "\n", full_history
 
     async def _redeliver_pending_question(self, live: LiveSession) -> None:
@@ -5882,17 +5939,18 @@ class ChatManager:
             marketplace_fingerprint = await asyncio.to_thread(
                 self._workdir_mgr.refresh_session_marketplace, session, session_dir
             )
-        if (
-            getattr(self._provider, "provides_own_credentials", False) is not True
-            and session.id in self._pending_output_restores
+        if getattr(self._provider, "provides_own_credentials", False) is not True and self._outputs_restore_pending(
+            session
         ):
-            # First docker spawn after a handoff from the engine: the files
-            # Agnes harvested from the engine sandbox are put back under
-            # /work/outputs so the agent and the Files panel see one tree.
-            # Only then — the session dir is sandbox-owned, and the host
+            # First docker spawn of a conversation that came from the engine:
+            # the files Agnes harvested from the engine sandbox are put back
+            # under /work/outputs so the agent and the Files panel see one
+            # tree. Only then — the session dir is sandbox-owned, and the host
             # writes into it exactly once, under runtime_handoff's no-follow
-            # rules, never on an ordinary spawn.
-            self._pending_output_restores.discard(session.id)
+            # rules, never on an ordinary spawn. Marked durably first so a
+            # crash mid-restore cannot turn into a restore on every spawn.
+            runtime_handoff.mark(session.id, runtime_handoff.MARK_OUTPUTS_RESTORED)
+            runtime_handoff.unmark(session.id, runtime_handoff.MARK_HANDOFF_FROM_ENGINE)
             await asyncio.to_thread(self._restore_harvested_outputs, session, session_dir)
         if session.is_co_session:
             # SR-5: NO seed fallback for co-sessions. A mint failure re-raises
@@ -10121,6 +10179,7 @@ class ChatManager:
                 logger.warning("session %s: dropped a write for turn %s (%s)", live.chat_id, turn_id, result.status)
                 return False
         self._repo.append_message(session_id=live.chat_id, role="assistant", **message)
+        self._note_engine_answer(live.chat_id)
         return True
 
     def _partial_snapshot(self, live: LiveSession, reason: str) -> dict[str, dict[str, Any]] | None:
@@ -10756,6 +10815,19 @@ class ChatManager:
         Public (unlike `_evict_paused_sandbox`) because `app/api/chat.py`
         calls it as part of the permanent-delete precondition.
         """
+        if getattr(self._provider, "verifies_termination", None) is False:
+            # The engine provider owns its sandbox's lifetime and cannot
+            # verify a termination: the release is the destroy attempt plus
+            # clearing the refs, exactly as before verified termination
+            # existed — a permanent delete is never blocked by an engine that
+            # is unreachable.
+            session = await asyncio.to_thread(self._repo.get_session, chat_id)
+            if session is None or not getattr(session, "sandbox_id", None):
+                return True
+            if not await self._evict_paused_sandbox(session):
+                return False
+            after = await asyncio.to_thread(self._repo.get_session, chat_id)
+            return after is None or not getattr(after, "sandbox_id", None)
         async with self._get_session_lock(chat_id):
             live = self._live.get(chat_id)
             async with live._resume_lock if live is not None else asyncio.Lock():
@@ -10768,15 +10840,7 @@ class ChatManager:
                     if live.current_wait is not None:
                         live.current_wait.cancel()
                         await asyncio.gather(live.current_wait, return_exceptions=True)
-                destroyed = await self._destroy_sandbox(session.sandbox_id)
-                verified = await self._verify_sandbox_terminated(session.sandbox_id)
-                # A provider that declares it cannot verify termination (the
-                # kai-agent engine owns its sandbox lifetime) is released when
-                # its destroy call succeeded; one that can verify must confirm.
-                # Neither releases on a failed destroy: nothing then proves the
-                # sandbox is gone, and the ref stays for a retry.
-                unverifiable = verified is None and getattr(self._provider, "verifies_termination", None) is False
-                if not (verified is True or (unverifiable and destroyed)):
+                if await self._terminate_sandbox_verified(session.sandbox_id) is not True:
                     return False
                 await self._kill_locked(chat_id, reason="sandbox_release", sandbox_destroyed=True)
                 if live is None:
@@ -11062,6 +11126,11 @@ class ChatManager:
                     # next tick, 60s later, will find its timestamp cleared.
                     live = self._live.get(session.id)
                     if live is not None and live._resume_lock.locked():
+                        continue
+                    if self._foreign_runtime_ref(session) is not None:
+                        # The other runtime's sandbox: this provider cannot
+                        # destroy it, and clearing the ref here would skip the
+                        # handoff the next resume performs. Left alone.
                         continue
                     # #867: guard the whole per-session teardown — a destroy
                     # failure was already tolerated, but a failing

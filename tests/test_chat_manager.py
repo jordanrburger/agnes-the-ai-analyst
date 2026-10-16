@@ -8057,11 +8057,12 @@ def test_resume_from_row_on_an_engine_provider_prepares_the_co_session_dir_only_
     asyncio.run(run())
 
 
-def test_release_allocated_sandbox_refuses_when_an_unverifiable_destroy_raises(tmp_path):
-    """Unverifiable is not fail-open: when the engine provider's own destroy
-    call fails, nothing proves the sandbox is gone, so the release is refused
-    and the ref stays for a retry (the permanent delete reports
-    sandbox_teardown_failed instead of leaking the sandbox)."""
+def test_release_allocated_sandbox_releases_an_engine_sandbox_even_when_its_close_fails(tmp_path):
+    """main's contract for the engine provider: a permanent delete must not
+    be blocked by an engine that is unreachable. The destroy is attempted,
+    its failure logged, the ref cleared and the release reported — the
+    engine owns that sandbox's lifetime (its own TTL), nothing dangles on
+    the Agnes side."""
 
     async def run():
         mgr = _make_pause_manager(tmp_path)
@@ -8072,11 +8073,10 @@ def test_release_allocated_sandbox_refuses_when_an_unverifiable_destroy_raises(t
 
         mgr._provider = FailingEngineProvider()
         session = await mgr.create_session(user_email="release@example.test", surface=Surface.WEB)
-        ref = f"kai-engine:{session.id}"
-        mgr._repo.set_sandbox_ref(session.id, sandbox_id=ref, runner_pid=0)
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
 
-        assert await mgr.release_allocated_sandbox(session.id) is False
-        assert mgr._repo.get_session(session.id).sandbox_id == ref
+        assert await mgr.release_allocated_sandbox(session.id) is True
+        assert mgr._repo.get_session(session.id).sandbox_id is None
 
     asyncio.run(run())
 
@@ -8175,9 +8175,10 @@ def test_handoff_to_the_engine_releases_the_docker_sandbox_and_queues_the_histor
     transcript of its own for this chat yet."""
 
     async def run():
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))  # durable handoff markers live under DATA_DIR
         mgr = _make_pause_manager(tmp_path)
         mgr._provider = _EngineShapedProvider()
-        session = await mgr.create_session(user_email="back@example.test", surface=Surface.WEB)
+        session = mgr._repo.create_session(user_email="back@example.test", surface=Surface.WEB)
         mgr._repo.append_message(session_id=session.id, role="user", content="what did we conclude?")
         mgr._repo.append_message(session_id=session.id, role="assistant", content="Region A leads with 350.")
         mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"agnes-chatsbx-{session.id[:8]}-deadbeef", runner_pid=0)
@@ -8191,9 +8192,11 @@ def test_handoff_to_the_engine_releases_the_docker_sandbox_and_queues_the_histor
         live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
         assert live is not None
         assert released == [f"agnes-chatsbx-{session.id[:8]}-deadbeef"]
-        seed = mgr.pop_engine_history_seed(session.id)
+        seed = mgr.engine_history_seed(session.id)
         assert seed and "Region A leads with 350." in seed
-        assert mgr.pop_engine_history_seed(session.id) is None
+        # Still pending until the engine has actually answered once: a
+        # restart between opening the chat and sending to it loses nothing.
+        assert mgr.engine_history_seed(session.id) == seed
         await mgr.kill(session.id, reason="test_done")
 
     asyncio.run(run())
@@ -8205,19 +8208,116 @@ def test_harvested_outputs_are_restored_only_on_the_first_spawn_after_a_handoff(
     does, once."""
 
     async def run():
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))  # durable handoff markers live under DATA_DIR
         mgr = _make_pause_manager(tmp_path)
         restored: list[str] = []
         monkeypatch.setattr(mgr, "_restore_harvested_outputs", lambda sess, session_dir: restored.append(sess.id))
-        plain = await mgr.create_session(user_email="plain@example.test", surface=Surface.WEB)
+        plain = mgr._repo.create_session(user_email="plain@example.test", surface=Surface.WEB)
         await mgr.attach(plain.id, FakeWS())
         assert restored == []
         await mgr.kill(plain.id, reason="test_done")
 
-        moved = await mgr.create_session(user_email="moved@example.test", surface=Surface.WEB)
+        moved = mgr._repo.create_session(user_email="moved@example.test", surface=Surface.WEB)
         mgr._repo.set_sandbox_ref(moved.id, sandbox_id=f"kai-engine:{moved.id}", runner_pid=0)
         live = await mgr._resume_from_row(mgr._repo.get_session(moved.id))
         assert live is not None
         assert restored == [moved.id]
         await mgr.kill(moved.id, reason="test_done")
+
+    asyncio.run(run())
+
+
+def test_engine_history_seed_is_derived_from_durable_state_not_from_the_handoff(tmp_path, monkeypatch):
+    """A docker-born conversation whose docker ref was already reaped (NULL
+    ref) never passes through the handoff, yet the engine still has no
+    transcript for it. The seed therefore follows durable facts — a
+    non-uuid id, persisted messages, no engine answer yet — and stops once
+    the manager has persisted the engine's first assistant turn."""
+
+    async def run():
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))  # durable handoff markers live under DATA_DIR
+        from app.chat import runtime_handoff
+
+        mgr = _make_pause_manager(tmp_path)
+        mgr._provider = _EngineShapedProvider()
+        session = mgr._repo.create_session(user_email="reaped@example.test", surface=Surface.WEB)
+        assert session.id.startswith("chat_")  # docker-born ids are chat_<hex>
+        mgr._repo.append_message(session_id=session.id, role="user", content="q " + "x" * 5000)
+        mgr._repo.append_message(session_id=session.id, role="assistant", content="Region A leads with 350.")
+        assert mgr._repo.get_session(session.id).sandbox_id is None
+
+        seed = mgr.engine_history_seed(session.id)
+        assert seed and "Region A leads with 350." in seed
+        assert "/tmp/agnes-history.md" not in seed  # the engine has no such file
+
+        runtime_handoff.mark(session.id, runtime_handoff.MARK_ENGINE_SEEDED)
+        assert mgr.engine_history_seed(session.id) is None
+
+        engine_born = mgr._repo.create_session(
+            user_email="reaped@example.test", surface=Surface.WEB, session_id="0b8a1c9e-7d2f-4e5a-9c3b-1f2e3d4c5b6a"
+        )
+        mgr._repo.append_message(session_id=engine_born.id, role="assistant", content="engine's own")
+        assert mgr.engine_history_seed(engine_born.id) is None
+
+    asyncio.run(run())
+
+
+def test_persisting_the_engines_first_answer_marks_the_seed_consumed(tmp_path, monkeypatch):
+    async def run():
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))  # durable handoff markers live under DATA_DIR
+        from app.chat import runtime_handoff
+
+        mgr = _make_pause_manager(tmp_path)
+        mgr._provider = _EngineShapedProvider()
+        session = mgr._repo.create_session(user_email="first@example.test", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=session.id, role="user", content="hello")
+        assert mgr.engine_history_seed(session.id)
+        mgr._note_engine_answer(session.id)
+        assert runtime_handoff.marked(session.id, runtime_handoff.MARK_ENGINE_SEEDED)
+        assert mgr.engine_history_seed(session.id) is None
+
+    asyncio.run(run())
+
+
+def test_outputs_restore_is_decided_from_durable_state(tmp_path, monkeypatch):
+    """An engine-born conversation (uuid id) whose engine ref was reaped
+    before the switch still gets its harvested outputs restored on its
+    first docker spawn — once — because the decision reads the id shape and
+    a durable marker, not a per-process set."""
+
+    async def run():
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))  # durable handoff markers live under DATA_DIR
+        mgr = _make_pause_manager(tmp_path)
+        restored: list[str] = []
+        monkeypatch.setattr(mgr, "_restore_harvested_outputs", lambda sess, session_dir: restored.append(sess.id))
+        engine_born = mgr._repo.create_session(
+            user_email="born@example.test", surface=Surface.WEB, session_id="1b8a1c9e-7d2f-4e5a-9c3b-1f2e3d4c5b6b"
+        )
+        await mgr.attach(engine_born.id, FakeWS())
+        assert restored == [engine_born.id]
+        await mgr.kill(engine_born.id, reason="first")
+        await mgr.attach(engine_born.id, FakeWS())
+        assert restored == [engine_born.id]
+        await mgr.kill(engine_born.id, reason="second")
+
+    asyncio.run(run())
+
+
+def test_restore_excerpt_stops_at_the_first_overflow_instead_of_skipping_a_middle_turn(tmp_path):
+    """The excerpt is the newest contiguous tail: once a turn does not fit,
+    nothing older is added either, so an answer never appears without the
+    question it answered. The complete transcript still carries everything."""
+
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+        session = await mgr.create_session(user_email="tail@example.test", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=session.id, role="user", content="OLD-QUESTION short")
+        for i in range(7):  # each cut to the per-message cap, together past the total cap
+            mgr._repo.append_message(session_id=session.id, role="assistant", content=f"MIDDLE-{i} " + "m" * 5000)
+        mgr._repo.append_message(session_id=session.id, role="user", content="NEW-QUESTION short")
+        excerpt, full = mgr._build_restore_bundle(mgr._repo.get_session(session.id))
+        assert excerpt and "NEW-QUESTION" in excerpt
+        assert "OLD-QUESTION" not in excerpt
+        assert full and "OLD-QUESTION" in full and "NEW-QUESTION" in full
 
     asyncio.run(run())

@@ -68,6 +68,70 @@ def engine_chat_key(chat_id: str) -> str:
         return str(uuid.uuid5(_ENGINE_KEY_NAMESPACE, str(chat_id)))
 
 
+#: Durable per-chat markers under ``<DATA_DIR>/chat_runtime/<chat id>/``.
+#: The decisions a handoff makes must survive a process restart and a
+#: conversation whose old ref was already reaped, so they are read from
+#: these facts rather than from per-process memory.
+MARK_ENGINE_SEEDED = "engine_seeded"  # the engine has answered this docker-born chat once
+MARK_OUTPUTS_RESTORED = "outputs_restored"  # the docker workspace received the harvested outputs
+MARK_HANDOFF_FROM_ENGINE = "handoff_from_engine"  # a kai→docker handoff happened (restore outputs on spawn)
+_MARKERS_DIRNAME = "chat_runtime"
+
+
+def _marker_dir(chat_id: str) -> Path | None:
+    from app.chat.types import validate_chat_session_id
+    from app.utils import get_data_dir
+
+    try:
+        validate_chat_session_id(chat_id)
+    except (ValueError, TypeError):
+        return None
+    root = get_data_dir() / _MARKERS_DIRNAME
+    target = root / chat_id
+    if target.resolve().parent != root.resolve():
+        return None
+    return target
+
+
+def marked(chat_id: str, name: str) -> bool:
+    directory = _marker_dir(chat_id)
+    try:
+        return directory is not None and (directory / name).is_file()
+    except OSError:
+        return False
+
+
+def mark(chat_id: str, name: str) -> None:
+    directory = _marker_dir(chat_id)
+    if directory is None:
+        logger.warning("runtime handoff: refusing to mark %r for an invalid chat id", name)
+        return
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / name).touch()
+    except OSError:
+        logger.warning("runtime handoff: could not write marker %s for %s", name, chat_id, exc_info=True)
+
+
+def unmark(chat_id: str, name: str) -> None:
+    directory = _marker_dir(chat_id)
+    if directory is None:
+        return
+    try:
+        (directory / name).unlink(missing_ok=True)
+    except OSError:
+        logger.warning("runtime handoff: could not remove marker %s for %s", name, chat_id, exc_info=True)
+
+
+def is_engine_born(chat_id: str) -> bool:
+    """True for a chat id the engine provider minted (a uuid —
+    ``engine_session_id``); the docker provider's ids are ``chat_<hex>``."""
+    try:
+        return str(uuid.UUID(str(chat_id))) == str(chat_id)
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
 #: Upper bound on the staged full-transcript file. Newest turns win when the
 #: bound bites, as in the system-prompt excerpt.
 FULL_HISTORY_MAX_CHARS = 2 * 1024 * 1024
@@ -150,9 +214,7 @@ def restore_harvested_outputs(
             if dest.is_symlink():
                 logger.warning("runtime handoff: %s is a symlink — not restoring it for %s", dest, session_id)
                 continue
-            if (
-                dest.is_file() and row.get("md5") and hashlib.md5(dest.read_bytes()).hexdigest() == row["md5"]
-            ):
+            if dest.is_file() and row.get("md5") and hashlib.md5(dest.read_bytes()).hexdigest() == row["md5"]:
                 continue
             data = store.get_bytes(row["object_key"])
             if data is None:

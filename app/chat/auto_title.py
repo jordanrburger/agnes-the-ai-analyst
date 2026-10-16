@@ -62,7 +62,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -198,7 +197,7 @@ def _warn_no_credential(exc: Exception) -> None:
     )
 
 
-def _strip_title(raw: str) -> Optional[str]:
+def _strip_title(raw: str) -> str | None:
     """Normalize Haiku's reply into a stored title.
 
     Trims whitespace, strips wrapping quotes / brackets, drops trailing
@@ -270,7 +269,7 @@ _COMPOSED_ATTACHMENT_LINE = re.compile(
 )
 
 
-def attachment_only_title(user_message: str) -> Optional[str]:
+def attachment_only_title(user_message: str) -> str | None:
     user_message = _COMPOSED_ATTACHMENT_LINE.sub(r"\1", user_message or "")
     references = _UPLOAD_REFERENCE.findall(user_message)
     if not references:
@@ -286,7 +285,7 @@ def attachment_only_title(user_message: str) -> Optional[str]:
     return title
 
 
-def fallback_title(user_message: str) -> Optional[str]:
+def fallback_title(user_message: str) -> str | None:
     """Deterministic title cut from the user's own first message.
 
     Used by the manager when :func:`generate_title` produced nothing (no
@@ -403,8 +402,13 @@ async def _generate_openai_title(user_message: str, session_id: str | None) -> s
 
     from app.api.broker_openai import resolve_upstream
     from app.instance_config import get_value
+    from app.switches import switch_value
     from src.observability import llm_context, trace_generation
 
+    if not switch_value("native_agent_runtime"):
+        # The switch's promise is that no OpenAI credential is read while it
+        # is off; the title is a convenience, not worth breaking that.
+        return None
     settings = get_value("chat", "llm", default={})
     if not isinstance(settings, dict) or not settings.get("model"):
         return None

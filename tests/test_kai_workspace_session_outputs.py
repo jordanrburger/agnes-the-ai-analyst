@@ -63,3 +63,18 @@ def test_a_symlinked_outputs_dir_is_never_followed_into_the_host(seeded_app, mon
 
     members = _members(kai_mod._build_workspace_archive(session))
     assert not any(name.startswith("outputs/") for name in members)
+
+
+def test_the_outputs_walk_is_capped(seeded_app, monkeypatch, tmp_path):
+    import app.api.kai as kai_mod
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(kai_mod, "_SESSION_OUTPUTS_MAX_FILES", 5)
+    session = _session()
+    outputs = session_dir_for(session.user_email, session.id) / "outputs"
+    outputs.mkdir(parents=True)
+    for i in range(12):
+        (outputs / f"f{i:02d}.txt").write_bytes(b"x")
+
+    members = _members(kai_mod._build_workspace_archive(session))
+    assert 0 < sum(1 for name in members if name.startswith("outputs/")) <= 5

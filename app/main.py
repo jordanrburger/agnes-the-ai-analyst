@@ -129,6 +129,19 @@ def _chat_jwt_secret_ok(chat_config) -> bool:
 
 
 def _chat_llm_provider_ok(chat_config) -> bool:
+    """Validate ``chat.llm.provider`` — refuse unknown values and a
+    misconfigured vertex mode at boot.
+
+    Wired into the lifespan elif chain BEFORE ``_chat_anthropic_key_ok`` so
+    its message wins over a misleading "ANTHROPIC_API_KEY missing" log. An
+    unknown provider is refused rather than silently mapped to ``anthropic``
+    (a fallback would switch which credential spends money). Config-shape
+    conflicts are checked before the TESTING bypass (mirroring
+    ``_chat_kai_agent_ok``); only the ADC credential probe is bypassed under
+    tests. The ``openai-agents`` harness adds its own shape checks here:
+    ``chat.llm.api`` must be ``responses`` or ``chat_completions``, the
+    provider ``openai`` or ``vertex``, and Vertex only with Chat Completions.
+    """
     if not chat_config.enabled:
         return True
     log = logging.getLogger("app.main")
@@ -343,6 +356,18 @@ def _chat_harness_ok(chat_config) -> bool:
             getattr(chat_config, "provider", None),
         )
         return False
+    if harness == "openai-agents":
+        from app.switches import switch_value
+
+        if not switch_value("native_agent_runtime"):
+            # Every model call of this harness goes through the OpenAI
+            # broker, which answers 404 while the switch is off: refuse at
+            # boot rather than boot into a chat that fails every turn.
+            logging.getLogger("app.main").error(
+                "chat.harness=openai-agents requires the native_agent_runtime switch "
+                "(features.native_agent_runtime) to be on; refusing to spawn ChatManager"
+            )
+            return False
     if harness in APPROVED_HARNESSES:
         return True
     logging.getLogger("app.main").error(
@@ -2597,7 +2622,7 @@ async def lifespan(app):
                         from app.chat.kai_engine_provider import _default_history_seed
 
                         manager = getattr(app.state, "chat_manager", None)
-                        seed = manager.pop_engine_history_seed(session_id) if manager is not None else None
+                        seed = manager.engine_history_seed(session_id) if manager is not None else None
                         return seed or _default_history_seed(session_id)
 
                     provider = KaiEngineProvider(
