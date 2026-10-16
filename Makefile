@@ -6,7 +6,7 @@ LOCAL_DEV_COMPOSE := -f docker-compose.yml -f docker-compose.dev.yml -f docker-c
 # generator targets below need the project's dependencies installed.
 PYTHON := $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
-.PHONY: help test lint dev docker local-dev local-dev-down local-dev-logs local-dev-status update-openapi-snapshot
+.PHONY: help test lint dev docker local-dev local-dev-down local-dev-logs local-dev-status update-openapi-snapshot update-chat-frames
 
 help:
 	@echo "Available targets:"
@@ -80,3 +80,8 @@ update-openapi-snapshot:
 	mv tests/snapshots/openapi.json.tmp tests/snapshots/openapi.json
 	pnpm --dir web install --frozen-lockfile --silent && pnpm --dir web gen:api
 	@echo "Snapshot and SPA API types updated. Review diff and commit BOTH."
+
+update-chat-frames:
+	$(PYTHON) scripts/generate_chat_frames_schema.py > tests/snapshots/chat_frames.json.tmp
+	mv tests/snapshots/chat_frames.json.tmp tests/snapshots/chat_frames.json
+	pnpm --dir web gen:frames

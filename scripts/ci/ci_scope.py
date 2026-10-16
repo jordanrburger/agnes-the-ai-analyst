@@ -61,7 +61,7 @@ IMPACTABLE_ROOTS = (
     "docs/diagrams/agnes-c4-",
 )
 WEB_ROOT = "web/"
-WEB_INPUTS = (WEB_ROOT, "tests/snapshots/openapi.json")
+WEB_INPUTS = (WEB_ROOT, "tests/snapshots/openapi.json", "tests/snapshots/chat_frames.json")
 MAIN_SUITE = (["tests", "connectors"], ["tests/db_pg"])
 PG_SUITE = (["tests/db_pg"], [])
 DURATIONS = ".test_durations"
