@@ -137,9 +137,10 @@ Each query is `{"name", "sql", "description"?, "max_rows"?}`:
   renders.
 - `description` — optional, up to 500 characters, shown to whoever
   maintains it.
-- `max_rows` — optional, default 5000, at most 50000 — but every query is
-  also capped by the instance's per-query row limit (default 5000). Set it
-  to what the page shows.
+- `max_rows` — optional, at most 50000. Leave it out and the query returns
+  up to the instance's per-query row limit (default 5000), following it when
+  an admin raises it; a value you set is still capped by that limit. Set it
+  only to ask for fewer rows than that, e.g. what the page shows.
 
 How to send them differs by surface:
 

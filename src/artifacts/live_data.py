@@ -58,7 +58,7 @@ from uuid import uuid4
 
 from src.artifacts import certified_entries, provenance, result_records, verified_metrics
 from src.artifacts.errors import ArtifactError
-from src.artifacts.queries import Manifest, parse_manifest, validate_manifest
+from src.artifacts.queries import HARD_MAX_ROWS, Manifest, parse_manifest, validate_manifest
 from src.semantic.metric_compiler import CompileError
 from src.source_access import bq_references
 
@@ -1157,8 +1157,7 @@ class LiveDataService:
                 "requested_by_principal": bool(by_principal),
                 "generation": self.data_repo.latest_generation(artifact_id) + 1,
             },
-            idempotency_key=f"{REFRESH_JOB_KIND}:{artifact_id}"
-            + (f":head{for_head}" if for_head is not None else ""),
+            idempotency_key=f"{REFRESH_JOB_KIND}:{artifact_id}" + (f":head{for_head}" if for_head is not None else ""),
         )
         return str(row["id"])
 
@@ -1182,9 +1181,7 @@ class LiveDataService:
             self._require_audience(artifact)
         except ArtifactError:
             return None
-        return self.enqueue_refresh(
-            str(artifact["id"]), actor_user_id, by_principal=by_principal, for_head=for_head
-        )
+        return self.enqueue_refresh(str(artifact["id"]), actor_user_id, by_principal=by_principal, for_head=for_head)
 
     # ------------------------------------------------------------------
     # internals
@@ -1321,13 +1318,18 @@ class LiveDataService:
             return None
         return detail
 
+    def _row_cap(self, query: Any) -> int:
+        instance_cap = min(int(self.limits.get("max_rows_per_query") or HARD_MAX_ROWS), HARD_MAX_ROWS)
+        declared = query.max_rows
+        return instance_cap if declared is None else min(int(declared), instance_cap)
+
     def _run(
         self, query: Any, user: dict, *, shared_identity: bool = False, http_request: Any = None, sql: str | None = None
     ) -> Any:
         result = self.runner.run(
             query.sql if sql is None else sql,
             user=user,
-            max_rows=min(int(query.max_rows), int(self.limits.get("max_rows_per_query", query.max_rows))),
+            max_rows=self._row_cap(query),
             timeout_s=int(self.limits.get("query_timeout_s", 60)),
             shared_identity=shared_identity,
             http_request=http_request,

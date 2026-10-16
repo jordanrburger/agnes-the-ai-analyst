@@ -660,8 +660,15 @@ to 50 queries per bundle, SQL capped at 20 000 chars. Validation
 `ATTACH`/`DETACH`/`INSTALL`/`LOAD`/`COPY`/`EXPORT DATABASE`/`IMPORT
 DATABASE`/`read_*()`/`glob()`/`parquet_scan()`/any `s3://`-style URL, so a
 future relaxation of the query route's own list can never quietly widen
-what an artifact may execute. `max_rows` defaults to 5000 and is hard-capped
-at 50 000 regardless of what the bundle asks; a `query_mode='remote'` table
+what an artifact may execute. `max_rows` is optional and hard-capped at
+50 000 regardless of what the bundle asks. An omitted `max_rows` is stored
+omitted and resolved at run time to the instance's `max_rows_per_query`, so
+it follows that setting when an admin changes it. Bundles published before
+this rule were stored with `"max_rows": 5000` written in (the old default
+was materialised into the canonical `queries.json`); they keep 5000 until
+republished without it, because rewriting them would change their
+`queries_hash` and with it the code-review binding, the data token's `qh`
+and every snapshot and cache keyed on the manifest hash. A `query_mode='remote'` table
 is refused unless the artifact's `remote_allowed` is set (a remote query
 costs money on somebody else's warehouse and a document can re-run it on
 every reader's visit). Re-validated at every run, never trusted from
@@ -901,10 +908,10 @@ recomputed; a new number needs a new refresh.
 
 **Limits** (`artifacts.limits.*` in `instance.yaml`; see
 [Limits and usage](#limits-and-usage) for where they are set and which are
-editable in `/admin/server-config`). A query's effective row cap is the lower
-of its own `max_rows` (default 5000, at most 50000) and
-`max_rows_per_query`, so raising the instance limit only lets a query that
-declares a higher `max_rows` return more:
+editable in `/admin/server-config`). A query's effective row cap is
+`max_rows_per_query` when it declares no `max_rows`, and the lower of the two
+when it does (a declared `max_rows` is at most 50000), so raising the
+instance limit lifts every query that names no limit of its own:
 
 | Limit | Default |
 |---|---|
@@ -3689,7 +3696,7 @@ both are published with it and the truncated raw `command` hides them after
 a long body: the submitted `queries` are compared BY NAME with the head's
 `queries.json` (read through the service's store as the same principal), a
 same-named query over every field `_shape` publishes — SQL, description,
-`max_rows` (normalised as stored: SQL stripped, the limit defaulted) — with
+`max_rows` (normalised as stored: SQL stripped, an omitted limit left omitted) — with
 what changed said per query ("changes revenue (row limit 10 → 50,000)",
 "SQL changed", "description changed"), so a version that only raises a limit
 never reads as unchanged — "adds the query x; removes y; changes z (SQL
