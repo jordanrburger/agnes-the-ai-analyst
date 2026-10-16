@@ -9,7 +9,6 @@ from scripts.ci.actions_cost import (
     aggregate,
     billable_minutes,
     job_cost,
-    job_group,
     pick_sample,
     run_rate,
     runner_rate,
@@ -18,8 +17,8 @@ from scripts.ci.actions_cost import (
 NOW = datetime(2026, 10, 12, tzinfo=UTC)
 
 
-def _run(run_id: int, conclusion: str = "success", attempts: int = 1, event: str = "pull_request") -> Run:
-    return Run(run_id, "CI", ".github/workflows/ci.yml", event, conclusion, attempts, NOW, NOW, NOW)
+def _run(run_id: int, conclusion: str = "success", event: str = "pull_request") -> Run:
+    return Run(run_id, "CI", ".github/workflows/ci.yml", event, conclusion, 1, NOW, NOW, NOW)
 
 
 def test_each_job_rounds_up_to_a_whole_minute_and_skipped_costs_nothing():
@@ -44,19 +43,15 @@ def test_runner_rate_follows_the_labels():
     assert job_cost(job).dollars == 11 * 0.062
 
 
-def test_matrix_legs_group_under_one_job_name():
-    assert job_group("test-shard (3)") == "test-shard"
-    assert job_group("docker-build") == "docker-build"
-
-
 def test_run_rate_scales_the_window_to_thirty_days():
     assert run_rate(700.0, 7) == 3000.0
 
 
 def test_sampling_extrapolates_each_stratum_to_its_full_size(tmp_path):
     runs = [_run(i) for i in range(100)]
-    kept, weights = pick_sample(runs, JobCache(tmp_path), budget=20)
+    kept, weights, unsampled = pick_sample(runs, JobCache(tmp_path), budget=20)
     assert len(kept) == 20
+    assert unsampled == 0
     assert weights[runs[0].stratum] == 5.0
     jobs = {run.id: [JobCost("t", 2, 0.006)] for run in kept}
     agg = aggregate(kept, jobs, weights, set())
@@ -65,11 +60,12 @@ def test_sampling_extrapolates_each_stratum_to_its_full_size(tmp_path):
     assert round(agg.dollars, 2) == 1.2
 
 
-def test_sampling_is_skipped_when_the_budget_covers_everything(tmp_path):
-    runs = [_run(i) for i in range(10)] + [_run(99, attempts=2)]
-    kept, weights = pick_sample(runs, JobCache(tmp_path), budget=12)
-    assert len(kept) == 11
-    assert weights == {}
+def test_a_budget_below_the_strata_count_never_exceeds_the_budget(tmp_path):
+    runs = [_run(i, event=f"event-{i % 10}") for i in range(100)]
+    kept, weights, unsampled = pick_sample(runs, JobCache(tmp_path), budget=4)
+    assert len(kept) == 4
+    assert len(weights) == 4
+    assert unsampled == 60
 
 
 def test_cached_runs_cost_no_requests_and_keep_full_weight(tmp_path):
@@ -77,7 +73,7 @@ def test_cached_runs_cost_no_requests_and_keep_full_weight(tmp_path):
     runs = [_run(i) for i in range(50)]
     for run in runs[:25]:
         cache.put(run.id, 1, [JobCost("t", 1, 0.006)])
-    kept, weights = pick_sample(runs, cache, budget=5)
+    kept, weights, _ = pick_sample(runs, cache, budget=5)
     cached_ids = {run.id for run in runs[:25]}
     assert cached_ids <= {run.id for run in kept}
     assert len(kept) - 25 == 5

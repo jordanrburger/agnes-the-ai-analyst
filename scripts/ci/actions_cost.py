@@ -30,6 +30,7 @@ RATE_LIMIT_RESERVE = 100
 FETCH_THREADS = 8
 GH_RETRIES = 3
 MAX_FAILED_SHARE = 0.05
+SETTLE_DAYS = 1
 LATEST_REPORT_FILE = "report-latest.json"
 STORED_PREVIOUS_TOLERANCE = timedelta(days=1)
 RETRY_BACKOFF_SECONDS = 3
@@ -262,27 +263,44 @@ def run_size(run: Run) -> float:
     return (run.wall_minutes or 0.0) + 1.0
 
 
-def pick_sample(runs: list[Run], cache: JobCache, budget: int) -> tuple[list[Run], dict[tuple[str, str, str], float]]:
+def allocate_slots(sizes: dict[tuple[str, str, str], float], slots: int) -> dict[tuple[str, str, str], int]:
+    total = sum(sizes.values())
+    raw = {key: slots * size / total for key, size in sizes.items()} if total else {}
+    wanted = {key: int(value) for key, value in raw.items()}
+    leftover = slots - sum(wanted.values())
+    by_remainder = sorted(raw, key=lambda key: raw[key] - wanted[key], reverse=True)
+    for key in by_remainder[: max(leftover, 0)]:
+        wanted[key] += 1
+    return wanted
+
+
+def pick_sample(
+    runs: list[Run], cache: JobCache, budget: int
+) -> tuple[list[Run], dict[tuple[str, str, str], float], int]:
     needed = sum(uncached_attempts(run, cache) for run in runs)
     weights: dict[tuple[str, str, str], float] = {}
     if needed <= budget:
-        return list(runs), weights
+        return list(runs), weights, 0
     strata: dict[tuple[str, str, str], list[Run]] = defaultdict(list)
     for run in runs:
         if uncached_attempts(run, cache) > 0:
             strata[run.stratum].append(run)
-    fraction = budget / needed
+    sizes = {key: sum(run_size(run) for run in members) for key, members in strata.items()}
+    slots = allocate_slots(sizes, max(budget, 0))
     chosen: set[int] = set()
+    unsampled = 0
     for stratum, members in strata.items():
+        want = min(slots.get(stratum, 0), len(members))
+        if want == 0:
+            unsampled += len(members)
+            continue
         members.sort(key=lambda r: (run_size(r), r.id))
-        want = max(1, round(len(members) * fraction))
         step = len(members) / want
         picked = [members[min(int(i * step + step / 2), len(members) - 1)] for i in range(want)]
         chosen.update(run.id for run in picked)
-        sampled_size = sum(run_size(run) for run in picked)
-        weights[stratum] = sum(run_size(run) for run in members) / sampled_size if sampled_size else 1.0
+        weights[stratum] = sizes[stratum] / sum(run_size(run) for run in picked)
     kept = [run for run in runs if uncached_attempts(run, cache) == 0 or run.id in chosen]
-    return kept, weights
+    return kept, weights, unsampled
 
 
 def collect_jobs(runs: list[Run], cache: JobCache, counter: list[int], notes: list[str]) -> dict[int, list[JobCost]]:
@@ -429,7 +447,9 @@ def window_report(
     if in_progress:
         notes.append(f"{in_progress} runs still in progress at {iso(start)}..{iso(end)} were not costed")
     cache_hit = {r.id for r in finished if uncached_attempts(r, cache) == 0}
-    kept, weights = pick_sample(finished, cache, budget)
+    kept, weights, unsampled = pick_sample(finished, cache, budget)
+    if unsampled:
+        notes.append(f"{unsampled} runs fell outside the request budget and were not costed; spend is understated")
     jobs = collect_jobs(kept, cache, counter, notes)
     return aggregate(kept, jobs, weights, cache_hit), runs
 
@@ -501,6 +521,7 @@ def build_report(
     return {
         "days": days,
         "ended": iso(ended),
+        "started": iso(ended - timedelta(days=days)),
         "budget_usd": budget_usd,
         "minutes": round(current.minutes),
         "dollars": round(current.dollars, 2),
@@ -559,7 +580,7 @@ def render_markdown(report: dict[str, Any], test_level_text: str) -> str:
     per_pr = report["dollars_per_merged_pr"]
     per_pr_text = money(per_pr) if per_pr is not None else "n/a"
     lines = [
-        f"## CI cost and quality, last {days} days",
+        f"## CI cost and quality, {report['started'][:10]} to {report['ended'][:10]} UTC ({days} days)",
         "",
         "### Cost",
         "",
@@ -642,8 +663,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     counter = [0]
     notes: list[str] = []
-    now = datetime.now(UTC).replace(microsecond=0)
-    boundary = now - timedelta(days=args.days)
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    window_end = today - timedelta(days=SETTLE_DAYS)
+    boundary = window_end - timedelta(days=args.days)
     earliest = boundary - timedelta(days=args.days)
     cache = JobCache(args.cache_dir)
     try:
@@ -651,7 +673,7 @@ def main(argv: list[str] | None = None) -> int:
         budget = args.max_requests
         if remaining is not None:
             budget = max(min(budget, remaining - RATE_LIMIT_RESERVE), 0)
-        runs_now = list_runs(boundary, now, counter, notes)
+        runs_now = list_runs(boundary, window_end, counter, notes)
         stored = stored_previous(args.cache_dir, args.days, boundary)
         runs_prev = [] if stored else list_runs(earliest, boundary, counter, notes)
         job_budget = max(budget - counter[0] - 10, 0)
@@ -663,21 +685,31 @@ def main(argv: list[str] | None = None) -> int:
                 "(workflow, event, conclusion) and extrapolated, so figures carry sampling error"
             )
         share = 1.0 if stored else 0.6
-        current, _ = window_report(boundary, now, int(job_budget * share), cache, counter, notes, runs_now)
+        current, _ = window_report(boundary, window_end, int(job_budget * share), cache, counter, notes, runs_now)
         repo = os.environ.get("GITHUB_REPOSITORY") or gh_repo_name()
-        merged_now = merged_prs(boundary, now, repo, counter)
+        merged_now = merged_prs(boundary, window_end, repo, counter)
         if stored:
             previous = stored
         else:
             earlier, _ = window_report(earliest, boundary, int(job_budget * 0.4), cache, counter, notes, runs_prev)
             previous = previous_window(earlier, runs_prev, merged_prs(earliest, boundary, repo, counter))
         org = args.org or repo.split("/")[0]
-        billing = billing_cost(org, repo.split("/")[1], boundary, now)
+        billing = billing_cost(org, repo.split("/")[1], boundary, window_end)
     except CostError as exc:
         print(f"actions_cost: {exc}", file=sys.stderr)
         return 1
     report = build_report(
-        current, previous, args.days, args.budget, merged_now, runs_now, billing, counter[0], notes, sampled_note, now
+        current,
+        previous,
+        args.days,
+        args.budget,
+        merged_now,
+        runs_now,
+        billing,
+        counter[0],
+        notes,
+        sampled_note,
+        window_end,
     )
     markdown = render_markdown(report, test_level_text())
     print(markdown)

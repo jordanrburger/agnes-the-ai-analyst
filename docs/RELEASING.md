@@ -968,8 +968,10 @@ for retry on the next run.
 ### `ci-cost-report.yml` — weekly Actions cost and quality report
 
 Cron `0 5 * * 1` (Mondays 05:00 UTC) + `workflow_dispatch`. It runs
-`scripts/ci/actions_cost.py`, which lists every workflow run of the last 7 days
-(and the 7 before, for the change), fetches each run's jobs (reruns included,
+`scripts/ci/actions_cost.py`, which lists every workflow run created in the 7
+whole UTC days that ended at the start of yesterday (so every run in the window
+has finished, and consecutive weekly windows meet exactly), and the 7 before
+for the change, fetches each run's jobs (reruns included,
 `/actions/runs/{id}/attempts/{n}/jobs`), rounds each job up to a whole minute
 (skipped jobs cost nothing), prices it from its runner labels (Linux 2-core
 $0.006, macOS $0.062, Windows $0.010, larger Linux runners by core count) and

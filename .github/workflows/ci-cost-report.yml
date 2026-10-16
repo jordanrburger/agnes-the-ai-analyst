@@ -93,8 +93,10 @@ jobs:
           over=$(jq -r '.over_budget' report.json)
           rate=$(jq -r '.run_rate_usd | floor' report.json)
           budget=$(jq -r '.budget_usd | floor' report.json)
-          number=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title \
-            --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          found=$(gh issue list --state all --search "\"$TITLE\" in:title" --json number,title,state \
+            --jq "[.[] | select(.title == \"$TITLE\")][0] // empty")
+          number=$(jq -r '.number // empty' <<< "${found:-null}")
+          state=$(jq -r '.state // empty' <<< "${found:-null}")
           {
             echo "The monthly run-rate is \$$rate against a budget of \$$budget (7-day spend / 7 x 30)."
             echo
@@ -107,9 +109,10 @@ jobs:
               gh issue create --title "$TITLE" --assignee "$owner" --body-file alarm.md \
                 || gh issue create --title "$TITLE" --body-file alarm.md
             else
+              [ "$state" = OPEN ] || gh issue reopen "$number"
               gh issue edit "$number" --body-file alarm.md
               gh issue comment "$number" --body-file alarm.md
             fi
-          elif [ -n "$number" ]; then
+          elif [ "$state" = OPEN ]; then
             gh issue close "$number" --comment "Run-rate is \$$rate, back under the \$$budget budget."
           fi
