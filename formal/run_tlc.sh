@@ -39,7 +39,9 @@ for arg in "$@"; do
     start=$SECONDS
     out="$(cd "$dir" && ${limit[@]+"${limit[@]}"} java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto \
       -deadlock -metadir "$meta/$name" -config "$name.cfg" "$model.tla" 2>&1)"
-    if [ $? -eq 124 ] && [ ${#limit[@]} -gt 0 ]; then
+    status=$?
+    if [ ${#limit[@]} -gt 0 ] && { [ $status -eq 124 ] || [ $status -eq 137 ]; } &&
+       [ $((SECONDS - start)) -ge "$FORMAL_CFG_TIMEOUT" ]; then
       echo "FAIL  $name: timed out after ${FORMAL_CFG_TIMEOUT}s"
       rc=1
       continue
