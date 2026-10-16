@@ -13248,6 +13248,12 @@ const _ARTIFACT_FRAME_H = 720;
 
 const _ARTIFACT_TOOL_SERVERS = ["mcp__agnes__", "mcp__host__"];
 
+function _isArtifactReaderUrl(url) {
+  if (typeof url !== "string" || !/^https?:\/\/[^/]+\/p\/[A-Za-z0-9_-]+\/?$/.test(url)) return false;
+  if (url.startsWith("https://")) return true;
+  try { return !!_artifactReaderOrigin && new URL(url).origin === _artifactReaderOrigin; } catch (_) { return false; }
+}
+
 function _artifactResultOf(toolName, args, result) {
   if (typeof toolName !== "string" || !_ARTIFACT_TOOL_SERVERS.some((prefix) => toolName.startsWith(prefix))) return null;
   const tool = _bareToolName(toolName);
@@ -13255,7 +13261,7 @@ function _artifactResultOf(toolName, args, result) {
   const parsed = _asToolResultObject(result);
   const out = parsed && typeof parsed === "object" && Array.isArray(parsed.content) ? _unwrapMcpEnvelope(parsed) : parsed;
   if (!out || typeof out !== "object") return null;
-  const url = typeof out.url === "string" && /^https:\/\/[^/]+\/p\/[A-Za-z0-9_-]+\/?$/.test(out.url) ? out.url.replace(/\/+$/, "") : "";
+  const url = _isArtifactReaderUrl(out.url) ? out.url.replace(/\/+$/, "") : "";
   const created = tool === "artifact_create";
   const id = created ? out.id : out.artifact_id;
   const version = created ? out.head_version : out.number;
