@@ -299,15 +299,22 @@ class TestPolicyApi:
             mutating=True,
             input_schema={"type": "object", "properties": {"channel": {"type": "string"}}},
         )
+        sibling = _tool(uuid.uuid4().hex[:6], "sibling")
+        shared = _tool(uuid.uuid4().hex[:6], "shared", scope="shared")
+        _grant_everyone([t["tool_id"] for t in (tool, sibling, shared)], {"id": "admin1"})
         agent_id = client.post("/api/v1/agents", json={"name": "N"}, headers=_auth(token)).json()["id"]
+        scoped = client.put(
+            f"/api/v1/agents/{agent_id}",
+            json={"connections": [t["source_id"] for t in (tool, sibling, shared)]},
+            headers=_auth(token),
+        )
+        assert scoped.status_code == 200, scoped.text
         listed = client.get(f"/api/v1/agents/{agent_id}/action-tools", headers=_auth(token))
         assert listed.status_code == 200, listed.text
         row = next(t for t in listed.json()["tools"] if t["tool_id"] == tool["tool_id"])
         assert row["mutating"] is True
         assert row["input_schema"]["properties"] == {"channel": {"type": "string"}}
 
-        sibling = _tool(uuid.uuid4().hex[:6], "sibling")
-        shared = _tool(uuid.uuid4().hex[:6], "shared", scope="shared")
         saved = client.put(
             f"/api/v1/agents/{agent_id}",
             json={"action_policy": {tool["tool_id"]: {}}},
