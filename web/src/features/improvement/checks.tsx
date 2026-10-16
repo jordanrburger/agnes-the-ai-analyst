@@ -21,8 +21,8 @@ function humanize(key: string): string {
 function expectationValue(value: unknown): string {
   if (Array.isArray(value)) return value.map(expectationValue).filter(Boolean).join(', ')
   if (value && typeof value === 'object')
-    return Object.keys(value)
-      .map((kind) => kind.replace(/_/g, ' '))
+    return Object.entries(value)
+      .map(([kind, id]) => `${kind.replace(/_/g, ' ')} ${expectationValue(id)}`.trim())
       .join(', ')
   if (value === null || value === undefined) return ''
   return String(value).trim()
@@ -104,7 +104,7 @@ export function evaluationFacts(
   },
 ) {
   const state = checkState({ status, evaluation })
-  const passed = evaluation.status === 'verified'
+  const { passed } = state
   return [
     ...(passed ? [] : [{ label: 'Result', value: checkText(state) }]),
     { label: 'Without it', value: percent(evaluation.baseline_rate) },
