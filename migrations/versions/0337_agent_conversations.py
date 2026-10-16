@@ -1,10 +1,3 @@
-"""chat_sessions: one main conversation per person and agent
-
-Revision ID: 0337_agent_conversations
-Revises: 0336_data_apps_files_cache_ttl
-Create Date: 2026-10-17
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

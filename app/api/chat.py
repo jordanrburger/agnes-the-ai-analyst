@@ -2978,10 +2978,6 @@ def _artifact_subject_ref(session: Any) -> str | None:
 
 
 async def _newest_first_page(repo: Any, s: Any, user: dict, *, before: str | None, limit: int | None) -> dict:
-    """A main conversation's history, newest page first: ``before`` names the
-    oldest message the client already holds and the page ends just under it.
-    The page is returned oldest first, with ``has_more`` and ``next_before``
-    for the next older page."""
     from app.cursor import raise_invalid_cursor
     from src.repositories import agent_conversation_repo
 

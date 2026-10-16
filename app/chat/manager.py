@@ -8019,7 +8019,7 @@ class ChatManager:
           :data:`~app.chat.runner.UNATTENDED` so the one-shot path keeps its
           fast, actionable deny instead of stalling for the full timeout.
         """
-        if live.surface != Surface.API.value:
+        if live.surface != Surface.API.value and not self._only_programmatic_sinks(live):
             return
         request_id = str(frame.get("request_id", ""))
         if not request_id or live.handle is None:
@@ -8042,6 +8042,15 @@ class ChatManager:
             await self._deliver_local_question(live, request_id, unattended=True)
         else:
             await self._deliver_local_approval(live, request_id, runner.UNATTENDED)
+
+    def _only_programmatic_sinks(self, live: LiveSession) -> bool:
+        from app.chat.agent_conversations import is_main_conversation
+        from app.chat.headless import HeadlessSink
+        from app.chat.streaming_sink import StreamingSink
+
+        if not live.sinks or not is_main_conversation(self._repo.get_session(live.chat_id)):
+            return False
+        return all(isinstance(entry.sink, StreamingSink | HeadlessSink) for entry in live.sinks)
 
     async def _auto_allow_if_approved(self, live: LiveSession, frame: dict, request_id: str) -> bool:
         """Answer an unattended ``approval_request`` ``allow`` when the

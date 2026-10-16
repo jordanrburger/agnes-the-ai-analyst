@@ -1412,13 +1412,6 @@ def _open_session(slug: str) -> tuple[str, None] | tuple[None, tuple[int, Any, s
 def _open_agent_session(
     slug: str, *, new: bool
 ) -> tuple[str, bool, None] | tuple[None, bool, tuple[int, Any, str]]:
-    """Open the session `agnes chat <slug>` talks to; returns ``(session_id,
-    owned, error)``. Unless ``new``, that is the caller's main conversation
-    with the agent (``owned=False``: it is never deleted on exit). Any other
-    answer from the conversation route, including an instance without agent
-    conversations or an older server, falls back to a fresh session
-    (``owned=True``), exactly as before, and that route's own answer is the
-    one reported on failure."""
     if not new:
         resp = api_post(f"/api/v1/agents/{encode_segment(slug)}/conversation", json={})
         if resp.status_code == 200:

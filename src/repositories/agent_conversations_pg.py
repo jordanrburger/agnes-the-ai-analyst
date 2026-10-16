@@ -1,18 +1,3 @@
-"""Postgres repository for agent conversations: one main conversation per
-person and agent, stored as a ``chat_sessions`` row with ``agent_thread='main'``.
-
-PG-ONLY (A3 PG-first ratchet). There is deliberately no DuckDB sibling: the
-columns and the partial unique index arrived after the DuckDB app-state
-backend was frozen, the key is registered ``PG``-only in
-:data:`src.repositories._REGISTRY` and resolving it on a DuckDB-backed
-instance raises :class:`src.repositories.RequiresPostgresBackend`. Reach it
-only through ``src.repositories.agent_conversation_repo()``.
-
-``append_agent_post`` and ``advance_agent_post_seq`` take the caller's
-connection so a delivery that must commit the post together with its own
-bookkeeping (an outbox row, a notice claim) stays one transaction.
-"""
-
 from __future__ import annotations
 
 import secrets

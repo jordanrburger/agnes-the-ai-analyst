@@ -1,22 +1,3 @@
-"""Agent conversations: one main conversation per person and agent.
-
-``POST /api/v1/agents/{agent_id}/conversation`` returns the caller's main
-conversation with the agent and creates it on first use (idempotent, race-safe
-through the partial unique index on ``chat_sessions``); ``GET`` reads it
-without ever creating one; ``POST .../conversation/read`` records how far the
-caller has read. The transcript itself is read and driven through the session
-routes (``GET /api/v1/sessions/{session_id}`` with ``before``/``limit``,
-``POST /api/v1/sessions/{session_id}/messages``), which admit a main
-conversation to its owner only.
-
-The path takes the agent's canonical id; the caller's own agent slug is
-accepted in its place (resolved to the id before anything is stored), which
-is how ``agnes chat <slug>`` addresses it.
-
-Everything here answers ``409 agent_conversations_disabled`` while the
-``agent_conversations`` switch is off.
-"""
-
 from __future__ import annotations
 
 from datetime import datetime
