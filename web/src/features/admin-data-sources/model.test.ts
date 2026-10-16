@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest'
+import { sourceCardProps, sourcePipeline, sourceStatus } from './model'
+import type { DataSource } from './types'
+
+const keboola = (over: Partial<DataSource> = {}): DataSource => ({
+  id: 'c1',
+  name: 'Sales warehouse',
+  source_type: 'keboola',
+  derived: false,
+  is_default: true,
+  tables: { count: 12, basis: 'connection', unlinked: 0, distributable: 12, unpackaged: 0 },
+  sync: { errors: 0, last_sync: null, age_minutes: null },
+  semantic: { token: true, metrics: 1, terms: 0 },
+  feeds: { packages: 2, groups: 1, people: 18 },
+  ...over,
+})
+
+const sharepoint = (file_source: DataSource['file_source']): DataSource => ({
+  id: 's1',
+  name: 'Team documents',
+  source_type: 'sharepoint',
+  derived: false,
+  is_default: false,
+  file_source,
+})
+
+describe('sourceStatus', () => {
+  it('ranks a failing sync above an empty or undelivered source', () => {
+    const s = keboola({
+      sync: { errors: 2, last_sync: null, age_minutes: null },
+      tables: { count: 0, basis: 'connection', unlinked: 0, distributable: 0, unpackaged: 0 },
+    })
+    expect(sourceStatus(s)).toEqual({ tone: 'failed', reason: '2 failing syncs' })
+  })
+
+  it('says no tables before reaches nobody', () => {
+    const s = keboola({
+      tables: { count: 0, basis: 'connection', unlinked: 0, distributable: 0, unpackaged: 0 },
+      feeds: { packages: 0, groups: 0, people: 0 },
+    })
+    expect(sourceStatus(s)).toEqual({ tone: 'needs-you', reason: 'No tables yet' })
+  })
+
+  it('counts unlinked tables as tables', () => {
+    const s = keboola({
+      tables: { count: 0, basis: 'source_type', unlinked: 3, distributable: 3, unpackaged: 3 },
+      feeds: { packages: 0, groups: 0, people: 0 },
+    })
+    expect(sourceStatus(s)).toEqual({ tone: 'needs-you', reason: 'Reaches nobody' })
+  })
+
+  it('is settled when the chain is complete', () => {
+    expect(sourceStatus(keboola())?.tone).toBe('ready')
+  })
+
+  it.each([
+    [{ certificate_status: 'expired', crawl_status: 'running', collections_no_group: 0 }, 'failed'],
+    [{ certificate_status: 'ok', crawl_status: 'stalled', collections_no_group: 0 }, 'stuck'],
+    [{ certificate_status: 'ok', crawl_status: 'running', collections_no_group: 0 }, 'running'],
+    [
+      { certificate_status: 'expiring_soon', crawl_status: 'ok', collections_no_group: 0 },
+      'needs-you',
+    ],
+    [{ certificate_status: 'ok', crawl_status: 'ok', collections_no_group: 2 }, 'needs-you'],
+    [{ certificate_status: 'ok', crawl_status: 'ok', collections_no_group: 0 }, 'ready'],
+    [{ certificate_status: null, crawl_status: null, collections_no_group: 0 }, 'scheduled'],
+  ] as const)('folds a SharePoint cell %o to %s', (cell, tone) => {
+    expect(sourceStatus(sharepoint({ ...cell }))?.tone).toBe(tone)
+  })
+})
+
+describe('sourcePipeline', () => {
+  it('reads tables, sync, semantic layer and feeds for a Keboola source', () => {
+    expect(sourcePipeline(keboola()).map((f) => [f.label, f.value])).toEqual([
+      ['Tables', '12 registered'],
+      ['Sync', 'Never synced'],
+      ['Semantic layer', '✓ 1 metric · 0 terms'],
+      ['Feeds', '2 packages → 18 people'],
+    ])
+  })
+
+  it('shows the cost guard instead of sync for a live-queried source', () => {
+    const s = keboola({
+      source_type: 'bigquery',
+      semantic: null,
+      cost: { scan: '5 GiB', materialize: '10 GiB' },
+      feeds: { packages: 1, groups: 0, people: -1 },
+    })
+    expect(sourcePipeline(s).map((f) => f.value)).toEqual([
+      '12 registered',
+      '5 GiB scan · 10 GiB materialize',
+      '1 package → everyone',
+    ])
+  })
+
+  it('names sync in the connector own words', () => {
+    const jira = keboola({ source_type: 'jira', semantic: null })
+    expect(sourcePipeline(jira)[1]).toEqual({ label: 'Webhook', value: 'No events yet' })
+  })
+})
+
+describe('sourceCardProps', () => {
+  it('carries the server next step and its verify link', () => {
+    const s = keboola({
+      feeds: {
+        packages: 0,
+        groups: 0,
+        people: 0,
+        next: {
+          key: 'package',
+          text: '12 tables reach nobody yet.',
+          cta: 'Bundle into a data package',
+          href: '/admin/data-packages/new',
+          verify_cta: 'Preview a Library',
+          verify_href: '/admin/access?lens=simulate',
+        },
+      },
+    })
+    expect(sourceCardProps(s)).toMatchObject({
+      kind: 'Keboola',
+      status: 'needs-you',
+      reason: 'Reaches nobody',
+      next: {
+        cta: 'Bundle into a data package',
+        verify: { label: 'Preview a Library', href: '/admin/access?lens=simulate' },
+      },
+    })
+  })
+
+  it('links a derived source to its settings page', () => {
+    const s = keboola({ derived: true, settings_href: '/admin/server-config#jira' })
+    expect(sourceCardProps(s).href).toBe('/admin/server-config#jira')
+  })
+})
