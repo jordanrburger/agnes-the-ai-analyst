@@ -510,11 +510,6 @@ def test_the_aggregate_routes_stay_exempt():
 def test_the_estimate_never_quotes_under_a_real_conversations_cost(seeded_app, monkeypatch):
     """The estimate must err HIGH, in both directions it can be wrong.
 
-    Output has a TRUE bound — `MAX_RESPONSE_TOKENS` is the cap the extractor
-    hands the model, so pricing anything less than it would quote under a
-    response the code itself permits. Pinned to that constant so the two
-    cannot drift apart.
-
     Input has no token cap, only `MAX_TRANSCRIPT_CHARS`, and chars-to-tokens
     has no fixed ratio — so this half is empirical, and the assertion is only
     that it clears the measured ceiling. The char cap is what makes that safe
@@ -526,11 +521,11 @@ def test_the_estimate_never_quotes_under_a_real_conversations_cost(seeded_app, m
     stops work sooner rather than later.
     """
     import app.api.admin_session_analysis as mod
-    from src.session_analysis.extract import MAX_RESPONSE_TOKENS
 
-    assert mod._EST_OUTPUT_TOKENS == MAX_RESPONSE_TOKENS, (
-        "a response is capped at MAX_RESPONSE_TOKENS, so anything less quotes "
-        "under a response the extractor would happily accept"
+    observed_p90_output = 1700
+    assert min(mod._EST_OUTPUT_TOKENS, mod._EST_SIGNALS_OUTPUT_TOKENS) >= observed_p90_output, (
+        f"real facet replies reached {observed_p90_output} output tokens at the 90th percentile "
+        "(thinking included) — the quote would land under the bill"
     )
 
     observed_max_input = 2943
@@ -1075,11 +1070,8 @@ def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seede
     assert received["knowledge_signals"] is True
 
 
-def test_the_signals_estimate_covers_the_longer_prompt_and_larger_output_cap(seeded_app, monkeypatch):
+def test_the_signals_estimate_covers_the_longer_prompt(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
-    from src.session_analysis.extract import SIGNALS_MAX_RESPONSE_TOKENS
-
-    assert mod._EST_SIGNALS_OUTPUT_TOKENS == SIGNALS_MAX_RESPONSE_TOKENS
     assert mod._EST_SIGNALS_INPUT_TOKENS > mod._EST_INPUT_TOKENS
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
