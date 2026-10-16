@@ -1123,11 +1123,14 @@ tr.is-expired,
 .fbar-menu__opt:hover {
   background: var(--ds-state-hover);
 }
-.fbar-menu__opt input {
-  accent-color: var(--ds-primary);
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
+/* RadioGroup.Item wraps its label in a column and a title span; flatten them
+   so text and count sit in the option row like the checkbox options. */
+.fbar-menu__radios {
+  gap: 0;
+}
+.fbar-menu__opt > span:has(> [data-slot='field-box-title']),
+.fbar-menu__opt [data-slot='field-box-title'] {
+  display: contents;
 }
 .fbar-menu__opt[hidden] {
   display: none;
@@ -1272,25 +1275,6 @@ tr.is-expired,
   padding: 6px;
   background: var(--ds-surface);
   border-bottom: 1px solid var(--ds-border-light);
-}
-.fbar-cat__searchinput {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 6px 9px;
-  font: inherit;
-  font-size: 13px;
-  color: var(--ds-text-primary);
-  background: var(--ds-surface-dim);
-  border: 1px solid var(--ds-border);
-  border-radius: 8px;
-}
-.fbar-cat__searchinput::placeholder {
-  color: var(--ds-text-muted);
-}
-.fbar-cat__searchinput:focus-visible {
-  outline: var(--ds-focus-outline);
-  outline-offset: 1px;
 }
 .fbar-cat__none {
   padding: 8px 10px;
