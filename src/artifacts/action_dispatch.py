@@ -114,8 +114,7 @@ def mask_secrets(value: Any) -> Any:
 
 
 def is_mutating(tool: dict[str, Any]) -> bool:
-    flag = tool.get("mutating")
-    return flag is None or bool(flag)
+    return not (tool.get("read_only_hint") is True and not tool.get("mutating"))
 
 
 def client_tool_name(source: dict[str, Any], tool: dict[str, Any]) -> str:
