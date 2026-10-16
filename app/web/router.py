@@ -12546,12 +12546,24 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         "live_versions": sorted((v["number"] for v in versions if v.get("state") == "live"), reverse=True),
     }
 
+    my_tags: list[str] | None = None
+    if pub.get("status") != "trashed":
+        try:
+            from app.artifacts.access import require_person
+            from src.repositories import artifact_user_tags_repo
+
+            my_tags = artifact_user_tags_repo().tags_on(require_person(user), pub["id"])
+        except Exception:  # noqa: BLE001 — a principal or a missing backend simply gets no tags
+            logger.debug("artifact tags unavailable for this caller", exc_info=True)
+            my_tags = None
+
     return templates.TemplateResponse(
         request,
         "artifact_detail.html",
         {
             **_chrome_ctx(request, user),
             "list_href": _artifact_list_return(request.query_params.get("return")),
+            "my_tags": my_tags,
             "pub": decorated,
             "external_access": cfg.get("external_access"),
             "decisions_card": decisions_card,
