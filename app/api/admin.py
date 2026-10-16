@@ -1165,6 +1165,8 @@ _ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS: frozenset[str] = frozenset({"endpoint_url
 
 _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
     {
+        "viewer_query_concurrency_per_reader",
+        "viewer_query_concurrency_total",
         "form_response_max_bytes",
         "max_filtered_runs_per_hour",
         "max_filtered_runs_per_identity_per_hour",
@@ -1174,6 +1176,11 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_result_bytes",
     }
 )
+
+_ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
+    "viewer_query_concurrency_per_reader": (1, 16),
+    "viewer_query_concurrency_total": (1, 64),
+}
 
 _ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 33554432)
 
@@ -1401,10 +1408,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(
                 status_code=422,
                 detail=(
-                    f"artifacts.limits.{extra[0]} cannot be changed here; only form_response_max_bytes, "
-                    "max_filtered_runs_per_hour, max_filtered_runs_per_identity_per_hour and "
-                    "max_filtered_cache_bytes_per_artifact, viewer_results_per_query, max_rows_per_query "
-                    "and max_result_bytes are."
+                    f"artifacts.limits.{extra[0]} cannot be changed here; only "
+                    f"{', '.join(sorted(_ARTIFACTS_EDITABLE_LIMITS_KEYS))} are."
                 ),
             )
         from src.artifacts.queries import HARD_MAX_ROWS
@@ -1438,6 +1443,14 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
                 raise HTTPException(
                     status_code=422, detail=f"artifacts.limits.{field} must be a non-negative integer (0 disables)"
+                )
+        for field, (low, high) in _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES.items():
+            value = limits.get(field)
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high
+            ):
+                raise HTTPException(
+                    status_code=422, detail=f"artifacts.limits.{field} must be an integer from {low} to {high}"
                 )
         from src.artifacts.service import MAX_DOCUMENT_COMMENT_BYTES
 
@@ -2016,8 +2029,10 @@ def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail=f"jira.{key} must be {shape[1]}")
 
 
-_GROUP_SOURCES_OKTA_KEYS = frozenset({"enabled", "domain", "client_id", "group_prefix", "groups", "membership_mode"})
-_GROUP_SOURCES_ENTRA_KEYS = frozenset({"enabled", "tenant_id", "client_id", "group_prefix"})
+_GROUP_SOURCES_OKTA_KEYS = frozenset(
+    {"enabled", "domain", "client_id", "group_prefix", "groups", "membership_mode", "admin_group"}
+)
+_GROUP_SOURCES_ENTRA_KEYS = frozenset({"enabled", "tenant_id", "client_id", "group_prefix", "admin_group"})
 _GROUP_SOURCES_KEYS = {"okta": _GROUP_SOURCES_OKTA_KEYS, "entra": _GROUP_SOURCES_ENTRA_KEYS}
 _GROUP_SOURCES_SECRET_HINT = {
     "okta": "the signing key is managed with `agnes admin group-source okta new-key`",
@@ -2037,6 +2052,7 @@ def _group_source_expected(source: str) -> dict[str, Any]:
             "group_prefix": stored.group_prefix,
             "groups": stored.groups,
             "membership_mode": stored.membership_mode,
+            "admin_group": stored.admin_group,
         }
     from app.auth.group_sources import entra_config
 
@@ -2046,6 +2062,7 @@ def _group_source_expected(source: str) -> dict[str, Any]:
         "tenant_id": stored.tenant_id,
         "client_id": stored.client_id,
         "group_prefix": stored.group_prefix,
+        "admin_group": stored.admin_group,
     }
 
 
@@ -2058,7 +2075,7 @@ def _group_source_value_matches(source: str, key: str, value: Any, expected: Any
         return isinstance(value, list | str) and okta_config.parse_groups(value) == expected
     if value is None or isinstance(value, str):
         text_value = (value or "").strip()
-        lowered = key in ("domain", "tenant_id") or (source == "entra" and key == "client_id")
+        lowered = key in ("domain", "tenant_id") or (source == "entra" and key in ("client_id", "admin_group"))
         return (text_value.lower() if lowered else text_value) == expected
     return False
 
@@ -2809,7 +2826,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_rows_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
-        "stays locked and _validate_artifacts_section refuses everything else"
+        "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
+        "editable too, and _validate_artifacts_section refuses everything else"
     ),
     "data_apps": (
         "only data_apps.deploy_wait_seconds, data_apps.credential_refresh_days and "
@@ -2848,6 +2866,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("external_access",),
         ("object_store", "endpoint_url"),
         ("object_store", "region"),
+        ("limits", "viewer_query_concurrency_per_reader"),
+        ("limits", "viewer_query_concurrency_total"),
         ("limits", "form_response_max_bytes"),
         ("limits", "max_filtered_runs_per_hour"),
         ("limits", "max_filtered_runs_per_identity_per_hour"),
@@ -4394,6 +4414,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "(1024 to 204800, the document-comment size cap). Read per call, so a save applies to the next answer."
                     ),
                 },
+                "viewer_query_concurrency_per_reader": {
+                    "kind": "int",
+                    "default": 4,
+                    "hint": (
+                        "Live-data queries one reader's refresh runs at once (1 to 16, and at most one fewer "
+                        "than api.scan.max_concurrent_per_user). Read per refresh."
+                    ),
+                },
+                "viewer_query_concurrency_total": {
+                    "kind": "int",
+                    "default": 8,
+                    "hint": (
+                        "Live-data queries all readers' refreshes run at once on this server process (1 to 64). "
+                        "Higher loads reports faster and uses more memory and CPU. Read per refresh."
+                    ),
+                },
                 "viewer_results_per_query": {
                     "kind": "int",
                     "default": 5,
@@ -4405,8 +4441,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 5000,
                     "hint": (
-                        "Most rows one live-data query of an artifact returns (1 to 50000). A query's own "
-                        "max_rows is clamped to it. Read per call."
+                        "Most rows one live-data query of an artifact returns (1 to 50000). A query without "
+                        "its own max_rows gets this many; a declared max_rows is clamped to it. Read per call."
                     ),
                 },
                 "max_result_bytes": {
@@ -5422,6 +5458,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "its content intact."
             ),
         },
+        "agnes_features": {
+            "kind": "bool",
+            "default": _flag_default("features", "agnes_features", False),
+            "hint": (
+                "Agnes features: the product pages that explain what Agnes can "
+                "do and the timeline of what is new, reached from the Help "
+                "menu, plus /api/agnes-features*. OFF by default. OFF: the pages "
+                "and the API answer 404 and Help keeps pointing at the "
+                "documentation and the changelog. Read on every request."
+            ),
+        },
         "knowledge_digests_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "knowledge_digests_enabled", False),
@@ -5454,6 +5501,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Off: the catalog pages and the approval and owner "
                 "APIs answer 404, metric responses carry no approval block, and "
                 "metric entries in an Artifact are not published or verified."
+            ),
+        },
+        "agnes_features": {
+            "kind": "bool",
+            "default": _flag_default("features", "agnes_features", False),
+            "hint": (
+                "Agnes features: the pages that explain what Agnes can do and what is "
+                "new, reached from the Help menu, plus their API (/api/agnes-features*). "
+                "OFF by default. Off: the pages and the API answer 404."
             ),
         },
         "chat_stream_block_sealing": {
@@ -17926,6 +17982,145 @@ async def run_reap_stuck_reviews(
         params={"grace_seconds": grace, "reaped": result.get("reaped", 0), "skipped": result.get("skipped", False)},
     )
     return {"ok": True, "details": result}
+
+
+class SourceTablesCell(BaseModel):
+    """Registered tables attributed to one source."""
+
+    count: int
+    basis: str
+    unlinked: int
+    distributable: int
+    unpackaged: int
+
+
+class SourceSyncCell(BaseModel):
+    """The freshest sync across a source's tables."""
+
+    errors: int
+    last_sync: str | None
+    age_minutes: int | None
+    title: str | None = None
+
+
+class SourceSemanticCell(BaseModel):
+    """Keboola-only: the master token and what the Metastore imported."""
+
+    token: bool
+    metrics: int
+    terms: int
+
+
+class SourceCostCell(BaseModel):
+    """BigQuery / Snowflake / Databricks query caps, as the operator wrote them."""
+
+    scan: str
+    materialize: str
+    title: str | None = None
+
+
+class SourceFileCell(BaseModel):
+    """SharePoint status inputs; the full cell stays on ``/source-pipelines``."""
+
+    certificate_status: str | None
+    crawl_status: str | None
+    collections_no_group: int
+
+
+class SourceNextStep(BaseModel):
+    """The one move that gets a source's data to a person."""
+
+    key: Literal["package", "share", "people"]
+    text: str
+    cta: str
+    href: str
+    verify_cta: str | None = None
+    verify_href: str | None = None
+
+
+class SourceFeedsCell(BaseModel):
+    """Packages holding a source's tables and who they reach (``people`` -1 = everyone)."""
+
+    packages: int
+    groups: int
+    people: int
+    next: SourceNextStep | None = None
+
+
+class DataSourceCard(BaseModel):
+    """One card on /admin/data-sources: a connection row or a derived source."""
+
+    id: str
+    name: str
+    source_type: str
+    derived: bool
+    is_default: bool
+    subtitle: str | None = None
+    settings_href: str | None = None
+    settings_label: str | None = None
+    tables: SourceTablesCell | None = None
+    sync: SourceSyncCell | None = None
+    semantic: SourceSemanticCell | None = None
+    cost: SourceCostCell | None = None
+    file_source: SourceFileCell | None = None
+    feeds: SourceFeedsCell | None = None
+
+
+class DataSourcesOverview(BaseModel):
+    """Every source on this instance, connection rows first, derived ones last."""
+
+    can_store_secrets: bool
+    sources: list[DataSourceCard]
+
+
+def _file_source_cell(cell: dict) -> SourceFileCell:
+    return SourceFileCell(
+        certificate_status=(cell.get("certificate") or {}).get("status"),
+        crawl_status=(cell.get("last_crawl") or {}).get("status"),
+        collections_no_group=(cell.get("identity") or {}).get("collections_no_group") or 0,
+    )
+
+
+def _data_source_card(row: dict, cells: dict) -> DataSourceCard:
+    file_source = cells.get("file_source")
+    return DataSourceCard(
+        id=str(row["id"]),
+        name=row.get("name") or str(row["id"]),
+        source_type=row.get("source_type") or "",
+        derived=bool(row.get("derived")),
+        is_default=bool(row.get("is_default")),
+        subtitle=row.get("subtitle"),
+        settings_href=row.get("settings_href"),
+        settings_label=row.get("settings_label"),
+        tables=cells.get("tables"),
+        sync=cells.get("sync"),
+        semantic=cells.get("semantic"),
+        cost=cells.get("cost"),
+        file_source=_file_source_cell(file_source) if file_source else None,
+        feeds=cells.get("feeds"),
+    )
+
+
+@router.get("/data-sources/overview", response_model=DataSourcesOverview)
+def get_data_sources_overview(
+    user: dict = Depends(require_admin),
+) -> DataSourcesOverview:
+    """Every source card with its pipeline cells, typed for the SPA.
+
+    - Same fold as ``/source-pipelines`` (``_source_inventory``), over the one connection read it made.
+    - Derived sources (no connection row) come last, as on the Jinja page.
+    - Plain ``def``: every call below is blocking I/O, so it runs in the thread pool.
+    """
+    from app.secrets_vault import can_store_secrets
+    from app.web.router import _source_inventory
+
+    inventory = _source_inventory(user=user)
+    pipelines = inventory["pipelines"]
+    rows = [*inventory["connections"], *inventory["derived"]]
+    return DataSourcesOverview(
+        can_store_secrets=can_store_secrets(),
+        sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
+    )
 
 
 @router.get("/source-pipelines")

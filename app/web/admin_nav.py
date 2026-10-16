@@ -502,9 +502,9 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             # the set an admin touches to change the INSTANCE, never to change
             # what a colleague can find.
             {
-                "label": "Server config",
+                "label": "Instance settings",
                 "href": "/admin/server-config",
-                "gloss": "Edit instance.yaml from the browser",
+                "gloss": "Name, logo, sign-in, limits and the rest of how this instance is set up",
                 "match": ["/admin/server-config"],
             },
             # ONE row for what were two: the managed prompts and the template

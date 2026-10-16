@@ -40,7 +40,7 @@ function ServerConfigOverviewRoute() {
       query={settings}
       header={() => ({
         eyebrow: 'Admin',
-        title: 'Server config',
+        title: 'Instance settings',
         subtitle: 'How this Agnes instance is set up. Start with anything that needs attention.',
       })}
       nav={(data) => navFor(data, overview.data, 'overview')}

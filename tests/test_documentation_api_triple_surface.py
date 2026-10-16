@@ -2923,6 +2923,11 @@ _EXEMPT: dict[str, str] = {
         "sync`, `agnes admin data-package list`), assembled in the shape one "
         "browser card draws"
     ),
+    "/api/admin/data-sources/overview": (
+        "the same /admin/data-sources fold as /api/admin/source-pipelines, joined to "
+        "its connection rows and typed for the SPA head of that page. No analyst "
+        "CLI/MCP analogue for the same reason: every fact in it already has one"
+    ),
     # SharePoint connect wizard (spec 2026-08-27 §13.2) — admin-only browse
     # and scope-confirmation primitives feeding the wizard's step 2/3, with
     # no analyst CLI/MCP analogue (the wizard itself is the only client; the

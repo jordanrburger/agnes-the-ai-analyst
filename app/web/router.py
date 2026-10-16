@@ -6998,6 +6998,7 @@ async def admin_extraction_fleet_page(
     return templates.TemplateResponse(request, "admin_extraction.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/data-sources", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/data-sources", response_class=HTMLResponse)
 def admin_data_sources_page(
     request: Request,
@@ -7091,7 +7092,7 @@ _DERIVED_SOURCES: dict[str, dict] = {
         "name": "Keboola",
         "subtitle": "Instance-level connection · token from env or vault",
         "settings_href": "/admin/server-config",
-        "settings_label": "Server config",
+        "settings_label": "Instance settings",
     },
     "bigquery": {
         "name": "BigQuery",
@@ -7103,13 +7104,13 @@ _DERIVED_SOURCES: dict[str, dict] = {
         "name": "Snowflake",
         "subtitle": "Live or materialized · SQL warehouse",
         "settings_href": "/admin/server-config",
-        "settings_label": "Server config",
+        "settings_label": "Instance settings",
     },
     "databricks": {
         "name": "Databricks",
         "subtitle": "Live queries & materialized · Unity Catalog",
         "settings_href": "/admin/server-config",
-        "settings_label": "Server config",
+        "settings_label": "Instance settings",
     },
     "jira": {
         "name": "Jira",
@@ -7256,8 +7257,6 @@ def _source_inventory(user: dict | None = None) -> dict:
     """Every source on this instance: its pipeline strip, and the cards that
     have no connection row of their own.
 
-    ``{"pipelines": {source_id: cells}, "derived": [row, …]}``.
-
     **Pipelines.** Four cells per source — tables, sync, semantic layer, who
     it feeds — computed server-side because each one is a fold over a
     different table and the client would otherwise need four more round-trips
@@ -7300,7 +7299,7 @@ def _source_inventory(user: dict | None = None) -> dict:
         connections = source_connections_repo().list()
     except Exception as e:
         logger.warning("data-sources pipelines: could not list connections: %s", e)
-        return {"pipelines": out, "derived": derived}
+        return {"pipelines": out, "derived": derived, "connections": []}
 
     try:
         tables = table_registry_repo().list_all()
@@ -7583,13 +7582,13 @@ def _source_inventory(user: dict | None = None) -> dict:
                 # cost guard in its title instead of replacing it.
                 cells["sync"]["title"] = (
                     f"Live queries run on Snowflake directly (no local scan cap). "
-                    f"Materialized rows are refused above {materialize_cap}. Editable in server config."
+                    f"Materialized rows are refused above {materialize_cap}. Editable in Instance settings."
                 )
             else:
                 cells["cost"] = {
                     "scan": "remote",
                     "materialize": materialize_cap,
-                    "title": "Live queries run on Snowflake directly (no local scan cap). Materialized rows are refused above the materialize cap. Editable in server config.",
+                    "title": "Live queries run on Snowflake directly (no local scan cap). Materialized rows are refused above the materialize cap. Editable in Instance settings.",
                 }
 
         if stype == "databricks":
@@ -7599,13 +7598,13 @@ def _source_inventory(user: dict | None = None) -> dict:
             if has_materialized:
                 cells["sync"]["title"] = (
                     f"Databricks queries run on the SQL warehouse. "
-                    f"Remote results are capped at {remote_cap}; materialized rows are refused above {materialize_cap}. Editable in server config."
+                    f"Remote results are capped at {remote_cap}; materialized rows are refused above {materialize_cap}. Editable in Instance settings."
                 )
             else:
                 cells["cost"] = {
                     "scan": remote_cap,
                     "materialize": materialize_cap,
-                    "title": "Databricks queries run on the SQL warehouse. Remote results are capped at the scan limit and materialized rows are refused above the materialize cap. Editable in server config.",
+                    "title": "Databricks queries run on the SQL warehouse. Remote results are capped at the scan limit and materialized rows are refused above the materialize cap. Editable in Instance settings.",
                 }
 
         # ── File source (sharepoint): a DIFFERENT pipeline shape entirely —
@@ -7656,7 +7655,7 @@ def _source_inventory(user: dict | None = None) -> dict:
         cells["feeds"]["next"] = _source_next_step(stype, cells["tables"], cells["feeds"])
 
         out[cid] = cells
-    return {"pipelines": out, "derived": derived}
+    return {"pipelines": out, "derived": derived, "connections": connections}
 
 
 # Not a real cost model: Agnes has no visibility into the producer's LLM
@@ -8846,7 +8845,7 @@ async def admin_linked_apps_page(
                 "code": "data_apps_disabled",
                 "message": (
                     "Linked apps are switched off on this instance. Turn on data_apps.enabled "
-                    "in server config, then come back."
+                    "in Instance settings, then come back."
                 ),
             },
         )

@@ -111,7 +111,7 @@ Since September: Artifacts with live data (Admin turns on), agents started by si
 | Badge | Meaning |
 |---|---|
 | **Available** | On by default. It may still need a prerequisite. |
-| **Admin turns on** | Off by default. An admin turns it on in **Server configuration**, or your operator does when the switch is locked; then the page says **Requires:** set up by your operator. |
+| **Admin turns on** | Off by default. An admin turns it on in **Instance settings**, or your operator does when the switch is locked; then the page says **Requires:** set up by your operator. |
 | **Experimental** | Off by default and still changing. Turned on the same way. |
 
 A **Requires:** line names what else a feature needs, such as Postgres, an AI provider key or a grant to your group.
