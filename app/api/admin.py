@@ -1167,6 +1167,8 @@ _ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS: frozenset[str] = frozenset({"endpoint_url
 #: from `artifacts_limits()`), so a save applies to the next answer.
 _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
     {
+        "viewer_query_concurrency_per_reader",
+        "viewer_query_concurrency_total",
         "form_response_max_bytes",
         "max_filtered_runs_per_hour",
         "max_filtered_runs_per_identity_per_hour",
@@ -1174,6 +1176,11 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "viewer_results_per_query",
     }
 )
+
+_ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
+    "viewer_query_concurrency_per_reader": (1, 16),
+    "viewer_query_concurrency_total": (1, 64),
+}
 
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
@@ -1399,9 +1406,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(
                 status_code=422,
                 detail=(
-                    f"artifacts.limits.{extra[0]} cannot be changed here; only form_response_max_bytes, "
-                    "max_filtered_runs_per_hour, max_filtered_runs_per_identity_per_hour and "
-                    "max_filtered_cache_bytes_per_artifact and viewer_results_per_query are."
+                    f"artifacts.limits.{extra[0]} cannot be changed here; only "
+                    f"{', '.join(sorted(_ARTIFACTS_EDITABLE_LIMITS_KEYS))} are."
                 ),
             )
         kept = limits.get("viewer_results_per_query")
@@ -1418,6 +1424,14 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
                 raise HTTPException(
                     status_code=422, detail=f"artifacts.limits.{field} must be a non-negative integer (0 disables)"
+                )
+        for field, (low, high) in _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES.items():
+            value = limits.get(field)
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high
+            ):
+                raise HTTPException(
+                    status_code=422, detail=f"artifacts.limits.{field} must be an integer from {low} to {high}"
                 )
         from src.artifacts.service import MAX_DOCUMENT_COMMENT_BYTES
 
@@ -2787,7 +2801,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
         "artifacts.limits.max_filtered_* caps on reader-filtered runs and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
-        "stays locked and _validate_artifacts_section refuses everything else"
+        "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
+        "editable too, and _validate_artifacts_section refuses everything else"
     ),
     "data_apps": (
         "only data_apps.deploy_wait_seconds, data_apps.credential_refresh_days and "
@@ -2826,6 +2841,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("external_access",),
         ("object_store", "endpoint_url"),
         ("object_store", "region"),
+        ("limits", "viewer_query_concurrency_per_reader"),
+        ("limits", "viewer_query_concurrency_total"),
         ("limits", "form_response_max_bytes"),
         ("limits", "max_filtered_runs_per_hour"),
         ("limits", "max_filtered_runs_per_identity_per_hour"),
@@ -4336,6 +4353,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Largest answer, in bytes, a reader may send through an artifact's form "
                         "(1024 to 204800, the document-comment size cap). Read per call, so a save applies to the next answer."
+                    ),
+                },
+                "viewer_query_concurrency_per_reader": {
+                    "kind": "int",
+                    "default": 4,
+                    "hint": (
+                        "Live-data queries one reader's refresh runs at once (1 to 16, and at most one fewer "
+                        "than api.scan.max_concurrent_per_user). Read per refresh."
+                    ),
+                },
+                "viewer_query_concurrency_total": {
+                    "kind": "int",
+                    "default": 8,
+                    "hint": (
+                        "Live-data queries all readers' refreshes run at once on this server process (1 to 64). "
+                        "Higher loads reports faster and uses more memory and CPU. Read per refresh."
                     ),
                 },
                 "viewer_results_per_query": {

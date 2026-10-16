@@ -867,6 +867,23 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many filtered runs one backing account or viewer may start per hour across all reports. 0 means no cap.",
     },
+    "artifacts.limits.viewer_query_concurrency_per_reader": {
+        "label": "Parallel live-data queries per reader",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many of a report's live-data queries one reader's refresh runs at once, 1 to 16. It never "
+        "exceeds one fewer than the per-user concurrent scan limit. Applies to the next refresh.",
+    },
+    "artifacts.limits.viewer_query_concurrency_total": {
+        "label": "Parallel live-data queries in total",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many live-data queries all readers' refreshes run at once on one server process, 1 to 64. "
+        "A query waits for a free slot up to the query timeout, then reports itself busy. Raise it together "
+        "with the machine's memory and CPU. Applies to the next refresh.",
+    },
     "artifacts.limits.viewer_results_per_query": {
         "label": "Per-reader results kept per query",
         "area": "server",

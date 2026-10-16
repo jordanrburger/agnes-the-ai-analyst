@@ -755,8 +755,11 @@ class LiveDataService:
             attempt=attempt,
             expires_at=expires_at,
         )
+        busy = functools.partial(
+            self._viewer_busy_entry, pid=pid, previous=previous, prior_cache=prior_cache, attempt=attempt
+        )
         queries = list(manifest.queries)
-        entries = self._run_viewer_queries(run, queries, str(self._viewer_id(viewer)))
+        entries = self._run_viewer_queries(run, queries, str(self._viewer_id(viewer)), busy)
         results = {query.name: entry for query, entry in zip(queries, entries, strict=True)}
         payload = {"refreshed_at": attempt, "enforcement_mode": enforcement_mode, "results": results}
         key = self._viewer_cache_key(artifact, viewer)
@@ -865,16 +868,37 @@ class LiveDataService:
             return _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
         return entry
 
+    @staticmethod
+    def _viewer_busy_entry(
+        query: Any,
+        busy: _ViewerQueryBusy,
+        *,
+        pid: str,
+        previous: dict[str, Any],
+        prior_cache: dict,
+        attempt: str,
+    ) -> dict[str, Any]:
+        log.warning("artifacts: viewer query %s of %s got no query slot: %s", query.name, pid, busy)
+        return _viewer_carry_forward(previous.get(query.name), prior_cache.get("refreshed_at"), str(busy), attempt)
+
     def _run_viewer_queries(
-        self, run: Callable[[Any], dict[str, Any]], queries: list[Any], viewer_id: str
+        self,
+        run: Callable[[Any], dict[str, Any]],
+        queries: list[Any],
+        viewer_id: str,
+        busy: Callable[[Any, _ViewerQueryBusy], dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        limit = _viewer_query_concurrency()
+        per_reader, _ = _viewer_query_concurrency()
+        wait_s = max(0, int(self.limits.get("query_timeout_s", 60)))
 
         def held(query: Any) -> dict[str, Any]:
-            with _VIEWER_QUERY_SLOTS.hold(viewer_id, limit):
-                return run(query)
+            try:
+                with _VIEWER_QUERY_SLOTS.hold(viewer_id, _viewer_query_concurrency, wait_s):
+                    return run(query)
+            except _ViewerQueryBusy as exc:
+                return busy(query, exc)
 
-        workers = min(len(queries), limit)
+        workers = min(len(queries), per_reader)
         if workers <= 1:
             return [held(query) for query in queries]
         contexts = [contextvars.copy_context() for _ in queries]
@@ -1947,33 +1971,51 @@ def _aware_iso(value: Any) -> datetime | None:
 #: failure at that moment nothing to carry forward.
 _VIEWER_CACHE_CADENCES = 2
 
-_VIEWER_QUERY_CONCURRENCY = 4
+def _viewer_query_concurrency() -> tuple[int, int]:
+    from app.instance_config import artifacts_limits, get_value
 
-
-def _viewer_query_concurrency() -> int:
-    from app.instance_config import get_value
-
+    limits = artifacts_limits()
     try:
         scan_slots = int(get_value("api", "scan", "max_concurrent_per_user", default=5) or 5)
     except (TypeError, ValueError):
         scan_slots = 5
-    return max(1, min(_VIEWER_QUERY_CONCURRENCY, scan_slots - 1))
+    per_reader = max(1, min(int(limits["viewer_query_concurrency_per_reader"]), scan_slots - 1))
+    return per_reader, max(1, int(limits["viewer_query_concurrency_total"]))
+
+
+class _ViewerQueryBusy(Exception):
+    def __init__(self, total: int, wait_s: int) -> None:
+        super().__init__(
+            f"the server was already running its {total} live-data queries for readers for {wait_s}s, "
+            "so this query did not run; refresh the report again in a moment"
+        )
 
 
 class _ViewerQuerySlots:
     def __init__(self) -> None:
         self._held: dict[str, int] = {}
+        self._total = 0
         self._changed = threading.Condition()
 
     @contextlib.contextmanager
-    def hold(self, viewer_id: str, limit: int) -> Iterator[None]:
+    def hold(self, viewer_id: str, limits: Callable[[], tuple[int, int]], wait_s: int) -> Iterator[None]:
+        current = {"total": 1}
+
+        def free() -> bool:
+            per_reader, total = limits()
+            current["total"] = total
+            return self._held.get(viewer_id, 0) < per_reader and self._total < total
+
         with self._changed:
-            self._changed.wait_for(lambda: self._held.get(viewer_id, 0) < limit)
+            if not self._changed.wait_for(free, timeout=wait_s):
+                raise _ViewerQueryBusy(current["total"], wait_s)
             self._held[viewer_id] = self._held.get(viewer_id, 0) + 1
+            self._total += 1
         try:
             yield
         finally:
             with self._changed:
+                self._total -= 1
                 remaining = self._held[viewer_id] - 1
                 if remaining:
                     self._held[viewer_id] = remaining

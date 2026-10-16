@@ -909,10 +909,33 @@ recomputed; a new number needs a new refresh.
 | refreshes per artifact per day, all readers and both modes combined (`max_refreshes_per_day`) | 500 |
 | filtered runs per artifact per hour (`max_filtered_runs_per_hour`) | 60 |
 | per-reader results kept inspectable per query (`viewer_results_per_query`, 1 to 50) | 5 |
+| queries one reader's refresh runs at once (`viewer_query_concurrency_per_reader`, 1 to 16) | 4 |
+| queries all readers' refreshes run at once in one server process (`viewer_query_concurrency_total`, 1 to 64) | 8 |
 | filtered runs per data identity per hour, all artifacts (`max_filtered_runs_per_identity_per_hour`) | 300 |
 | filtered results one artifact may keep cached (`max_filtered_cache_bytes_per_artifact`) | 32 MiB |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
 | cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
+
+**Parallel per-reader refresh.** A per-reader (`viewer` mode) refresh runs
+its queries in parallel, under two caps. `viewer_query_concurrency_per_reader`
+bounds one reader across everything they refresh at once (two reports open
+side by side share it), and never exceeds one fewer than
+`api.scan.max_concurrent_per_user`, so a reader's own scans keep a slot.
+`viewer_query_concurrency_total` bounds every reader together in one server
+process, so ten readers opening a 16-query report run at most that many
+queries, not 40. A query that finds no free slot waits; if none frees up
+within `query_timeout_s` it does not run, and that query alone reports the
+server as busy, keeping its last good rows the way any transient failure
+does. Neither cap covers shared-mode refreshes or filtered runs.
+
+Both are editable in `/admin/server-config` (Integrations, advanced) or with
+`agnes admin config apply`, and are read on every refresh: a save applies to
+the next query that asks for a slot, with no restart. Raising them trades
+memory and CPU for speed: each running query holds its result, and a
+BigQuery or DuckDB scan its working set, in the one server process, so raise
+`viewer_query_concurrency_total` together with the machine's memory and
+cores, and lower it if the server stalls or runs out of memory under many
+readers.
 
 How the query timeout binds depends on where the statement runs. A local or
 materialized read is interrupted inside DuckDB. A policied BigQuery `remote`
