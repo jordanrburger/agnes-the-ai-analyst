@@ -351,10 +351,10 @@ def test_deferred_retries_count_against_the_daily_wake_cap(world, pg_engine, mon
     assert run(batch)["state"] == "deferred"
     assert len(rows(pg_engine, "SELECT * FROM personal_agent_wake_starts")) == 1
 
-    now = datetime.now(UTC)
+    moment = rows(pg_engine, "SELECT started_at FROM personal_agent_wake_starts")[0]["started_at"]
     with pg_engine.begin() as conn:
-        conn.execute(sa.text("UPDATE personal_agent_batches SET retry_at = :now"), {"now": now})
-    assert sweep(now + timedelta(seconds=1)) == 0
+        conn.execute(sa.text("UPDATE personal_agent_batches SET retry_at = :at"), {"at": moment})
+    assert sweep(moment) == 0
     assert rows(pg_engine, "SELECT state FROM personal_agent_batches")[0]["state"] == "deferred"
 
 
