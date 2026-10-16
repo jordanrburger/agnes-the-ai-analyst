@@ -3079,6 +3079,27 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "IANA time zone, e.g. Europe/Prague, of the daily digest for everyone who has not chosen their own.",
     },
+    "personal_agent.include_groups": {
+        "label": "Personal agent for these groups",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Only members of these groups get a personal artifact agent. Group names, case-insensitive; empty means everyone.",
+    },
+    "personal_agent.exclude_groups": {
+        "label": "No personal agent for these groups",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Members of these groups get no personal artifact agent. Their follows, rules and agent are kept and automation resumes when they are no longer excluded.",
+    },
+    "personal_agent.group_precedence": {
+        "label": "When a person is in both lists",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "exclude keeps a person in both lists out; include lets membership of an include group win. An empty include list never overrides an exclusion.",
+    },
     "features.personal_agent_digest_enabled": {
         "label": "Send the daily personal agent digest",
         "area": "server",

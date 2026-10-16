@@ -225,7 +225,12 @@ def test_budget_admission_defers_without_a_wake_and_notifies_once(world, pg_engi
 def test_event_purge_keeps_only_events_waiting_for_an_agent(world, pg_engine):
     import sqlalchemy as sa
 
-    from src.repositories import artifact_events_repo, personal_agent_batches_repo
+    from src.repositories import (
+        artifact_events_repo,
+        personal_agent_batches_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
 
     def age_all(days):
         with pg_engine.begin() as conn:
@@ -234,9 +239,9 @@ def test_event_purge_keeps_only_events_waiting_for_an_agent(world, pg_engine):
                 {"d": days},
             )
 
-    def purge():
+    def purge(**audience):
         now = datetime.now(UTC)
-        artifact_events_repo().purge_older_than(now - timedelta(days=90), now - timedelta(days=365))
+        artifact_events_repo().purge_older_than(now - timedelta(days=90), now - timedelta(days=365), **audience)
         return [r["position"] for r in rows(pg_engine, "SELECT position FROM artifact_events ORDER BY position")]
 
     pub = make_artifact(world)
@@ -255,6 +260,9 @@ def test_event_purge_keeps_only_events_waiting_for_an_agent(world, pg_engine):
 
     with pg_engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM personal_agent_batches"))
+    muted = user_groups_repo().create(name="Muted", created_by=PERSON)
+    user_group_members_repo().add_member(PERSON, muted["id"], source="admin", added_by=PERSON)
+    assert purge(exclude_groups=["Muted"]) == [second]
     assert purge() == []
 
     share_event(pg_engine, pub["id"])
@@ -480,3 +488,46 @@ def test_external_send_left_pending_resumes_and_filters_the_appended_link(world,
     assert len(sent) == 1
     assert "evil.test" not in sent[0]
     assert outbox_id not in personal_agent_batches_repo().pending_outbox_ids(10)
+
+
+def test_audience_exclusion_stops_wakes_without_touching_the_binding_and_resumes(world, pg_engine, monkeypatch):
+    from src.repositories import personal_agents_repo, user_group_members_repo, user_groups_repo
+
+    muted = user_groups_repo().create(name="Muted", created_by="admin1")
+    user_group_members_repo().add_member(PERSON, muted["id"], source="admin", added_by="admin1")
+    settings = setting_overrides(monkeypatch)
+    settings["exclude_groups"] = ["Muted"]
+    share_event(pg_engine, make_artifact(world)["id"])
+
+    assert claim_batch() is None
+    assert personal_agents_repo().get(PERSON)["state"] == "active"
+
+    settings["exclude_groups"] = []
+    assert claim_batch() is not None
+
+
+def test_provisioning_backstop_filters_the_audience_before_its_limit(world, pg_engine, monkeypatch):
+    from src.artifacts.follows import follow_from_interaction
+    from src.personal_agent.audience import audience_filter
+    from src.repositories import artifact_follows_repo, user_group_members_repo, user_groups_repo, users_repo
+
+    users_repo().create(id="pw-zlate", email="pw-zlate@example.com", name="pw-zlate")
+    artifact = make_artifact(world)
+    with artifact_follows_repo().engine.begin() as conn:
+        follow_from_interaction(
+            conn, user_ids=["pw-zlate"], artifact_id=artifact["id"], source="open", actor={"id": "pw-zlate"}
+        )
+    muted = user_groups_repo().create(name="Muted", created_by="admin1")
+    user_group_members_repo().add_member("pw-owner", muted["id"], source="admin", added_by="admin1")
+    setting_overrides(monkeypatch)["exclude_groups"] = ["muted"]
+    rule = audience_filter()
+
+    missing = artifact_follows_repo().users_missing_personal_agent(
+        now=datetime.now(UTC),
+        limit=1,
+        include_groups=rule.include,
+        exclude_groups=rule.exclude,
+        include_wins=rule.include_wins,
+    )
+
+    assert missing == ["pw-zlate"]

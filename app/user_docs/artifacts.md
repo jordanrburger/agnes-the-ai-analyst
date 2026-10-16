@@ -812,7 +812,8 @@ copies any of the four. In the command line the Knowledge map is
 ## Following and presenting
 
 - {{ brand }} can **follow** artifacts for you, once your administrator has
-  switched the personal artifact agent on. You follow an artifact by creating
+  switched the personal artifact agent on for you (it can be limited to some
+  groups). You follow an artifact by creating
   or publishing it, commenting or replying on it, being mentioned in it or
   having it shared with you; just opening one follows it for 14 days. In your
   first follow {{ brand }} also looks back 30 days at what you already took

@@ -23,7 +23,7 @@ NOTE_MAX_CHARS = 800
 SUMMARY_MAX_CHARS = 300
 SUGGEST_CHAT_MAX_CHARS = 500
 NOTES_IN_PROMPT = 20
-LIVE_STOP_CODES = frozenset({"feature_off", "paused", "account_inactive"})
+LIVE_STOP_CODES = frozenset({"feature_off", "paused", "account_inactive", "audience"})
 
 
 @dataclass

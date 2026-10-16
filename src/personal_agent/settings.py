@@ -20,9 +20,19 @@ DEFAULTS: dict[str, Any] = {
     "rules_max_chars": 4000,
     "default_digest_time": "08:00",
     "default_timezone": "UTC",
+    "include_groups": (),
+    "exclude_groups": (),
 }
 
 DIGEST_TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def _names(value: Any) -> list[str]:
+    items = [value] if isinstance(value, str) else value
+    if not isinstance(items, list | tuple):
+        return []
+    cleaned = (item.strip() for item in items if isinstance(item, str))
+    return list(dict.fromkeys(name for name in cleaned if name))
 
 
 def setting(key: str) -> Any:
@@ -30,6 +40,8 @@ def setting(key: str) -> Any:
 
     default = DEFAULTS[key]
     value = get_value(SECTION, key, default=default)
+    if isinstance(default, tuple):
+        return _names(value)
     if isinstance(default, str):
         return value.strip() if isinstance(value, str) and value.strip() else default
     if isinstance(value, bool) or not isinstance(value, int | float):
@@ -67,3 +79,9 @@ def instance_digest_time() -> str:
 def instance_timezone() -> str:
     value = setting("default_timezone")
     return value if valid_timezone(value) else DEFAULTS["default_timezone"]
+
+
+def include_wins() -> bool:
+    from app.switches import switch_value
+
+    return switch_value("personal_agent_group_precedence") == "include"

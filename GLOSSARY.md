@@ -400,7 +400,7 @@ A person's own interest in an Artifact, created by interacting with it (creating
 _Avoid_: Subscribe, bookmark
 
 **Personal agent**:
-The agent profile each person owns for watching their own Artifact events: it is provisioned when they first follow something, can never be shared, and tells them in Agnes only when a change matters to them. Not the person's default agent, and not a Watch, which only delivers.
+The agent profile each person owns for watching their own Artifact events: it is provisioned when they first follow something, can never be shared, and tells them in Agnes only when a change matters to them. An admin may offer it to members of some groups only. Not the person's default agent, and not a Watch, which only delivers.
 _Avoid_: Assistant, bot, notifier
 
 **Wake**:
