@@ -190,8 +190,9 @@ components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
 path and the design-system `Link` only for an external URL (it opens a new
 tab), never a native `<a>`. Never a `.css` import, never a new `stylesheets` entry in
 `web/pages/`. ESLint and `web/src/design-system-baseline.test.ts`
-enforce this; `web/design-system-baseline.json` holds the pages that predate
-the rule and only shrinks.
+enforce this, except which `Link` a destination gets: that one is the
+reviewer's call. `web/design-system-baseline.json` holds the pages that
+predate the rule, counts their native elements per tag, and only shrinks.
 
 ## Loading is the archetype's job
 
