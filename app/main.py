@@ -218,6 +218,8 @@ def _chat_llm_provider_ok(chat_config) -> bool:
         )
         return False
     return True
+
+
 def _chat_anthropic_key_ok(chat_config) -> bool:
     """Refuse ``chat.enabled=true`` deployments that lack ``ANTHROPIC_API_KEY``.
 
@@ -2456,7 +2458,10 @@ async def lifespan(app):
                     from src.db import get_system_db
                     from src.repositories import use_pg, users_repo
 
-                    if app.state.chat_config.provider == "kai-agent" or marketplace_delivery(app.state.chat_config) == DELIVERY_NONE:
+                    if (
+                        app.state.chat_config.provider == "kai-agent"
+                        or marketplace_delivery(app.state.chat_config) == DELIVERY_NONE
+                    ):
                         shutil.rmtree(dest, ignore_errors=True)
                         return []
                     user = users_repo().get_by_email(identity) if isinstance(identity, str) else identity
@@ -2476,7 +2481,10 @@ async def lifespan(app):
                     from src.db import get_system_db
                     from src.repositories import use_pg, users_repo
 
-                    if app.state.chat_config.provider == "kai-agent" or marketplace_delivery(app.state.chat_config) == DELIVERY_NONE:
+                    if (
+                        app.state.chat_config.provider == "kai-agent"
+                        or marketplace_delivery(app.state.chat_config) == DELIVERY_NONE
+                    ):
                         return ""
                     user = users_repo().get_by_email(identity) if isinstance(identity, str) else identity
                     if user is None:
@@ -2580,8 +2588,22 @@ async def lifespan(app):
                     # the provider's handles translate the engine's SSE stream
                     # into the runner frame protocol. Gated above on
                     # KAI_HOST_JWT_SECRET (_chat_kai_agent_ok).
+                    def _engine_history_seed(session_id: str) -> str | None:
+                        """The engine's first-turn seed: the transcript the
+                        manager queued for a conversation handed over from the
+                        docker provider (consumed once), else the voice
+                        handoff default. Resolved per turn through app.state
+                        because the manager is built after the provider."""
+                        from app.chat.kai_engine_provider import _default_history_seed
+
+                        manager = getattr(app.state, "chat_manager", None)
+                        seed = manager.pop_engine_history_seed(session_id) if manager is not None else None
+                        return seed or _default_history_seed(session_id)
+
                     provider = KaiEngineProvider(
-                        base_url=app.state.chat_config.kai_agent_url, chat_config=app.state.chat_config
+                        base_url=app.state.chat_config.kai_agent_url,
+                        chat_config=app.state.chat_config,
+                        history_seed=_engine_history_seed,
                     )
                     # `daily_anthropic_spend_usd` and `max_session_tokens` are
                     # metered on this provider too, from the usage the broker
@@ -4496,9 +4518,7 @@ def create_app() -> FastAPI:
           and non-HTML clients → JSON ``{"detail": "..."}`` per the existing
           contract.
         """
-        path_is_api = _is_api_path(request) or (
-            request.url.path == "/admin/chat" and _asks_for_json(request)
-        )
+        path_is_api = _is_api_path(request) or (request.url.path == "/admin/chat" and _asks_for_json(request))
 
         if request.scope.get("agnes_artifacts_host") and _wants_html(request):
             # The artifacts reader host serves none of the main origin's

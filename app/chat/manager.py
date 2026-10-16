@@ -1678,6 +1678,12 @@ class ChatManager:
         # by their last caller, so this never grows past the number of
         # sessions harvesting right now.
         self._harvest_gates: dict[str, _HarvestGate] = {}
+        # Cross-runtime handoff state (app/chat/runtime_handoff.py): the
+        # transcript the engine's first turn of a docker-born conversation is
+        # seeded with, and the sessions whose next docker spawn restores the
+        # outputs harvested from their engine sandbox. Both consumed once.
+        self._engine_history_seeds: dict[str, str] = {}
+        self._pending_output_restores: set[str] = set()
         self._agent_job_turns = agent_job_turns.BoundTurns()
         self._cancel_evidence_tasks: set[asyncio.Task] = set()
         self._run_dispatch: dict[tuple[str, str], tuple[str, str | None]] = {}
@@ -5010,8 +5016,21 @@ class ChatManager:
         harvested = 0
         if previous == "kai-agent":
             harvested = await self._harvest_from_engine_before_handoff(session)
+            self._pending_output_restores.add(session.id)
         else:
             await self._release_foreign_docker_sandbox(session)
+            # The engine has no transcript of this chat yet: hand it the
+            # persisted one on its first turn (KaiEngineProvider's
+            # history_seed hook pops it — app/main.py wires the two).
+            try:
+                seed, _full = self._build_restore_bundle(session)
+            except Exception:
+                logger.warning(
+                    "runtime handoff: could not build the engine history seed for %s", session.id, exc_info=True
+                )
+                seed = None
+            if seed:
+                self._engine_history_seeds[session.id] = seed
         logger.info(
             "runtime handoff: session %s continues on %s (was %s, ref %s, %d file(s) harvested first)",
             session.id,
@@ -5086,16 +5105,35 @@ class ChatManager:
             )
             return 0
 
+    def pop_engine_history_seed(self, chat_id: str) -> str | None:
+        """The transcript queued for the engine's first turn of a conversation
+        handed over from the docker provider, consumed once; ``None`` for
+        every other chat. The engine provider's ``history_seed`` hook reads
+        this (wired in app/main.py)."""
+        return self._engine_history_seeds.pop(chat_id, None)
+
     async def _release_foreign_docker_sandbox(self, session: ChatSession) -> None:
         """Best-effort release of a docker container a conversation left
-        behind before the instance moved to the engine provider. Filled in
-        by the docker→kai-agent half of the handoff; logging only until then
-        so the container is at least named in the log."""
-        logger.info(
-            "runtime handoff: docker sandbox %s of %s is not reachable from the engine provider; left to the sweep",
-            session.sandbox_id,
-            session.id,
-        )
+        behind before the instance moved to the engine provider. The engine
+        provider cannot address it, but the apps-runner sidecar the docker
+        provider used may still be reachable at its configured address, so
+        the container is asked to go rather than left to leak until a sweep
+        on a provider that will never run again. Never raises."""
+        sandbox_id = getattr(session, "sandbox_id", None)
+        if not sandbox_id:
+            return
+        try:
+            from app.chat.sandbox_runner_client import SandboxRunnerClient
+
+            await SandboxRunnerClient(timeout=5.0).rm(sandbox_id)
+            logger.info("runtime handoff: released docker sandbox %s of %s", sandbox_id, session.id)
+        except Exception:
+            logger.info(
+                "runtime handoff: docker sandbox %s of %s could not be released from here (apps-runner unreachable?)",
+                sandbox_id,
+                session.id,
+                exc_info=True,
+            )
 
     def _restore_harvested_outputs(self, session: ChatSession, session_dir: Path) -> None:
         """Put the session's harvested artifacts back into ``<session_dir>/
@@ -5864,11 +5902,17 @@ class ChatManager:
             marketplace_fingerprint = await asyncio.to_thread(
                 self._workdir_mgr.refresh_session_marketplace, session, session_dir
             )
-        if getattr(self._provider, "provides_own_credentials", False) is not True:
-            # The docker sandbox mounts session_dir at /work: anything Agnes
-            # harvested from this conversation's earlier sandboxes (another
-            # container, or the engine before a provider switch) is put back
-            # under outputs/ so the agent and the Files panel see one tree.
+        if (
+            getattr(self._provider, "provides_own_credentials", False) is not True
+            and session.id in self._pending_output_restores
+        ):
+            # First docker spawn after a handoff from the engine: the files
+            # Agnes harvested from the engine sandbox are put back under
+            # /work/outputs so the agent and the Files panel see one tree.
+            # Only then — the session dir is sandbox-owned, and the host
+            # writes into it exactly once, under runtime_handoff's no-follow
+            # rules, never on an ordinary spawn.
+            self._pending_output_restores.discard(session.id)
             await asyncio.to_thread(self._restore_harvested_outputs, session, session_dir)
         if session.is_co_session:
             # SR-5: NO seed fallback for co-sessions. A mint failure re-raises

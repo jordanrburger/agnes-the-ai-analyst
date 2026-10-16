@@ -68,6 +68,7 @@ from dataclasses import dataclass
 
 import httpx
 
+from app.chat.runtime_handoff import engine_chat_key
 from app.chat.workdir import WORKSPACE_LINK_ENTRIES, template_workspace_entries
 
 logger = logging.getLogger(__name__)
@@ -219,7 +220,7 @@ async def fetch_engine_listing(
                     break
                 dir_path, depth = queue.pop(0)
                 resp = await client.get(
-                    f"/api/chat/{chat_id}/sandbox/files",
+                    f"/api/chat/{engine_chat_key(chat_id)}/sandbox/files",
                     params={"path": dir_path} if dir_path else None,
                 )
                 requests_made += 1
@@ -311,7 +312,7 @@ async def open_engine_download(
     try:
         req = client.build_request(
             "GET",
-            f"/api/chat/{chat_id}/sandbox/file/download",
+            f"/api/chat/{engine_chat_key(chat_id)}/sandbox/file/download",
             params={"path": path},
         )
         resp = await client.send(req, stream=True)
@@ -469,7 +470,7 @@ async def fetch_engine_dir(
     try:
         async with _client(base_url, token, transport) as client:
             resp = await client.get(
-                f"/api/chat/{chat_id}/sandbox/files",
+                f"/api/chat/{engine_chat_key(chat_id)}/sandbox/files",
                 params={"path": path} if path else None,
             )
             if resp.status_code in (400, 404):

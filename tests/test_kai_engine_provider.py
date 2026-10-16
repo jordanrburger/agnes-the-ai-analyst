@@ -1102,17 +1102,7 @@ def test_no_frame_the_handle_emits_claims_a_runner_booted():
         frames = await _drain_until_done(handle)
         frames += await _read_trailing(handle)
         await handle.kill()
-        dead = await provider.spawn(
-            workdir=Path("/tmp"),
-            env={"AGNES_SESSION_ID": "chat_abc123", "AGNES_USER_EMAIL": "u@x"},
-            argv=[],
-        )
-        dead_frames = await _drain_until_done(dead)
-        await _send(dead, {"type": "user_msg", "text": "hello?"})
-        dead_frames += await _drain_until_done(dead)
-        await dead.kill()
         assert "runner_ready" not in _types(frames)
-        assert _types(dead_frames) == ["error", "done", "error", "done"]
 
     asyncio.run(_run())
 
@@ -1812,32 +1802,6 @@ def test_session_token_is_reminted_when_the_sandbox_profile_changes():
 # ---------------------------------------------------------------------------
 
 
-def test_spawn_of_legacy_id_yields_dead_handle_with_legible_error():
-    """A `chat_<hex>` session (created pre-provider-switch) must not tear the
-    WebSocket down with a bare RuntimeError — it gets a handle that answers
-    every message with a clear error card and never contacts the engine."""
-
-    async def _run():
-        engine = FakeEngine()
-        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
-        handle = await provider.spawn(
-            workdir=Path("/tmp"),
-            env={"AGNES_SESSION_ID": "chat_abc123", "AGNES_USER_EMAIL": "u@x"},
-            argv=[],
-        )
-        boot = await _drain_until_done(handle)
-        assert _types(boot) == ["error", "done"]
-        assert boot[0]["kind"] == "engine_session_unusable"
-        # The boot-time copy can predate the WS seat — every user_msg re-emits.
-        await _send(handle, {"type": "user_msg", "text": "hello?"})
-        again = await _drain_until_done(handle)
-        assert _types(again) == ["error", "done"]
-        await handle.kill()
-        assert engine.chat_requests == []
-
-    asyncio.run(_run())
-
-
 def test_resume_takes_owner_from_env_with_repo_fallback(monkeypatch):
     async def _run():
         import src.repositories as repos
@@ -2451,16 +2415,6 @@ def test_a_failed_stop_is_not_reported_as_a_successful_one(caplog):
     assert "raise_for_status()" in fn, "a refused stop must be logged, not swallowed as success"
     assert "logger.warning" in fn
     del logging, caplog
-
-
-def test_the_dead_handle_does_not_assert_a_cause_it_cannot_know():
-    """The handle sees only the id shape. Claiming the conversation
-    "predates" the provider was wrong for the co-drive sessions that used to
-    reach here seconds after creation, and it sent the user to make another
-    dead one."""
-    src = Path("app/chat/kai_engine_provider.py").read_text()
-    assert "predates chat.provider=kai-agent" not in src
-    assert "not in the engine's format" in src
 
 
 def test_the_admin_banner_labels_the_engine_secret():
@@ -3738,19 +3692,6 @@ def test_prepare_swallows_a_transport_failure():
         transport = _PrepareTransport(exc=httpx.ConnectError("engine down"))
         provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
         assert await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x") is False
-
-    asyncio.run(_run())
-
-
-def test_prepare_refuses_a_non_uuid_chat_id_without_calling_the_engine():
-    """The engine keys chats by uuid, so a pre-provider-switch `chat_<hex>` id
-    cannot name one — and there is no user waiting on an explanation here."""
-
-    async def _run():
-        transport = _PrepareTransport()
-        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
-        assert await provider.prepare(chat_id="chat_deadbeef", user_email="u@x") is False
-        assert transport.calls == []
 
     asyncio.run(_run())
 
@@ -6166,7 +6107,7 @@ def test_destroy_reports_a_session_it_cannot_look_up(monkeypatch):
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize("sandbox_id", ["kai-engine:chat_deadbeef", "docker:abc"])
+@pytest.mark.parametrize("sandbox_id", ["docker:abc"])
 def test_close_ignores_a_ref_that_names_no_engine_chat(monkeypatch, sandbox_id):
     async def _run():
         import src.repositories as repos
@@ -6293,3 +6234,52 @@ def test_a_fresh_handle_never_yields_frames_of_a_message_the_previous_handle_sta
     texts = [f.get("text") for f in [*frames, *trailing] if f.get("type") == "token"]
     assert texts == ["new-runner-text"]
     assert not any("old" in json.dumps(f) for f in [*frames, *trailing])
+
+
+# ---------------------------------------------------------------------------
+# A docker-born conversation (chat_<hex> id) continues on the engine
+# ---------------------------------------------------------------------------
+
+
+def test_a_docker_born_conversation_runs_on_the_engine_under_its_alias(tmp_path, monkeypatch):
+    """After a provider switch to kai-agent, an existing ``chat_<hex>``
+    conversation is not a dead handle: the engine sees it under a stable
+    uuid alias (``runtime_handoff.engine_chat_key``) in ``body.id`` and in
+    every ``/api/chat/{key}/…`` route, while the session JWT is still minted
+    for the Agnes id the host keys everything else by."""
+    from app.chat.runtime_handoff import engine_chat_key
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}]
+        mint_calls: list = []
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory(mint_calls), transport=engine)
+        session_dir, _uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = "chat_ab12cd34ef56"
+        handle = await provider.spawn(
+            workdir=session_dir, env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"}, argv=[]
+        )
+        assert handle._fail_reason is None
+        await _send(handle, {"type": "user_msg", "text": "continue please"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert engine.chat_requests[0]["body"]["id"] == engine_chat_key(chat_id)
+        assert mint_calls and all(call[1] == chat_id for call in mint_calls)
+
+    asyncio.run(_run())
+
+
+def test_prepare_uses_the_engine_alias_for_a_docker_born_conversation():
+    from app.chat.runtime_handoff import engine_chat_key
+
+    async def _run():
+        transport = _PrepareTransport()
+        mint_calls: list = []
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory(mint_calls), transport=transport)
+        chat_id = "chat_ab12cd34ef56"
+        assert await provider.prepare(chat_id=chat_id, user_email="u@x") is True
+        assert str(transport.calls[0].url) == f"http://engine:3000/api/chat/{engine_chat_key(chat_id)}/prepare"
+        assert mint_calls == [("u@x", chat_id)]
+
+    asyncio.run(_run())

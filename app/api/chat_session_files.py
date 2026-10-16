@@ -723,6 +723,12 @@ def _resolve_file_or_404(email: str, chat_id: str, rel_path: str) -> Path:
         raise HTTPException(status_code=404, detail="file not found") from None
     if not _is_contained(resolved, _containment_bases(email, chat_id)) or not resolved.is_file():
         raise HTTPException(status_code=404, detail="file not found")
+    # The native runtime's private state (`.agnes`) is refused by raw path
+    # segment above the routes; a symlink the sandbox planted can alias it
+    # from an innocent-looking path, so the RESOLVED target is checked too.
+    private_root = sdir.resolve() / ".agnes"
+    if resolved == private_root or private_root in resolved.parents:
+        raise HTTPException(status_code=404, detail="file not found")
     return resolved
 
 
@@ -804,6 +810,13 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
     collected: list[tuple[float, dict]] = []
     scanned = 0
     truncated = False
+    private_root = sdir.resolve() / ".agnes"
+
+    def _aliases_private_state(real: Path) -> bool:
+        # A symlink the sandbox planted can point INTO `.agnes` (the native
+        # runtime's private state) from a path that does not say so; the
+        # pruned name alone would miss it, the resolved target does not.
+        return real == private_root or private_root in real.parents
 
     for root, dirs, files in os.walk(sdir, followlinks=True):
         root_path = Path(root)
@@ -819,7 +832,7 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
                 real = (root_path / d).resolve()
             except (OSError, RuntimeError):
                 continue
-            if not _is_contained(real, bases) or real in seen_dirs:
+            if not _is_contained(real, bases) or real in seen_dirs or _aliases_private_state(real):
                 continue
             seen_dirs.add(real)
             kept_dirs.append(d)
@@ -835,7 +848,7 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
             fpath = root_path / fname
             try:
                 real = fpath.resolve()
-                if not _is_contained(real, bases) or not real.is_file():
+                if not _is_contained(real, bases) or not real.is_file() or _aliases_private_state(real):
                     continue
                 st = real.stat()
             except (OSError, RuntimeError):

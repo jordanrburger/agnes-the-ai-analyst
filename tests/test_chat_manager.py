@@ -8165,3 +8165,59 @@ def test_restore_context_is_accompanied_by_the_full_transcript_when_it_truncates
         assert "q0 " in staged[SANDBOX_CONTEXT_HISTORY] and "q0 " not in staged[SANDBOX_CONTEXT_RESTORE]
 
     asyncio.run(run())
+
+
+def test_handoff_to_the_engine_releases_the_docker_sandbox_and_queues_the_history_seed(tmp_path, monkeypatch):
+    """The other direction: an instance moved to the kai-agent engine finds a
+    conversation whose ref names a docker container. The container is
+    released best-effort, and the persisted transcript is queued as the
+    engine's first-turn history seed (consumed once) — the engine has no
+    transcript of its own for this chat yet."""
+
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+        mgr._provider = _EngineShapedProvider()
+        session = await mgr.create_session(user_email="back@example.test", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=session.id, role="user", content="what did we conclude?")
+        mgr._repo.append_message(session_id=session.id, role="assistant", content="Region A leads with 350.")
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"agnes-chatsbx-{session.id[:8]}-deadbeef", runner_pid=0)
+        released: list[str] = []
+
+        async def fake_release(sess):
+            released.append(sess.sandbox_id)
+
+        monkeypatch.setattr(mgr, "_release_foreign_docker_sandbox", fake_release)
+
+        live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
+        assert live is not None
+        assert released == [f"agnes-chatsbx-{session.id[:8]}-deadbeef"]
+        seed = mgr.pop_engine_history_seed(session.id)
+        assert seed and "Region A leads with 350." in seed
+        assert mgr.pop_engine_history_seed(session.id) is None
+        await mgr.kill(session.id, reason="test_done")
+
+    asyncio.run(run())
+
+
+def test_harvested_outputs_are_restored_only_on_the_first_spawn_after_a_handoff(tmp_path, monkeypatch):
+    """A plain docker spawn never writes into the sandbox-owned session dir
+    from the host; only the spawn that follows an engine→docker handoff
+    does, once."""
+
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+        restored: list[str] = []
+        monkeypatch.setattr(mgr, "_restore_harvested_outputs", lambda sess, session_dir: restored.append(sess.id))
+        plain = await mgr.create_session(user_email="plain@example.test", surface=Surface.WEB)
+        await mgr.attach(plain.id, FakeWS())
+        assert restored == []
+        await mgr.kill(plain.id, reason="test_done")
+
+        moved = await mgr.create_session(user_email="moved@example.test", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(moved.id, sandbox_id=f"kai-engine:{moved.id}", runner_pid=0)
+        live = await mgr._resume_from_row(mgr._repo.get_session(moved.id))
+        assert live is not None
+        assert restored == [moved.id]
+        await mgr.kill(moved.id, reason="test_done")
+
+    asyncio.run(run())

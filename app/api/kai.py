@@ -370,10 +370,17 @@ def mint_engine_session_token(user_email: str, session_id: str) -> tuple[str, in
     credential = ticket_repo().mint(session_id, _CREDENTIAL_SCOPE, ttl_seconds=_SESSION_TTL_SECONDS)
     now = int(time.time())
     expires_at = now + _SESSION_TTL_SECONDS
+    from app.chat.runtime_handoff import engine_chat_key
+
     claims: dict[str, Any] = {
         "sub": user_email,
         "tenant": _tenant_id(),
-        "scope_id": session_id,
+        # The engine binds this token to the chat it names (`boundChatId`),
+        # so it carries what the ENGINE calls the chat: the session id when
+        # that is a uuid, its alias for a docker-born `chat_<hex>` id. The
+        # host never reads this claim back — `_require_session_credential`
+        # resolves the ticket row, which stays keyed by the Agnes id.
+        "scope_id": engine_chat_key(session_id),
         "downstream_credential": credential,
         # The engine reads this as its `isReadOnly` turn gate; Agnes has
         # no read-only chat mode, so every session is read-write.
@@ -1730,6 +1737,51 @@ def _uploads_dir_for(session: Any) -> Path | None:
     return user_uploads_dir(user_email)
 
 
+def _session_outputs_members(session: Any, *, budget_bytes: int) -> dict[str, Path]:
+    """``outputs/<rel>`` archive members from the host session dir, within
+    ``budget_bytes``. Empty for a co-session (no personal workspace), for a
+    conversation that never ran on the docker provider (no such directory),
+    and for anything hidden. Files are regular files only — a symlink a
+    sandbox left behind is not followed into the host filesystem."""
+    if session is None or getattr(session, "is_co_session", False) or budget_bytes <= 0:
+        return {}
+    user_email = getattr(session, "user_email", None)
+    chat_id = getattr(session, "id", None)
+    if not user_email or not chat_id:
+        return {}
+    from app.chat.workdir import session_dir_for
+
+    try:
+        outputs = session_dir_for(user_email, chat_id) / "outputs"
+    except ValueError:
+        return {}
+    if outputs.is_symlink() or not outputs.is_dir():
+        return {}
+    root = outputs.resolve()
+    candidates: list[tuple[float, int, str, Path]] = []
+    for path in outputs.rglob("*"):
+        if any(part.startswith(".") for part in path.relative_to(outputs).parts):
+            continue
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            resolved = path.resolve()
+            if not resolved.is_relative_to(root):
+                continue
+            st = path.stat()
+        except OSError:
+            continue
+        candidates.append((st.st_mtime, st.st_size, path.relative_to(outputs).as_posix(), path))
+    members: dict[str, Path] = {}
+    remaining = budget_bytes
+    for _mtime, size, rel, path in sorted(candidates, key=lambda c: c[0], reverse=True):
+        if size > remaining:
+            continue
+        remaining -= size
+        members[f"outputs/{rel}"] = path
+    return members
+
+
 def _visible_upload_names_for(session: Any) -> dict[str, Path]:
     """This session's chat-scoped subset of ``_uploads_dir_for`` (TEAG-212).
 
@@ -2263,6 +2315,18 @@ def _build_workspace_archive_once(
     # they win any collision with a template or marketplace member spelled
     # `uploads/...`.
     paths.update({sandbox_uploads.archive_arcname(e): e.path for e in upload_entries})
+    # The host session dir's outputs/ — written by the docker provider's
+    # bind-mounted /work/outputs before this instance switched to the engine
+    # (app/chat/runtime_handoff.py). The engine rebuilds its sandbox from this
+    # archive, so without them a continued conversation would be asked about
+    # a report the agent can no longer see. Packed last and only into what
+    # the budget leaves; newest first, so a tight budget drops the oldest.
+    used = _workspace_member_bytes(paths, synthesized)
+    paths.update(
+        _session_outputs_members(
+            session, budget_bytes=_MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES - used
+        )
+    )
 
     names = sorted(n for n in {*paths, *synthesized} if not _is_workspace_junk(n))
 

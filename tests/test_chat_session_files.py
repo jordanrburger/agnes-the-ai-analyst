@@ -39,17 +39,19 @@ class _FakeChatRepo:
         # chat_id -> owner email
         self._sessions = sessions
         # chat_id -> sandbox_id override. Chats not listed here default to
-        # an already-has-a-sandbox placeholder, so the many pre-existing
-        # engine tests below keep exercising the real engine round trip they
-        # were written against; only the no-sandbox-yet tests opt out with
-        # an explicit ``None``.
+        # an already-has-a-sandbox placeholder whose prefix names NO runtime,
+        # so the files source follows the harness's chat_config (engine tests
+        # keep their engine round trip, host tests their host walk); a test
+        # about per-session routing passes a real ``kai-engine:`` /
+        # ``agnes-chatsbx-`` ref, and the no-sandbox-yet tests an explicit
+        # ``None``.
         self._sandbox_ids = sandbox_ids or {}
 
     def get_session(self, chat_id: str):
         email = self._sessions.get(chat_id)
         if email is None:
             return None
-        sandbox_id = self._sandbox_ids.get(chat_id, f"kai-engine:{chat_id}")
+        sandbox_id = self._sandbox_ids.get(chat_id, f"sandbox-placeholder:{chat_id}")
         return SimpleNamespace(id=chat_id, user_email=email, sandbox_id=sandbox_id)
 
 

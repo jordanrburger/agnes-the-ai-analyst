@@ -103,3 +103,44 @@ def test_full_history_keeps_the_newest_turns_in_order_within_the_bound():
     assert "turn 0" not in text
     assert text.index("turn 38") < text.index("turn 39")
     assert full_history_markdown([], max_chars=1500) == ""
+
+
+def test_engine_chat_key_passes_a_uuid_through_and_aliases_everything_else():
+    """The engine keys chats by uuid; a docker-born ``chat_<hex>`` id gets a
+    stable uuid5 alias so the same conversation can continue on the engine
+    after a provider switch. The alias is a function of the id alone — no
+    stored mapping — so every process derives the same key."""
+    import uuid
+
+    from app.chat.runtime_handoff import engine_chat_key
+
+    native = "0b8a1c9e-7d2f-4e5a-9c3b-1f2e3d4c5b6a"
+    assert engine_chat_key(native) == native
+    alias = engine_chat_key("chat_ab12cd34ef56")
+    assert alias != "chat_ab12cd34ef56"
+    assert str(uuid.UUID(alias)) == alias
+    assert engine_chat_key("chat_ab12cd34ef56") == alias
+    assert engine_chat_key("chat_ab12cd34ef57") != alias
+
+
+def test_restore_refuses_a_symlinked_outputs_dir_and_symlinked_targets(tmp_path: Path):
+    """The sandbox owns ``/work`` (the bind-mounted session dir) and could
+    plant a symlink where the host is about to write. Neither a symlinked
+    ``outputs`` directory nor a symlinked file inside it is ever followed."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    victim = elsewhere / "victim.txt"
+    victim.write_bytes(b"untouched")
+
+    linked_session = tmp_path / "s-linked-dir"
+    linked_session.mkdir()
+    (linked_session / "outputs").symlink_to(elsewhere, target_is_directory=True)
+    rows = [{"filename": "victim.txt", "object_key": "k", "md5": "0" * 32}]
+    assert restore_harvested_outputs("s", linked_session, rows=rows, store=_Store({"k": b"evil"})) == []
+    assert victim.read_bytes() == b"untouched"
+
+    linked_file_session = tmp_path / "s-linked-file"
+    (linked_file_session / "outputs").mkdir(parents=True)
+    (linked_file_session / "outputs" / "victim.txt").symlink_to(victim)
+    assert restore_harvested_outputs("s", linked_file_session, rows=rows, store=_Store({"k": b"evil"})) == []
+    assert victim.read_bytes() == b"untouched"

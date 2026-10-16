@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
+import uuid
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal
@@ -42,6 +44,29 @@ DOCKER_REF_PREFIX = "agnes-chatsbx-"
 #: Where restored outputs land inside the host session dir — the docker
 #: sandbox mounts that dir at ``/work``, and the harvest reads ``/work/outputs``.
 OUTPUTS_DIRNAME = "outputs"
+
+#: Namespace for the engine alias of a chat id the engine cannot key directly.
+#: Fixed for ever: the alias must be derivable by every process, every time.
+_ENGINE_KEY_NAMESPACE = uuid.UUID("9f1d2a40-6b7c-4e1a-9d3f-2c5b8e7a1f04")
+
+
+def engine_chat_key(chat_id: str) -> str:
+    """The id the kai-agent engine keys this conversation by.
+
+    The engine stores ``body.id`` in a uuid column, so a session the engine
+    minted (``engine_session_id``) is used as is. A conversation born on the
+    docker provider carries the repo's ``chat_<hex>`` id instead; after a
+    switch to the engine it continues under a uuid5 alias derived from that
+    id — stable without a stored mapping, so the alias the first turn used is
+    the one every later turn, file listing and close request uses too. The
+    host keeps keying everything else (session row, tickets, JWT ``scope_id``)
+    by the Agnes id; only what the engine sees is aliased.
+    """
+    try:
+        return str(uuid.UUID(str(chat_id)))
+    except (ValueError, TypeError, AttributeError):
+        return str(uuid.uuid5(_ENGINE_KEY_NAMESPACE, str(chat_id)))
+
 
 #: Upper bound on the staged full-transcript file. Newest turns win when the
 #: bound bites, as in the system-prompt excerpt.
@@ -107,14 +132,27 @@ def restore_harvested_outputs(
         newest[name] = row
     if not newest:
         return []
+    # The session dir is the sandbox's own /work: everything under it may
+    # have been planted by agent code, including a symlink where the host
+    # is about to write. Nothing below follows one — the outputs dir must
+    # be a real directory (or absent), every destination is opened with
+    # O_NOFOLLOW, and a name that is not a bare file name was dropped above.
     outputs = session_dir / OUTPUTS_DIRNAME
+    if outputs.is_symlink() or (outputs.exists() and not outputs.is_dir()):
+        logger.warning(
+            "runtime handoff: %s/outputs is not a real directory — restoring nothing for %s", session_dir, session_id
+        )
+        return []
     written: list[str] = []
     for name, row in newest.items():
         dest = outputs / name
         try:
-            if not dest.resolve().is_relative_to(outputs.resolve()):
+            if dest.is_symlink():
+                logger.warning("runtime handoff: %s is a symlink — not restoring it for %s", dest, session_id)
                 continue
-            if dest.is_file() and row.get("md5") and hashlib.md5(dest.read_bytes()).hexdigest() == row["md5"]:  # noqa: S324
+            if (
+                dest.is_file() and row.get("md5") and hashlib.md5(dest.read_bytes()).hexdigest() == row["md5"]
+            ):
                 continue
             data = store.get_bytes(row["object_key"])
             if data is None:
@@ -123,7 +161,11 @@ def restore_harvested_outputs(
                 )
                 continue
             outputs.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(data)
+            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+            try:
+                os.write(fd, data)
+            finally:
+                os.close(fd)
             written.append(name)
         except Exception:
             logger.warning("runtime handoff: restoring %s for %s failed — skipping", name, session_id, exc_info=True)
