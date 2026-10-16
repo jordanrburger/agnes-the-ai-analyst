@@ -5,7 +5,6 @@ import hashlib
 import json
 import logging
 import math
-import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -95,16 +94,36 @@ def normalize_arguments(arguments: Any) -> NormalizedArguments:
     )
 
 
-SECRET_NAME = re.compile(
-    r"pass(word|phrase)|secret|token|api[_-]?key|credential|authorization|private[_-]?key", re.IGNORECASE
+CREDENTIAL_NOUNS = (
+    "password",
+    "passphrase",
+    "secret",
+    "client_secret",
+    "token",
+    "access_token",
+    "refresh_token",
+    "bearer_token",
+    "api_key",
+    "apikey",
+    "authorization",
+    "private_key",
+    "credential",
+    "credentials",
 )
+IDENTIFIER_SUFFIXES = ("_id", "_ids", "_name", "_type", "_count", "_url", "_uri", "_label", "_kind")
+
+
+def is_credential_name(name: str) -> bool:
+    key = name.strip().lower().replace("-", "_")
+    if key.endswith(IDENTIFIER_SUFFIXES):
+        return False
+    return any(key == noun or key.endswith("_" + noun) for noun in CREDENTIAL_NOUNS)
 
 
 def contains_secret(value: Any) -> bool:
     if isinstance(value, dict):
         return any(
-            (SECRET_NAME.search(name) is not None and item is not None) or contains_secret(item)
-            for name, item in value.items()
+            (is_credential_name(name) and item is not None) or contains_secret(item) for name, item in value.items()
         )
     if isinstance(value, list):
         return any(contains_secret(item) for item in value)
