@@ -2106,6 +2106,27 @@ them in Agnes when something matters. Same switch as follows
 (`personal_artifact_agent`); decision record
 [ADR 0013](adr/0013-personal-agent-autonomous-wakes.md).
 
+**Who gets it.** The switch turns the feature on for the instance; a service
+account never gets a personal agent (reason `service_account`); three
+`personal_agent` settings narrow it to members of some groups, read live on
+every call (`src/personal_agent/audience.py`): `include_groups` (group names,
+empty = everyone), `exclude_groups` (empty = nobody) and `group_precedence` (the
+`personal_agent_group_precedence` switch: `exclude`, the default, keeps a person
+in both lists out; `include` lets membership of an include group override the
+exclusion; an empty include list never neutralises an exclusion). Names match
+case-insensitively; a name with no group is ignored and logged once. There is no
+implicit Admin bypass. A person it is not offered to gets `409
+personal_artifact_agent_not_available` (`reason: "audience"`) on every
+`/api/me/artifact-follows`, `/api/me/artifact-events` and
+`/api/me/personal-agent*` route, so on the CLI and MCP tools too, and no new
+follow, backfill, provisioning, wake, delivery, digest or rule change; the
+navigation entry and `/me/personal-agent` page are hidden for them. Messages and
+digests not yet delivered to them are dropped, as for a user pause. Their own
+actions still record events for other followers. Their follows, checkpoint,
+rules and agent profile are kept and their ordinary chat with the agent still
+works; nothing is written to the binding, so once it is offered to them again
+the agent resumes from its checkpoint, unless they had paused it themselves.
+
 **A wake is a worker job, not a chat.** The `personal-agent-sweep` job (every
 minute) claims, for each person whose agent is active, one durable batch of the
 feed events past their checkpoint: ten minutes after the oldest (`batch_window_minutes`),

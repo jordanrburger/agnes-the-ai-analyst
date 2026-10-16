@@ -6,6 +6,7 @@ from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from src.personal_agent.audience import personal_agent_eligible
 from src.personal_agent.owner_reads import deps_readable_by
 from src.personal_agent.settings import feature_enabled
 
@@ -98,6 +99,8 @@ def enqueue_due(now: datetime | None = None) -> int:
     moment = now or datetime.now(UTC)
     queued = 0
     for user_id, local_date, zone in due_users(moment):
+        if not personal_agent_eligible(user_id):
+            continue
         job = jobs_repo().enqueue(
             DIGEST_JOB_KIND,
             {"user_id": user_id, "local_date": local_date.isoformat(), "timezone": zone},

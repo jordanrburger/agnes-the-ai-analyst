@@ -337,8 +337,12 @@ or `--each-person <connection>`.
 
 ## Your personal artifact agent
 
-If your administrator has turned on the personal artifact agent, you get one
-agent of your own that you did not build: **My artifact agent**. It appears on
+If your administrator has turned on the personal artifact agent for you, you
+get one agent of your own that you did not build: **My artifact agent**. An
+administrator can offer it to some groups only; if you are not among them, its
+page is not shown and `agnes artifact follow` answers that it is not available
+to you. Your follows, rules and the agent itself are kept, and it carries on
+when you are included again. It appears on
 [Agents](/agents) once you follow an artifact, belongs to you alone and cannot be
 shared. It reads the changes on the artifacts you follow, in the background,
 using only what you can read, and sends you a message in {{ brand }} when

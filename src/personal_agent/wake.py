@@ -25,7 +25,7 @@ SUGGEST_CHAT_MAX_CHARS = 500
 NOTES_IN_PROMPT = 20
 SENT_IN_PROMPT = 10
 SENT_LOOKBACK = timedelta(days=7)
-LIVE_STOP_CODES = frozenset({"feature_off", "paused", "account_inactive"})
+LIVE_STOP_CODES = frozenset({"feature_off", "paused", "account_inactive", "audience"})
 
 
 @dataclass

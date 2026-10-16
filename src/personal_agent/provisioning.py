@@ -4,9 +4,17 @@ import logging
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
+from src.personal_agent.audience import audience_decision, personal_agent_eligible
 from src.personal_agent.settings import feature_enabled
 
 log = logging.getLogger(__name__)
+
+
+class PersonalAgentUnavailable(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
 
 PROVISION_JOB_KIND = "personal-agent-provision"
 AGENT_NAME = "My artifact agent"
@@ -32,6 +40,9 @@ def _free_slug(owner_user_id: str) -> str:
 def ensure_personal_agent(user_id: str) -> dict[str, Any]:
     from src.repositories import agents_repo, personal_agents_repo
 
+    eligible, reason = audience_decision(user_id)
+    if not eligible:
+        raise PersonalAgentUnavailable(reason or "audience")
     repo = personal_agents_repo()
     with repo.engine.begin() as conn:
         repo.lock_user(conn, user_id)
@@ -68,7 +79,7 @@ def enqueue_provision(user_ids: list[str]) -> None:
         bindings = personal_agents_repo()
         jobs = jobs_repo()
         for user_id in dict.fromkeys(user_ids):
-            if bindings.get(user_id) is not None:
+            if bindings.get(user_id) is not None or not personal_agent_eligible(user_id):
                 continue
             jobs.enqueue(
                 PROVISION_JOB_KIND,
@@ -81,7 +92,7 @@ def enqueue_provision(user_ids: list[str]) -> None:
 
 def run_provision_job(payload: dict) -> dict:
     user_id = str(payload.get("user_id") or "")
-    if not user_id or not feature_enabled():
+    if not user_id or not personal_agent_eligible(user_id):
         return {"skipped": True}
     from src.repositories import users_repo
 
