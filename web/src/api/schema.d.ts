@@ -2994,7 +2994,7 @@ export interface paths {
          * Get Data Sources Overview
          * @description Every source card with its pipeline cells, typed for the SPA.
          *
-         *     - Same fold as ``/source-pipelines`` (``_source_inventory``), joined to the connection rows.
+         *     - Same fold as ``/source-pipelines`` (``_source_inventory``), over the one connection read it made.
          *     - Derived sources (no connection row) come last, as on the Jinja page.
          *     - Plain ``def``: every call below is blocking I/O, so it runs in the thread pool.
          */

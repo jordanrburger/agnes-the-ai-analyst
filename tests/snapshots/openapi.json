@@ -86335,7 +86335,7 @@
     },
     "/api/admin/data-sources/overview": {
       "get": {
-        "description": "Every source card with its pipeline cells, typed for the SPA.\n\n- Same fold as ``/source-pipelines`` (``_source_inventory``), joined to the connection rows.\n- Derived sources (no connection row) come last, as on the Jinja page.\n- Plain ``def``: every call below is blocking I/O, so it runs in the thread pool.",
+        "description": "Every source card with its pipeline cells, typed for the SPA.\n\n- Same fold as ``/source-pipelines`` (``_source_inventory``), over the one connection read it made.\n- Derived sources (no connection row) come last, as on the Jinja page.\n- Plain ``def``: every call below is blocking I/O, so it runs in the thread pool.",
         "operationId": "get_data_sources_overview_api_admin_data_sources_overview_get",
         "parameters": [
           {

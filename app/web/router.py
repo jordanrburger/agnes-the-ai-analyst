@@ -6991,6 +6991,7 @@ async def admin_extraction_fleet_page(
     return templates.TemplateResponse(request, "admin_extraction.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/data-sources", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/data-sources", response_class=HTMLResponse)
 def admin_data_sources_page(
     request: Request,
