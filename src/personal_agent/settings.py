@@ -80,6 +80,8 @@ def suggest_timezones(value: object, limit: int = 5) -> list[str]:
     if not needle:
         return []
     prefix, _, tail = needle.rpartition("/")
+    if not tail:
+        return []
     zones = sorted(z for z in available_timezones() if "/" in z)
 
     def last(zone: str) -> str:
