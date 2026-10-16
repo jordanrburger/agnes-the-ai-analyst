@@ -294,16 +294,17 @@ def test_an_invalid_env_value_does_not_override_the_yaml(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("host", "expected"),
+    ("host", "public_url", "expected"),
     [
-        ("hub.agnes.example.com", "https://hub.agnes.example.com"),
-        ("artifacts.localhost.example.com", "https://artifacts.localhost.example.com"),
-        ("evillocalhost", "https://evillocalhost"),
-        ("artifacts.localhost", "http://artifacts.localhost:9100"),
-        ("localhost", "http://localhost:9100"),
-        ("", ""),
+        ("hub.agnes.example.com", "http://127.0.0.1:9100", "https://hub.agnes.example.com"),
+        ("artifacts.localhost.example.com", "http://127.0.0.1:9100", "https://artifacts.localhost.example.com"),
+        ("evillocalhost", "http://127.0.0.1:9100", "https://evillocalhost"),
+        ("localhost", "http://127.0.0.1:9100", "https://localhost"),
+        ("artifacts.localhost", "http://artifacts.localhost:9100", "https://artifacts.localhost"),
+        ("artifacts.localhost", "http://127.0.0.1:9100", "http://artifacts.localhost:9100"),
+        ("", "http://127.0.0.1:9100", ""),
     ],
 )
-def test_artifacts_origin_keeps_https_except_for_a_loopback_only_host(monkeypatch, host, expected):
-    monkeypatch.setattr(ic, "get_public_url", lambda: "http://127.0.0.1:9100")
+def test_artifacts_origin_keeps_https_except_for_a_loopback_only_host(monkeypatch, host, public_url, expected):
+    monkeypatch.setattr(ic, "get_public_url", lambda: public_url)
     assert ic.artifacts_origin(host) == expected
