@@ -19935,6 +19935,39 @@
         "title": "ConfigureRequest",
         "type": "object"
       },
+      "ConfigureResponse": {
+        "properties": {
+          "connection": {
+            "enum": [
+              "verified",
+              "local"
+            ],
+            "title": "Connection",
+            "type": "string"
+          },
+          "data_source": {
+            "enum": [
+              "keboola",
+              "bigquery",
+              "local"
+            ],
+            "title": "Data Source",
+            "type": "string"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data_source",
+          "connection"
+        ],
+        "title": "ConfigureResponse",
+        "type": "object"
+      },
       "ConfirmBody": {
         "properties": {
           "payload_hash": {
@@ -84989,7 +85022,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigureResponse"
+                }
               }
             },
             "description": "Successful Response"
