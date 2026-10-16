@@ -62,7 +62,7 @@ _REINGEST_REQUESTED = "reingest requested"
 _PASSING_VIEW_ERRORS = frozenset({"analytics_db_unavailable", "rebuild_failed"})
 
 
-def mark_reingest_requested(file_id: str, previous_detail: dict | None) -> None:
+def mark_reingest_requested(file_id: str, previous_detail: dict | None) -> dict:
     previous = previous_detail or {}
     if previous.get("reason") == _REINGEST_REQUESTED:
         previous = {"reason": previous.get("previous_reason"), "view_errors": previous.get("previous_view_errors")}
@@ -72,6 +72,7 @@ def mark_reingest_requested(file_id: str, previous_detail: dict | None) -> None:
     if previous.get("view_errors"):
         detail["previous_view_errors"] = previous["view_errors"]
     corpus_files_repo().set_status(file_id, status="pending", detail=detail)
+    return detail
 
 
 def _view_failure_repeats(view_errors: dict[str, str], started_detail: dict) -> bool:

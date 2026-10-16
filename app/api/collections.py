@@ -2477,7 +2477,7 @@ async def reingest_file(
     else:
         from src.repositories import jobs_repo
 
-        mark_reingest_requested(file_id, row.get("processing_detail"))
+        pending_detail = mark_reingest_requested(file_id, row.get("processing_detail"))
         try:
             jobs_repo().enqueue(
                 "collections-purge",
@@ -2485,9 +2485,11 @@ async def reingest_file(
                 idempotency_key=f"collections-purge:{collection_id}:{file_id}",
             )
         except Exception:
-            cf_repo.set_status(
-                file_id, status=row.get("processing_status") or "pending", detail=row.get("processing_detail")
-            )
+            current = cf_repo.get(file_id) or {}
+            if current.get("processing_status") == "pending" and current.get("processing_detail") == pending_detail:
+                cf_repo.set_status(
+                    file_id, status=row.get("processing_status") or "pending", detail=row.get("processing_detail")
+                )
             raise
 
     return {**_file_out(cf_repo.get(file_id))}
