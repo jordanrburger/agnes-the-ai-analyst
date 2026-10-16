@@ -602,10 +602,8 @@ def runner_model(agent_id: str | None) -> str:
     from app.instance_config import get_value
     from src.repositories import agents_repo
 
-    if agent_id:
-        agent = agents_repo().get_by_id(agent_id)
-        if not agent or agent.get("deleted_at") is not None:
-            raise SessionNotFound(str(agent_id))
+    agent = agents_repo().get_by_id(agent_id) if agent_id else None
+    if agent and agent.get("deleted_at") is None:
         pinned = agent.get("model")
         if isinstance(pinned, str) and pinned.strip():
             return pinned.strip()
@@ -7990,7 +7988,6 @@ class ChatManager:
                     "turn_id": live.turn_id,
                 }
                 if getattr(self._provider, "provides_own_credentials", False) is not True:
-
                     frame["model"] = await asyncio.to_thread(runner_model, live.agent_id)
                 if response_format is not None:
                     frame["response_format"] = response_format

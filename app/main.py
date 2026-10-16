@@ -665,7 +665,7 @@ from app.api.admin_usage_summary import router as admin_usage_summary_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
 from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
-from app.api.agent_builder import router as agent_builder_router  # builder assistant turns
+from app.api.agent_builder import router as agent_builder_router
 from app.api.agent_credentials import router as agent_credentials_router
 from app.api.agent_delegation import router as agent_delegation_router
 from app.api.agent_execution_profile import router as agent_execution_profile_router
@@ -715,7 +715,7 @@ from app.api.claude_md import router as claude_md_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.cli_auth import router as cli_auth_router
 from app.api.collection_folder_reindex import router as collection_folder_reindex_router
-from app.api.collections import router as collections_router  # Slice 2: file corpus upload
+from app.api.collections import router as collections_router
 from app.api.company_decisions import router as company_decisions_router
 from app.api.config_surface import router as config_surface_router
 from app.api.connectors import router as connectors_router
@@ -738,10 +738,10 @@ from app.api.db_state import router as db_state_router
 from app.api.design_systems import admin_router as design_systems_admin_router
 from app.api.design_systems import router as design_systems_router
 from app.api.documentation import router as documentation_router
-from app.api.entity_builder import router as entity_builder_router  # /skills builder turns
+from app.api.entity_builder import router as entity_builder_router
 from app.api.glossary import router as glossary_router
 from app.api.graph import legacy_router as graph_legacy_router
-from app.api.graph import router as graph_router  # fact graph over Collections read surface
+from app.api.graph import router as graph_router
 from app.api.health import router as health_router
 from app.api.initial_workspace import router as initial_workspace_router
 from app.api.issues import router as issues_router
@@ -750,13 +750,13 @@ from app.api.jobs import router as jobs_router
 from app.api.kai import router as kai_router
 from app.api.keboola_semantic_layer_refresh import router as keboola_semantic_layer_refresh_router
 from app.api.knowledge_digests import router as knowledge_digests_router
-from app.api.knowledge_search import router as knowledge_search_router  # K2: unified search
+from app.api.knowledge_search import router as knowledge_search_router
 from app.api.library import router as library_router
 from app.api.llms_txt import router as llms_txt_router
 from app.api.login_options import router as login_options_router
 from app.api.marketplace import router as marketplace_router
 from app.api.marketplaces import router as marketplaces_router
-from app.api.mcp_builder import router as mcp_builder_router  # MCP-source builder turns
+from app.api.mcp_builder import router as mcp_builder_router
 from app.api.mcp_connect import router as mcp_connect_router
 from app.api.mcp_http import make_sse_app as _make_mcp_sse_app
 from app.api.mcp_oauth_connect import router as mcp_oauth_connect_router
@@ -792,7 +792,7 @@ from app.api.news import router as news_router
 from app.api.notifications_inbox import router as notifications_inbox_router
 from app.api.notifications_ws import router as notifications_ws_router
 from app.api.observability import router as observability_router
-from app.api.ontology import router as ontology_router  # ontology builder (fact-graph §13.2)
+from app.api.ontology import router as ontology_router
 from app.api.otlp import router as otlp_router
 from app.api.package_builder import router as package_builder_router  # data-package builder turns
 from app.api.prompts import router as prompts_router
@@ -816,7 +816,7 @@ from app.api.setup_advanced import router as setup_advanced_router
 from app.api.setup_install import router as setup_install_router
 from app.api.share_requests_admin import router as share_requests_admin_router  # C6: agent-share approval queue
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
-from app.api.sharing import router as sharing_router  # owner-initiated Library sharing
+from app.api.sharing import router as sharing_router
 from app.api.slack import router as slack_router
 from app.api.source_credentials import router as source_credentials_router
 from app.api.stack import router as stack_router

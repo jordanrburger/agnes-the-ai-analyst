@@ -886,9 +886,6 @@ def test_profiled_session_keeps_the_rest_of_dot_claude(workdir_mgr: WorkdirManag
 
 
 def _delivered_skill_names(sdir: Path) -> set[str]:
-    """Skill names a Claude Code session resolves from its workspace: the
-    session's own ``.claude/skills`` plus every delivered marketplace plugin's
-    skills (``.claude/agnes-marketplace/plugins/<plugin>/skills/<skill>``)."""
     names: set[str] = set()
     skills = sdir / ".claude" / "skills"
     if skills.is_dir():
