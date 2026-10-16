@@ -117,7 +117,7 @@ describe('connectReducer', () => {
   })
 
   it('a failed form keeps the failure on the phase and shows it with its link', () => {
-    const link = { label: 'Open Server config', href: '/admin/server-config' }
+    const link = { label: 'Open Instance settings', href: '/admin/server-config' }
     const next = connectReducer(state(), { type: 'form-failed', entry, failure: 'Broke', link })
     expect(next.phase).toEqual({ kind: 'form', entry, failure: 'Broke' })
     expect(next.error).toBe('Broke')

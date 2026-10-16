@@ -785,6 +785,14 @@ _Avoid_: Provider type, SSO mode, IdP flavour
 How one of a shared agent's connections signs in when someone other than its owner chats with the agent, for a connection where each person signs in with their own login: each person with their own sign-in (the default), with the owner's sign-in, or only for the owner. A connection with one login for everyone, and a token stored for the agent itself, have no Sign-in Mode. It decides only whose login a call uses: whether the person may use a tool at all depends on both their own groups' grants and the owner's.
 _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 
+## Administration
+
+How an admin shapes the instance itself, apart from who may reach what.
+
+**Instance settings**:
+The admin page where an admin sets how this instance looks and behaves: its name and logo, sign-in, limits, feature switches and the connections it uses. Most changes apply as soon as they are saved, and the page says when one needs a restart.
+_Avoid_: Server config, server configuration (for the page; the file an operator edits by hand is the instance configuration file), settings page
+
 ## Metrics
 
 The agreed business calculations Agnes serves, and how a person vouches for one.

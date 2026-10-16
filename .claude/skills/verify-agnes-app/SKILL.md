@@ -135,7 +135,9 @@ port. The web bundle built under `app/web/static/spa/` is gitignored and stays.
 ## Keeping the map honest
 
 When a change alters a mapped feature's user path, update its file in the same
-PR. A periodic audit follows the pstack `maintain-verification-skill` loop:
-read each feature from source, drive every feature live once, and ship only
-proven corrections to this directory. Adapted from the MIT-licensed
+PR. The periodic audit is the explicit-only
+[`maintain-verify-agnes-app`](../maintain-verify-agnes-app/SKILL.md) skill
+(a port of the pstack `maintain-verification-skill` loop): read each feature
+from source, drive every feature live once, and ship only proven corrections
+to this directory. Adapted from the MIT-licensed
 `create-verification-skill` in `cursor/plugins` (`pstack`).

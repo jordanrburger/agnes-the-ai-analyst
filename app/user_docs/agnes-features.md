@@ -68,7 +68,7 @@ formal changelog of the version your instance runs, with every change in it.
 ## Turning it on
 
 Agnes features is off by default. An admin turns it on in
-[Server configuration](/admin/server-config) with the **Agnes features pages**
+[Instance settings](/admin/server-config) with the **Agnes features pages**
 setting; it takes effect without a restart. While it is off, the Agnes features pages
 answer *not found* and the Help menu keeps pointing at the
 documentation and the changelog.
