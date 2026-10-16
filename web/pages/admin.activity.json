@@ -14,7 +14,9 @@
     "flipped": "2026-10-14",
     "heads": {
       "jinja": [
-        "app/web/templates/activity_center.html"
+        "app/web/templates/activity_center.html",
+        "app/web/static/css/activity_center.css",
+        "app/web/static/css/ds_dropdown.css"
       ],
       "react": [
         "web/src/routes/admin/activity.tsx",

@@ -8,7 +8,6 @@ const manifest = { routes: routeRecords() }
 
 const WEB = join(__dirname, '..')
 const NATIVE_ELEMENT_CEILING: Record<string, number> = {
-  'src/features/knowledge-digests/EditDigestModal.tsx': 6,
   'src/features/knowledge-digests/columns.tsx': 2,
   'src/features/mcp-sources/columns.tsx': 2,
   'src/features/store-lint/Toolbar.tsx': 2,
