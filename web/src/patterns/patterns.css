@@ -3068,6 +3068,15 @@ html[data-ui-layout='rail'] .container .sidenav-page {
   color: var(--ds-text-secondary);
   overflow-wrap: break-word;
 }
+.settings__review-changes {
+  max-height: max(7.5rem, calc(100dvh - 440px));
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.modal-backdrop.is-open > .modal-card {
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
 .settings__diff del {
   color: var(--ds-text-muted);
 }

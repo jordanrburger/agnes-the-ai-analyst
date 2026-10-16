@@ -66,7 +66,7 @@ labels each member with its source:
 To make someone an admin, add them to the **Admin** group.
 
 An admin can also name one Okta or Microsoft Entra ID group, by its group ID,
-as the admin group on [Server configuration](/admin/server-config). Everyone in
+as the admin group on [Instance settings](/admin/server-config). Everyone in
 that group is then in **Admin** too, labelled as synced from that directory,
 and leaves it when they leave the group, within about 15 minutes. Access will
 not remove that membership; change the group in the directory instead. Keep at

@@ -26,6 +26,7 @@ import { humanError } from '../api/errorMessages'
 import { ApiError } from '../api/errors'
 import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
+import { formatSize } from './fileSize'
 import { LeaveGuard } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
@@ -316,18 +317,6 @@ function LengthCounter({ value, max }: { value: FormValue; max: number }) {
       {count} / {max}
     </span>
   )
-}
-
-const MEBIBYTE = 1024 * 1024
-
-function formatSize(bytes: number): string {
-  if (bytes >= MEBIBYTE) {
-    return `${Math.floor((bytes / MEBIBYTE) * 10) / 10} MB`
-  }
-  if (bytes >= 1024) {
-    return `${Math.floor(bytes / 1024)} KB`
-  }
-  return `${bytes} bytes`
 }
 
 function formatTypes(accept: FileAccept): string {

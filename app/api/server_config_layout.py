@@ -2745,7 +2745,7 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Branding",
         "tier": "advanced",
-        "help": "A square version of your logo as SVG markup, for small spaces.",
+        "help": "A square version of your logo for small spaces. Paste the code of an SVG file, not a web address.",
     },
     "instance.overview": {
         "label": "Home page overview",

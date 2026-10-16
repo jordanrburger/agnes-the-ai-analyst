@@ -323,6 +323,10 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
+**Square logo mark (SVG)** takes the code of an SVG file. A web address is
+refused: open the file in a text editor and paste everything in it. Before you
+save, long SVG code shows as its size, for example "SVG, 55 KB".
+
 The overview's **Chat** line names the model the most recent chat turn ran
 on and warns when that model is not a current one. The model itself is set
 where the chat engine is deployed, not in Instance settings, so pass the warning
@@ -337,7 +341,7 @@ uses the same provider selection as scanned-PDF OCR.
 
 When a reader opens a report that shows each reader their own data, its
 queries run in parallel on the server under two limits in
-[Server config](/admin/server-config), both applied from the next refresh
+[Instance settings](/admin/server-config), both applied from the next refresh
 without a restart. **Parallel live-data queries per reader**
 (`artifacts.limits.viewer_query_concurrency_per_reader`, default 4) caps one
 reader across everything they have open, and always leaves them one of their
