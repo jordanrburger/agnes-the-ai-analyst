@@ -167283,55 +167283,6 @@
         ]
       }
     },
-    "/store/new": {
-      "get": {
-        "operationId": "store_new_store_new_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Store New",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/webhooks/jira": {
       "post": {
         "description": "Receive and process Jira webhook notifications.",

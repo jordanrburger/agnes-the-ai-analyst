@@ -5848,7 +5848,7 @@ def _guardrail_thresholds() -> dict[str, int]:
     }
 
 
-@router.get("/store/new", response_class=HTMLResponse)
+@router.get(f"{LEGACY_MIRROR_PREFIX}/store/new", response_class=HTMLResponse, include_in_schema=False)
 async def store_new(
     request: Request,
     user: dict = Depends(get_current_user),
