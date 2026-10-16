@@ -34,7 +34,7 @@ function MadeBy() {
 export function LoginCard({ children }: { children: ReactNode }) {
   return (
     <Card>
-      <Card.Content className="tw:flex tw:flex-col tw:gap-4 tw:px-12 tw:py-12 tw:text-center">
+      <Card.Content className="tw:flex tw:flex-col tw:gap-4 tw:px-0 tw:py-12 tw:text-center tw:sm:px-8">
         {children}
       </Card.Content>
     </Card>
