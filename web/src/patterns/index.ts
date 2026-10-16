@@ -210,6 +210,12 @@ export {
   type SidePanelTab,
   type SidePanelTabs,
 } from './SidePanel'
+export {
+  SourceCard,
+  type SourceCardNextStep,
+  type SourceCardProps,
+  type SourceCardStatus,
+} from './SourceCard'
 export { SplitView, type SplitViewProps } from './SplitView'
 export {
   SideNav,
