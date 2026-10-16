@@ -27,3 +27,4 @@ class GrantDiff:
     raised: list[tuple[str, str]] = field(default_factory=list)
     lowered: list[tuple[str, str]] = field(default_factory=list)
     removed: list[tuple[str, str]] = field(default_factory=list)
+    share_events: dict[str, str] = field(default_factory=dict, compare=False)

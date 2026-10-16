@@ -10,10 +10,11 @@
 (*   Audience = TRUE    D1 eligibility by groups, undelivered messages     *)
 (*                      dropped while excluded                             *)
 (*                      (branch feat/personal-agent-audience)              *)
-(*   D5 = TRUE          proposed: one notification obligation per          *)
-(*                      (recipient, mention/share), claimed atomically by  *)
-(*                      standard delivery, the agent message or a          *)
-(*                      15-minute fallback (not built)                     *)
+(*   D5 = TRUE          one notice per (recipient, mention/share), written *)
+(*                      with the event only while the recipient's agent is *)
+(*                      live and within budget; no notice = the standard   *)
+(*                      path owns it and the agent never sees it; else the *)
+(*                      agent message or the 5-minute fallback claims it   *)
 (* Fixes this model proposes are switches too: StaleIntents = "drop",      *)
 (* AtomicDelivery = TRUE, Undecided = "bounded".                          *)
 (*                                                                         *)
@@ -33,7 +34,9 @@
 (*   Emit           src/artifacts/events.py::record_event, build_event     *)
 (*                  (MentionEvents and ShareEvents are the recipient-      *)
 (*                  audience events: one MentionTarget each; D5 writes     *)
-(*                  their obligation in the same step),                    *)
+(*                  their notice in the same step, D5: only when the       *)
+(*                  recipient's agent is live and admits a call:           *)
+(*                  src/personal_agent/notices.py::open_notice),           *)
 (*                  (nothing recorded while the switch is off), mention    *)
 (*                  rows src/repositories/artifact_comments_pg.py::        *)
 (*                  _write_events, share rows events.py::                  *)
@@ -45,7 +48,9 @@
 (*                  artifact_events_pg.py::candidates_for_user (follow /   *)
 (*                  recipient in SQL; access, own-action and thread        *)
 (*                  visibility in Python; scanned-but-hidden events are    *)
-(*                  passed by next_after), advance_checkpoint_direct when  *)
+(*                  passed by next_after), D5: notices.py::agent_events    *)
+(*                  drops recipient events without an open notice,         *)
+(*                  advance_checkpoint_direct when                         *)
 (*                  nothing is visible, src/repositories/                  *)
 (*                  personal_agent_batches_pg.py::claim. d2: spend.admits  *)
 (*                  refused -> the batch is inserted deferred "budget"     *)
@@ -79,6 +84,8 @@
 (*                  final/dropped (live_reason + owner_reads.py::          *)
 (*                  deps_still_valid), dispositions, insert_outbox /       *)
 (*                  insert_digest_item, finish, advance_checkpoint, one tx *)
+(*                  (D5: notices.py::hasten_on makes the notice of every   *)
+(*                  member not "messaged" due at once)                     *)
 (*   Crash(p)       the wake's worker dies; intents already staged stay    *)
 (*   Strand(p)      batches.py::sweep -> personal_agent_batches_pg.py::    *)
 (*                  stranded + defer(reason="wake_failed", +15 min)        *)
@@ -89,7 +96,10 @@
 (*                  _blocked (live_reason, deps_still_valid), _claim_inbox *)
 (*                  (main: claim_inbox_within_limit; d2: claim_destination;*)
 (*                  the daily message cap itself is not modelled), then    *)
-(*                  _store_inbox in a later round trip with no recheck     *)
+(*                  _store_inbox in a later round trip with no recheck.    *)
+(*                  AtomicDelivery = TRUE: _deliver_message_inbox, the     *)
+(*                  outbox claim, notices.py::claim_for_message and the    *)
+(*                  inbox row in one transaction (D5)                      *)
 (*   DRegate        deliver() retried on an "uncertain" row not yet in the *)
 (*                  inbox: _gate refuses -> _skip_unsent                   *)
 (*   DigestClaim    src/personal_agent/digest.py::enqueue_due/due_users,   *)
@@ -101,10 +111,12 @@
 (*   StdNotify      today: mentions app/worker/kinds_artifact_mentions.py::*)
 (*                  run_mention_delivery; shares app/api/sharing.py ->     *)
 (*                  src/artifacts/share_notify.py::notify_new_grantees.    *)
-(*                  Both send regardless of the agent. D5: the standard    *)
-(*                  path claims the obligation when the recipient has no   *)
-(*                  live agent                                             *)
-(*   Fallback       D5 only: the 15-minute fallback claim; rechecks access *)
+(*                  Both send regardless of the agent. D5: they skip the   *)
+(*                  inbox and chat when a notice exists (mention_owned,    *)
+(*                  share_owned), so they send only for no notice          *)
+(*   Fallback       D5 only: notices.py::run_fallback from batches.py::    *)
+(*                  sweep before its switch guard; claims open -> fallback *)
+(*                  with the inbox row; no access -> cancelled             *)
 (*   Purge(e)       src/artifacts/follows.py::run_maintenance_job ->       *)
 (*                  artifact_events_pg.py::purge_older_than (main: age     *)
 (*                  only; d2: spares positions after the checkpoint of an  *)
@@ -167,6 +179,7 @@ LiveReason(p) ==
   ELSE IF Audience /\ excluded[p] THEN "audience"
   ELSE "none"
 Live(p) == LiveReason(p) = "none"
+AgentSees(p, e) == ~D5 \/ ~IsRecipient(e) \/ obl[p][e] = "open"
 Admits(p) == spent[p] + 1 <= cap
 Waiting(p) == bstate[p] # "none" \/ binding[p] = "paused" \/ (Audience /\ excluded[p])
 
@@ -181,9 +194,7 @@ Todo(p) == {e \in loaded[p] : fate[p][e] = "none"}
 MineCovered(p) == UNION {i.s : i \in {j \in staged[p] : j.mine}}
 
 SentCover(p, e) == Cardinality({S \in SUBSET Events : ob[p][S] = "sent" /\ e \in S})
-Notif(p, e) ==
-  (IF D5 THEN (IF obl[p][e] \in {"std", "fallback"} THEN 1 ELSE 0) ELSE oldSent[p][e])
-  + SentCover(p, e)
+Notif(p, e) == oldSent[p][e] + (IF obl[p][e] = "fallback" THEN 1 ELSE 0) + SentCover(p, e)
 
 -----------------------------------------------------------------------------
 Init ==
@@ -227,7 +238,8 @@ Emit ==
      /\ unrec' = IF switchOn THEN unrec ELSE unrec \cup {e}
      /\ rel' = [p \in People |-> [rel[p] EXCEPT ![e] =
                   switchOn /\ binding[p] # "none" /\ Candidate(p, e) /\ ~Own(p, e) /\ ~revoked[p]]]
-     /\ obl' = IF D5 /\ IsRecipient(e) /\ ~revoked[MentionTarget]
+     /\ obl' = IF D5 /\ IsRecipient(e) /\ Live(MentionTarget) /\ Admits(MentionTarget)
+                  /\ ~Own(MentionTarget, e)
                THEN [obl EXCEPT ![MentionTarget][e] = "open"] ELSE obl
   /\ UNCHANGED << purged, switchOn, cap, months, env, crashes, mErrors,
                   binding, excluded, following, revoked,
@@ -239,7 +251,7 @@ Claim(p) ==
   /\ Live(p) /\ bstate[p] = "none" /\ wk[p] = "none"
   /\ wakeStarts[p] < MaxWakes
   /\ LET C == {e \in Emitted : e > checkpoint[p] /\ Scanned(p, e)}
-         V == {e \in C : Visible(p, e)}
+         V == {e \in C : Visible(p, e) /\ AgentSees(p, e)}
          admitted == Budget = "main" \/ Admits(p)
      IN
      /\ C # {}
@@ -258,6 +270,8 @@ Claim(p) ==
                   binding, excluded, following, revoked, rel, loaded, wk, calls, staged,
                   ob, dItems, dState, dSent, spent, wakeStarts, oldSent, obl, oblDue,
                   hist, pollStart, badPurge , undec >>
+
+Hasten(p, E) == [oblDue EXCEPT ![p] = [e \in Events |-> oblDue[p][e] \/ (e \in E /\ obl[p][e] = "open")]]
 
 FinalizeWithU(p, st, complete, reason, due, undecided) ==
   LET inactive == ~Live(p)
@@ -295,6 +309,7 @@ FinalizeWithU(p, st, complete, reason, due, undecided) ==
           /\ bdue' = [bdue EXCEPT ![p] = "now"]
           /\ UNCHANGED bto
   /\ undec' = [undec EXCEPT ![p] = IF unfinished THEN (IF undecided THEN 1 ELSE undec[p]) ELSE 0]
+  /\ oblDue' = Hasten(p, {e \in bmem[p] : newFate[e] # "messaged"})
 
 FinalizeWith(p, st, complete, reason, due) == FinalizeWithU(p, st, complete, reason, due, FALSE)
 
@@ -309,21 +324,23 @@ WakeStart(p) ==
      THEN /\ bstate' = [bstate EXCEPT ![p] = "deferred"]
           /\ bdue' = [bdue EXCEPT ![p] = LiveDue(LiveReason(p))]
           /\ staged' = [staged EXCEPT ![p] = {}]
+          /\ oblDue' = Hasten(p, bmem[p])
           /\ UNCHANGED << loaded, wk >>
      ELSE /\ bstate' = [bstate EXCEPT ![p] = "running"]
           /\ wk' = [wk EXCEPT ![p] = "loop"]
           /\ loaded' = [loaded EXCEPT ![p] = {e \in bmem[p] : Visible(p, e)}]
           /\ staged' = [staged EXCEPT ![p] =
                 IF StaleIntents = "drop" THEN {} ELSE {[i EXCEPT !.mine = FALSE] : i \in @}]
-          /\ UNCHANGED bdue
+          /\ UNCHANGED << bdue, oblDue >>
   /\ UNCHANGED << nEmitted, unrec, purged, switchOn, cap, months, env, crashes, mErrors,
                   binding, excluded, following, revoked, rel, checkpoint, fate, bmem, bto,
-                  calls, ob, dItems, dState, dSent, spent, notice, oldSent, obl, oblDue,
+                  calls, ob, dItems, dState, dSent, spent, notice, oldSent, obl,
                   hist, badPurge , undec >>
 
-Common == << nEmitted, unrec, purged, switchOn, cap, months, env,
-             binding, excluded, following, revoked, rel, dState, dSent,
-             wakeStarts, oldSent, obl, oblDue, hist, pollStart, badPurge >>
+LoopCommon == << nEmitted, unrec, purged, switchOn, cap, months, env,
+                 binding, excluded, following, revoked, rel, dState, dSent,
+                 wakeStarts, oldSent, obl, hist, pollStart, badPurge >>
+Common == << LoopCommon, oblDue >>
 
 Reserve(p) ==
   /\ wk[p] = "loop"
@@ -338,8 +355,8 @@ Reserve(p) ==
         /\ spent' = [spent EXCEPT ![p] = @ + 1]
         /\ wk' = [wk EXCEPT ![p] = "call"]
         /\ UNCHANGED << checkpoint, fate, bstate, bmem, bto, bdue, loaded, calls, staged,
-                        ob, dItems, notice, crashes, mErrors, undec >>
-  /\ UNCHANGED Common
+                        ob, dItems, notice, crashes, mErrors, undec, oblDue >>
+  /\ UNCHANGED LoopCommon
 
 StageOk(p, S) == S # {} /\ (LlmOverlap \/ S \cap MineCovered(p) = {})
 
@@ -350,7 +367,7 @@ AfterStage(p, i) ==
   ELSE /\ staged' = [staged EXCEPT ![p] = st]
        /\ wk' = [wk EXCEPT ![p] = "loop"]
        /\ calls' = [calls EXCEPT ![p] = @ + 1]
-       /\ UNCHANGED << checkpoint, fate, bstate, bmem, bto, bdue, loaded, ob, dItems, undec >>
+       /\ UNCHANGED << checkpoint, fate, bstate, bmem, bto, bdue, loaded, ob, dItems, undec, oblDue >>
 
 ModelStep(p) ==
   /\ wk[p] = "call"
@@ -371,7 +388,7 @@ ModelStep(p) ==
         /\ FinalizeWithU(p, staged[p], Undecided = "bounded" /\ undec[p] >= 1, "none", "soon", TRUE)
         /\ UNCHANGED mErrors
   /\ UNCHANGED << spent, notice, crashes >>
-  /\ UNCHANGED Common
+  /\ UNCHANGED LoopCommon
 
 Crash(p) ==
   /\ wk[p] # "none" /\ crashes < MaxCrashes
@@ -426,9 +443,10 @@ DClaim(p, S) ==
           /\ UNCHANGED obl
      ELSE LET M == MentionsIn(p, S)
               taken == \E e \in M : obl[p][e] # "open"
+              standardOnly == \A e \in S : IsRecipient(e) /\ obl[p][e] = "none"
               next == IF AtomicDelivery THEN "sent" ELSE "uncertain"
           IN
-          IF D5 /\ taken /\ D5Mixed = "skip"
+          IF D5 /\ (standardOnly \/ (taken /\ D5Mixed = "skip"))
           THEN /\ ob' = [ob EXCEPT ![p][S] = "skipped"]
                /\ UNCHANGED obl
           ELSE /\ ob' = [ob EXCEPT ![p][S] = next]
@@ -449,10 +467,7 @@ DRegate(p, S) ==
   /\ ob[p][S] = "uncertain"
   /\ GateVerdict(p) = "dropped"
   /\ ob' = [ob EXCEPT ![p][S] = "skipped"]
-  /\ obl' = IF D5 THEN [obl EXCEPT ![p] = [e \in Events |->
-               IF e \in MentionsIn(p, S) /\ obl[p][e] = "agent" THEN "open" ELSE obl[p][e]]]
-            ELSE obl
-  /\ UNCHANGED << dItems, dState, dSent, hist >>
+  /\ UNCHANGED << obl, dItems, dState, dSent, hist >>
   /\ UNCHANGED DeliverEnv
 
 DigestClaim(p) ==
@@ -478,15 +493,10 @@ DigestRelease(p) ==
 
 StdNotify(p, e) ==
   /\ IsRecipient(e) /\ p = MentionTarget /\ e \in Emitted /\ ~revoked[p]
-  /\ IF D5
-     THEN /\ obl[p][e] = "open"
-          /\ (binding[p] = "none" \/ ~Live(p))
-          /\ obl' = [obl EXCEPT ![p][e] = "std"]
-          /\ UNCHANGED oldSent
-     ELSE /\ oldSent[p][e] = 0
-          /\ oldSent' = [oldSent EXCEPT ![p][e] = 1]
-          /\ UNCHANGED obl
-  /\ UNCHANGED << nEmitted, unrec, purged, switchOn, cap, months, env, crashes, mErrors,
+  /\ (D5 => obl[p][e] = "none")
+  /\ oldSent[p][e] = 0
+  /\ oldSent' = [oldSent EXCEPT ![p][e] = 1]
+  /\ UNCHANGED << obl, nEmitted, unrec, purged, switchOn, cap, months, env, crashes, mErrors,
                   binding, excluded, following, revoked, rel, checkpoint, fate, bstate,
                   bmem, bto, bdue, loaded, wk, calls, staged, ob, dItems, dState, dSent,
                   spent, wakeStarts, notice, oblDue, hist, pollStart, badPurge , undec >>

@@ -53,6 +53,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -966,7 +967,7 @@ def _validate_and_write_artifact_shares(
                 )
             if user_grants is not None:
                 diff = repo.replace_user_grants(conn, resource_id, user_grants, actor_id=user["id"])
-                record_share_events(conn, resource_id, diff, user)
+                diff = replace(diff, share_events=record_share_events(conn, resource_id, diff, user))
                 follow_recipients(conn, resource_id, diff, user)
             repo.bump_share_generation(conn, resource_id)
     except ValueError as e:
@@ -1020,7 +1021,7 @@ def add_artifact_user_grant(
         _guard_artifact_audience(artifact_id, None, grants)
         with repo.engine.begin() as conn:
             diff = repo.replace_user_grants(conn, artifact_id, grants, actor_id=actor["id"])
-            record_share_events(conn, artifact_id, diff, actor)
+            diff = replace(diff, share_events=record_share_events(conn, artifact_id, diff, actor))
             follow_recipients(conn, artifact_id, diff, actor)
             repo.bump_share_generation(conn, artifact_id)
             if in_transaction is not None:
