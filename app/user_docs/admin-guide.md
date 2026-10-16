@@ -553,10 +553,11 @@ documents came from SharePoint. A background job works this out for every
 document, including documents that were moved to another collection and the
 files inside an archive. The first save starts that job and is refused with
 `sharepoint_origin_classification_pending` while it still has documents
-to go through; save again a few minutes later. When the origin of a
-document cannot be proven, it is treated as coming from SharePoint: a file
-uploaded without a source id into a collection that used to be a SharePoint
-scope is also hidden in `document` mode. It is also refused on an
+to go through; save again a few minutes later. A document counts as coming
+from SharePoint when it was read from SharePoint, sits in a collection that is
+a scope of any SharePoint connection, has no source and sits in a collection
+that holds documents read from SharePoint, or is a file inside such a
+document. Any other document keeps its usual readers. The save is also refused on an
 instance that does not run on Postgres. Switching back to `collection` is
 never refused, and saving other settings while `document` is already on is
 never refused.
