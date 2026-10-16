@@ -24180,7 +24180,8 @@ export interface paths {
         };
         /**
          * Guardrail Thresholds
-         * @description The content guardrail's length and word-count floors a submission must clear.
+         * @description The content guardrail's floors a submission must clear, whether the automated AI review
+         *     can run on this instance, and what the upload form needs to preview the published name.
          */
         get: operations["guardrail_thresholds_api_store_guardrails_get"];
         put?: never;
@@ -42102,6 +42103,16 @@ export interface components {
         };
         /** GuardrailThresholds */
         GuardrailThresholds: {
+            /**
+             * Guardrails Enabled
+             * @default false
+             */
+            guardrails_enabled: boolean;
+            /**
+             * Llm Review Ready
+             * @default false
+             */
+            llm_review_ready: boolean;
             /** Min Body Chars */
             min_body_chars: number;
             /** Min Command Description Chars */
@@ -42110,6 +42121,18 @@ export interface components {
             min_description_chars: number;
             /** Min Distinct Words */
             min_distinct_words: number;
+            /**
+             * Owner Username
+             * @default
+             */
+            owner_username: string;
+            /**
+             * Title Acronyms
+             * @default {}
+             */
+            title_acronyms: {
+                [key: string]: string;
+            };
         };
         /** HTTPValidationError */
         HTTPValidationError: {
