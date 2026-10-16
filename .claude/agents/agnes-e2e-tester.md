@@ -20,6 +20,7 @@ report findings with exact commands + output. You never burn paid API credits
 | E2E docker stack | `AGNES_E2E=1 ANTHROPIC_API_KEY=dummy AGNES_E2E_FAKE_AGENT=1 .venv/bin/pytest tests/e2e/ -q --timeout=900` | docker compose v2 | free with fake agent |
 | Real-LLM E2E | add `AGNES_E2E_ANTHROPIC=1` + real key | Anthropic credits | $$ |
 | Real-sandbox E2E | add `AGNES_E2E_DOCKER=1` (apps-runner sidecar up, `APPS_RUNNER_TOKEN` set, `agnes-chat-sandbox` image built) | local Docker only | free — host resources, no per-minute billing |
+| Drive the real app locally | `verify-agnes-app` skill (`scripts/launch.sh`, `features/`) | Homebrew Postgres, pnpm | free, ~20 s to launch |
 | Manual acceptance | `tests/e2e/acceptance/MANUAL_RUNBOOK.md` | live instance | human, ~30 min |
 
 E2E gotchas learned the hard way:
