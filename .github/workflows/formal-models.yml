@@ -85,6 +85,7 @@ jobs:
       - name: Model-check every spec dir
         env:
           FORMAL_SLOW: ${{ github.event_name == 'schedule' && '1' || '' }}
+          FORMAL_CFG_TIMEOUT: "300"
         run: formal/run_tlc.sh
 
   lean:

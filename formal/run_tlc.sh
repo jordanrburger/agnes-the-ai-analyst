@@ -26,6 +26,8 @@ jar="${TLA_JAR:-$HOME/.local/share/tla/tla2tools.jar}"
 [ $# -gt 0 ] || set -- "$(dirname "$0")"/*/
 meta="$(mktemp -d)"; trap 'rm -rf "$meta"' EXIT
 rc=0
+limit=()
+[ -n "${FORMAL_CFG_TIMEOUT:-}" ] && limit=(timeout --kill-after=10 "$FORMAL_CFG_TIMEOUT")
 for arg in "$@"; do
   if [ -d "$arg" ]; then cfgs=("${arg%/}"/*.cfg); else cfgs=("$arg"); fi
   for cfg in "${cfgs[@]}"; do
@@ -35,8 +37,13 @@ for arg in "$@"; do
     fi
     expect="$(head -1 "$cfg" | sed -n 's/^\\\* EXPECT: violation \([A-Za-z0-9_]*\).*/\1/p')"
     start=$SECONDS
-    out="$(cd "$dir" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto \
+    out="$(cd "$dir" && ${limit[@]+"${limit[@]}"} java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto \
       -deadlock -metadir "$meta/$name" -config "$name.cfg" "$model.tla" 2>&1)"
+    if [ $? -eq 124 ] && [ ${#limit[@]} -gt 0 ]; then
+      echo "FAIL  $name: timed out after ${FORMAL_CFG_TIMEOUT}s"
+      rc=1
+      continue
+    fi
     got="$(sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated.*/\1/p' <<<"$out" | head -1)"
     if [ -z "$got" ] && grep -q '^Error: Temporal properties were violated' <<<"$out"; then
       props="$(awk '/^PROPERT(Y|IES)/{f=1;next} /^[A-Z]/{f=0} f&&NF{print $1}' "$cfg")"
