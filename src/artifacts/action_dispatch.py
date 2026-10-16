@@ -229,11 +229,13 @@ def approval_view(row: dict[str, Any] | None) -> dict[str, Any] | None:
         "tool": preview.get("tool"),
         "arguments": preview.get("arguments"),
         "args_hash": preview.get("args_hash"),
+        "retired_reason": row.get("retired_reason"),
+        "resolved": bool(row.get("runner_decision")),
     }
 
 
 def open_approval(run_id: str) -> dict[str, Any] | None:
-    return approval_view(_repo().open_for_run(run_id))
+    return approval_view(_repo().latest_for_run(run_id))
 
 
 def note_runner_resolution(session_id: str, approval_id: str, decision: str) -> None:

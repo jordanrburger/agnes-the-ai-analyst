@@ -1931,6 +1931,17 @@
             "title": "Action Id",
             "type": "string"
           },
+          "action_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Label"
+          },
           "agent": {
             "anyOf": [
               {

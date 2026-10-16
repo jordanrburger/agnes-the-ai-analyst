@@ -70,6 +70,7 @@ class ActionRun(BaseModel):
     prepared_expires_at: str | None = None
     payload_withheld: bool | None = None
     approval: dict[str, Any] | None = None
+    action_label: str | None = None
 
 
 class PrepareOut(BaseModel):

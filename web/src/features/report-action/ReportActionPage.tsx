@@ -1,5 +1,6 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
@@ -9,19 +10,19 @@ import {
   StateView,
   Timestamp,
   type DetailPageProps,
+  type QueryLike,
   type DetailSection,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import {
+  RELEASED,
   RUNNING,
-  TERMINAL,
   approvalOf,
   inputsOf,
   reportActionApi,
   reportActionKeys,
   type ActionEntity,
   type ActionRun,
-  type ApprovalAnswer,
   type PolicyTool,
 } from './api'
 
@@ -98,33 +99,48 @@ function ApprovalCard({
 }) {
   const approval = approvalOf(run)
   const queryClient = useQueryClient()
-  const [answer, setAnswer] = useState<ApprovalAnswer | null>(null)
   const decide = useMutation({
     mutationFn: (decision: 'allow' | 'deny') =>
       reportActionApi(api).answer(artifactId, run.id, approval?.approval_id ?? '', decision),
-    onSuccess: (out) => {
-      setAnswer(out)
-      void queryClient.invalidateQueries({ queryKey: reportActionKeys.run(artifactId, run.id) })
-    },
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: reportActionKeys.run(artifactId, run.id) }),
     onError: (error) => toast.error(errorText(error)),
   })
 
-  if (answer && (!approval || approval.approval_id === answer.approval_id)) {
+  if (!approval) return null
+  const expired = approval.expires_at
+    ? new Date(approval.expires_at).getTime() <= Date.now()
+    : false
+  if (approval.state !== 'pending') {
+    const denied = approval.state === 'retired' && approval.retired_reason === 'denied'
+    const decided = denied || approval.state === 'authorized' || approval.state === 'consumed'
+    if (!decided) {
+      return (
+        <Note tone="neutral" heading="No change is waiting">
+          <p className="tw:m-0">
+            The request was withdrawn ({(approval.retired_reason ?? 'closed').replace(/_/g, ' ')}).
+          </p>
+        </Note>
+      )
+    }
     return (
       <Note tone="neutral" heading="Your decision">
         <p className="tw:m-0">
-          You chose {answer.decision === 'allow' ? 'Allow' : 'Deny'}.{' '}
-          {answer.delivered
-            ? 'Decision delivered to the agent.'
-            : 'The decision was not delivered.'}{' '}
-          {answer.resolved
+          You chose {denied ? 'Deny' : 'Allow'}. Decision delivered to the agent.{' '}
+          {approval.resolved
             ? 'The agent has acted on it.'
             : 'Waiting for the agent to act on it; this page updates by itself.'}
         </p>
       </Note>
     )
   }
-  if (!approval) return null
+  if (expired) {
+    return (
+      <Note tone="neutral" heading="No change is waiting">
+        <p className="tw:m-0">The request expired before it was answered.</p>
+      </Note>
+    )
+  }
   return (
     <Note tone="warn" heading="The agent wants to make this change">
       <p className="tw:m-0">
@@ -199,19 +215,24 @@ export function useReportActionPage({
 }): DetailPageProps<ActionEntity> {
   const client = reportActionApi(api)
   const queryClient = useQueryClient()
+  const router = useRouter()
   const [runId, setRunId] = useState<string | undefined>(runParam)
-  const actions = useQuery({
+
+  const adopt = (id: string) => {
+    setRunId(id)
+    const params = new URLSearchParams(window.location.search)
+    params.set('run', id)
+    router.history.replace(
+      `${window.location.pathname}?${params.toString()}${window.location.hash}`,
+    )
+  }
+
+  const list = useQuery({
     queryKey: reportActionKeys.actions(artifactId),
-    queryFn: async (): Promise<ActionEntity> => {
-      const list = await client.actions(artifactId)
-      const action = list.actions.find((a) => a.id === actionId)
-      if (!action || list.version == null) throw new ApiError('No such action', 404)
-      return { artifactId, version: list.version, action }
-    },
+    queryFn: () => client.actions(artifactId),
   })
-  const runKey = reportActionKeys.run(artifactId, runId ?? '')
   const runQuery = useQuery({
-    queryKey: runKey,
+    queryKey: reportActionKeys.run(artifactId, runId ?? ''),
     queryFn: () => client.run(artifactId, runId ?? ''),
     enabled: Boolean(runId),
     refetchInterval: (query) => {
@@ -222,12 +243,36 @@ export function useReportActionPage({
   })
   const run = runQuery.data
 
+  const declared = list.data?.actions.find((a) => a.id === actionId)
+  const headVersion = list.data?.version ?? null
+  let entity: ActionEntity | undefined
+  if (declared && headVersion != null && (!run || run.version === headVersion)) {
+    entity = { artifactId, version: headVersion, declared: true, action: declared }
+  } else if (run) {
+    entity = {
+      artifactId,
+      version: run.version,
+      declared: false,
+      action: { id: actionId, label: run.action_label ?? actionId },
+    }
+  }
+  const pending = !entity && (list.isPending || (Boolean(runId) && runQuery.isPending))
+  const query: QueryLike<ActionEntity> = entity
+    ? { data: entity, isPending: false, isError: false }
+    : pending
+      ? { isPending: true, isError: false }
+      : {
+          isPending: false,
+          isError: true,
+          error: list.error ?? runQuery.error ?? new ApiError('No such action', 404),
+        }
+
   const prepare = useMutation({
-    mutationFn: (entity: ActionEntity) =>
-      client.prepare(artifactId, actionId, entity.version, results),
+    mutationFn: (target: ActionEntity) =>
+      client.prepare(artifactId, actionId, target.version, results),
     onSuccess: (out) => {
       queryClient.setQueryData(reportActionKeys.run(artifactId, out.run.id), out.run)
-      setRunId(out.run.id)
+      adopt(out.run.id)
     },
     onError: (error) => {
       toast.error(errorText(error))
@@ -241,14 +286,31 @@ export function useReportActionPage({
       client.confirm(artifactId, target.id, target.payload_hash ?? ''),
     onSuccess: (out) => {
       queryClient.setQueryData(reportActionKeys.run(artifactId, out.run.id), out.run)
+      adopt(out.run.id)
     },
     onError: (error) => toast.error(errorText(error)),
   })
 
-  const sections = (entity: ActionEntity): DetailSection[] => {
-    const { action } = entity
-    const out: DetailSection[] = [
-      {
+  const prepareButton = (target: ActionEntity, label: string) => (
+    <Button
+      type="button"
+      disabled={
+        !target.declared ||
+        !target.action.runnable ||
+        !target.action.template_current ||
+        prepare.isPending
+      }
+      onClick={() => prepare.mutate(target)}
+    >
+      {label}
+    </Button>
+  )
+
+  const sections = (target: ActionEntity): DetailSection[] => {
+    const { action } = target
+    const out: DetailSection[] = []
+    if (target.declared) {
+      out.push({
         id: 'agent',
         title: 'The agent and what it may do',
         body: !action.runnable ? (
@@ -270,10 +332,20 @@ export function useReportActionPage({
             <ToolList tools={action.tools ?? []} />
           </div>
         ),
-      },
-    ]
-    const fresh = !run || run.status === 'expired' || (TERMINAL.includes(run.status) && !run.mine)
-    if (fresh || !run) {
+      })
+    } else {
+      out.push({
+        id: 'agent',
+        title: 'This run',
+        body: (
+          <p className="tw:m-0">
+            This run used version {target.version} of the report. The current version no longer
+            declares this action, so it cannot be started again from here.
+          </p>
+        ),
+      })
+    }
+    if (!run || run.status === 'expired') {
       out.push({
         id: 'prepare',
         title: 'Numbers it will use',
@@ -284,67 +356,62 @@ export function useReportActionPage({
               runs until you confirm.
             </p>
             {run?.status === 'expired' ? <p className="tw:m-0">{OUTCOME_TEXT.expired}</p> : null}
-            <div>
-              <Button
-                type="button"
-                disabled={!action.runnable || !action.template_current || prepare.isPending}
-                onClick={() => prepare.mutate(entity)}
-              >
-                Prepare
-              </Button>
-            </div>
+            <div>{prepareButton(target, 'Prepare')}</div>
           </div>
         ),
       })
       return out
     }
-    if (run.payload_withheld) {
-      out.push({
-        id: 'task',
-        title: 'Task',
-        body: (
-          <p className="tw:m-0">
-            The task is not shown because the numbers behind it are not available to you right now.
-          </p>
-        ),
-      })
-    } else {
-      out.push({
-        id: 'task',
-        title: 'Frozen task',
-        body: (
-          <div className="tw:flex tw:flex-col tw:gap-2">
-            <pre className={PRE}>{run.task}</pre>
-            {inputsOf(run).map((input) => (
-              <FactList
-                key={input.alias}
-                facts={[
-                  { label: 'Input', value: `${input.alias} (query ${input.query})` },
-                  { label: 'Computed', value: when(input.computed_at) },
-                  {
-                    label: 'Rows',
-                    value: input.truncated
-                      ? `${input.shown_rows} of ${input.row_count} shown to the agent (truncated)`
-                      : `${input.shown_rows} of ${input.row_count}`,
-                    tone: input.truncated ? 'warn' : undefined,
-                  },
-                  {
-                    label: 'Verification',
-                    value: input.verification
-                      ? `${input.verification.status}${input.verification.reason ? ` (${input.verification.reason.replace(/_/g, ' ')})` : ''}`
-                      : 'not recorded',
-                    tone:
-                      input.verification?.status === 'verified' ||
-                      input.verification?.status === 'verified_narrowed'
-                        ? undefined
-                        : 'warn',
-                  },
-                ]}
-              />
-            ))}
-          </div>
-        ),
-      })
+    if (run.mine) {
+      if (run.payload_withheld) {
+        out.push({
+          id: 'task',
+          title: 'Task',
+          body: (
+            <p className="tw:m-0">
+              The task is not shown because the numbers behind it are not available to you right
+              now.
+            </p>
+          ),
+        })
+      } else {
+        out.push({
+          id: 'task',
+          title: 'Frozen task',
+          body: (
+            <div className="tw:flex tw:flex-col tw:gap-2">
+              <pre className={PRE}>{run.task}</pre>
+              {inputsOf(run).map((input) => (
+                <FactList
+                  key={input.alias}
+                  facts={[
+                    { label: 'Input', value: `${input.alias} (query ${input.query})` },
+                    { label: 'Computed', value: when(input.computed_at) },
+                    {
+                      label: 'Rows',
+                      value: input.truncated
+                        ? `${input.shown_rows} of ${input.row_count} shown to the agent (truncated)`
+                        : `${input.shown_rows} of ${input.row_count}`,
+                      tone: input.truncated ? 'warn' : undefined,
+                    },
+                    {
+                      label: 'Verification',
+                      value: input.verification
+                        ? `${input.verification.status}${input.verification.reason ? ` (${input.verification.reason.replace(/_/g, ' ')})` : ''}`
+                        : 'not recorded',
+                      tone:
+                        input.verification?.status === 'verified' ||
+                        input.verification?.status === 'verified_narrowed'
+                          ? undefined
+                          : 'warn',
+                    },
+                  ]}
+                />
+              ))}
+            </div>
+          ),
+        })
+      }
     }
     if (run.status === 'prepared') {
       out.push({
@@ -367,8 +434,8 @@ export function useReportActionPage({
               <Button
                 type="button"
                 variant="secondary"
-                disabled={prepare.isPending}
-                onClick={() => prepare.mutate(entity)}
+                disabled={prepare.isPending || !target.declared}
+                onClick={() => prepare.mutate(target)}
               >
                 Prepare again
               </Button>
@@ -376,39 +443,42 @@ export function useReportActionPage({
           </div>
         ),
       })
-    } else {
-      out.push({
-        id: 'run',
-        title: STATUS_TEXT[run.status] ?? run.status,
-        body: (
-          <div className="tw:flex tw:flex-col tw:gap-2">
-            {run.status === RUNNING ? (
-              <>
-                <p className="tw:m-0">
-                  The agent is working. This page updates by itself; you can close it and Agnes
-                  notifies you when the action ends.
-                </p>
-                {run.mine ? <ApprovalCard run={run} api={api} artifactId={artifactId} /> : null}
-              </>
-            ) : (
-              <Outcome run={run} />
-            )}
-            {!run.mine ? (
-              <p className="tw:m-0">This run was started by someone else with the same numbers.</p>
-            ) : null}
-          </div>
-        ),
-      })
+      return out
     }
+    out.push({
+      id: 'run',
+      title: STATUS_TEXT[run.status] ?? run.status,
+      body: (
+        <div className="tw:flex tw:flex-col tw:gap-2">
+          {run.status === RUNNING ? (
+            <>
+              <p className="tw:m-0">
+                The agent is working. This page updates by itself; you can close it and Agnes
+                notifies you when the action ends.
+              </p>
+              {run.mine ? <ApprovalCard run={run} api={api} artifactId={artifactId} /> : null}
+            </>
+          ) : (
+            <Outcome run={run} />
+          )}
+          {!run.mine ? (
+            <p className="tw:m-0">This run was started by someone else with the same numbers.</p>
+          ) : null}
+          {RELEASED.includes(run.status) && target.declared ? (
+            <div>{prepareButton(target, 'Prepare again')}</div>
+          ) : null}
+        </div>
+      ),
+    })
     return out
   }
 
   return {
-    query: actions,
-    header: (entity) => ({
+    query,
+    header: (target) => ({
       eyebrow: 'Report action',
-      title: entity.action.label,
-      subtitle: `Version ${entity.version} of the report`,
+      title: target.action.label,
+      subtitle: `Version ${target.version} of the report`,
       back: { href: `/artifacts/${artifactId}`, label: 'Report' },
       status: run ? { label: STATUS_TEXT[run.status] ?? run.status } : undefined,
     }),

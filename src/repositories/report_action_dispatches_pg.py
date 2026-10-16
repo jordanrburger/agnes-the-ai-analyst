@@ -42,6 +42,12 @@ class ReportActionDispatchesPgRepository:
             {"r": run_id, "st": list(OPEN_STATES), "now": _now()},
         )
 
+    def latest_for_run(self, run_id: str) -> dict[str, Any] | None:
+        return self._one(
+            "SELECT * FROM report_action_dispatches WHERE run_id = :r ORDER BY created_at DESC LIMIT 1",
+            {"r": run_id},
+        )
+
     def register_pending(
         self,
         *,

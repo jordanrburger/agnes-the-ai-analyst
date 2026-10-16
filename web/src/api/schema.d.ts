@@ -31887,6 +31887,8 @@ export interface components {
         ActionRun: {
             /** Action Id */
             action_id: string;
+            /** Action Label */
+            action_label?: string | null;
             /** Agent */
             agent?: {
                 [key: string]: unknown;

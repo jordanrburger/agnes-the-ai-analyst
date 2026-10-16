@@ -11,7 +11,8 @@ export type ApprovalAnswer = components['schemas']['ApprovalAnswerOut']
 export interface ActionEntity {
   artifactId: string
   version: number
-  action: ActionDeclaration
+  declared: boolean
+  action: Pick<ActionDeclaration, 'id' | 'label'> & Partial<ActionDeclaration>
 }
 
 export interface FrozenInput {
@@ -32,6 +33,8 @@ export interface ExternalCall {
   source: string | null
   tool: string | null
   arguments: Record<string, unknown> | null
+  retired_reason: string | null
+  resolved: boolean
 }
 
 export const reportActionKeys = {
@@ -104,4 +107,4 @@ export function resultsFromSearch(search: string): Record<string, string> {
 }
 
 export const RUNNING = 'running'
-export const TERMINAL = ['succeeded', 'failed', 'unknown', 'cancelled', 'expired']
+export const RELEASED = ['failed', 'cancelled', 'expired']

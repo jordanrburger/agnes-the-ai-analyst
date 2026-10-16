@@ -381,6 +381,16 @@ def settle_failed_start(run_id: str) -> str | None:
     return "failed"
 
 
+def _frozen_label(run: dict[str, Any]) -> str | None:
+    from src.repositories import artifacts_repo
+
+    version = artifacts_repo().get_version(run["artifact_id"], int(run["version_number"])) or {}
+    for action in version.get("actions") or []:
+        if action.get("id") == run["action_id"]:
+            return str(action.get("label") or "") or None
+    return None
+
+
 def status(artifact: dict, reader: dict, run_id: str, http_request: Any = None) -> dict[str, Any]:
     repo = _repo()
     run = repo.get(run_id)
@@ -392,6 +402,7 @@ def status(artifact: dict, reader: dict, run_id: str, http_request: Any = None) 
     reveal = not owner or payload_allowed(artifact, reader, http_request)
     settled = _settle(repo, run)
     out = view(settled, owner=owner, reveal=reveal)
+    out["action_label"] = _frozen_label(settled)
     if owner and reveal and settled["status"] == "running":
         from src.artifacts import action_dispatch
 

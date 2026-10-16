@@ -868,16 +868,24 @@
   window.customElements.define("agnes-action", class extends HTMLElement {
     connectedCallback() {
       installStyle();
-      var href = actionHref(this);
-      if (!href) {
-        this.hidden = true;
-        return;
+      var self = this;
+      function draw() {
+        var href = actionHref(self);
+        if (!href) { return false; }
+        var link = node("a", "agnes-action-link", attr(self, "label") || "Open action");
+        link.href = href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        replace(self, link);
+        self.hidden = false;
+        return true;
       }
-      var link = node("a", "agnes-action-link", attr(this, "label") || "Open action");
-      link.href = href;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      replace(this, link);
+      if (draw()) { return; }
+      self.hidden = true;
+      function retry() { draw(); }
+      document.addEventListener("agnes:data", retry, { once: true });
+      document.addEventListener("DOMContentLoaded", retry, { once: true });
+      window.addEventListener("load", retry, { once: true });
     }
   });
 
