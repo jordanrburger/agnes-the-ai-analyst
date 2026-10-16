@@ -20,10 +20,12 @@ def remove_connection_state(connection: dict[str, Any]) -> list[str]:
 
 def purge_connection_state(connection_id: str) -> None:
     from src.repositories import sharepoint_acl_repo, sharepoint_crawl_items_repo, sharepoint_state_repo
+    from src.sharepoint_access.readability_cache import publish_invalidation
 
     sharepoint_acl_repo().purge_connection(connection_id)
     sharepoint_crawl_items_repo().delete_connection(connection_id)
     sharepoint_state_repo().delete_connection(connection_id)
+    publish_invalidation()
 
 
 def prune_removed_connections() -> list[str]:
@@ -56,10 +58,10 @@ def _retire_collections(connection_id: str, config: dict[str, Any]) -> list[str]
     for collection_id in connection_collection_ids(config):
         if collection_id in routed_elsewhere or file_corpora_repo().get(collection_id) is None:
             continue
-        _schedule_derived_purge(collection_id)
-        file_corpora_repo().soft_delete(collection_id)
         for grant in grants.list_all(resource_type=ResourceType.COLLECTION.value):
             if grant.get("resource_id") == collection_id and (grant.get("assigned_by") or "") == ACL_SYNC_SENTINEL:
                 grants.delete(grant["id"])
+        _schedule_derived_purge(collection_id)
+        file_corpora_repo().soft_delete(collection_id)
         retired.append(collection_id)
     return retired
