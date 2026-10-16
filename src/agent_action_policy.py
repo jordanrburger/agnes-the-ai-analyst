@@ -88,6 +88,35 @@ def _describe(rule: Mapping[str, Any]) -> str:
     return "must be one of " + ", ".join(repr(v) for v in rule[ALLOWED])
 
 
+_JSON_TYPES = {
+    "string": lambda v: isinstance(v, str),
+    "boolean": lambda v: isinstance(v, bool),
+    "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+    "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+}
+
+
+def schema_mismatch(name: str, schema: Any, constraint: Mapping[str, Any]) -> str | None:
+    if not isinstance(schema, Mapping):
+        return None
+    values = [constraint[FIXED]] if FIXED in constraint else list(constraint[ALLOWED])
+    declared = schema.get("type")
+    types = [declared] if isinstance(declared, str) else [t for t in declared or [] if isinstance(t, str)]
+    if types:
+        checks = [_JSON_TYPES[t] for t in types if t in _JSON_TYPES]
+        if not checks:
+            return f"argument {name!r} has type {'/'.join(types)} and cannot be constrained to a single value"
+        for value in values:
+            if not any(check(value) for check in checks):
+                return f"argument {name!r} expects {'/'.join(types)}, got {value!r}"
+    enum = schema.get("enum")
+    if isinstance(enum, list):
+        for value in values:
+            if not any(_same_value(value, option) for option in enum):
+                return f"argument {name!r} accepts only {', '.join(repr(o) for o in enum)}, got {value!r}"
+    return None
+
+
 def argument_violation(constraints: Mapping[str, Mapping[str, Any]], arguments: Mapping[str, Any]) -> str | None:
     for name, rule in constraints.items():
         if name not in arguments:

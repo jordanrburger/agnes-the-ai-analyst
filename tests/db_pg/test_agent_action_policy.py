@@ -230,6 +230,79 @@ class TestPolicyApi:
         )
         assert empty.status_code == 422, empty.text
 
+    def test_a_value_of_the_wrong_type_for_the_argument_is_refused(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import tool_registry_repo
+
+        client, token = _client("pg", tmp_path, monkeypatch, pg_engine)
+        tool = _tool(uuid.uuid4().hex[:6])
+        tool_registry_repo().upsert(
+            tool_id=tool["tool_id"],
+            source_id=tool["source_id"],
+            original_name="create",
+            exposed_name="create_x",
+            mode="passthrough",
+            description="tool",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "limit": {"type": "integer"},
+                    "channel": {"type": "string"},
+                    "priority": {"type": "string", "enum": ["low", "high"]},
+                    "labels": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+        )
+        agent_id = client.post("/api/v1/agents", json={"name": "N"}, headers=_auth(token)).json()["id"]
+
+        def put(constraints):
+            return client.put(
+                f"/api/v1/agents/{agent_id}",
+                json={"action_policy": {tool["tool_id"]: constraints}},
+                headers=_auth(token),
+            )
+
+        for bad in (
+            {"limit": {"fixed": "5"}},
+            {"limit": {"fixed": 2.5}},
+            {"limit": {"fixed": True}},
+            {"channel": {"allowed": ["C1", 7]}},
+            {"priority": {"fixed": "medium"}},
+            {"labels": {"fixed": "bug"}},
+        ):
+            resp = put(bad)
+            assert resp.status_code == 422, (bad, resp.text)
+            assert resp.json()["detail"]["code"] == "action_argument_type_mismatch", resp.text
+        good = {"limit": {"fixed": 5}, "channel": {"allowed": ["C1", "C2"]}, "priority": {"fixed": "high"}}
+        assert put(good).status_code == 200
+
+    def test_the_action_tools_list_shows_reachable_tools_to_the_owner_only(self, tmp_path, monkeypatch, pg_engine):
+        from app.auth.jwt import create_access_token
+        from src.repositories import tool_registry_repo, users_repo
+
+        client, token = _client("pg", tmp_path, monkeypatch, pg_engine)
+        tool = _tool(uuid.uuid4().hex[:6])
+        tool_registry_repo().upsert(
+            tool_id=tool["tool_id"],
+            source_id=tool["source_id"],
+            original_name="create",
+            exposed_name="create_x",
+            mode="passthrough",
+            description="tool",
+            mutating=True,
+            input_schema={"type": "object", "properties": {"channel": {"type": "string"}}},
+        )
+        agent_id = client.post("/api/v1/agents", json={"name": "N"}, headers=_auth(token)).json()["id"]
+        listed = client.get(f"/api/v1/agents/{agent_id}/action-tools", headers=_auth(token))
+        assert listed.status_code == 200, listed.text
+        row = next(t for t in listed.json()["tools"] if t["tool_id"] == tool["tool_id"])
+        assert row["mutating"] is True
+        assert row["input_schema"]["properties"] == {"channel": {"type": "string"}}
+
+        users_repo().create(id="other1", email="other@test.com", name="Other")
+        other = create_access_token("other1", "other@test.com")
+        refused = client.get(f"/api/v1/agents/{agent_id}/action-tools", headers=_auth(other))
+        assert refused.status_code == 404, refused.text
+
     def test_duckdb_answers_the_typed_501(self, tmp_path, monkeypatch, pg_engine):
         client, token = _client("duckdb", tmp_path, monkeypatch, pg_engine)
         agent_id = client.post("/api/v1/agents", json={"name": "N"}, headers=_auth(token)).json()["id"]
