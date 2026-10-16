@@ -2011,6 +2011,8 @@ export interface paths {
          * @description ``{provider, default_model, current_model, models: [{id, label}],
          *     source}`` — live from the provider where it can list its models,
          *     otherwise (Vertex, or a failed listing) ``source: "curated"``.
+         *     ``via=chat`` lists what the chat model access (``chat.llm``) can call
+         *     instead of the ``ai:`` block.
          */
         get: operations["code_review_models_api_admin_artifacts_code_review_models_get"];
         put?: never;
@@ -60253,7 +60255,9 @@ export interface operations {
     };
     code_review_models_api_admin_artifacts_code_review_models_get: {
         parameters: {
-            query?: never;
+            query?: {
+                via?: "ai" | "chat";
+            };
             header?: {
                 authorization?: string | null;
             };

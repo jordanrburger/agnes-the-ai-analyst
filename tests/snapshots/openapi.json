@@ -84447,9 +84447,23 @@
     },
     "/api/admin/artifacts/code-review/models": {
       "get": {
-        "description": "``{provider, default_model, current_model, models: [{id, label}],\nsource}`` \u2014 live from the provider where it can list its models,\notherwise (Vertex, or a failed listing) ``source: \"curated\"``.",
+        "description": "``{provider, default_model, current_model, models: [{id, label}],\nsource}`` \u2014 live from the provider where it can list its models,\notherwise (Vertex, or a failed listing) ``source: \"curated\"``.\n``via=chat`` lists what the chat model access (``chat.llm``) can call\ninstead of the ``ai:`` block.",
         "operationId": "code_review_models_api_admin_artifacts_code_review_models_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "via",
+            "required": false,
+            "schema": {
+              "default": "ai",
+              "enum": [
+                "ai",
+                "chat"
+              ],
+              "title": "Via",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",

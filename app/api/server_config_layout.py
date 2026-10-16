@@ -3099,6 +3099,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Personal artifact agent",
         "tier": "advanced",
         "help": "Model every personal agent uses for its background wakes. Chat with the agent uses the instance default model.",
+        "control": "model",
     },
     "personal_agent.autonomous_budget_usd": {
         "label": "Personal agent monthly budget",

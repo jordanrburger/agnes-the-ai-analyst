@@ -858,6 +858,39 @@ def available_models() -> dict:
     }
 
 
+def available_chat_models() -> dict:
+    """Same shape as :func:`available_models`, for the chat model access
+    (``chat.llm``) that the personal agent's wakes call through."""
+    from types import SimpleNamespace
+
+    from app.instance_config import get_value
+    from src.llm_client_select import build_messages_client, instance_credentials
+
+    current = str(get_value("personal_agent", "model", default="") or "")
+    curated = {
+        "provider": None,
+        "default_model": current or None,
+        "current_model": current,
+        "models": _curated_models(),
+        "source": "curated",
+    }
+    try:
+        credentials = instance_credentials()
+        client, _ = build_messages_client(
+            current or "claude-haiku-5-5", credentials, timeout=LIST_MODELS_TIMEOUT_SECONDS, max_retries=0
+        )
+    except Exception:  # noqa: BLE001 - "no provider" is an answer
+        return curated
+    provider = "vertex" if credentials.vertex is not None else "anthropic"
+    live = _live_models(SimpleNamespace(_client=client), provider)
+    return {
+        **curated,
+        "provider": provider,
+        "models": live if live is not None else curated["models"],
+        "source": "provider" if live is not None else "curated",
+    }
+
+
 def _clip(value: Any) -> str:
     text = " ".join(str(value or "").split())
     return text if len(text) <= _MAX_FIELD else text[: _MAX_FIELD - 1] + "…"
