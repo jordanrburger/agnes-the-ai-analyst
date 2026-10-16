@@ -6346,6 +6346,21 @@ button.resource-chip:active {
   min-width: 0;
 }
 
+.source-card__status {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+  text-align: right;
+}
+
+.source-card__reason {
+  color: var(--ds-text-secondary);
+  font-size: 12px;
+}
+
 .source-card__name {
   overflow-wrap: anywhere;
   color: var(--ds-text-primary);

@@ -1,14 +1,9 @@
 import { Button } from '@keboola/design'
-import { useId, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { FactStrip, type StripFact } from './FactStrip'
 import { LogoOrMonogram } from './LogoOrMonogram'
 import { StatusMark } from './StatusMark'
-import type { StatusTone } from './statusWords'
-
-export interface SourceCardStatus {
-  tone: StatusTone
-  label?: string
-}
+import { SETTLED_TONES, type StatusTone } from './statusWords'
 
 export interface SourceCardNextStep {
   text: ReactNode
@@ -22,24 +17,38 @@ export interface SourceCardProps {
   href: string
   kind: string
   logo?: { src?: string | null; seed?: string }
-  status?: SourceCardStatus
+  status?: StatusTone
+  reason?: string
   pipeline: StripFact[]
   next?: SourceCardNextStep
 }
 
-export function SourceCard({ name, href, kind, logo, status, pipeline, next }: SourceCardProps) {
-  const id = useId()
+export function SourceCard({
+  name,
+  href,
+  kind,
+  logo,
+  status,
+  reason,
+  pipeline,
+  next,
+}: SourceCardProps) {
   return (
-    <article className="source-card" aria-labelledby={`${id}-name`}>
+    <div className="source-card">
       <div className="source-card__head">
         <LogoOrMonogram name={name} src={logo?.src} seed={logo?.seed} size={32} />
         <div className="source-card__title">
-          <a className="source-card__name" href={href} id={`${id}-name`} data-card-title="">
+          <a className="source-card__name" href={href} data-card-title="">
             {name}
           </a>
           <span className="source-card__kind">{kind}</span>
         </div>
-        {status && <StatusMark tone={status.tone} label={status.label} quiet />}
+        {status && !SETTLED_TONES.has(status) && (
+          <span className="source-card__status">
+            <StatusMark tone={status} />
+            {reason && <span className="source-card__reason">{reason}</span>}
+          </span>
+        )}
       </div>
       <FactStrip facts={pipeline} label={`${name} pipeline`} />
       {next && (
@@ -57,6 +66,6 @@ export function SourceCard({ name, href, kind, logo, status, pipeline, next }: S
           </span>
         </div>
       )}
-    </article>
+    </div>
   )
 }

@@ -1,65 +1,41 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { SourceCard } from './SourceCard'
+import { STATUS_WORDS } from './statusWords'
 
+const source = { name: 'Sales warehouse', href: '/admin/data-sources/kbc-1', kind: 'Keboola' }
 const pipeline = [
   { label: 'Tables', value: '12 registered' },
   { label: 'Sync', value: '2 failing' },
 ]
 
 describe('SourceCard', () => {
-  it('names the source as a link and shows its pipeline and problem status', () => {
-    render(
-      <SourceCard
-        name="Sales warehouse"
-        href="/admin/data-sources/kbc-1"
-        kind="Keboola"
-        status={{ tone: 'failed', label: '2 failing syncs' }}
-        pipeline={pipeline}
-      />,
-    )
-    const card = screen.getByRole('article', { name: 'Sales warehouse' })
-    expect(within(card).getByRole('link', { name: 'Sales warehouse' })).toHaveAttribute(
-      'href',
-      '/admin/data-sources/kbc-1',
-    )
-    expect(within(card).getByText('2 failing syncs')).toBeInTheDocument()
-    expect(within(card).getByLabelText('Sales warehouse pipeline')).toBeInTheDocument()
+  it('links the source and shows its problem with the shared status word and its reason', () => {
+    render(<SourceCard {...source} status="failed" reason="2 failing syncs" pipeline={pipeline} />)
+    expect(screen.getByRole('link', { name: source.name })).toHaveAttribute('href', source.href)
+    expect(screen.getByText(STATUS_WORDS.failed)).toBeInTheDocument()
+    expect(screen.getByText('2 failing syncs')).toBeInTheDocument()
+    expect(screen.getByLabelText(`${source.name} pipeline`)).toBeInTheDocument()
   })
 
-  it('stays quiet when the source is healthy', () => {
-    render(
-      <SourceCard
-        name="Sales warehouse"
-        href="/x"
-        kind="Keboola"
-        status={{ tone: 'ready', label: 'Healthy' }}
-        pipeline={pipeline}
-      />,
-    )
+  it('shows no status or reason for a healthy source', () => {
+    render(<SourceCard {...source} status="ready" reason="Healthy" pipeline={pipeline} />)
+    expect(screen.queryByText(STATUS_WORDS.ready)).not.toBeInTheDocument()
     expect(screen.queryByText('Healthy')).not.toBeInTheDocument()
   })
 
-  it('offers the next step with its action and verify link', () => {
-    render(
-      <SourceCard
-        name="Sales warehouse"
-        href="/x"
-        kind="Keboola"
-        status={{ tone: 'needs-you', label: 'Reaches nobody' }}
-        pipeline={pipeline}
-        next={{
-          text: '12 tables reach nobody yet.',
-          cta: 'Bundle into a data package',
-          href: '/admin/packages/new',
-          verify: { label: 'Preview a Library', href: '/admin/access?lens=simulate' },
-        }}
-      />,
-    )
-    expect(screen.getByRole('link', { name: 'Bundle into a data package' })).toHaveAttribute(
+  it('offers the next step as a link with a verify link', () => {
+    const next = {
+      text: 'Tables reach nobody yet.',
+      cta: 'Bundle into a data package',
+      href: '/admin/packages/new',
+      verify: { label: 'Preview a Library', href: '/admin/access?lens=simulate' },
+    }
+    render(<SourceCard {...source} status="needs-you" pipeline={pipeline} next={next} />)
+    expect(screen.getByRole('link', { name: next.cta })).toHaveAttribute('href', next.href)
+    expect(screen.getByRole('link', { name: next.verify.label })).toHaveAttribute(
       'href',
-      '/admin/packages/new',
+      next.verify.href,
     )
-    expect(screen.getByRole('link', { name: 'Preview a Library' })).toBeInTheDocument()
   })
 })

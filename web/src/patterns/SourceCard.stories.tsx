@@ -17,7 +17,7 @@ const meta = {
     name: 'Sales warehouse',
     href: '#',
     kind: 'Keboola',
-    status: { tone: 'ready', label: 'Healthy' },
+    status: 'ready',
     pipeline: [
       { label: 'Tables', value: '12 registered' },
       { label: 'Sync', value: '✓ 14 min ago' },
@@ -33,7 +33,8 @@ export const Healthy: Story = {}
 
 export const ReachesNobody: Story = {
   args: {
-    status: { tone: 'needs-you', label: 'Reaches nobody' },
+    status: 'needs-you',
+    reason: 'Reaches nobody',
     pipeline: [
       { label: 'Tables', value: '12 registered' },
       { label: 'Sync', value: '✓ 2 h ago' },
@@ -52,7 +53,8 @@ export const NoTablesYet: Story = {
   args: {
     name: 'Marketing BigQuery',
     kind: 'BigQuery',
-    status: { tone: 'needs-you', label: 'No tables yet' },
+    status: 'needs-you',
+    reason: 'No tables yet',
     pipeline: [
       { label: 'Tables', value: 'No tables yet' },
       { label: 'Cost guard', value: '5 GiB scan · 10 GiB materialize' },
@@ -69,7 +71,8 @@ export const Stalled: Story = {
   args: {
     name: 'Team documents',
     kind: 'SharePoint',
-    status: { tone: 'stuck', label: 'Stalled' },
+    status: 'stuck',
+    reason: 'Stalled',
     pipeline: [
       { label: 'Indexed', value: '1,204 documents' },
       { label: 'Last run', value: 'Started 3 h ago', hint: 'No progress for 40 minutes' },
@@ -82,7 +85,8 @@ export const CertificateExpired: Story = {
   args: {
     name: 'Team documents',
     kind: 'SharePoint',
-    status: { tone: 'failed', label: 'Certificate expired' },
+    status: 'failed',
+    reason: 'Certificate expired',
     pipeline: [
       { label: 'Indexed', value: '1,204 documents' },
       { label: 'Last run', value: 'Failed yesterday' },
@@ -98,6 +102,6 @@ export const CertificateExpired: Story = {
 
 export const Running: Story = {
   args: {
-    status: { tone: 'running' },
+    status: 'running',
   },
 }
