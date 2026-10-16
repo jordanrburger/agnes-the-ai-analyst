@@ -644,8 +644,6 @@ class IssueReportsPgRepository:
     ) -> dict[str, Any]:
         """Apply one inbound snapshot from the external tracker, atomically.
 
-        ``reason`` is ``"applied"``, ``"stale"`` or ``"unknown_issue"``.
-
         **Removals apply whatever the fence decides**, and last, after this
         snapshot's own comments are in. A removal is monotonic — the tracker
         never gives a deleted id back — so there is no ordering for the fence
@@ -696,7 +694,7 @@ class IssueReportsPgRepository:
                     issue_id,
                     external_key or "unnamed",
                 )
-                return {**self._not_applied("stale"), "ignored": "resolved_unlinked", "linked_key": None}
+                return self._not_applied("resolved_unlinked")
             if prior_key is not None and external_key is not None and external_key != prior_key:
                 logger.warning(
                     "support change for %s from %s ignored: the report is linked to %s",
@@ -704,7 +702,7 @@ class IssueReportsPgRepository:
                     external_key,
                     prior_key,
                 )
-                return {**self._not_applied("stale"), "ignored": "other_ticket", "linked_key": prior_key}
+                return self._not_applied("other_ticket", linked_key=prior_key)
             previous = (
                 {"status": prior["status"], "replies_closed": prior["external_replies_closed"]} if prior else None
             )
@@ -789,10 +787,11 @@ class IssueReportsPgRepository:
         return outcome
 
     @staticmethod
-    def _not_applied(reason: str) -> dict[str, Any]:
+    def _not_applied(reason: str, *, linked_key: str | None = None) -> dict[str, Any]:
         return {
             "applied": False,
             "reason": reason,
+            "linked_key": linked_key,
             "comments_added": 0,
             "attachments_added": 0,
             "last_new_support_comment_id": None,

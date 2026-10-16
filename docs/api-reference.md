@@ -4832,6 +4832,7 @@ and listed:
   "applied": 2, "stale": 0, "unknown": 0, "conflicts": 0,
   "comments_added": 1, "attachments_added": 0, "attachments_removed": 0,
   "rejected": 1,
+  "ignored_changes": [],
   "rejected_changes": [
     {
       "index": 1,
@@ -4870,17 +4871,19 @@ and listed:
   flag or without: bad JSON, a wrong or missing `contract_version`,
   `changes` not a list, `per_change_results` not a JSON boolean (`400
   invalid_payload`), auth (`401`/`503`) and size (`413`). `409
-  apply_conflict` is unchanged and carries `rejected` and
-  `rejected_changes` too.
+  apply_conflict` is unchanged and carries `rejected`,
+  `rejected_changes` and `ignored_changes` too.
 - The same answer carries `ignored_changes`: every valid change that applied
   nothing because the report would not take it (below). Each entry has
-  `index`, the change's `issue_id` and `issue_key`, `reason` and
-  `linked_key`. `reason` is `other_ticket` (the report is linked to the key
-  in `linked_key`) or `resolved_unlinked` (the report was resolved here while
-  it had no key; `linked_key` is `null`). Such a change is also counted in
-  `stale` and leaves `ok` alone. Re-sending it changes nothing, so a sender
-  should surface it rather than retry, and should treat an unknown `reason`
-  the same way. An instance older than this list does not send it.
+  `index`, the change's `issue_id`, its `issue_key` as stored (trimmed, or
+  `null` when the change had none), `reason` and `linked_key`. `reason` is
+  `other_ticket` (the report is linked to the key in `linked_key`) or
+  `resolved_unlinked` (the report was resolved here while it had no key;
+  `linked_key` is `null`). Such a change is also counted in `stale` and
+  leaves `ok` alone. Re-sending it changes nothing while the report stays as
+  it is, so a sender should surface it to a person rather than retry, and
+  treat an unknown `reason` the same way. After an unlink, the next push of
+  that ticket links it. An instance older than this list does not send it.
 - Deploy order does not matter. An instance older than the flag ignores an
   envelope key it does not know and answers `400` for the whole batch as
   before, which the sender already treats as "nothing landed". A sender that

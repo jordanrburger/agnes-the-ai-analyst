@@ -563,13 +563,13 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             unknown += 1
         else:
             stale += 1
-            if "ignored" in result:
+            if result["reason"] != "stale":
                 ignored.append(
                     {
                         "index": index,
                         "issue_id": change["issue_id"],
                         "issue_key": change["external_key"],
-                        "reason": result["ignored"],
+                        "reason": result["reason"],
                         "linked_key": result["linked_key"],
                     }
                 )
