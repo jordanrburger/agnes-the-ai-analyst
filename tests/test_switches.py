@@ -548,3 +548,18 @@ class TestChatUserMemorySwitch:
         sw = get_switch("chat_user_memory")
         assert sw.config_keys == ("features", "chat_user_memory")
         assert (sw.default, sw.kind, sw.effect, sw.editable, sw.env_var) == (False, "bool", "live", True, "")
+
+
+def test_native_agent_runtime_is_a_registered_live_switch():
+    """The OpenAI broker and key-admin routes are gated on
+    ``features.native_agent_runtime``; an on/off knob an admin flips per
+    instance is a Switch (docs/feature-flags.md), not a bare config key."""
+    from app.switches import SWITCHES
+
+    switch = {s.name: s for s in SWITCHES}["native_agent_runtime"]
+    assert switch.config_keys == ("features", "native_agent_runtime")
+    assert switch.kind == "bool"
+    assert switch.default is False
+    assert switch.effect == "live"
+    assert switch.editable is True
+    assert switch.env_var == ""

@@ -31,9 +31,13 @@ from src.observability import otel
 from src.repositories import chat_session_repo, system_secrets_repo
 
 def require_native_agent_runtime() -> None:
-    from app.instance_config import feature_enabled
+    """Router dependency: the OpenAI harness surfaces exist only where the
+    ``native_agent_runtime`` switch (``features.native_agent_runtime``) is
+    on. Resolved per request through the switch registry, so an admin's
+    save in ``/admin/server-config`` applies to the next call."""
+    from app.switches import switch_value
 
-    if not feature_enabled("features", "native_agent_runtime", default=False):
+    if not switch_value("native_agent_runtime"):
         raise HTTPException(404, detail={"code": "native_agent_runtime_disabled"})
 
 

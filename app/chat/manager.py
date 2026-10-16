@@ -2328,10 +2328,23 @@ class ChatManager:
     async def _terminate_sandbox_verified(self, sandbox_id: str | None) -> bool | None:
         if not sandbox_id:
             return None
+        await self._destroy_sandbox(sandbox_id)
+        return await self._verify_sandbox_terminated(sandbox_id)
+
+    async def _destroy_sandbox(self, sandbox_id: str) -> bool:
+        """Ask the provider to destroy ``sandbox_id``; True when the call
+        itself succeeded. A failure is logged, never raised — whether it
+        matters is the caller's call (a verifying provider answers through
+        :meth:`_verify_sandbox_terminated`; an unverifiable one has only this
+        bit to go on)."""
         try:
             await self._provider.destroy(sandbox_id=sandbox_id)
         except Exception:
             logger.warning("cancel teardown: destroying sandbox %s failed", sandbox_id, exc_info=True)
+            return False
+        return True
+
+    async def _verify_sandbox_terminated(self, sandbox_id: str) -> bool | None:
         verify = getattr(self._provider, "verify_terminated", None)
         if verify is None:
             return None
@@ -10530,13 +10543,15 @@ class ChatManager:
                     if live.current_wait is not None:
                         live.current_wait.cancel()
                         await asyncio.gather(live.current_wait, return_exceptions=True)
-                verified = await self._terminate_sandbox_verified(session.sandbox_id)
+                destroyed = await self._destroy_sandbox(session.sandbox_id)
+                verified = await self._verify_sandbox_terminated(session.sandbox_id)
                 # A provider that declares it cannot verify termination (the
-                # kai-agent engine owns its sandbox lifetime) is released on
-                # the destroy attempt alone, as before verified termination
-                # existed; one that can verify must confirm.
+                # kai-agent engine owns its sandbox lifetime) is released when
+                # its destroy call succeeded; one that can verify must confirm.
+                # Neither releases on a failed destroy: nothing then proves the
+                # sandbox is gone, and the ref stays for a retry.
                 unverifiable = verified is None and getattr(self._provider, "verifies_termination", None) is False
-                if verified is not True and not unverifiable:
+                if not (verified is True or (unverifiable and destroyed)):
                     return False
                 await self._kill_locked(chat_id, reason="sandbox_release", sandbox_destroyed=True)
                 if live is None:

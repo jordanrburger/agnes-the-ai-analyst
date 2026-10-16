@@ -5,13 +5,13 @@ from cryptography.fernet import Fernet
 
 @pytest.fixture(autouse=True)
 def native_runtime_enabled(monkeypatch):
-    from app import instance_config
+    from app import switches
 
-    original = instance_config.feature_enabled
+    original = switches.switch_value
     monkeypatch.setattr(
-        instance_config,
-        "feature_enabled",
-        lambda *keys, **kwargs: True if keys == ("features", "native_agent_runtime") else original(*keys, **kwargs),
+        switches,
+        "switch_value",
+        lambda name: True if name == "native_agent_runtime" else original(name),
     )
 
 
@@ -44,10 +44,10 @@ def test_openai_key_requires_instance_opt_in(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from app import instance_config
+    from app import switches
     from app.api import admin_chat_openai_key
 
-    monkeypatch.setattr(instance_config, "feature_enabled", lambda *keys, **kwargs: False)
+    monkeypatch.setattr(switches, "switch_value", lambda name: False)
     monkeypatch.setattr(admin_chat_openai_key, "system_secrets_repo", lambda: SimpleNamespace(has=lambda key: False))
     monkeypatch.setattr(admin_chat_openai_key, "log_safe", lambda **kwargs: None)
     app = FastAPI()

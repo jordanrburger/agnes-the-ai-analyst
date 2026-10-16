@@ -8064,3 +8064,27 @@ def test_resume_from_row_on_an_engine_provider_prepares_the_co_session_dir_only_
         await mgr.kill(s.id, reason="test_done")
 
     asyncio.run(run())
+
+
+def test_release_allocated_sandbox_refuses_when_an_unverifiable_destroy_raises(tmp_path):
+    """Unverifiable is not fail-open: when the engine provider's own destroy
+    call fails, nothing proves the sandbox is gone, so the release is refused
+    and the ref stays for a retry (the permanent delete reports
+    sandbox_teardown_failed instead of leaking the sandbox)."""
+
+    async def run():
+        mgr = _make_pause_manager(tmp_path)
+
+        class FailingEngineProvider(_EngineShapedProvider):
+            async def destroy(self, *, sandbox_id):
+                raise ConnectionError("engine unreachable")
+
+        mgr._provider = FailingEngineProvider()
+        session = await mgr.create_session(user_email="release@example.test", surface=Surface.WEB)
+        ref = f"kai-engine:{session.id}"
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=ref, runner_pid=0)
+
+        assert await mgr.release_allocated_sandbox(session.id) is False
+        assert mgr._repo.get_session(session.id).sandbox_id == ref
+
+    asyncio.run(run())

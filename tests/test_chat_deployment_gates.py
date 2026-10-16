@@ -501,3 +501,34 @@ def test_a_malformed_proxy_url_refuses_chat_instead_of_aborting_startup(monkeypa
         assert "refusing to spawn ChatManager" in joined, bad
         assert "--profile chat-docker-egress" in joined, bad
         caplog.clear()
+
+
+# ---------------------------------------------------------------------------
+# OpenAI Agents harness is a docker-provider feature
+# ---------------------------------------------------------------------------
+
+
+def test_openai_harness_requires_the_docker_provider(monkeypatch):
+    """``chat.harness=openai-agents`` runs the SDK inside the docker sandbox;
+    the kai-agent engine brings its own harness, so the combination is a
+    misconfiguration the boot gate refuses instead of silently ignoring."""
+    from app.chat.config import ChatConfig
+    from app.main import _chat_harness_ok
+
+    monkeypatch.delenv("TESTING", raising=False)
+    assert _chat_harness_ok(ChatConfig(enabled=True, harness="openai-agents", provider="kai-agent")) is False
+    assert _chat_harness_ok(ChatConfig(enabled=True, harness="openai-agents", provider="docker")) is True
+    assert _chat_harness_ok(ChatConfig(enabled=True, harness="claude-code", provider="kai-agent")) is True
+
+
+def test_anthropic_key_gate_is_skipped_only_for_the_docker_openai_harness(monkeypatch):
+    """The Anthropic key check steps aside for the OpenAI harness — but only
+    where that harness can actually run. A kai-agent instance that merely
+    sets ``chat.harness=openai-agents`` still needs its Anthropic key."""
+    from app.chat.config import ChatConfig
+    from app.main import _chat_anthropic_key_ok
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("TESTING", raising=False)
+    assert _chat_anthropic_key_ok(ChatConfig(enabled=True, harness="openai-agents", provider="kai-agent")) is False
+    assert _chat_anthropic_key_ok(ChatConfig(enabled=True, harness="openai-agents", provider="docker")) is True

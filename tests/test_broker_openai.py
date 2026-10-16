@@ -11,13 +11,13 @@ from app.api.broker_openai import ResponseUsage, prepare_request
 
 @pytest.fixture(autouse=True)
 def native_runtime_enabled(monkeypatch):
-    from app import instance_config
+    from app import switches
 
-    original = instance_config.feature_enabled
+    original = switches.switch_value
     monkeypatch.setattr(
-        instance_config,
-        "feature_enabled",
-        lambda *keys, **kwargs: True if keys == ("features", "native_agent_runtime") else original(*keys, **kwargs),
+        switches,
+        "switch_value",
+        lambda name: True if name == "native_agent_runtime" else original(name),
     )
 
 
@@ -328,10 +328,10 @@ def test_openai_broker_requires_instance_opt_in(monkeypatch, path):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from app import instance_config
+    from app import switches
     from app.api import broker, broker_openai
 
-    monkeypatch.setattr(instance_config, "feature_enabled", lambda *keys, **kwargs: False)
+    monkeypatch.setattr(switches, "switch_value", lambda name: False)
     monkeypatch.setattr(broker_openai, "chat_session_repo", lambda: SimpleNamespace(get_session=lambda session_id: None))
     app = FastAPI()
     app.include_router(broker_openai.router)

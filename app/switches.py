@@ -1512,6 +1512,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="native_agent_runtime",
+        config_keys=("features", "native_agent_runtime"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Serve the OpenAI Agents harness surfaces: the server-side OpenAI broker the native "
+            "chat sandbox relays model calls through (`/api/broker/openai/*`) and the write-only "
+            "admin key route (`/api/admin/chat/openai-key`, `agnes admin openai-key`). Off by "
+            "default: both answer 404 and no OpenAI credential is ever read. Only meaningful "
+            "with `chat.provider: docker` and `chat.harness: openai-agents`; the Claude Agent SDK "
+            "harness needs neither. Read per request, so a save applies to the next model call."
+        ),
+    ),
+    Switch(
         name="mcp_fast_start_windows",
         config_keys=("features", "mcp_fast_start_windows"),
         env_var="AGNES_MCP_FAST_START_WINDOWS",

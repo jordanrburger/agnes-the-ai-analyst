@@ -230,7 +230,13 @@ def _chat_anthropic_key_ok(chat_config) -> bool:
     Returns True when chat is disabled (irrelevant) or when
     ``ANTHROPIC_API_KEY`` is set to a non-empty value; False otherwise.
     """
-    if getattr(chat_config, "harness", "claude-code") == "openai-agents":
+    if (
+        getattr(chat_config, "harness", "claude-code") == "openai-agents"
+        and getattr(chat_config, "provider", "kai-agent") == "docker"
+    ):
+        # The OpenAI harness (docker only — _chat_harness_ok refuses it
+        # elsewhere) calls its model through the vault-held OpenAI key or
+        # Vertex ADC; no Anthropic credential is involved.
         return True
     if not chat_config.enabled:
         return True
@@ -326,6 +332,15 @@ def _chat_harness_ok(chat_config) -> bool:
     from app.chat.harness import APPROVED_HARNESSES
 
     harness = getattr(chat_config, "harness", "claude-code")
+    if harness == "openai-agents" and getattr(chat_config, "provider", "kai-agent") != "docker":
+        # The OpenAI Agents SDK runs INSIDE the docker sandbox; the kai-agent
+        # engine brings its own harness. Refuse the combination rather than
+        # let a kai-agent instance believe it switched harness.
+        logging.getLogger("app.main").error(
+            "chat.harness=openai-agents requires chat.provider=docker (got %r); refusing to spawn ChatManager",
+            getattr(chat_config, "provider", None),
+        )
+        return False
     if harness in APPROVED_HARNESSES:
         return True
     logging.getLogger("app.main").error(
