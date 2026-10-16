@@ -370,8 +370,8 @@ limit; if it messages you too often, tell it in a chat what you want to hear
 about. `agnes personal-agent runs` shows each of its recent wakes,
 how many changes it messaged you about and how many it left alone.
 
-**Your daily digest.** Once a day, at the time you choose (08:00 by default, in
-your time zone once you set one), your agent sends one notification with what it
+**Your daily digest.** Once a day, at the time and in the time zone you choose,
+or your instance's defaults until you choose, your agent sends one notification with what it
 parked for you and a count of the changes it judged not worth a message. Open it
 to read the digest at [Your artifact agent](/me/personal-agent), which also shows
 the agent's state, this month's spend, your rules, its latest wakes and your
@@ -380,8 +380,14 @@ you open it: something you lost access to is only counted as no longer
 available. If the agent left alone a change you wanted to hear about, press
 **Report a missed change** next to it, or run `agnes personal-agent missed
 EVENT_ID`; `agnes personal-agent digests` lists them. Set the digest time and
-time zone on the same page or with `agnes artifact follow settings --digest-time
-08:00 --timezone Europe/Prague`.
+time zone on the same page (clear a field to go back to the instance default),
+with `agnes artifact follow settings --digest-time 11:00 --timezone
+Europe/Prague` (`default` instead of a value goes back to the instance default),
+or just tell your agent in a chat, for example "send me the digest at 11": it
+changes the setting after you approve the change. The same works for following:
+"stop following the Q3 pricing artifact" makes the agent find it, ask which one
+you mean if several match, and unfollow it after you approve; it is not followed
+again automatically until you follow it again.
 
 **Suggested chats.** When a change deserves a deeper look, the agent can offer a
 draft request instead of doing the work itself. The notification then opens a

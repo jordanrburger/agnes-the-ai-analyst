@@ -944,8 +944,9 @@ def _personal_agent_settings(ctx: _Ctx) -> None:
         value = ctx.get(key)
         if isinstance(value, bool):
             ctx.fact(label, "yes" if value else "no")
-    ctx.fact("Digest time", _str(ctx.get("digest_local_time")))
-    ctx.fact("Time zone", _str(ctx.get("timezone")))
+    for label, key in (("Digest time", "digest_local_time"), ("Time zone", "timezone")):
+        value = _str(ctx.get(key))
+        ctx.fact(label, "instance default" if value and value.lower() == "default" else value)
 
 
 def _follow_add(ctx: _Ctx) -> None:
