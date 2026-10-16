@@ -16,6 +16,8 @@ export interface MdNode {
 }
 
 const ATX_HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/
+const SETEXT_UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/
+const NOT_PARAGRAPH_START = /^(?: {4,}|\t|\s*>|\s*[-*+][ \t]|\s*\d+[.)][ \t]|\s*\||\s*<)/
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const CLOSING_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
 const CALLOUT_MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*\n?/i
@@ -64,6 +66,15 @@ export function outlineOf(
 ): ProseHeading[] {
   const headings: ProseHeading[] = []
   let fence: string | null = null
+  let paragraph: { start: number; lines: string[] } | null = null
+  const add = (level: number, line: number, raw: string) => {
+    headings.push({
+      level,
+      line,
+      id: next(raw, headings.length === 0 ? firstId : undefined),
+      text: headingLabel(raw),
+    })
+  }
   source.split('\n').forEach((line, index) => {
     if (fence) {
       const closing = CLOSING_FENCE.exec(line)?.[1]
@@ -73,17 +84,28 @@ export function outlineOf(
     const opening = FENCE.exec(line)?.[1]
     if (opening) {
       fence = opening
+      paragraph = null
+      return
+    }
+    const underline = SETEXT_UNDERLINE.exec(line)?.[1]
+    if (underline && paragraph) {
+      add(underline[0] === '=' ? 1 : 2, paragraph.start, paragraph.lines.join(' '))
+      paragraph = null
       return
     }
     const heading = ATX_HEADING.exec(line)
-    if (!heading) return
-    const raw = heading[2] ?? ''
-    headings.push({
-      level: (heading[1] ?? '').length,
-      line: index + 1,
-      id: next(raw, headings.length === 0 ? firstId : undefined),
-      text: headingLabel(raw),
-    })
+    if (heading) {
+      paragraph = null
+      add((heading[1] ?? '').length, index + 1, heading[2] ?? '')
+      return
+    }
+    if (line.trim() === '') {
+      paragraph = null
+    } else if (paragraph) {
+      paragraph.lines.push(line.trim())
+    } else if (!NOT_PARAGRAPH_START.test(line)) {
+      paragraph = { start: index + 1, lines: [line.trim()] }
+    }
   })
   return headings
 }

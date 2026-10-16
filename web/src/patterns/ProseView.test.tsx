@@ -380,6 +380,23 @@ describe('ProseView — typed blocks', () => {
     expect(screen.getByRole('heading', { name: 'Overview' })).toHaveAttribute('id', 'overview-1')
   })
 
+  it('gives a setext and an ATX heading of the same text different ids across blocks', () => {
+    render(
+      <ProseView<Doc>
+        query={{ data: { title: 'Features', markdown: '' }, isPending: false, isError: false }}
+        header={(doc) => ({ title: doc.title })}
+        blocks={() => [
+          { kind: 'prose', source: 'Intro\n---\n\nText.' },
+          { kind: 'prose', source: '## Intro\n\nMore.' },
+        ]}
+        loading={<p>Loading</p>}
+        notFound={<p>Missing</p>}
+      />,
+    )
+    const ids = screen.getAllByRole('heading', { name: 'Intro' }).map((h) => h.id)
+    expect(new Set(ids).size).toBe(2)
+  })
+
   it('renders capability cards, the divider band and a lazy framed screenshot', () => {
     blocksView()
     expect(screen.getByText('Requires a data source')).toBeInTheDocument()

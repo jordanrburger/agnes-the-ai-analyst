@@ -1,7 +1,7 @@
 import { Badge, Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
-import { IndexBody, type Column } from './IndexBody'
+import { IndexBody, IndexResults, type Column } from './IndexBody'
 import { DATASETS, formatRows, type Dataset } from './fixtures/catalog'
 
 const MODE_COLOR = { local: 'green', remote: 'blue', materialized: 'purple' } as const
@@ -99,6 +99,34 @@ export const WithFooter: Story = {
     rows: DATASETS.slice(0, 3),
     footer: <p className="muted">Showing 3 of 8 datasets.</p>,
   },
+}
+
+export const CustomResults: Story = {
+  render: () => (
+    <IndexResults<Dataset>
+      rows={DATASETS.slice(0, 3)}
+      state="ready"
+      messages={{ loading: 'Loading…', empty: 'No datasets.' }}
+      results={(rows) => (
+        <ul>
+          {rows.map((d) => (
+            <li key={d.id}>{d.name}</li>
+          ))}
+        </ul>
+      )}
+    />
+  ),
+}
+
+export const CustomResultsLoading: Story = {
+  render: () => (
+    <IndexResults<Dataset>
+      rows={undefined as unknown as Dataset[]}
+      state="loading"
+      messages={{ loading: 'Loading…', empty: 'No datasets.' }}
+      results={() => null}
+    />
+  ),
 }
 
 export const Loading: Story = {
