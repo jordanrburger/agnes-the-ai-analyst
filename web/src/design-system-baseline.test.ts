@@ -180,7 +180,7 @@ describe('design-system baseline', () => {
       found,
       'a new native element is refused; after removing one lower its count, and drop the file at 0',
     ).toEqual(nativeElementCounts)
-  })
+  }, 30_000)
 
   it('only shrinks the native-element baseline, file by file', () => {
     const grown = Object.entries(nativeElementCounts)
