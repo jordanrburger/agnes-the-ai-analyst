@@ -3199,7 +3199,11 @@
         <div class="lib-pair-list" id="pairFiles"></div>
       </fieldset>
       <p class="lib-modal-hint">These files move into the new collection — nothing is copied and nothing is deleted. Each one leaves the single-file collection it lives in now.</p>
+      {% if user.is_admin and admin_uploads_shared %}
+      <p class="lib-modal-hint">This instance shares admin uploads with Everyone, so the new collection is shared with Everyone as soon as you create it.</p>
+      {% else %}
       <p class="lib-modal-hint lib-pair-note" id="pairShareNote" hidden>One of these is shared. The new collection starts private, so anyone it is shared with now loses access until you share it again.</p>
+      {% endif %}
       <div class="lib-modal-err" id="pairErr" hidden></div>
       <div class="lib-modal-foot">
         <button type="button" class="cc-btn" data-close-pair>Cancel</button>
@@ -5292,7 +5296,7 @@
   function pairSyncState() {
     const picked = pairChecked();
     pairSubmit.disabled = picked.length < 2;
-    pairShareNote.hidden = !picked.some(cb => cb.dataset.shared === '1');
+    if (pairShareNote) pairShareNote.hidden = !picked.some(cb => cb.dataset.shared === '1');
   }
 
   // `seed` = the files the gesture already chose, listed first and ticked. The
