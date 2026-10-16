@@ -1772,6 +1772,10 @@ def delete_connection(
 
             mode_audit = gate_connection_delete(row, confirm_widen=confirm_widen).audit_params()
         _remove_chat_tools(connection_id)
+        if row.get("source_type") == "sharepoint":
+            from src.sharepoint_access.connection_removal import remove_connection_state
+
+            mode_audit["retired_collections"] = remove_connection_state(row)
         repo.delete(connection_id)
     _rebuild_bigquery_extract_after(background, projects_before)
     log_safe(

@@ -1730,6 +1730,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/documentation/api-reference": "exempt:static",
     "GET /api/documentation/{slug}": "exempt:static",
     "GET /api/setup-advanced": "exempt:static",
+    "GET /api/setup/install": "exempt:static",
     "GET /api/auth/login-options": "exempt:static",
     "GET /api/mcp-connect": "exempt:ui_support",
     # -- app.api.glossary --
@@ -2288,6 +2289,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /semantic-layer/{slug}": "exempt:ui_support",
     "GET /semantic-layer/{slug}/{_splat:path}": "exempt:ui_support",
     "GET /setup": "exempt:ui_support",
+    "GET /_legacy/setup": "exempt:ui_support",
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",
     "GET /slack/bind": "exempt:ui_support",

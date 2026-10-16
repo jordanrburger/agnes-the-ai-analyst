@@ -816,6 +816,7 @@ from app.api.semantic_models import router as semantic_models_router
 from app.api.semantic_sources_refresh import router as semantic_sources_refresh_router
 from app.api.settings import router as settings_router
 from app.api.setup_advanced import router as setup_advanced_router
+from app.api.setup_install import router as setup_install_router
 from app.api.share_requests_admin import router as share_requests_admin_router  # C6: agent-share approval queue
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.sharing import router as sharing_router  # owner-initiated Library sharing
@@ -3710,6 +3711,7 @@ def create_app() -> FastAPI:
     app.include_router(llms_txt_router)
     app.include_router(cli_auth_router)
     app.include_router(login_options_router)
+    app.include_router(setup_install_router)
     app.include_router(tokens_router)
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)

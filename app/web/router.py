@@ -5279,6 +5279,7 @@ async def admin_activity(
 
 
 @router.get("/setup", response_class=HTMLResponse)
+@router.get(f"{LEGACY_MIRROR_PREFIX}/setup", response_class=HTMLResponse, include_in_schema=False)
 async def setup_page(
     request: Request,
     user: dict | None = Depends(get_optional_user),
@@ -5297,54 +5298,11 @@ async def setup_page(
     override is set, the live default from
     setup_instructions.resolve_lines() is used.
     """
-    from jinja2 import TemplateError
-
+    from app.api.setup_install import resolve_setup_script
     from cli.profile import profile_name_from_server
-    from src.prompt_render import make_prompt_env
-    from src.welcome_template import _sanitize_banner_html, compute_default_agent_prompt
 
     base_url = str(request.base_url).rstrip("/")
-
-    # Determine the script text: override (Jinja2-rendered) or live default.
-    # The override is per-instance, applies to every caller — admins who set
-    # an override are opting into the exact text they wrote. #622: resolution
-    # honors the install prompt's source_mode toggle (editor DB override vs a
-    # git-bound IWT file).
-    from src.initial_workspace import resolve_prompt
-
-    override_content, _mode = resolve_prompt("install", conn)
-    if override_content:
-        # Admin override — render Jinja2 placeholders server-side.
-        # {server_url} and {token} survive because Jinja2 only processes
-        # double-brace {{ }} syntax; single-brace {x} pass through unchanged.
-        try:
-            from src.welcome_template import build_context as _build_banner_ctx
-
-            # Security audit F4: a non-sandboxed Environment lets an app-Admin's
-            # install-prompt override execute arbitrary Python at render time
-            # (SSTI → RCE on the FastAPI host). make_prompt_env() returns a
-            # SandboxedEnvironment that blocks unsafe attribute/builtin access so
-            # a payload like {{ cycler.__init__.__globals__[...] }} raises. The
-            # SAME override is rendered by src/welcome_template.py and the
-            # welcome/prompts preview endpoints — all route through the shared
-            # factory so no sibling path is left unsandboxed.
-            env = make_prompt_env()
-            template = env.from_string(override_content)
-            ctx_vars = _build_banner_ctx(user=user, server_url=base_url)
-            setup_script_text = _sanitize_banner_html(template.render(**ctx_vars))
-        except (TemplateError, Exception) as exc:
-            logger.warning("setup_page: override render failed (%s); falling back to default", exc)
-            setup_script_text = compute_default_agent_prompt(
-                conn,
-                user=user,
-                server_url=base_url,
-            )
-    else:
-        setup_script_text = compute_default_agent_prompt(
-            conn,
-            user=user,
-            server_url=base_url,
-        )
+    setup_script_text = resolve_setup_script(conn, user, base_url)
 
     # Split for the legacy setup_instructions_lines list variable that the
     # Jinja2 partial (_claude_setup_instructions.jinja) uses.

@@ -11333,7 +11333,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, title="Change Personal Agent Settings")
+    @tool(read_only=False, title="Update Personal Agent Settings")
     async def personal_agent_settings_update(
         auto_follow: bool | None = None,
         digest_local_time: str | None = None,

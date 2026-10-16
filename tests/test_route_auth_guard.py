@@ -79,6 +79,7 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/version": "build/version info — public, no secrets (app/api/health.py)",
     "/api/auth/login-options": "signed-out sign-in page data — offered providers and branding, no secrets (app/api/login_options.py)",
+    "/api/setup/install": "signed-out /setup page data — server URL, version and CLI profile name; the setup script only for a signed-in caller (app/api/setup_install.py)",
     "/api/sync/status": (
         "public sync-in-flight probe used by the host auto-upgrade cron to avoid "
         "killing a running extractor mid-flight; documented no-auth-by-design in "

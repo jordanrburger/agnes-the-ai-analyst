@@ -63104,6 +63104,53 @@
         "title": "SetupCodeResponse",
         "type": "object"
       },
+      "SetupInstall": {
+        "properties": {
+          "agnes_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agnes Version"
+          },
+          "cli_profile_name": {
+            "title": "Cli Profile Name",
+            "type": "string"
+          },
+          "script": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Script"
+          },
+          "server_url": {
+            "title": "Server Url",
+            "type": "string"
+          },
+          "signed_in": {
+            "title": "Signed In",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "server_url",
+          "agnes_version",
+          "cli_profile_name",
+          "signed_in",
+          "script"
+        ],
+        "title": "SetupInstall",
+        "type": "object"
+      },
       "SetupStepFact": {
         "properties": {
           "label": {
@@ -144966,6 +145013,62 @@
           }
         },
         "summary": "Get Setup Advanced Guide",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/api/setup/install": {
+      "get": {
+        "description": "What the `/setup` page shows: this server's URL, version and CLI profile\nname for everyone, and the Claude Code setup script only for a signed-in\ncaller.",
+        "operationId": "get_setup_install_api_setup_install_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupInstall"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Setup Install",
         "tags": [
           "setup"
         ]

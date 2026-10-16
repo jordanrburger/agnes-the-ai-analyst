@@ -743,6 +743,7 @@ Named multi-project source connections (Keboola, Databricks, Snowflake, SharePoi
   - → `googleWorkspace` Google Workspace — Per-user OAuth consent for BigQuery passthrough [OAuth 2.0]
   - → `appState` App state — Connections; RBAC-filtered views of system tables [SQL]
   - → `apiMcpConnector` Universal MCP connector — Introspects a derived MCP source's tools; PKCE for per-user source OAuth [in-process]
+  - → `apiSharepointAccess` SharePoint read scope — Retires a removed SharePoint connection's collections and drops its access and crawl state [in-process]
 - Used by:
   - ← `jira` Atlassian Jira — Signed issue webhooks [HTTPS]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — Per-user data-source credentials [HTTPS]
@@ -916,6 +917,7 @@ The one place that decides which corpus files, chunks, claims and aliases a call
   - → `apiPatResolver` Caller resolution — Takes the human caller and the admin bypass from the authenticated request [in-process]
   - → `coordination` Coordination backend — Clears every replica's readable-ACL-Set cache on sp-readability-invalidate [Redis]
 - Used by:
+  - ← `apiSourceConnections` Source connections — Retires a removed SharePoint connection's collections and drops its access and crawl state [in-process]
   - ← `apiCollectionsApi` Collections and fact graph API — Scopes file lists, previews, search, folder authorization and reindex counts to what the caller may read [in-process]
   - ← `apiKnowledgeSearch` Knowledge search — Scopes chunk search and digest reads [in-process]
   - ← `apiKnowledgeApi` Corporate memory and knowledge API — Gates memory and digest delivery on their sources [in-process]

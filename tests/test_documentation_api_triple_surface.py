@@ -2139,6 +2139,12 @@ _EXEMPT: dict[str, str] = {
         "name filled in; the guide is for people reading a page, so it has no "
         "CLI or MCP surface"
     ),
+    "/api/setup/install": (
+        "web-page-only read backing the /setup SPA migration (#3132) — the "
+        "server URL, version, CLI profile name and setup script the CLI install "
+        "page shows; the CLI and MCP callers are already installed, so it has "
+        "no other surface"
+    ),
     "/api/store/guardrails": (
         "web-page-only read backing the /store/examples SPA migration — the "
         "content guardrail's thresholds only explain a rejected submission, "
