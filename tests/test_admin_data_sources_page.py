@@ -2712,8 +2712,6 @@ class TestSourcePipelinesEndpoint:
 
 
 class TestDataSourcesOverviewEndpoint:
-    """`GET /api/admin/data-sources/overview` — the source cards, typed for the SPA."""
-
     def _get(self, seeded_app, token):
         return seeded_app["client"].get(
             "/api/admin/data-sources/overview",
@@ -2756,6 +2754,7 @@ class TestDataSourcesOverviewEndpoint:
             "_source_inventory",
             lambda user=None: {
                 "pipelines": {"derived:jira": {"sync": {"errors": 1, "last_sync": None, "age_minutes": None}}},
+                "connections": [{"id": "c1", "source_type": "keboola", "name": "Sales", "is_default": True}],
                 "derived": [
                     {
                         "id": "derived:jira",
@@ -2770,7 +2769,7 @@ class TestDataSourcesOverviewEndpoint:
             },
         )
         body = self._get(seeded_app, seeded_app["admin_token"]).json()
-        assert body["sources"][-1]["id"] == "derived:jira"
+        assert [s["id"] for s in body["sources"]] == ["c1", "derived:jira"]
         assert body["sources"][-1]["derived"] is True
         assert body["sources"][-1]["sync"]["errors"] == 1
         assert body["sources"][-1]["settings_href"] == "/admin/sync"

@@ -18056,22 +18056,16 @@ def get_data_sources_overview(
 ) -> DataSourcesOverview:
     """Every source card with its pipeline cells, typed for the SPA.
 
-    - Same fold as ``/source-pipelines`` (``_source_inventory``), joined to the connection rows.
+    - Same fold as ``/source-pipelines`` (``_source_inventory``), over the one connection read it made.
     - Derived sources (no connection row) come last, as on the Jinja page.
     - Plain ``def``: every call below is blocking I/O, so it runs in the thread pool.
     """
     from app.secrets_vault import can_store_secrets
     from app.web.router import _source_inventory
-    from src.repositories import source_connections_repo
 
     inventory = _source_inventory(user=user)
     pipelines = inventory["pipelines"]
-    try:
-        connections = source_connections_repo().list()
-    except Exception:
-        logger.warning("data-sources overview: could not list connections", exc_info=True)
-        connections = []
-    rows = [*connections, *inventory["derived"]]
+    rows = [*inventory["connections"], *inventory["derived"]]
     return DataSourcesOverview(
         can_store_secrets=can_store_secrets(),
         sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],

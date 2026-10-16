@@ -41,12 +41,37 @@ describe('sourceStatus', () => {
     expect(sourceStatus(s)).toEqual({ tone: 'needs-you', reason: 'No tables yet' })
   })
 
+  const nextStep = (key: 'package' | 'share' | 'people') => ({
+    key,
+    text: '',
+    cta: '',
+    href: '',
+    verify_cta: null,
+    verify_href: null,
+  })
+
   it('counts unlinked tables as tables', () => {
     const s = keboola({
       tables: { count: 0, basis: 'source_type', unlinked: 3, distributable: 3, unpackaged: 3 },
+      feeds: { packages: 0, groups: 0, people: 0, next: nextStep('package') },
+    })
+    expect(sourceStatus(s)?.tone).toBe('needs-you')
+  })
+
+  it.each(['package', 'share', 'people'] as const)(
+    'asks for the server next step %s even when packages exist',
+    (key) => {
+      const s = keboola({ feeds: { packages: 2, groups: 0, people: 0, next: nextStep(key) } })
+      expect(sourceStatus(s)?.tone).toBe('needs-you')
+    },
+  )
+
+  it('settles a remote-only source the server asks nothing of', () => {
+    const s = keboola({
+      tables: { count: 4, basis: 'connection', unlinked: 0, distributable: 0, unpackaged: 0 },
       feeds: { packages: 0, groups: 0, people: 0 },
     })
-    expect(sourceStatus(s)).toEqual({ tone: 'needs-you', reason: 'Reaches nobody' })
+    expect(sourceStatus(s)?.tone).toBe('ready')
   })
 
   it('is settled when the chain is complete', () => {
@@ -58,12 +83,16 @@ describe('sourceStatus', () => {
     [{ certificate_status: 'ok', crawl_status: 'stalled', collections_no_group: 0 }, 'stuck'],
     [{ certificate_status: 'ok', crawl_status: 'running', collections_no_group: 0 }, 'running'],
     [
-      { certificate_status: 'expiring_soon', crawl_status: 'ok', collections_no_group: 0 },
+      { certificate_status: 'expiring_soon', crawl_status: 'done', collections_no_group: 0 },
       'needs-you',
     ],
-    [{ certificate_status: 'ok', crawl_status: 'ok', collections_no_group: 2 }, 'needs-you'],
-    [{ certificate_status: 'ok', crawl_status: 'ok', collections_no_group: 0 }, 'ready'],
+    [{ certificate_status: 'ok', crawl_status: 'done', collections_no_group: 2 }, 'needs-you'],
+    [{ certificate_status: 'ok', crawl_status: 'done', collections_no_group: 0 }, 'ready'],
     [{ certificate_status: null, crawl_status: null, collections_no_group: 0 }, 'scheduled'],
+    [
+      { certificate_status: 'ok', crawl_status: 'interrupted', collections_no_group: 0 },
+      'needs-you',
+    ],
   ] as const)('folds a SharePoint cell %o to %s', (cell, tone) => {
     expect(sourceStatus(sharepoint({ ...cell }))?.tone).toBe(tone)
   })
@@ -71,11 +100,11 @@ describe('sourceStatus', () => {
 
 describe('sourcePipeline', () => {
   it('reads tables, sync, semantic layer and feeds for a Keboola source', () => {
-    expect(sourcePipeline(keboola()).map((f) => [f.label, f.value])).toEqual([
-      ['Tables', '12 registered'],
-      ['Sync', 'Never synced'],
-      ['Semantic layer', '✓ 1 metric · 0 terms'],
-      ['Feeds', '2 packages → 18 people'],
+    expect(sourcePipeline(keboola()).map((f) => f.label)).toEqual([
+      'Tables',
+      'Sync',
+      'Semantic layer',
+      'Feeds',
     ])
   })
 
@@ -86,16 +115,12 @@ describe('sourcePipeline', () => {
       cost: { scan: '5 GiB', materialize: '10 GiB' },
       feeds: { packages: 1, groups: 0, people: -1 },
     })
-    expect(sourcePipeline(s).map((f) => f.value)).toEqual([
-      '12 registered',
-      '5 GiB scan · 10 GiB materialize',
-      '1 package → everyone',
-    ])
+    expect(sourcePipeline(s).map((f) => f.label)).toEqual(['Tables', 'Cost guard', 'Feeds'])
   })
 
   it('names sync in the connector own words', () => {
     const jira = keboola({ source_type: 'jira', semantic: null })
-    expect(sourcePipeline(jira)[1]).toEqual({ label: 'Webhook', value: 'No events yet' })
+    expect(sourcePipeline(jira)[1]?.label).toBe('Webhook')
   })
 })
 

@@ -7249,7 +7249,8 @@ def _source_inventory(user: dict | None = None) -> dict:
     """Every source on this instance: its pipeline strip, and the cards that
     have no connection row of their own.
 
-    ``{"pipelines": {source_id: cells}, "derived": [row, …]}``.
+    ``{"pipelines": {source_id: cells}, "derived": [row, …], "connections": [row, …]}``
+    — ``connections`` is the one connection read the cells were computed from.
 
     **Pipelines.** Four cells per source — tables, sync, semantic layer, who
     it feeds — computed server-side because each one is a fold over a
@@ -7293,7 +7294,7 @@ def _source_inventory(user: dict | None = None) -> dict:
         connections = source_connections_repo().list()
     except Exception as e:
         logger.warning("data-sources pipelines: could not list connections: %s", e)
-        return {"pipelines": out, "derived": derived}
+        return {"pipelines": out, "derived": derived, "connections": []}
 
     try:
         tables = table_registry_repo().list_all()
@@ -7649,7 +7650,7 @@ def _source_inventory(user: dict | None = None) -> dict:
         cells["feeds"]["next"] = _source_next_step(stype, cells["tables"], cells["feeds"])
 
         out[cid] = cells
-    return {"pipelines": out, "derived": derived}
+    return {"pipelines": out, "derived": derived, "connections": connections}
 
 
 # Not a real cost model: Agnes has no visibility into the producer's LLM
