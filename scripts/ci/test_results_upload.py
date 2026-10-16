@@ -1,0 +1,328 @@
+from __future__ import annotations
+
+import argparse
+import csv
+import gzip
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import UTC, datetime
+from pathlib import Path
+
+RESULT_COLUMNS = [
+    "run_id",
+    "run_attempt",
+    "workflow",
+    "event",
+    "head_sha",
+    "base_sha",
+    "pr_number",
+    "job",
+    "shard",
+    "test_id",
+    "outcome",
+    "passed_on_rerun",
+    "duration_s",
+    "recorded_at",
+]
+CHANGED_FILE_COLUMNS = [
+    "run_id",
+    "run_attempt",
+    "workflow",
+    "event",
+    "head_sha",
+    "base_sha",
+    "pr_number",
+    "file_path",
+    "recorded_at",
+]
+ARTIFACT_PREFIX = "ci-results-"
+GCS_UPLOAD_BASE = "https://storage.googleapis.com/upload/storage/v1/b"
+FILE_TAG = "agnes-ci-test-results"
+QUEUE_REF = re.compile(r"/pr-(\d+)-")
+NULL_SHA = "0" * 40
+
+
+class UploadError(Exception):
+    pass
+
+
+def node_id(classname: str, name: str) -> str:
+    parts = classname.split(".") if classname else []
+    module: list[str] = []
+    owners: list[str] = []
+    for index, part in enumerate(parts):
+        if part[:1].isupper():
+            owners = parts[index:]
+            break
+        module.append(part)
+    path = "/".join(module) + ".py" if module else ""
+    return "::".join(segment for segment in [path, *owners, name] if segment)
+
+
+def outcome_of(case: ET.Element) -> str:
+    tags = {child.tag for child in case}
+    if "failure" in tags:
+        return "failed"
+    if "error" in tags:
+        return "error"
+    if "skipped" in tags:
+        return "skipped"
+    return "passed"
+
+
+def read_reruns(path: Path) -> set[str]:
+    if not path.is_file():
+        return set()
+    return {line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()}
+
+
+def parse_shard_dir(directory: Path) -> tuple[str, str]:
+    stem = directory.name.removeprefix(ARTIFACT_PREFIX)
+    job, _, shard = stem.rpartition("-")
+    return (job, shard) if job else (stem, "")
+
+
+def parse_junit(directory: Path, now: str) -> list[dict[str, str]]:
+    job, shard = parse_shard_dir(directory)
+    reruns = read_reruns(directory / "reruns.txt")
+    junit = directory / "junit.xml"
+    if not junit.is_file():
+        return []
+    rows: list[dict[str, str]] = []
+    for suite in ET.parse(junit).getroot().iter("testsuite"):
+        recorded_at = suite.get("timestamp") or now
+        for case in suite.findall("testcase"):
+            test_id = node_id(case.get("classname", ""), case.get("name", ""))
+            outcome = outcome_of(case)
+            rows.append(
+                {
+                    "job": job,
+                    "shard": shard,
+                    "test_id": test_id,
+                    "outcome": outcome,
+                    "passed_on_rerun": str(outcome == "passed" and test_id in reruns).lower(),
+                    "duration_s": case.get("time", ""),
+                    "recorded_at": recorded_at,
+                }
+            )
+    return rows
+
+
+def pr_number(event: str, head_ref: str, explicit: str) -> str:
+    if explicit:
+        return explicit
+    if event == "merge_group":
+        match = QUEUE_REF.search(head_ref)
+        if match:
+            return match.group(1)
+    return ""
+
+
+def changed_files(base: str, head: str) -> list[str]:
+    if not base or base == NULL_SHA or not head:
+        return []
+    done = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", f"{base}..{head}"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    if done.returncode != 0:
+        raise UploadError("git diff failed for the changed-file list")
+    return [line for line in done.stdout.splitlines() if line]
+
+
+def to_csv_gz(columns: list[str], rows: list[dict[str, str]]) -> bytes:
+    buffer = io.StringIO(newline="")
+    writer = csv.DictWriter(buffer, fieldnames=columns, lineterminator="\n")
+    writer.writerows(rows)
+    return gzip.compress(buffer.getvalue().encode("utf-8"))
+
+
+class Storage:
+    def __init__(self, api_url: str, token: str, timeout_s: int, retries: int = 3) -> None:
+        if not api_url.startswith("https://"):
+            raise UploadError("the Keboola API URL must be https://")
+        self.base = f"{api_url.rstrip('/')}/v2/storage"
+        self.token = token
+        self.deadline = time.monotonic() + timeout_s
+        self.retries = retries
+
+    def request(
+        self,
+        label: str,
+        url: str,
+        *,
+        data: bytes | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> dict:
+        for attempt in range(self.retries + 1):
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
+                raise UploadError(f"{label}: out of time")
+            req = urllib.request.Request(
+                url, data=data, headers=headers or {}, method="POST" if data is not None else "GET"
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=min(60, remaining)) as response:
+                    body = response.read()
+                    return json.loads(body) if body else {}
+            except urllib.error.HTTPError as error:
+                if error.code not in (408, 429) and error.code < 500:
+                    raise UploadError(f"{label}: HTTP {error.code}") from None
+                failure = f"HTTP {error.code}"
+            except (urllib.error.URLError, TimeoutError, OSError) as error:
+                failure = f"transport failure ({type(error).__name__})"
+            if attempt >= self.retries:
+                raise UploadError(f"{label}: {failure}")
+            time.sleep(2)
+        raise UploadError(f"{label}: exhausted")
+
+    def auth(self) -> dict[str, str]:
+        return {"X-StorageApi-Token": self.token}
+
+    @staticmethod
+    def form(fields: list[tuple[str, str]]) -> bytes:
+        return urllib.parse.urlencode(fields).encode()
+
+    def import_table(self, table_id: str, columns: list[str], payload: bytes) -> int | None:
+        verified = self.request("tokens/verify", f"{self.base}/tokens/verify", headers=self.auth())
+        if verified.get("isMasterToken") is True:
+            raise UploadError("a master token was given; use a token limited to write on the bucket")
+        prepared = self.request(
+            "files/prepare",
+            f"{self.base}/files/prepare",
+            data=self.form(
+                [
+                    ("name", "ci_test_results.csv.gz"),
+                    ("sizeBytes", str(len(payload))),
+                    ("federationToken", "1"),
+                    ("tags[]", FILE_TAG),
+                ]
+            ),
+            headers=self.auth(),
+        )
+        gcs = prepared.get("gcsUploadParams")
+        if prepared.get("provider") != "gcp" or not gcs:
+            raise UploadError(f"files/prepare: file storage provider '{prepared.get('provider')}' is not supported")
+        self.request(
+            "upload",
+            f"{GCS_UPLOAD_BASE}/{urllib.parse.quote(gcs['bucket'], safe='')}/o"
+            f"?uploadType=media&name={urllib.parse.quote(gcs['key'], safe='')}",
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {gcs['access_token']}",
+                "Content-Type": "application/gzip",
+            },
+        )
+        job = self.request(
+            "import-async",
+            f"{self.base}/tables/{urllib.parse.quote(table_id, safe='')}/import-async",
+            data=self.form(
+                [("dataFileId", str(prepared["id"])), ("incremental", "1"), ("withoutHeaders", "1")]
+                + [("columns[]", column) for column in columns]
+            ),
+            headers=self.auth(),
+        )
+        while job.get("status") != "success":
+            if job.get("status") == "error":
+                message = str((job.get("error") or {}).get("message", "unknown error"))[:200]
+                raise UploadError(f"import job {job.get('id')} failed: {message}")
+            time.sleep(5)
+            job = self.request(
+                "job poll",
+                f"{self.base}/jobs/{urllib.parse.quote(str(job['id']), safe='')}",
+                headers=self.auth(),
+            )
+        return (job.get("results") or {}).get("importedRowsCount")
+
+
+def run_context(env: dict[str, str]) -> dict[str, str]:
+    event = env.get("EVENT_NAME", "")
+    base = env.get("BASE_SHA", "")
+    return {
+        "run_id": env.get("RUN_ID", ""),
+        "run_attempt": env.get("RUN_ATTEMPT", ""),
+        "workflow": env.get("WORKFLOW", ""),
+        "event": event,
+        "head_sha": env.get("HEAD_SHA", ""),
+        "base_sha": "" if base == NULL_SHA else base,
+        "pr_number": pr_number(event, env.get("HEAD_REF", ""), env.get("PR_NUMBER", "")),
+    }
+
+
+def build_tables(
+    results_dir: Path, context: dict[str, str], files: list[str], now: str
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    results: list[dict[str, str]] = []
+    for directory in sorted(path for path in results_dir.iterdir() if path.is_dir()):
+        for row in parse_junit(directory, now):
+            results.append({**context, **row})
+    changed = [{**context, "file_path": path, "recorded_at": now} for path in files]
+    return results, changed
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("results_dir", nargs="?", type=Path)
+    parser.add_argument("--print-schema", action="store_true")
+    parser.add_argument("--timeout", type=int, default=600)
+    args = parser.parse_args(argv)
+    if args.print_schema:
+        print(json.dumps({"test_results": RESULT_COLUMNS, "changed_files": CHANGED_FILE_COLUMNS}, indent=2))
+        return 0
+    env = dict(os.environ)
+    token = env.get("KEBOOLA_STORAGE_TOKEN", "")
+    api_url = env.get("KEBOOLA_API_URL", "")
+    bucket = env.get("KEBOOLA_BUCKET", "")
+    missing = [
+        name
+        for name, value in (
+            ("KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN", token),
+            ("KEBOOLA_CI_TEST_RESULTS_API_URL", api_url),
+            ("KEBOOLA_CI_TEST_RESULTS_BUCKET", bucket),
+        )
+        if not value
+    ]
+    if missing:
+        print(f"::notice::CI test results upload skipped, not configured: {', '.join(missing)}")
+        return 0
+    if args.results_dir is None or not args.results_dir.is_dir():
+        print("::notice::CI test results upload skipped, no result files were collected")
+        return 0
+    try:
+        now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        context = run_context(env)
+        try:
+            files = changed_files(context["base_sha"], context["head_sha"])
+        except (UploadError, subprocess.SubprocessError) as error:
+            print(f"::warning::CI test results: changed files not recorded: {error}")
+            files = []
+        results, changed = build_tables(args.results_dir, context, files, now)
+        storage = Storage(api_url, token, args.timeout)
+        for table, columns, rows in (
+            ("test_results", RESULT_COLUMNS, results),
+            ("changed_files", CHANGED_FILE_COLUMNS, changed),
+        ):
+            if not rows:
+                print(f"{table}: no rows")
+                continue
+            imported = storage.import_table(f"{bucket}.{table}", columns, to_csv_gz(columns, rows))
+            print(f"{table}: imported {imported if imported is not None else len(rows)} rows")
+    except (UploadError, ET.ParseError, OSError, KeyError) as error:
+        print(f"::warning::CI test results upload failed: {error}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

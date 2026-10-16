@@ -340,6 +340,18 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Keep this shard's test report
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-results-test-shard-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/reruns.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Report the failing tests
         if: failure() && steps.tests.outcome == 'failure'
         run: python3 scripts/ci/annotate_test_failures.py "$RUNNER_TEMP/junit.xml" --shard "$SHARD"
@@ -444,6 +456,18 @@ jobs:
           path: ${{ runner.temp }}/feature-trace.json
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Keep this shard's test report
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-results-test-pg-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/reruns.txt
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Report the failing tests
         if: failure() && steps.tests.outcome == 'failure'
@@ -672,6 +696,45 @@ jobs:
             fi
           done
           echo "Scope '$scope': test-shard $shard_want, test-pg $pg_want, web $web_want, queue-guards $guards_want; the uv.lock check passed."
+
+  report-test-results:
+    needs: [decide, test-shard, test-pg]
+    if: ${{ always() && (github.event_name == 'merge_group' || github.event_name == 'push' || github.event_name == 'schedule') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Collect the shard reports
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: ci-results-*
+          path: ci-results
+
+      - name: Store the results in Keboola
+        timeout-minutes: 12
+        continue-on-error: true
+        run: python3 scripts/ci/test_results_upload.py ci-results
+        env:
+          KEBOOLA_STORAGE_TOKEN: ${{ secrets.KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN }}
+          KEBOOLA_API_URL: ${{ vars.KEBOOLA_CI_TEST_RESULTS_API_URL }}
+          KEBOOLA_BUCKET: ${{ vars.KEBOOLA_CI_TEST_RESULTS_BUCKET }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          WORKFLOW: ${{ github.workflow }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha || github.sha }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.before || '' }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref || '' }}
 
   ejection-retest:
     needs: [decide, test-shard, test-pg]
