@@ -271,6 +271,11 @@ def handle(event: str, payload: dict) -> dict | None:
     if root is None or not isinstance(session_id, str):
         return None
     state = load_state(session_id)
+    if "reviewed" not in state:
+        start_paths, start_digest = ui_changes(root)
+        state["reviewed"] = start_digest
+        state["reviewed_files"] = snapshot(root, start_paths)
+        save_state(session_id, state)
     raw_input = payload.get("tool_input")
     tool_input: dict = raw_input if isinstance(raw_input, dict) else {}
     file_path = tool_input.get("file_path")
