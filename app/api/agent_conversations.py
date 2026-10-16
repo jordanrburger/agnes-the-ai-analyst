@@ -16,6 +16,7 @@ from app.chat.manager import get_current_chat_manager
 from app.resource_types import ResourceType
 from src.personal_agent.provisioning import is_personal_agent
 from src.repositories import agent_conversation_repo, agents_repo
+from src.source_access import session_audience
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
 
 router = APIRouter(
@@ -95,6 +96,8 @@ def list_agent_conversations(user: dict = Depends(_conversation_caller)) -> list
     agents = agents_repo()
     rows: list[dict] = []
     for session, unread in agent_conversation_repo().list_main_for_user(user["email"]):
+        if session_audience.hidden_under_view_as(session, user):
+            continue
         agent = agents.get_runnable_by_slug(user["id"], session.agent_id) if session.agent_id else None
         if agent is None or agent.get("deleted_at") is not None:
             continue

@@ -7358,10 +7358,7 @@ async function openMainConversation(agentRef) {
   }
   setThreadTitle(null);
   await openSession(view.session_id);
-  if (window.railAgents) {
-    await window.railAgents.reload();
-    _markMainConversationRead(view.session_id);
-  }
+  if (window.railAgents) await window.railAgents.reload();
   return view.session_id;
 }
 
@@ -7384,8 +7381,8 @@ document.addEventListener("agnes:agent-conversations-updated", async () => {
   if (!current.row || !current.row.unread || document.visibilityState !== "visible") return;
   if (_turnInFlight) return;
   const chatId = current.meta.id;
-  await reconcileHistory(chatId).catch(() => {});
-  _markMainConversationRead(chatId);
+  const reconciled = await reconcileHistory(chatId).catch(() => null);
+  if (reconciled && reconciled.ok && !reconciled.superseded) _markMainConversationRead(chatId);
 });
 
 async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null } = {}) {
@@ -7784,6 +7781,7 @@ async function _loadOlderHistory(chatId) {
       added.push(n);
     }
     for (const n of added) el.insertBefore(n, firstBefore);
+    if (keepArticle) _markLatestAssistant(keepArticle);
     lastAssistantArticle = keepArticle;
     lastUserText = keepUserText;
     el.scrollTop = topBefore + (el.scrollHeight - heightBefore);
