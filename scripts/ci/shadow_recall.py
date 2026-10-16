@@ -19,12 +19,15 @@ from scripts.ci import ci_scope
 from scripts.ci.flakiness_score import (
     DEFAULT_MIN_EVENTS,
     DEFAULT_MIN_SCORE,
+    Attempt,
     Result,
+    RunIndex,
     candidates,
     is_quarantined,
     load_changed,
     load_coverage,
     load_results,
+    load_runs,
     quarantined_prefixes,
     score_tests,
     source_file,
@@ -47,28 +50,36 @@ class Run:
     head_sha: str
     base_sha: str
     recorded_at: str
-    outcomes: dict[str, str]
+    failing: set[str]
 
 
-def attempt_number(row: Result) -> int:
-    return int(row.run_attempt) if row.run_attempt.isdigit() else 0
+def attempt_number(attempt: Attempt) -> int:
+    return int(attempt.run_attempt) if attempt.run_attempt.isdigit() else 0
 
 
-def collect_runs(by_test: dict[str, list[Result]], events: frozenset[str]) -> list[Run]:
-    runs: dict[str, Run] = {}
+def collect_runs(by_test: dict[str, list[Result]], index: RunIndex, events: frozenset[str]) -> list[Run]:
+    latest: dict[str, Attempt] = {}
+    for attempt in index.full:
+        if attempt.event in events and (
+            attempt.run_id not in latest or attempt_number(attempt) > attempt_number(latest[attempt.run_id])
+        ):
+            latest[attempt.run_id] = attempt
+    runs = {
+        attempt.run_id: Run(
+            attempt.run_id, attempt.event, attempt.head_sha, attempt.base_sha, attempt.recorded_at, set()
+        )
+        for attempt in latest.values()
+    }
     for test_id, rows in by_test.items():
-        latest: dict[str, int] = {}
         for row in rows:
-            latest[row.run_id] = max(latest.get(row.run_id, 0), attempt_number(row))
-        for row in rows:
-            if row.event not in events or attempt_number(row) != latest[row.run_id]:
-                continue
-            run = runs.setdefault(
-                row.run_id, Run(row.run_id, row.event, row.head_sha, row.base_sha, row.recorded_at, {})
-            )
-            run.recorded_at = min(run.recorded_at, row.recorded_at) if run.recorded_at else row.recorded_at
-            if row.failed or test_id not in run.outcomes:
-                run.outcomes[test_id] = row.outcome
+            attempt = latest.get(row.run_id)
+            if (
+                attempt is not None
+                and row.failed
+                and row.run_attempt == attempt.run_attempt
+                and (row.job, row.shard) in attempt.full_jobs
+            ):
+                runs[row.run_id].failing.add(test_id)
     return sorted(runs.values(), key=lambda run: (run.recorded_at, run.run_id))
 
 
@@ -76,11 +87,9 @@ def new_failures(runs: list[Run]) -> dict[str, set[str]]:
     broken: set[str] = set()
     found: dict[str, set[str]] = {}
     for run in runs:
-        failing = {test for test, outcome in run.outcomes.items() if outcome in ("failed", "error")}
-        found[run.run_id] = failing - broken
+        found[run.run_id] = run.failing - broken
         if run.event in SERIES_EVENTS:
-            broken |= failing
-            broken -= {test for test, outcome in run.outcomes.items() if outcome == "passed"}
+            broken = set(run.failing)
     return found
 
 
@@ -234,9 +243,8 @@ def build_report(
     excluded_counts = {"quarantined_or_flaky": 0, "carried_over": 0, "test_file_gone": 0}
     replayed = []
     for run, output in zip(kept, outputs, strict=True):
-        raw = {test for test, outcome in run.outcomes.items() if outcome in ("failed", "error")}
         counted = set()
-        for test in raw:
+        for test in run.failing:
             if test in excluded:
                 excluded_counts["quarantined_or_flaky"] += 1
             elif test not in failures[run.run_id]:
@@ -296,12 +304,13 @@ def main(argv: list[str] | None = None) -> int:
     since = window_start(args.days)
     by_test = load_results(source, since)
     changed = load_changed(source, since)
+    index = load_runs(source, since)
     if args.flaky_report and args.flaky_report.is_file():
         flaky_ids = set(json.loads(args.flaky_report.read_text(encoding="utf-8"))["flaky_test_ids"])
     else:
-        scored = score_tests(by_test, changed, load_coverage(source, since))
+        scored = score_tests(by_test, changed, load_coverage(source, since), index)
         flaky_ids = {item.test_id for item in candidates(scored, DEFAULT_MIN_EVENTS, DEFAULT_MIN_SCORE)}
-    runs = collect_runs(by_test, frozenset(args.events.split(",")))
+    runs = collect_runs(by_test, index, frozenset(args.events.split(",")))
     report = build_report(
         runs,
         changed,

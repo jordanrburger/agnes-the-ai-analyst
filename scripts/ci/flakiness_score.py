@@ -24,7 +24,7 @@ DEFAULT_MIN_SCORE = 0.03
 PRIOR_EVENTS = 0.5
 PRIOR_RUNS = 50.0
 FAILED = frozenset({"failed", "error"})
-PARTIAL_EVENT = "merge_group"
+FULL_SCOPE = "full"
 COMMON_TEST_ID = "*"
 RERUN_PASS = "rerun_pass"
 SAME_COMMIT_MIXED = "same_commit_mixed"
@@ -40,6 +40,8 @@ class Result:
     event: str
     head_sha: str
     base_sha: str
+    job: str
+    shard: str
     outcome: str
     passed_on_rerun: bool
     recorded_at: str
@@ -49,8 +51,44 @@ class Result:
         return self.outcome in FAILED
 
     @property
-    def full_result(self) -> bool:
-        return self.event != PARTIAL_EVENT
+    def attempt(self) -> tuple[str, str]:
+        return (self.run_id, self.run_attempt)
+
+
+@dataclass
+class Attempt:
+    run_id: str
+    run_attempt: str
+    event: str
+    head_sha: str
+    base_sha: str
+    recorded_at: str
+    full_jobs: set[tuple[str, str]] = field(default_factory=set)
+    complete: bool = True
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return (self.run_id, self.run_attempt)
+
+    @property
+    def full_and_complete(self) -> bool:
+        return bool(self.full_jobs) and self.complete
+
+
+class RunIndex:
+    def __init__(self, attempts: Iterable[Attempt]) -> None:
+        self.attempts = {attempt.key: attempt for attempt in attempts}
+        self.full = sorted(
+            (attempt for attempt in self.attempts.values() if attempt.full_and_complete),
+            key=lambda attempt: attempt.recorded_at,
+        )
+
+    def time_of(self, key: tuple[str, str], default: str) -> str:
+        attempt = self.attempts.get(key)
+        return attempt.recorded_at if attempt else default
+
+    def full_runs(self) -> int:
+        return len({attempt.run_id for attempt in self.full})
 
 
 @dataclass
@@ -92,12 +130,33 @@ def load_results(source: Source, since: datetime) -> dict[str, list[Result]]:
                 event=row.get("event", ""),
                 head_sha=row.get("head_sha", ""),
                 base_sha=row.get("base_sha", ""),
+                job=row.get("job", ""),
+                shard=row.get("shard", ""),
                 outcome=row.get("outcome", ""),
                 passed_on_rerun=row.get("passed_on_rerun", "") == "true",
                 recorded_at=row.get("recorded_at", ""),
             )
         )
     return by_test
+
+
+def load_runs(source: Source, since: datetime) -> RunIndex:
+    attempts: dict[tuple[str, str], Attempt] = {}
+    for row in source.rows("test_runs", since):
+        key = (row["run_id"], row.get("run_attempt", ""))
+        stamp = row.get("recorded_at", "")
+        attempt = attempts.get(key)
+        if attempt is None:
+            attempt = attempts[key] = Attempt(
+                key[0], key[1], row.get("event", ""), row.get("head_sha", ""), row.get("base_sha", ""), stamp
+            )
+        attempt.recorded_at = min(attempt.recorded_at, stamp) if attempt.recorded_at else stamp
+        if row.get("scope") == FULL_SCOPE:
+            attempt.full_jobs.add((row.get("job", ""), row.get("shard", "")))
+        collected = row.get("tests_collected", "")
+        if not collected.isdigit() or int(collected) == 0:
+            attempt.complete = False
+    return RunIndex(attempts.values())
 
 
 def load_changed(source: Source, since: datetime) -> dict[str, set[str]]:
@@ -129,6 +188,7 @@ def evidence_for(
     results: list[Result],
     changed: dict[str, set[str]],
     covered: set[str] | None,
+    index: RunIndex,
 ) -> list[Evidence]:
     found: list[Evidence] = []
     seen: set[tuple[str, str]] = set()
@@ -139,31 +199,27 @@ def evidence_for(
             seen.add(key)
             found.append(Evidence(kind, result.run_id, result.head_sha, result.event))
 
+    failures = [result for result in results if result.failed and not result.passed_on_rerun]
+    failing_attempts = {result.attempt for result in failures}
     for result in results:
         if result.passed_on_rerun:
             add(RERUN_PASS, result)
 
-    by_commit: dict[str, list[Result]] = defaultdict(list)
-    for result in results:
-        if result.head_sha and not result.passed_on_rerun:
-            by_commit[result.head_sha].append(result)
-    for group in by_commit.values():
-        passes = {(item.run_id, item.run_attempt) for item in group if item.outcome == "passed"}
-        if not passes:
-            continue
-        for item in group:
-            if item.failed and (item.run_id, item.run_attempt) not in passes:
-                add(SAME_COMMIT_MIXED, item)
+    for result in failures:
+        if result.head_sha and any(
+            attempt.head_sha == result.head_sha and attempt.key not in failing_attempts for attempt in index.full
+        ):
+            add(SAME_COMMIT_MIXED, result)
 
     if covered is not None:
         own_file = source_file(test_id)
-        passes_at = sorted(item.recorded_at for item in results if item.outcome == "passed" and item.full_result)
-        for item in results:
-            files = changed.get(item.run_id)
-            if not item.failed or not files or own_file in files or files & covered:
+        for result in failures:
+            files = changed.get(result.run_id)
+            if not files or own_file in files or files & covered:
                 continue
-            if any(stamp > item.recorded_at for stamp in passes_at):
-                add(UNRELATED_THEN_PASS, item)
+            failed_at = index.time_of(result.attempt, result.recorded_at)
+            if any(attempt.recorded_at > failed_at and attempt.key not in failing_attempts for attempt in index.full):
+                add(UNRELATED_THEN_PASS, result)
     return found
 
 
@@ -171,14 +227,15 @@ def score_tests(
     results: dict[str, list[Result]],
     changed: dict[str, set[str]],
     coverage: dict[str, set[str]],
+    index: RunIndex,
 ) -> list[TestScore]:
     scores = []
+    runs = index.full_runs()
     for test_id, rows in results.items():
-        evidence = evidence_for(test_id, rows, changed, coverage.get(test_id))
+        evidence = evidence_for(test_id, rows, changed, coverage.get(test_id), index)
         if not evidence:
             continue
         weighted = sum(EVENT_WEIGHTS[item.kind] for item in evidence)
-        runs = len({row.run_id for row in rows if row.full_result})
         scores.append(TestScore(test_id, posterior_score(weighted, runs), runs, weighted, evidence))
     return sorted(scores, key=lambda item: (-item.score, item.test_id))
 
@@ -294,7 +351,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     since = window_start(args.days)
     results = load_results(source, since)
-    scores = score_tests(results, load_changed(source, since), load_coverage(source, since))
+    scores = score_tests(results, load_changed(source, since), load_coverage(source, since), load_runs(source, since))
     report = build_report(
         scores,
         quarantined_prefixes(args.quarantine),

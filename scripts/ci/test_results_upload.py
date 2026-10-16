@@ -49,6 +49,22 @@ COMMON_TEST_ID = "*"
 SHARED_ONLY_MARKER = "*"
 STACK_SUFFIXES = (".keboola.com", ".keboola.cloud")
 COMMON_FILE_SHARE = 0.2
+RUN_COLUMNS = [
+    "run_id",
+    "run_attempt",
+    "workflow",
+    "event",
+    "head_sha",
+    "base_sha",
+    "pr_number",
+    "job",
+    "shard",
+    "scope",
+    "tests_collected",
+    "tests_failed",
+    "tests_passed_on_rerun",
+    "recorded_at",
+]
 ARTIFACT_PREFIX = "ci-results-"
 GCS_UPLOAD_BASE = "https://storage.googleapis.com/upload/storage/v1/b"
 FILE_TAG = "agnes-ci-test-results"
@@ -285,7 +301,12 @@ class Storage:
     def ensure_table(self, bucket: str, table: str, columns: list[str]) -> bool:
         if self.exists(f"table {table}", "tables", f"{bucket}.{table}"):
             return False
-        self.create_table(bucket, table, columns)
+        try:
+            self.create_table(bucket, table, columns)
+        except UploadError:
+            if self.exists(f"table {table}", "tables", f"{bucket}.{table}"):
+                return False
+            raise
         return True
 
     def import_table(self, table_id: str, columns: list[str], payload: bytes) -> int | None:
@@ -316,25 +337,51 @@ def run_context(env: dict[str, str]) -> dict[str, str]:
     }
 
 
-def keep_row(event: str, row: dict[str, str]) -> bool:
-    if event != "merge_group":
-        return True
+def keep_row(row: dict[str, str]) -> bool:
     return row["outcome"] in ("failed", "error") or row["passed_on_rerun"] == "true"
+
+
+def run_scope(event: str, job: str) -> str:
+    if event != "merge_group" or job.startswith("cq-plus-"):
+        return "full"
+    return "selected"
+
+
+def run_row(context: dict[str, str], parsed: list[dict[str, str]], now: str) -> dict[str, str]:
+    first = parsed[0] if parsed else {"job": "", "shard": ""}
+    return {
+        **context,
+        "job": first["job"],
+        "shard": first["shard"],
+        "scope": run_scope(context["event"], first["job"]),
+        "tests_collected": str(len(parsed)),
+        "tests_failed": str(sum(row["outcome"] in ("failed", "error") for row in parsed)),
+        "tests_passed_on_rerun": str(sum(row["passed_on_rerun"] == "true" for row in parsed)),
+        "recorded_at": now,
+    }
+
+
+def shard_dirs(results_dir: Path) -> list[Path]:
+    return sorted(path for path in results_dir.iterdir() if path.is_dir())
 
 
 def build_tables(
     results_dir: Path, context: dict[str, str], files: list[str], now: str
-) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+) -> tuple[list[dict[str, str]], list[dict[str, str]], list[dict[str, str]]]:
     results: list[dict[str, str]] = []
-    for directory in sorted(path for path in results_dir.iterdir() if path.is_dir()):
+    runs: list[dict[str, str]] = []
+    for directory in shard_dirs(results_dir):
         try:
             parsed = parse_junit(directory, now)
         except (ET.ParseError, OSError) as error:
             print(f"::warning::CI test results: {directory.name} skipped: {type(error).__name__}")
             continue
-        results.extend({**context, **row} for row in parsed if keep_row(context["event"], row))
+        if not parsed:
+            continue
+        runs.append(run_row(context, parsed, now))
+        results.extend({**context, **row} for row in parsed if keep_row(row))
     changed = [{**context, "file_path": path, "recorded_at": now} for path in files]
-    return results, changed
+    return results, changed, runs
 
 
 def read_coverage(directory: Path) -> dict[str, set[str]]:
@@ -368,21 +415,42 @@ def build_coverage_rows(
     return rows
 
 
+def write_collected(results_dir: Path, out_dir: Path, now: str) -> int:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = 0
+    for directory in shard_dirs(results_dir):
+        try:
+            parsed = parse_junit(directory, now)
+        except (ET.ParseError, OSError) as error:
+            print(f"::warning::CI test results: {directory.name} not listed: {type(error).__name__}")
+            continue
+        name = directory.name.removeprefix(ARTIFACT_PREFIX)
+        listing = "".join(f"{row['test_id']}\n" for row in parsed)
+        (out_dir / f"collected-tests-{name}.txt.gz").write_bytes(gzip.compress(listing.encode("utf-8")))
+        written += 1
+    return written
+
+
 TABLES = (
     ("test_results", RESULT_COLUMNS),
     ("changed_files", CHANGED_FILE_COLUMNS),
+    ("test_runs", RUN_COLUMNS),
     ("test_coverage", COVERAGE_COLUMNS),
 )
 
 
-def check(api_url: str, token: str, bucket: str, timeout_s: int) -> int:
+def check(api_url: str, token: str, bucket: str, timeout_s: int, create_tables: bool) -> int:
     try:
         storage = Storage(api_url, token, timeout_s)
         verified = storage.verify_token()
         print("token: valid, not a master token")
         storage.require_bucket(bucket, verified)
         print(f"bucket {bucket}: exists, token can write")
-        for table, _ in TABLES:
+        for table, columns in TABLES:
+            if create_tables:
+                created = storage.ensure_table(bucket, table, columns)
+                print(f"table {table}: {'created' if created else 'exists'}")
+                continue
             state = (
                 "exists"
                 if storage.exists(f"table {table}", "tables", f"{bucket}.{table}")
@@ -401,10 +469,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--coverage-dir", type=Path)
     parser.add_argument("--print-schema", action="store_true")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--create-tables", action="store_true")
+    parser.add_argument("--collected-out", type=Path)
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)
     if args.print_schema:
         print(json.dumps(dict(TABLES), indent=2))
+        return 0
+    if args.collected_out is not None:
+        if args.results_dir is None or not args.results_dir.is_dir():
+            return 0
+        now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        print(f"collected-test lists written: {write_collected(args.results_dir, args.collected_out, now)}")
         return 0
     env = dict(os.environ)
     token = env.get("KEBOOLA_STORAGE_TOKEN", "")
@@ -423,7 +499,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::notice::CI test results upload skipped, not configured: {', '.join(missing)}")
         return 1 if args.check else 0
     if args.check:
-        return check(api_url, token, bucket, args.timeout)
+        return check(api_url, token, bucket, args.timeout, args.create_tables)
     has_results = args.results_dir is not None and args.results_dir.is_dir()
     has_coverage = args.coverage_dir is not None and args.coverage_dir.is_dir()
     if not has_results and not has_coverage:
@@ -437,11 +513,11 @@ def main(argv: list[str] | None = None) -> int:
         except (UploadError, subprocess.SubprocessError) as error:
             print(f"::warning::CI test results: changed files not recorded: {error}")
             files = []
-        results, changed = build_tables(args.results_dir, context, files, now) if has_results else ([], [])
+        results, changed, runs = build_tables(args.results_dir, context, files, now) if has_results else ([], [], [])
         coverage = build_coverage_rows(read_coverage(args.coverage_dir), context, now) if has_coverage else []
         storage = Storage(api_url, token, args.timeout)
         storage.require_bucket(bucket, storage.verify_token())
-        for (table, columns), rows in zip(TABLES, (results, changed, coverage), strict=True):
+        for (table, columns), rows in zip(TABLES, (results, changed, runs, coverage), strict=True):
             if not rows:
                 print(f"{table}: no rows")
                 continue

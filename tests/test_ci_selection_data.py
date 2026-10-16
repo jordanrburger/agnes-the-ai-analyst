@@ -17,33 +17,46 @@ def write_table(directory: Path, table: str, rows: list[dict[str, str]]) -> None
         writer.writerows(rows)
 
 
-def result(run_id: str, test_id: str, outcome: str, stamp: str, **extra: str) -> dict[str, str]:
+def result(run_id: str, test_id: str, outcome: str, **extra: str) -> dict[str, str]:
     return {
         "run_id": run_id,
         "run_attempt": "1",
         "event": "schedule",
-        "head_sha": extra.pop("head_sha", f"sha{run_id}"),
+        "head_sha": f"sha{run_id}",
+        "job": "test-shard",
+        "shard": "1",
         "test_id": test_id,
         "outcome": outcome,
         "passed_on_rerun": "false",
-        "recorded_at": stamp,
+        "recorded_at": f"2999-01-01T00:00:0{run_id}Z",
         **extra,
     }
 
 
+def run_row(run_id: str, attempt: str = "1", scope: str = "full", collected: str = "100") -> dict[str, str]:
+    return {
+        "run_id": run_id,
+        "run_attempt": attempt,
+        "event": "schedule",
+        "head_sha": f"sha{run_id}",
+        "job": "test-shard",
+        "shard": "1",
+        "scope": scope,
+        "tests_collected": collected,
+        "recorded_at": f"2999-01-01T00:00:0{run_id}Z",
+    }
+
+
 def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_change_explains(tmp_path: Path) -> None:
-    now = "2999-01-01T00:00:00Z"
     results = [
-        result("1", "tests/test_a.py::test_rerun", "passed", now, passed_on_rerun="true"),
-        result("2", "tests/test_a.py::test_rerun", "passed", now, passed_on_rerun="true"),
-        result("3", "tests/test_a.py::test_rerun", "passed", now),
-        result("1", "tests/test_b.py::test_unrelated", "failed", "2999-01-01T00:00:01Z"),
-        result("2", "tests/test_b.py::test_unrelated", "failed", "2999-01-01T00:00:02Z"),
-        result("3", "tests/test_b.py::test_unrelated", "passed", "2999-01-01T00:00:03Z"),
-        result("1", "tests/test_c.py::test_explained", "failed", "2999-01-01T00:00:01Z"),
-        result("3", "tests/test_c.py::test_explained", "passed", "2999-01-01T00:00:03Z"),
+        result("1", "tests/test_a.py::test_rerun", "passed", passed_on_rerun="true"),
+        result("2", "tests/test_a.py::test_rerun", "passed", passed_on_rerun="true"),
+        result("1", "tests/test_b.py::test_unrelated", "failed"),
+        result("2", "tests/test_b.py::test_unrelated", "failed"),
+        result("1", "tests/test_c.py::test_explained", "failed"),
     ]
     write_table(tmp_path, "test_results", results)
+    write_table(tmp_path, "test_runs", [run_row("1"), run_row("2"), run_row("3"), run_row("4", scope="selected")])
     write_table(
         tmp_path,
         "changed_files",
@@ -83,13 +96,13 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
 
 
 def test_recall_ignores_failures_that_were_already_present_and_counts_the_rest() -> None:
-    def run(run_id: str, event: str, stamp: str, outcomes: dict[str, str]) -> shadow_recall.Run:
-        return shadow_recall.Run(run_id, event, "a" * 40, "", stamp, outcomes)
+    def run(run_id: str, event: str, stamp: str, failing: set[str]) -> shadow_recall.Run:
+        return shadow_recall.Run(run_id, event, "a" * 40, "", stamp, failing)
 
     runs = [
-        run("1", "schedule", "01", {"t/test_x.py::a": "failed", "t/test_y.py::b": "passed"}),
-        run("2", "schedule", "02", {"t/test_x.py::a": "failed", "t/test_y.py::b": "failed"}),
-        run("3", "merge_group", "03", {"t/test_x.py::a": "failed"}),
+        run("1", "schedule", "01", {"t/test_x.py::a"}),
+        run("2", "schedule", "02", {"t/test_x.py::a", "t/test_y.py::b"}),
+        run("3", "merge_group", "03", {"t/test_x.py::a"}),
     ]
     failures = shadow_recall.new_failures(runs)
     assert failures == {"1": {"t/test_x.py::a"}, "2": {"t/test_y.py::b"}, "3": set()}
@@ -141,16 +154,24 @@ def test_slices_without_a_declared_bucket_are_read_only_from_one_bucket_with_the
         slice_requests("t", one, "tok", "declared")
 
 
-def test_a_run_keeps_each_tests_latest_recorded_attempt() -> None:
-    def row(attempt: str, outcome: str) -> flakiness_score.Result:
-        return flakiness_score.Result("1", attempt, "schedule", "a" * 40, "", outcome, False, "01")
+def test_a_run_counts_the_failures_of_its_latest_complete_full_attempt_only() -> None:
+    def attempt(
+        number: str, complete: bool = True, scope_jobs: frozenset = frozenset({("j", "1")})
+    ) -> flakiness_score.Attempt:
+        return flakiness_score.Attempt("1", number, "schedule", "a" * 40, "", f"0{number}", set(scope_jobs), complete)
 
+    def failure(number: str, job: str = "j") -> flakiness_score.Result:
+        return flakiness_score.Result("1", number, "schedule", "a" * 40, "", job, "1", "failed", False, "01")
+
+    index = flakiness_score.RunIndex([attempt("1"), attempt("2"), attempt("3", complete=False)])
     by_test = {
-        "t/test_x.py::kept": [row("1", "failed")],
-        "t/test_y.py::reran": [row("1", "failed"), row("2", "passed")],
+        "t/test_x.py::fixed_by_rerun": [failure("1")],
+        "t/test_y.py::still_failing": [failure("2")],
+        "t/test_z.py::cut_short": [failure("3")],
+        "t/test_w.py::selected_job": [failure("2", job="selected")],
     }
-    (collected,) = shadow_recall.collect_runs(by_test, frozenset({"schedule"}))
-    assert collected.outcomes == {"t/test_x.py::kept": "failed", "t/test_y.py::reran": "passed"}
+    (collected,) = shadow_recall.collect_runs(by_test, index, frozenset({"schedule"}))
+    assert collected.failing == {"t/test_y.py::still_failing"}
 
 
 @pytest.mark.parametrize(
