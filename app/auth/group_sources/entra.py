@@ -208,8 +208,8 @@ def _ensure_group(group: ExternalGroup) -> dict | None:
     return row
 
 
-def admin_key_for_sign_in(user_id: str) -> str | None:
-    from src.repositories import RequiresPostgresBackend, group_sync_state_repo, user_groups_repo
+def sign_in_admin_group(user_id: str) -> str | None:
+    from src.repositories import RequiresPostgresBackend, group_sync_state_repo
 
     cfg = entra_config.load()
     if not (cfg.enabled and cfg.admin_group):
@@ -220,11 +220,7 @@ def admin_key_for_sign_in(user_id: str) -> str | None:
         return None
     if _signs_in_elsewhere(user_id, state, cfg.tenant_id):
         return None
-    key = entra_group_name(cfg.admin_group)
-    row = user_groups_repo().get_by_name(key)
-    if row is None or row.get("created_by") not in ADOPTED_CREATORS:
-        return None
-    return key
+    return cfg.admin_group
 
 
 def _apply(user_id: str, email: str) -> str:
