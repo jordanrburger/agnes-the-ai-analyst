@@ -25570,7 +25570,7 @@ export interface paths {
         put?: never;
         /**
          * Ensure Agent Conversation
-         * @description Return the caller's main conversation with this agent, creating it on first use.
+         * @description Return the caller's main conversation with this agent: `201` when this call created it, `200` when it already existed.
          */
         post: operations["ensure_agent_conversation_api_v1_agents__agent_id__conversation_post"];
         delete?: never;
@@ -108281,6 +108281,15 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnsuredConversationOut"];
+                };
+            };
+            /** @description The conversation was created by this call. */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1414,11 +1414,14 @@ def _open_agent_session(
 ) -> tuple[str, bool, None] | tuple[None, bool, tuple[int, Any, str]]:
     if not new:
         resp = api_post(f"/api/v1/agents/{encode_segment(slug)}/conversation", json={})
-        if resp.status_code == 200:
-            session_id = resp.json().get("session_id")
-            if session_id:
-                return session_id, False, None
-        if not _is_conversation_capability_miss(resp):
+        if 200 <= resp.status_code < 300:
+            try:
+                payload = resp.json()
+            except ValueError:
+                payload = None
+            if isinstance(payload, dict) and payload.get("session_id") and "agent_post_seq" in payload:
+                return payload["session_id"], False, None
+        if not (200 <= resp.status_code < 300) and not _is_conversation_capability_miss(resp):
             try:
                 body = resp.json()
             except Exception:
