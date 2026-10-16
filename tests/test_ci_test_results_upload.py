@@ -66,7 +66,13 @@ def test_merge_group_keeps_only_failures_and_rerun_recoveries(tmp_path):
     broken.mkdir()
     (broken / "junit.xml").write_text("<testsuites><testsuite")
 
+    plus = tmp_path / "ci-results-cq-plus-shard-4"
+    plus.mkdir()
+    (plus / "junit.xml").write_text(JUNIT)
+
     queue, _ = upload.build_tables(tmp_path, {"event": "merge_group"}, [], "now")
+    full = [row for row in queue if row["job"] == "cq-plus-shard"]
+    queue = [row for row in queue if row["job"] != "cq-plus-shard"]
     main, _ = upload.build_tables(tmp_path, {"event": "push"}, [], "now")
 
     assert {row["test_id"] for row in queue} == {
@@ -74,4 +80,5 @@ def test_merge_group_keeps_only_failures_and_rerun_recoveries(tmp_path):
         "tests/test_z.py::test_bad",
         "tests/test_z.py::test_err",
     }
-    assert len(main) == 5
+    assert len(full) == 5
+    assert len(main) == 10

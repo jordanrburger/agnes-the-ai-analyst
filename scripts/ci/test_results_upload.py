@@ -313,7 +313,7 @@ def run_context(env: dict[str, str]) -> dict[str, str]:
 
 
 def keep_row(event: str, row: dict[str, str]) -> bool:
-    if event != "merge_group":
+    if event != "merge_group" or row["job"].startswith("cq-plus-"):
         return True
     return row["outcome"] in ("failed", "error") or row["passed_on_rerun"] == "true"
 
