@@ -168,7 +168,7 @@ def prune_old_state() -> None:
     try:
         cutoff = time.time() - STATE_MAX_AGE_SECONDS
         for entry in STATE_DIR.iterdir():
-            if entry.is_file() and entry.stat().st_mtime < cutoff:
+            if entry.suffix != ".lock" and entry.is_file() and entry.stat().st_mtime < cutoff:
                 entry.unlink(missing_ok=True)
     except OSError:
         pass
@@ -308,11 +308,19 @@ def stop_decision(
     return {"decision": "block", "reason": reason}
 
 
-def mark_reviewed(root: Path, branch: dict) -> None:
+def mark_reviewed(root: Path, branch: dict, seen: dict | None = None) -> None:
     reviewed = _dict(branch, "reviewed")
+    still_pending = []
     for rel in _list(branch, "pending"):
-        reviewed[rel] = blob_of_file(root, rel)
-    branch["pending"] = []
+        current = blob_of_file(root, rel)
+        reviewed[rel] = seen[rel] if seen is not None and rel in seen else current
+        if reviewed[rel] != current:
+            still_pending.append(rel)
+    branch["pending"] = still_pending
+
+
+def is_reviewer(payload: dict) -> bool:
+    return str(payload.get("agent_type", "")).endswith(REVIEWER)
 
 
 def handle(event: str, payload: dict) -> dict | None:
@@ -340,6 +348,11 @@ def handle(event: str, payload: dict) -> dict | None:
             with locked_state(session_name) as session:
                 reads = reads_of(session, actor)
                 reads.extend(d for d in docs if d not in reads)
+        if is_reviewer(payload):
+            with locked_state(branch_name) as branch:
+                snapshots = _dict(branch, "review_snapshots")
+                if actor not in snapshots:
+                    snapshots[actor] = {rel: blob_of_file(root, rel) for rel in _list(branch, "pending")}
         return None
 
     if event in ("pre-edit", "codex-pre-edit"):
@@ -368,9 +381,10 @@ def handle(event: str, payload: dict) -> dict | None:
         return decision
 
     if event == "subagent-stop":
-        if str(payload.get("agent_type", "")).endswith(REVIEWER):
+        if is_reviewer(payload):
             with locked_state(branch_name) as branch:
-                mark_reviewed(root, branch)
+                seen = _dict(branch, "review_snapshots").pop(actor, None)
+                mark_reviewed(root, branch, seen if isinstance(seen, dict) else None)
                 branch["review_ran_at"] = time.time()
         return None
 
