@@ -272,13 +272,16 @@ export function ProseBlock({ source, toc = false, layout = 'article' }: ProseBlo
   )
 }
 
-interface PlacedBlock {
+export interface PlacedBlock {
   block: ProseDocBlock
   outline: ProseHeading[]
   headingId?: string
 }
 
-function placeBlocks(blocks: ProseDocBlock[]): { placed: PlacedBlock[]; outline: ProseHeading[] } {
+export function placeBlocks(blocks: ProseDocBlock[]): {
+  placed: PlacedBlock[]
+  outline: ProseHeading[]
+} {
   const reserved = blocks.flatMap((block) =>
     (block.kind === 'prose' || block.kind === 'capabilities') && block.id ? [block.id] : [],
   )
@@ -323,6 +326,10 @@ function DocBlock({ entry, layout }: { entry: PlacedBlock; layout: ProseLayout }
     case 'divider':
       return <DividerBand label={block.label} />
   }
+}
+
+export function docBlockNode(entry: PlacedBlock, layout: ProseLayout = 'article'): ReactNode {
+  return <DocBlock entry={entry} layout={layout} />
 }
 
 export interface ProseDocumentProps {
