@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.api.semantic_annotations import SemanticAnnotationAdminOut
 from app.auth.access import is_user_admin, require_admin
@@ -98,7 +98,8 @@ class MemoryProposalSummaryOut(BaseModel):
     subject: str
     title: str
     statement: str
-    audience: str
+    scope: str
+    audience: str = Field(description="Deprecated: the same value as scope; removed in the next release.")
     audience_hint: str | None = None
     domain_ids: list[str]
     conflict_item_ids: list[str]
@@ -150,7 +151,8 @@ class MemoryItemOut(BaseModel):
     title: str
     statement: str
     entities: list[str]
-    audience: str
+    scope: str
+    audience: str = Field(description="Deprecated: the same value as scope; removed in the next release.")
     domain_ids: list[str]
     shared_with: MemorySharedWithOut
     proposal_id: str | None
@@ -161,7 +163,8 @@ class MemoryRevisionOut(BaseModel):
     revision: int
     title: str
     statement: str
-    audience: str
+    scope: str
+    audience: str = Field(description="Deprecated: the same value as scope; removed in the next release.")
     proposal_id: str | None
     created_by: str | None
     created_at: str | None
@@ -252,9 +255,19 @@ class MemoryProposalDecisionIn(BaseModel):
     title: str | None = Field(None, max_length=200)
     statement: str | None = Field(None, max_length=4000)
     entities: list[Annotated[str, Field(max_length=200)]] | None = Field(None, max_length=50)
-    audience: str | None = Field(None, max_length=200)
+    scope: str | None = Field(None, max_length=200)
+    audience: str | None = Field(
+        None, max_length=200, description="Deprecated: use scope; removed in the next release."
+    )
     domain_ids: list[Annotated[str, Field(max_length=200)]] | None = Field(None, max_length=50)
     new_text: str | None = Field(None, max_length=4000)
+
+    @model_validator(mode="after")
+    def _scope_from_audience(self) -> MemoryProposalDecisionIn:
+        if self.scope is None and self.audience is not None:
+            self.scope = self.audience
+        self.audience = None
+        return self
 
 
 class MemoryRetireIn(BaseModel):
@@ -334,7 +347,7 @@ def _summary(
     evidence: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload = row.get("payload") or {}
-    audience = str(payload.get("audience") or "all")
+    scope = str(payload.get("scope") or payload.get("audience") or "all")
     domain_ids = list(payload.get("domain_ids") or [])
     return {
         "id": row["id"],
@@ -345,14 +358,15 @@ def _summary(
         "subject": row["subject"],
         "title": str(payload.get("title") or row["subject"]),
         "statement": str(payload.get("statement") or ""),
-        "audience": audience,
+        "scope": scope,
+        "audience": scope,
         "audience_hint": payload.get("audience_hint"),
         "domain_ids": domain_ids,
         "conflict_item_ids": list(payload.get("conflict_item_ids") or []),
         "support_distinct_users": int(row.get("support_distinct_users") or 0),
         "evidence_count": int((evidence or {}).get("evidence_count") or 0),
         "signal_kinds": dict((evidence or {}).get("signal_kinds") or {}),
-        "shared_with": sharing.describe(audience, domain_ids).as_dict(),
+        "shared_with": sharing.describe(scope, domain_ids).as_dict(),
         "directive_findings": list(row.get("directive_findings") or []),
         "policy_decision": row.get("policy_decision"),
         "decided_by": row.get("decided_by"),
@@ -448,8 +462,11 @@ def _sees_check(reviewer: _Reviewer, row: dict[str, Any]) -> bool:
 
 
 def _item(row: dict[str, Any], hidden: Collection[str], sharing: DomainSharing) -> MemoryItemOut:
-    shared = sharing.describe(str(row.get("audience") or "all"), row.get("domain_ids") or []).as_dict()
-    out = MemoryItemOut.model_validate({**_fields(MemoryItemOut, row, "updated_at"), "shared_with": shared})
+    scope = str(row.get("scope") or "all")
+    shared = sharing.describe(scope, row.get("domain_ids") or []).as_dict()
+    out = MemoryItemOut.model_validate(
+        {**_fields(MemoryItemOut, row, "updated_at"), "scope": scope, "audience": scope, "shared_with": shared}
+    )
     return out.model_copy(update={"proposal_id": None}) if out.proposal_id in hidden else out
 
 
@@ -460,7 +477,10 @@ def _hidden_proposals(reviewer: _Reviewer, proposal_ids: Sequence[str | None]) -
 
 
 def _revision(row: dict[str, Any], hidden: Collection[str]) -> MemoryRevisionOut:
-    out = MemoryRevisionOut.model_validate(_fields(MemoryRevisionOut, row, "created_at"))
+    scope = str(row.get("scope") or "all")
+    out = MemoryRevisionOut.model_validate(
+        {**_fields(MemoryRevisionOut, row, "created_at"), "scope": scope, "audience": scope}
+    )
     return out.model_copy(update={"proposal_id": None}) if out.proposal_id in hidden else out
 
 

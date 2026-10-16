@@ -45072,7 +45072,10 @@ export interface components {
         };
         /** MemoryDomainItemSummary */
         MemoryDomainItemSummary: {
-            /** Audience */
+            /**
+             * Audience
+             * @description Deprecated: the same value as scope; removed in the next release.
+             */
             audience?: string | null;
             /** Content */
             content?: string | null;
@@ -45080,6 +45083,8 @@ export interface components {
             id: string;
             /** Revision */
             revision?: number | null;
+            /** Scope */
+            scope?: string | null;
             /** Status */
             status?: string | null;
             /** Title */
@@ -45161,7 +45166,10 @@ export interface components {
         };
         /** MemoryItemDetailOut */
         MemoryItemDetailOut: {
-            /** Audience */
+            /**
+             * Audience
+             * @description Deprecated: the same value as scope; removed in the next release.
+             */
             audience: string;
             /** Domain Ids */
             domain_ids: string[];
@@ -45181,6 +45189,8 @@ export interface components {
             revision: number;
             /** Revisions */
             revisions: components["schemas"]["MemoryRevisionOut"][];
+            /** Scope */
+            scope: string;
             shared_with: components["schemas"]["MemorySharedWithOut"];
             /** Statement */
             statement: string;
@@ -45200,7 +45210,10 @@ export interface components {
         };
         /** MemoryItemOut */
         MemoryItemOut: {
-            /** Audience */
+            /**
+             * Audience
+             * @description Deprecated: the same value as scope; removed in the next release.
+             */
             audience: string;
             /** Domain Ids */
             domain_ids: string[];
@@ -45216,6 +45229,8 @@ export interface components {
             provenance: string;
             /** Revision */
             revision: number;
+            /** Scope */
+            scope: string;
             shared_with: components["schemas"]["MemorySharedWithOut"];
             /** Statement */
             statement: string;
@@ -45315,7 +45330,10 @@ export interface components {
         };
         /** MemoryProposalDecisionIn */
         MemoryProposalDecisionIn: {
-            /** Audience */
+            /**
+             * Audience
+             * @description Deprecated: use scope; removed in the next release.
+             */
             audience?: string | null;
             /**
              * Decision
@@ -45330,6 +45348,8 @@ export interface components {
             new_text?: string | null;
             /** Note */
             note?: string | null;
+            /** Scope */
+            scope?: string | null;
             /** Statement */
             statement?: string | null;
             /** Title */
@@ -45344,7 +45364,10 @@ export interface components {
         MemoryProposalOut: {
             /** Action */
             action: string;
-            /** Audience */
+            /**
+             * Audience
+             * @description Deprecated: the same value as scope; removed in the next release.
+             */
             audience: string;
             /** Audience Hint */
             audience_hint?: string | null;
@@ -45383,6 +45406,8 @@ export interface components {
             promoted_from_source_gap: boolean;
             /** Retargeted From */
             retargeted_from?: string | null;
+            /** Scope */
+            scope: string;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
             shared_with: components["schemas"]["MemorySharedWithOut"];
             /** Signal Kinds */
@@ -45409,7 +45434,10 @@ export interface components {
         MemoryProposalSummaryOut: {
             /** Action */
             action: string;
-            /** Audience */
+            /**
+             * Audience
+             * @description Deprecated: the same value as scope; removed in the next release.
+             */
             audience: string;
             /** Audience Hint */
             audience_hint?: string | null;
@@ -45446,6 +45474,8 @@ export interface components {
             promoted_from_source_gap: boolean;
             /** Retargeted From */
             retargeted_from?: string | null;
+            /** Scope */
+            scope: string;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
             shared_with: components["schemas"]["MemorySharedWithOut"];
             /** Signal Kinds */
@@ -45486,7 +45516,10 @@ export interface components {
         };
         /** MemoryRevisionOut */
         MemoryRevisionOut: {
-            /** Audience */
+            /**
+             * Audience
+             * @description Deprecated: the same value as scope; removed in the next release.
+             */
             audience: string;
             /** Created At */
             created_at: string | null;
@@ -45496,6 +45529,8 @@ export interface components {
             proposal_id: string | null;
             /** Revision */
             revision: number;
+            /** Scope */
+            scope: string;
             /** Statement */
             statement: string;
             /** Title */
@@ -48597,7 +48632,10 @@ export interface components {
         };
         /** ReceivedItemOut */
         ReceivedItemOut: {
-            /** Audience */
+            /**
+             * Audience
+             * @description Deprecated: the same value as scope; removed in the next release.
+             */
             audience: string;
             /** Dismissed */
             dismissed: boolean;
@@ -48611,6 +48649,8 @@ export interface components {
             id: string;
             /** Revision */
             revision: number;
+            /** Scope */
+            scope: string;
             /** Statement */
             statement: string;
             /** Title */

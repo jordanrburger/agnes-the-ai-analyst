@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.auth.dependencies import require_person_credential
 from src.audit_helpers import log_safe
@@ -23,7 +23,8 @@ class ReceivedItemOut(BaseModel):
     statement: str
     domain_ids: list[str]
     domain_names: list[str]
-    audience: str
+    scope: str
+    audience: str = Field(description="Deprecated: the same value as scope; removed in the next release.")
     evidence_count: int
     dismissed: bool
     updated_at: str | None
@@ -76,7 +77,8 @@ def _out(rows: list[tuple[dict[str, Any], bool]]) -> list[ReceivedItemOut]:
                 statement=item.get("statement") or "",
                 domain_ids=domain_ids,
                 domain_names=[names[d] for d in domain_ids if d in names],
-                audience=item.get("audience") or AUDIENCE_ALL,
+                scope=item.get("scope") or AUDIENCE_ALL,
+                audience=item.get("scope") or AUDIENCE_ALL,
                 evidence_count=counts.get(item["id"], 0),
                 dismissed=dismissed,
                 updated_at=updated.isoformat() if isinstance(updated, datetime) else updated,
