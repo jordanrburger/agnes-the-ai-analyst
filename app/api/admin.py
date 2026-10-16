@@ -66,7 +66,7 @@ from src.orchestrator_security import (
     is_config_secret_env_allowed,
     is_producer_key_env_allowed,
 )
-from src.registry_view_name import view_name_for_registry_row
+from src.registry_view_name import display_name_for_registry_row, view_name_for_registry_row
 from src.repositories import (
     RequiresPostgresBackend,
     access_policy_revisions_repo,
@@ -10651,6 +10651,7 @@ def _read_registry():
         t["rows"] = state.get("rows") if state else None
         t["file_size_bytes"] = state.get("file_size_bytes") if state else None
 
+        t["display_name"] = display_name_for_registry_row(t)
         t["refresh_mode"] = refresh_mode_for_row(t)
         # The cadence the sweep actually applies — differs from the stored
         # string only for a materialized row with none (the hourly default).

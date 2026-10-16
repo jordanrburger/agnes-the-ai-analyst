@@ -28,6 +28,7 @@ from app.instance_config import get_stack_auto_membership
 from app.resource_types import ResourceType
 from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
 from src.rbac import get_accessible_ids
+from src.registry_view_name import display_name_for_registry_row
 from src.repositories import (
     data_packages_repo,
     memory_domains_repo,
@@ -178,6 +179,7 @@ async def view_data_package(
 class DataPackageDetailTable(BaseModel):
     id: str
     name: str
+    display_name: str | None = None
     description: str | None = None
     query_mode: str = "local"
     source_type: str | None = None
@@ -232,6 +234,7 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
             {
                 "id": tr["id"],
                 "name": tr["name"],
+                "display_name": display_name_for_registry_row(full or tr),
                 "description": full.get("description"),
                 "query_mode": full.get("query_mode") or "local",
                 "source_type": full.get("source_type"),
@@ -246,6 +249,8 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
                 "sample_questions": full.get("sample_questions") or [],
             }
         )
+
+    tables.sort(key=lambda t: t["display_name"])
 
     badges: list[str] = []
     created_at = pkg.get("created_at")
