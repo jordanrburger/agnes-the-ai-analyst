@@ -212,6 +212,8 @@ function EventDetail({
   }
   const resourceType = resourceTypeOf(row?.resource)
   const params = asText(row?.params)
+  const before = asText(row?.params_before)
+  const outcome = asText(row?.result_payload)
   return (
     <SidePanel
       open={row !== null}
@@ -261,6 +263,8 @@ function EventDetail({
             ]}
           />
           {params && <CodeBlock label="Params" code={params} />}
+          {before && <CodeBlock label="Params before" code={before} />}
+          {outcome && <CodeBlock label="Result payload" code={outcome} />}
         </>
       )}
     </SidePanel>
@@ -288,16 +292,17 @@ function EventsTable({
     placeholderData: keepPreviousData,
     refetchInterval: live ? LIVE_INTERVAL : false,
   })
-  const rows = query.data?.pages.flatMap((page) => page.rows) ?? []
-  const state = query.isPending
-    ? 'loading'
-    : query.isError
-      ? 'failed'
-      : rows.length > 0
-        ? 'ready'
-        : filtered(filters)
-          ? 'nothing_found'
-          : 'empty'
+  const rows = query.isPlaceholderData ? [] : (query.data?.pages.flatMap((page) => page.rows) ?? [])
+  const state =
+    query.isPending || query.isPlaceholderData
+      ? 'loading'
+      : query.isError
+        ? 'failed'
+        : rows.length > 0
+          ? 'ready'
+          : filtered(filters)
+            ? 'nothing_found'
+            : 'empty'
   return (
     <>
       <IndexBody<ActivityRow>
@@ -381,7 +386,7 @@ function EventsToolbar({
   api: ApiClient
   filters: ActivityFilters
   live: boolean
-  total: number
+  total: number | undefined
   term: string
   setTerm: (term: string) => void
   setFilters: SetFilters
@@ -391,13 +396,16 @@ function EventsToolbar({
     queryKey: ['admin-activity', 'facets', filters],
     queryFn: () => activityApi(api).facets(filters),
     placeholderData: keepPreviousData,
+    refetchInterval: live ? LIVE_INTERVAL : false,
   })
   const facets = facetsFor(query.data)
   const selection = selectionOf(filters, live)
   const onChange = (next: FacetSelection) => setFilters(patchOf(next))
   return (
     <>
-      <ListSearch count={total} noun={EVENTS} value={term} onChange={setTerm} />
+      {total !== undefined && (
+        <ListSearch count={total} noun={EVENTS} value={term} onChange={setTerm} />
+      )}
       <FacetFilter<never>
         label="Filter activity"
         facets={facets}
@@ -448,18 +456,17 @@ export function activitySections(
       id: 'events',
       title: 'Events',
       meta: 'Admin, API and sync events, newest first',
-      actions:
-        (kpis?.events_total ?? 0) > 0 || filtered(filters) ? (
-          <EventsToolbar
-            api={api}
-            filters={filters}
-            live={live}
-            total={kpis?.events_total ?? 0}
-            term={term}
-            setTerm={setTerm}
-            setFilters={setFilters}
-          />
-        ) : undefined,
+      actions: (
+        <EventsToolbar
+          api={api}
+          filters={filters}
+          live={live}
+          total={kpis?.events_total ?? undefined}
+          term={term}
+          setTerm={setTerm}
+          setFilters={setFilters}
+        />
+      ),
       body: <EventsTable api={api} filters={filters} live={live} setFilters={setFilters} />,
     },
   ]
