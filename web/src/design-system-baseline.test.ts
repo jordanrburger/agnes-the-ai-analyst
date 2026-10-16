@@ -54,13 +54,6 @@ const NATIVE_ELEMENT_CEILING: Record<string, TagCounts> = {
   'src/features/datasource-credentials/sections.tsx': { a: 6 },
   'src/features/issues/attachmentPlaceholders.tsx': { a: 1 },
   'src/features/knowledge-digests/columns.tsx': { button: 2 },
-  'src/features/knowledge-digests/EditDigestModal.tsx': {
-    button: 2,
-    input: 2,
-    label: 4,
-    select: 1,
-    textarea: 1,
-  },
   'src/features/linked-apps/GroupPicker.tsx': { a: 1 },
   'src/features/linked-apps/ServerSection.tsx': { a: 2 },
   'src/features/login/EmailLoginPage.tsx': { a: 1 },

@@ -136,13 +136,6 @@
     "src/features/knowledge-digests/columns.tsx": {
       "button": 2
     },
-    "src/features/knowledge-digests/EditDigestModal.tsx": {
-      "button": 2,
-      "input": 2,
-      "label": 4,
-      "select": 1,
-      "textarea": 1
-    },
     "src/features/linked-apps/GroupPicker.tsx": {
       "a": 1
     },
