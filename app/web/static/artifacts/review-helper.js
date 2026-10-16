@@ -461,7 +461,7 @@
       if (!el.multiple) {
         var initial = 0;
         for (var j = 0; j < el.options.length; j++) {
-          if (el.options[j].defaultSelected) { initial = j; break; }
+          if (el.options[j].defaultSelected) { initial = j; }
         }
         return el.options.length > 0 && el.selectedIndex !== initial;
       }
