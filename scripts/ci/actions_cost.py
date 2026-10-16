@@ -263,15 +263,27 @@ def run_size(run: Run) -> float:
     return (run.wall_minutes or 0.0) + 1.0
 
 
-def allocate_slots(sizes: dict[tuple[str, str, str], float], slots: int) -> dict[tuple[str, str, str], int]:
-    total = sum(sizes.values())
-    raw = {key: slots * size / total for key, size in sizes.items()} if total else {}
-    wanted = {key: int(value) for key, value in raw.items()}
-    leftover = slots - sum(wanted.values())
-    by_remainder = sorted(raw, key=lambda key: raw[key] - wanted[key], reverse=True)
-    for key in by_remainder[: max(leftover, 0)]:
-        wanted[key] += 1
-    return wanted
+def allocate_slots(
+    sizes: dict[tuple[str, str, str], float], caps: dict[tuple[str, str, str], int], slots: int
+) -> dict[tuple[str, str, str], int]:
+    granted = {key: 0 for key in sizes}
+    open_keys = {key for key in sizes if caps[key] > 0}
+    remaining = slots
+    while remaining > 0 and open_keys:
+        total = sum(sizes[key] for key in open_keys)
+        raw = {key: remaining * sizes[key] / total for key in open_keys}
+        whole = {key: min(int(raw[key]), caps[key] - granted[key]) for key in open_keys}
+        if sum(whole.values()) == 0:
+            by_remainder = sorted(open_keys, key=lambda key: (raw[key] - int(raw[key]), sizes[key]), reverse=True)
+            for key in by_remainder[:remaining]:
+                granted[key] += 1
+            remaining = 0
+            break
+        for key, count in whole.items():
+            granted[key] += count
+        remaining -= sum(whole.values())
+        open_keys = {key for key in open_keys if granted[key] < caps[key]}
+    return granted
 
 
 def pick_sample(
@@ -286,7 +298,7 @@ def pick_sample(
         if uncached_attempts(run, cache) > 0:
             strata[run.stratum].append(run)
     sizes = {key: sum(run_size(run) for run in members) for key, members in strata.items()}
-    slots = allocate_slots(sizes, max(budget, 0))
+    slots = allocate_slots(sizes, {key: len(members) for key, members in strata.items()}, max(budget, 0))
     chosen: set[int] = set()
     unsampled = 0
     for stratum, members in strata.items():

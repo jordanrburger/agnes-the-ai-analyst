@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from scripts.ci.actions_cost import (
     JobCache,
@@ -66,6 +66,15 @@ def test_a_budget_below_the_strata_count_never_exceeds_the_budget(tmp_path):
     assert len(kept) == 4
     assert len(weights) == 4
     assert unsampled == 60
+
+
+def test_slots_a_small_stratum_cannot_use_go_to_the_others(tmp_path):
+    slow = Run(1, "CI", ".github/workflows/ci.yml", "slow", "success", 1, NOW, NOW, NOW + timedelta(minutes=10000))
+    runs = [slow] + [_run(i, event="fast") for i in range(2, 12)]
+    kept, _, unsampled = pick_sample(runs, JobCache(tmp_path), budget=5)
+    assert len(kept) == 5
+    assert unsampled == 0
+    assert {run.event for run in kept} == {"slow", "fast"}
 
 
 def test_cached_runs_cost_no_requests_and_keep_full_weight(tmp_path):
