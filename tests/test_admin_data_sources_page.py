@@ -2711,6 +2711,90 @@ class TestSourcePipelinesEndpoint:
         assert resp.status_code in (401, 403)
 
 
+class TestDataSourcesOverviewEndpoint:
+    """`GET /api/admin/data-sources/overview` — the source cards, typed for the SPA."""
+
+    def _get(self, seeded_app, token):
+        return seeded_app["client"].get(
+            "/api/admin/data-sources/overview",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    def test_a_connection_row_carries_its_pipeline_cells(self, seeded_app):
+        import uuid
+
+        from src.repositories import source_connections_repo
+
+        conn_id = f"overview-{uuid.uuid4().hex[:8]}"
+        source_connections_repo().create(
+            id=conn_id,
+            name=f"Overview {conn_id[-4:]}",
+            source_type="keboola",
+            config={"stack_url": "https://connection.example.com"},
+        )
+        try:
+            resp = self._get(seeded_app, seeded_app["admin_token"])
+            assert resp.status_code == 200, resp.text
+            body = resp.json()
+            assert isinstance(body["can_store_secrets"], bool)
+            card = next(s for s in body["sources"] if s["id"] == conn_id)
+            assert card["name"] == f"Overview {conn_id[-4:]}"
+            assert card["source_type"] == "keboola"
+            assert card["derived"] is False
+            assert card["tables"]["count"] == 0
+            assert card["semantic"] == {"token": False, "metrics": 0, "terms": 0}
+            assert card["feeds"]["packages"] == 0
+            assert card["cost"] is None
+        finally:
+            source_connections_repo().delete(conn_id)
+
+    def test_derived_rows_come_after_connection_rows(self, seeded_app, monkeypatch):
+        import app.web.router as web_router
+
+        monkeypatch.setattr(
+            web_router,
+            "_source_inventory",
+            lambda user=None: {
+                "pipelines": {"derived:jira": {"sync": {"errors": 1, "last_sync": None, "age_minutes": None}}},
+                "derived": [
+                    {
+                        "id": "derived:jira",
+                        "source_type": "jira",
+                        "derived": True,
+                        "name": "Jira",
+                        "subtitle": "Webhook-driven · incremental",
+                        "settings_href": "/admin/sync",
+                        "settings_label": "Sync status",
+                    }
+                ],
+            },
+        )
+        body = self._get(seeded_app, seeded_app["admin_token"]).json()
+        assert body["sources"][-1]["id"] == "derived:jira"
+        assert body["sources"][-1]["derived"] is True
+        assert body["sources"][-1]["sync"]["errors"] == 1
+        assert body["sources"][-1]["settings_href"] == "/admin/sync"
+
+    def test_a_sharepoint_cell_is_reduced_to_its_status_inputs(self):
+        from app.api.admin import _file_source_cell
+
+        cell = _file_source_cell(
+            {
+                "certificate": {"status": "expired", "thumbprint": "ab"},
+                "last_crawl": {"status": "stalled", "files_done": 3},
+                "identity": {"collections_no_group": 2, "group_names": []},
+            }
+        )
+        assert cell.model_dump() == {
+            "certificate_status": "expired",
+            "crawl_status": "stalled",
+            "collections_no_group": 2,
+        }
+
+    def test_non_admin_is_refused(self, seeded_app):
+        assert self._get(seeded_app, seeded_app["analyst_token"]).status_code == 403
+
+
 class TestSourceCardRefreshWiring:
     """Every mutating action on /admin/data-sources re-reads the strip.
 

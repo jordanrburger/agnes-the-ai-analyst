@@ -1229,6 +1229,8 @@ READ_POSTURE: dict[str, str] = {
     # Same fold the /admin/data-sources template inlines at render time, for
     # the page's own repaint — no data content, secrets, or other users' data.
     "GET /api/admin/source-pipelines": "exempt:ui_support",
+    # The same fold joined to its connection rows, typed for the SPA head.
+    "GET /api/admin/data-sources/overview": "exempt:ui_support",
     "GET /api/admin/store/submissions": "exempt:ui_support",
     "GET /api/admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /api/admin/store/submissions/{submission_id}/bundle.zip": "store.submission.bundle_downloaded",

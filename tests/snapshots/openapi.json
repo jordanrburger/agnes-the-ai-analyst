@@ -24914,6 +24914,155 @@
         "title": "DataSettingsUpdate",
         "type": "object"
       },
+      "DataSourceCard": {
+        "description": "One card on /admin/data-sources: a connection row or a derived source.",
+        "properties": {
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceCostCell"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "derived": {
+            "title": "Derived",
+            "type": "boolean"
+          },
+          "feeds": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceFeedsCell"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "file_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceFileCell"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "semantic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceSemanticCell"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settings_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings Href"
+          },
+          "settings_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings Label"
+          },
+          "source_type": {
+            "title": "Source Type",
+            "type": "string"
+          },
+          "subtitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle"
+          },
+          "sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceSyncCell"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceTablesCell"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "source_type",
+          "derived",
+          "is_default"
+        ],
+        "title": "DataSourceCard",
+        "type": "object"
+      },
+      "DataSourcesOverview": {
+        "description": "Every source on this instance, connection rows first, derived ones last.",
+        "properties": {
+          "can_store_secrets": {
+            "title": "Can Store Secrets",
+            "type": "boolean"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/DataSourceCard"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "can_store_secrets",
+          "sources"
+        ],
+        "title": "DataSourcesOverview",
+        "type": "object"
+      },
       "DatasetDraft": {
         "properties": {
           "description": {
@@ -64244,6 +64393,36 @@
         "title": "SlidePreview",
         "type": "object"
       },
+      "SourceCostCell": {
+        "description": "BigQuery / Snowflake / Databricks query caps, as the operator wrote them.",
+        "properties": {
+          "materialize": {
+            "title": "Materialize",
+            "type": "string"
+          },
+          "scan": {
+            "title": "Scan",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "scan",
+          "materialize"
+        ],
+        "title": "SourceCostCell",
+        "type": "object"
+      },
       "SourceCredentialStatus": {
         "properties": {
           "connected": {
@@ -64345,6 +64524,134 @@
           "tools"
         ],
         "title": "SourceDetailDTO",
+        "type": "object"
+      },
+      "SourceFeedsCell": {
+        "description": "Packages holding a source's tables and who they reach (``people`` -1 = everyone).",
+        "properties": {
+          "groups": {
+            "title": "Groups",
+            "type": "integer"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceNextStep"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "packages": {
+            "title": "Packages",
+            "type": "integer"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "packages",
+          "groups",
+          "people"
+        ],
+        "title": "SourceFeedsCell",
+        "type": "object"
+      },
+      "SourceFileCell": {
+        "description": "SharePoint status inputs; the full cell stays on ``/source-pipelines``.",
+        "properties": {
+          "certificate_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certificate Status"
+          },
+          "collections_no_group": {
+            "title": "Collections No Group",
+            "type": "integer"
+          },
+          "crawl_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crawl Status"
+          }
+        },
+        "required": [
+          "certificate_status",
+          "crawl_status",
+          "collections_no_group"
+        ],
+        "title": "SourceFileCell",
+        "type": "object"
+      },
+      "SourceNextStep": {
+        "description": "The one move that gets a source's data to a person.",
+        "properties": {
+          "cta": {
+            "title": "Cta",
+            "type": "string"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "key": {
+            "enum": [
+              "package",
+              "share",
+              "people"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "verify_cta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verify Cta"
+          },
+          "verify_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verify Href"
+          }
+        },
+        "required": [
+          "key",
+          "text",
+          "cta",
+          "href"
+        ],
+        "title": "SourceNextStep",
         "type": "object"
       },
       "SourceRequest": {
@@ -64453,6 +64760,113 @@
           "message"
         ],
         "title": "SourceRowOut",
+        "type": "object"
+      },
+      "SourceSemanticCell": {
+        "description": "Keboola-only: the master token and what the Metastore imported.",
+        "properties": {
+          "metrics": {
+            "title": "Metrics",
+            "type": "integer"
+          },
+          "terms": {
+            "title": "Terms",
+            "type": "integer"
+          },
+          "token": {
+            "title": "Token",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "token",
+          "metrics",
+          "terms"
+        ],
+        "title": "SourceSemanticCell",
+        "type": "object"
+      },
+      "SourceSyncCell": {
+        "description": "The freshest sync across a source's tables.",
+        "properties": {
+          "age_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Minutes"
+          },
+          "errors": {
+            "title": "Errors",
+            "type": "integer"
+          },
+          "last_sync": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "errors",
+          "last_sync",
+          "age_minutes"
+        ],
+        "title": "SourceSyncCell",
+        "type": "object"
+      },
+      "SourceTablesCell": {
+        "description": "Registered tables attributed to one source.",
+        "properties": {
+          "basis": {
+            "title": "Basis",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "distributable": {
+            "title": "Distributable",
+            "type": "integer"
+          },
+          "unlinked": {
+            "title": "Unlinked",
+            "type": "integer"
+          },
+          "unpackaged": {
+            "title": "Unpackaged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "basis",
+          "unlinked",
+          "distributable",
+          "unpackaged"
+        ],
+        "title": "SourceTablesCell",
         "type": "object"
       },
       "SourceToolDTO": {
@@ -77797,7 +78211,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -85916,6 +86330,62 @@
         "summary": "Remove Tool From Package",
         "tags": [
           "data-packages"
+        ]
+      }
+    },
+    "/api/admin/data-sources/overview": {
+      "get": {
+        "description": "Every source card with its pipeline cells, typed for the SPA.\n\n- Same fold as ``/source-pipelines`` (``_source_inventory``), joined to the connection rows.\n- Derived sources (no connection row) come last, as on the Jinja page.\n- Plain ``def``: every call below is blocking I/O, so it runs in the thread pool.",
+        "operationId": "get_data_sources_overview_api_admin_data_sources_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSourcesOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Sources Overview",
+        "tags": [
+          "admin"
         ]
       }
     },
