@@ -426,6 +426,19 @@ def test_the_panel_and_the_table_page_resolve_columns_through_one_helper(seeded_
     assert "table_columns(conn, user, table_id, table)" in inspect.getsource(catalog_api.get_catalog_table_detail)
 
 
+def test_a_policy_masked_column_keeps_its_masked_flag_on_the_wire():
+    from app.api.chat_citation import Citation, _blank
+
+    body = _blank("table", "orders") | {
+        "columns": [
+            {"name": "amount", "type": "DECIMAL", "nullable": True},
+            {"name": "email", "type": "VARCHAR", "nullable": True, "masked": True},
+        ]
+    }
+    wire = Citation.model_validate(body).model_dump(mode="json", exclude_unset=True)
+    assert wire["columns"] == body["columns"]
+
+
 def test_the_schema_fallback_uses_the_resolver_that_can_actually_be_built():
     """Regression: the fallback was written as `BqAccess()`, whose constructor
     requires `projects` — so it raised TypeError on EVERY call and was

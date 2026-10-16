@@ -18720,6 +18720,17 @@
       },
       "CitationColumn": {
         "properties": {
+          "masked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Masked"
+          },
           "name": {
             "anyOf": [
               {

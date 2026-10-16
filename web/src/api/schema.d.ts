@@ -36675,6 +36675,8 @@ export interface components {
         };
         /** CitationColumn */
         CitationColumn: {
+            /** Masked */
+            masked?: boolean | null;
             /** Name */
             name?: string | null;
             /** Nullable */

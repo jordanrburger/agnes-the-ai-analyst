@@ -87,6 +87,7 @@ class CitationColumn(BaseModel):
     name: str | None = None
     type: str | None = None
     nullable: bool | None = None
+    masked: bool | None = None
 
 
 class CitationTerm(BaseModel):
@@ -631,7 +632,7 @@ def _document(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str
 _RESOLVERS = {"metric": _metric, "glossary": _glossary, "table": _table, "document": _document}
 
 
-@router.get("/api/chat/citation", response_model=Citation)
+@router.get("/api/chat/citation", response_model=Citation, response_model_exclude_unset=True)
 async def get_citation(
     kind: str = Query(..., description="One of table / metric / glossary / document"),
     ref: str = Query(..., min_length=1, description="The claim's ref, exactly as the answer wrote it"),
