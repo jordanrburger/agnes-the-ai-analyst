@@ -920,6 +920,7 @@ class LiveSession:
     #: (``_flush_pending_tool_audits``) so the attempt is never lost.
     pending_tool_audits: dict[str, tuple[float, float | None, dict]] = field(default_factory=dict)
     turn_in_flight: bool = False
+    turn_started_mono: float = 0.0
     #: Set the instant the ``error``-frame handler persists a
     #: ``human_input_timeout`` interrupted-notice row for the turn currently
     #: in flight (#2834 / TEAG-215) — BEFORE ``done``/``assistant_message``
@@ -3095,46 +3096,80 @@ class ChatManager:
             session_id=engine_session_id(self._config),
         )
 
-    async def renew_conversation_segment(self, chat_id: str) -> bool:
+    async def _refuse_revoked_main_conversation(self, chat_id: str) -> None:
+        await refuse_revoked_main_conversation(self._repo, chat_id)
+
+    def _is_main_conversation_id(self, chat_id: str) -> bool:
         from app.chat.agent_conversations import is_main_conversation
+
+        return is_main_conversation(self._repo.get_session(chat_id))
+
+    def _mark_segment_due(self, chat_id: str) -> None:
         from src.repositories import agent_conversation_repo
 
-        session = await asyncio.to_thread(self._repo.get_session, chat_id)
-        if session is None or not is_main_conversation(session):
-            return False
-        live = self._live.get(chat_id)
-        if live is not None and live.turn_in_flight:
-            return False
-        token_cap = self._config.max_session_tokens
-        total = await asyncio.to_thread(self._repo.session_total_tokens, chat_id)
-        tokens_due = token_cap > 0 and total - session.thread_segment_token_base >= token_cap
-        time_due = False
-        seconds_cap = self._config.max_session_seconds
-        if live is not None and seconds_cap > 0:
-            active_total = live.active_seconds_accum
-            if live.state == SessionState.ACTIVE:
-                active_total += time.monotonic() - live.active_since
-            time_due = active_total > seconds_cap
-        if not tokens_due and not time_due:
-            return False
-        sinks = list(live.sinks) if live is not None else []
-        if live is not None or session.sandbox_id is not None:
-            await self.kill(chat_id, reason="segment_renewal")
-        await asyncio.to_thread(agent_conversation_repo().start_segment, chat_id, total)
-        write_audit(
-            user_email=session.user_email,
-            action="chat.session_segment_renewed",
-            details={"session_id": chat_id, "reason": "tokens" if tokens_due else "active_time"},
-        )
-        if sinks:
-            async with self._get_session_lock(chat_id):
-                if self._live.get(chat_id) is None:
-                    fresh = await asyncio.to_thread(self._repo.get_session, chat_id)
-                    if fresh is not None:
-                        renewed = await self._spawn_live(fresh)
-                        for index, entry in enumerate(sinks):
-                            await self._seat_sink(renewed, entry.sink, is_primary=index == 0)
-        return True
+        try:
+            agent_conversation_repo().mark_segment_due(chat_id)
+        except Exception:
+            logger.warning("could not mark the segment of %s for renewal", chat_id, exc_info=True)
+
+    async def renew_conversation_segment(self, chat_id: str) -> bool:
+        from app.chat.agent_conversations import is_main_conversation, main_conversation_runnable
+        from src.repositories import agent_conversation_repo
+
+        async with self._get_session_lock(chat_id):
+            session = await asyncio.to_thread(self._repo.get_session, chat_id)
+            if session is None or not is_main_conversation(session):
+                return False
+            live = self._live.get(chat_id)
+            if live is not None and live.turn_in_flight:
+                return False
+            if not await asyncio.to_thread(main_conversation_runnable, session):
+                return False
+            token_cap = self._config.max_session_tokens
+            total = await asyncio.to_thread(self._repo.session_total_tokens, chat_id)
+            tokens_due = token_cap > 0 and total - session.thread_segment_token_base >= token_cap
+            seconds_cap = self._config.max_session_seconds
+            started = session.thread_segment_started_at
+            time_due = started is None
+            if not time_due and seconds_cap > 0:
+                if live is not None:
+                    active_total = live.active_seconds_accum
+                    if live.state == SessionState.ACTIVE:
+                        active_total += time.monotonic() - live.active_since
+                    time_due = active_total > seconds_cap
+                if not time_due and (live is not None or session.sandbox_id is not None):
+                    time_due = (datetime.now(UTC) - started).total_seconds() > seconds_cap
+            if not tokens_due and not time_due:
+                return False
+            sinks = list(live.sinks) if live is not None else []
+            if live is not None:
+                await self._kill_locked(chat_id, reason="segment_renewal")
+            elif session.sandbox_id is not None:
+                owner = await asyncio.to_thread(routing.owner_of, chat_id)
+                if owner is not None and owner != routing.this_gateway_id():
+                    await self._kill_locked(chat_id, reason="segment_renewal")
+                else:
+                    try:
+                        await self._provider.destroy(sandbox_id=session.sandbox_id)
+                    except Exception:
+                        logger.warning(
+                            "segment renewal: destroying sandbox %s failed", session.sandbox_id, exc_info=True
+                        )
+                        return False
+                    await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
+            await asyncio.to_thread(agent_conversation_repo().start_segment, chat_id, total)
+            write_audit(
+                user_email=session.user_email,
+                action="chat.session_segment_renewed",
+                details={"session_id": chat_id, "reason": "tokens" if tokens_due else "active_time"},
+            )
+            if sinks:
+                fresh = await asyncio.to_thread(self._repo.get_session, chat_id)
+                if fresh is not None and self._live.get(chat_id) is None:
+                    renewed = await self._spawn_live(fresh)
+                    for index, entry in enumerate(sinks):
+                        await self._seat_sink(renewed, entry.sink, is_primary=index == 0)
+            return True
 
     async def create_action_session(self, *, user_email: str, agent_id: str, title: str | None = None) -> ChatSession:
         from src.agent_action_policy import ACTION_MODE_PROFILE
@@ -6610,6 +6645,7 @@ class ChatManager:
                             live, message_id=next_message_id, prompt=next_prompt, sender_email=next_sender_email
                         )
                         live.turn_in_flight = True
+                        live.turn_started_mono = time.monotonic()
             if ftype == "tool_call":
                 self._audit_tool_call_started(live, frame, arrived)
                 self._open_tool_span(live, frame)
@@ -7753,6 +7789,7 @@ class ChatManager:
         live.live_activity = None
         live.unpaired_approvals.clear()
         live.turn_in_flight = True
+        live.turn_started_mono = time.monotonic()
         live.turn_interrupted_notice_persisted = False
         live.last_activity = datetime.now(UTC)
         live.state = SessionState.ACTIVE
@@ -9206,6 +9243,7 @@ class ChatManager:
             )
             return
         await self._refuse_if_job_session_busy(chat_id, turn_id)
+        await self._refuse_revoked_main_conversation(chat_id)
         await self.renew_conversation_segment(chat_id)
         live = self._live.get(chat_id)
         if live is not None:
@@ -10578,6 +10616,10 @@ class ChatManager:
             active_total = live.active_seconds_accum
             if live.state == SessionState.ACTIVE:
                 active_total += now_mono - live.active_since
+            if active_total > max_active and live.turn_in_flight and self._is_main_conversation_id(chat_id):
+                if now_mono - live.turn_started_mono <= max_active:
+                    self._mark_segment_due(chat_id)
+                    continue
             if active_total > max_active:
                 # Hard ceiling — ALWAYS kill, never pause, regardless of
                 # on_detach. active_seconds_accum survives pause/resume by
@@ -10885,6 +10927,7 @@ SENDER_LIMIT_REASONS = frozenset(
         "rate_limit_exceeded",
         "companion_access_revoked",
         "message_too_long",
+        "agent_access_revoked",
     }
 )
 #: The ``kind`` of the ``error`` frame ``enforce_sender_limits`` broadcasts for
@@ -11150,6 +11193,14 @@ async def enforce_sender_limits(
                 }
             )
         raise RuntimeError("rate_limit_exceeded")
+
+
+async def refuse_revoked_main_conversation(repo: Any, chat_id: str) -> None:
+    from app.chat.agent_conversations import AGENT_ACCESS_REVOKED, is_main_conversation, main_conversation_runnable
+
+    session = await asyncio.to_thread(repo.get_session, chat_id)
+    if is_main_conversation(session) and not await asyncio.to_thread(main_conversation_runnable, session):
+        raise RuntimeError(AGENT_ACCESS_REVOKED)
 
 
 def emit_chat_message_event(*, chat_id: str, surface: str, sender: str) -> None:
@@ -11425,6 +11476,7 @@ async def produce_inbound_user_message(
         )
         return
     sender = sender_email or session.user_email
+    await refuse_revoked_main_conversation(repo, chat_id)
     await enforce_sender_limits(repo, config, sender, chat_id, text=text)
     # TEAG-214 Devin finding ("Forwarded messages bypass conversation cap"):
     # this is the one persist point every forwarded/producer-side send shares
