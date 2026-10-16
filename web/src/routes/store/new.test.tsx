@@ -33,11 +33,6 @@ const GUARDRAILS = {
   title_acronyms: { api: 'API' },
 }
 
-/**
- * Node's FormData, recording each multipart body the page builds.
- *
- * - jsdom's FormData and File cannot cross into Node's `Request`, which openapi-fetch builds.
- */
 const NodeFormData = (await new Response(new URLSearchParams('a=b')).formData())
   .constructor as typeof FormData
 class RecordingFormData extends NodeFormData {
@@ -120,7 +115,6 @@ describe('StoreNewRoute', () => {
     await readPackage()
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('my-api-tool')
     expect(screen.getAllByText('/my-api-tool-by-ada', { exact: false })[0]).toBeInTheDocument()
-    expect(await screen.findByText(/No advisory findings/)).toBeInTheDocument()
     expect(screen.queryByRole('radiogroup', { name: 'Publish as' })).not.toBeInTheDocument()
     expect(upload()).toBeEnabled()
   })

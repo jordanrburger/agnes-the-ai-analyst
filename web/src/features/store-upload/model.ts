@@ -16,7 +16,6 @@ export function isEntityType(value: unknown): value is EntityType {
 export const TITLE_MAX = 100
 export const TAGLINE_MAX = 200
 
-/** Mirrors `src/store_naming.py:humanize_name` — `my-api-tool` → `My API Tool`. */
 export function humanizeName(name: string, acronyms: Record<string, string>): string {
   return name
     .split('-')
@@ -121,13 +120,6 @@ function securityLines(lines: string[], scan: unknown) {
   ])
 }
 
-/**
- * What an upload failure says to the submitter.
- *
- * 1. A structured `detail` with a known `code` gets its own wording, with the checks that failed.
- * 2. A string `detail` (or its `code:` prefix) maps through the code table.
- * 3. Anything else is shown raw behind "Upload failed:".
- */
 export function uploadError(error: unknown): string {
   if (!(error instanceof ApiError)) return error instanceof Error ? error.message : String(error)
   const detail = error.detail
@@ -170,7 +162,6 @@ export function uploadError(error: unknown): string {
   return MESSAGES[raw] ?? MESSAGES[raw.split(':', 1)[0]!] ?? `Upload failed: ${raw}`
 }
 
-/** The entity a legacy `submission_blocked` answer points at, or null. */
 export function blockedEntity(error: unknown): string | null {
   if (!(error instanceof ApiError) || !isBag(error.detail)) return null
   return error.detail.code === 'submission_blocked' ? text(error.detail.entity_id) || null : null
@@ -190,12 +181,6 @@ export function lintFindings(run: DryRun): LintFinding[] | null {
   })
 }
 
-/**
- * Why the AI review turned the bundle down, or null when the upload may go ahead.
- *
- * - Only a genuine rejection blocks: `llm_safe === false` without `llm_error`.
- * - A reviewer error or an inline failure goes on to the real upload, which reports it.
- */
 export function reviewRejection(run: DryRun): string | null {
   if (run.llm_safe !== false || run.llm_error) return null
   const verdict = bag(run.llm_findings)
@@ -224,7 +209,6 @@ const PREVIEW_CODE: Record<string, string> = {
   body_too_short: 'is too short',
 }
 
-/** One line for a package component's issue, e.g. "Description is too short. Add an example." */
 export function componentIssue(raw: unknown): string {
   const issue = bag(raw)
   const field = PREVIEW_FIELD[text(issue.field)] ?? (text(issue.field) || 'Description')

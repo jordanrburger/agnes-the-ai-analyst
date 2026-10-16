@@ -26,7 +26,6 @@ function rejection({ file, errors }: FileUploadRejection): string {
   return `${file.name} cannot be used.`
 }
 
-/** A labelled drop zone holding one file, or several when `multiple`. */
 export function FileField({
   id,
   label,

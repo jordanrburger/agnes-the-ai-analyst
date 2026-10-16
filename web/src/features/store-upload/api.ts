@@ -10,12 +10,6 @@ export type CreatedEntity = components['schemas']['StoreEntityResponse']
 
 type Fields = Record<string, string | File | File[] | undefined>
 
-/**
- * A multipart body from the fields that carry a value.
- *
- * - An empty string or `undefined` is left out, so the server default applies.
- * - A `File[]` appends one part per file under the same key.
- */
 export function formBody(fields: Fields): FormData {
   const form = new FormData()
   for (const [key, value] of Object.entries(fields)) {
@@ -26,7 +20,6 @@ export function formBody(fields: Fields): FormData {
   return form
 }
 
-/** The form values the preview checks instead of the ZIP's own. */
 export interface Checked {
   name?: string
   category?: string
@@ -46,11 +39,6 @@ export interface Upload {
   publisherKind?: string
 }
 
-/**
- * The store upload endpoints.
- *
- * - Each POST is multipart: the typed `body` satisfies the schema, `bodySerializer` sends the real parts.
- */
 export function storeUploadApi(api: ApiClient) {
   const dryrun = (file: File, type: string, description: string, lintOnly: boolean) => {
     const fields = { file, type, description, lint_only: lintOnly ? 'true' : undefined }
