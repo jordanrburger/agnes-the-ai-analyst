@@ -17,21 +17,14 @@ from app.worker import wakeup
 def test_idle_wait_returns_early_on_signal():
     async def _body():
         wakeup._wake = asyncio.Event()
+        waiter = asyncio.create_task(wakeup.idle_wait(3600.0))
+        await asyncio.sleep(0)
+        assert not waiter.done()
+        wakeup.signal()
+        await asyncio.wait_for(waiter, timeout=5)
+        return wakeup._wake.is_set()
 
-        async def _fire():
-            await asyncio.sleep(0.02)
-            wakeup.signal()
-
-        fire = asyncio.create_task(_fire())
-        loop = asyncio.get_event_loop()
-        t0 = loop.time()
-        await wakeup.idle_wait(5.0)  # long interval; signal must cut it short
-        elapsed = loop.time() - t0
-        await fire
-        return elapsed
-
-    elapsed = asyncio.run(_body())
-    assert elapsed < 1.0, f"signal did not wake idle_wait early (took {elapsed:.2f}s)"
+    assert asyncio.run(_body()) is False
 
 
 def test_idle_wait_clears_event_between_waits():
@@ -52,7 +45,10 @@ def test_notify_listener_noop_off_postgres(monkeypatch):
     # DuckDB backend: the listener must return immediately (no psycopg, no
     # connect attempt) so the worker stays cleanly poll-only.
     monkeypatch.setattr("src.repositories.use_pg", lambda: False)
-    asyncio.run(asyncio.wait_for(wakeup.notify_listener(), timeout=1.0))
+    engines: list = []
+    monkeypatch.setattr("src.db_pg.get_engine", lambda: engines.append("connect"))
+    assert asyncio.run(asyncio.wait_for(wakeup.notify_listener(), timeout=1.0)) is None
+    assert engines == []
 
 
 def test_notify_listener_backs_off_on_graceful_stream_end(monkeypatch):

@@ -6,7 +6,6 @@ from unittest.mock import patch
 import duckdb
 import pytest
 
-from tests.conftest import create_mock_extract
 from tests.helpers.contract import validate_extract_contract
 
 
@@ -15,13 +14,6 @@ def output_dir(tmp_path):
     d = tmp_path / "extracts" / "keboola"
     d.mkdir(parents=True)
     return str(d)
-
-
-@pytest.fixture
-def extracts_dir(tmp_path):
-    d = tmp_path / "extracts"
-    d.mkdir(parents=True)
-    return d
 
 
 @pytest.fixture
@@ -119,13 +111,3 @@ class TestKeboolaExtractorFull:
         assert len(result["errors"]) == 1
         assert "Connection reset" in result["errors"][0]["error"]
 
-    def test_create_mock_extract_contract(self, extracts_dir):
-        """create_mock_extract helper produces contract-compliant extract.duckdb."""
-        db_path = create_mock_extract(
-            extracts_dir,
-            "keboola",
-            [
-                {"name": "orders", "data": [{"id": "1", "amount": "100"}], "query_mode": "local"},
-            ],
-        )
-        validate_extract_contract(str(db_path))

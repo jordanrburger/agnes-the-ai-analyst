@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -33,6 +34,10 @@ DIGEST_STATES: tuple[str, ...] = ("pending", "claimed", "delivered", "dropped")
 SPEND_STATES: tuple[str, ...] = ("reserved", "settled", "unknown")
 RULE_STATES: tuple[str, ...] = ("proposed", "active", "rejected", "applied")
 RULE_ACTIONS: tuple[str, ...] = ("set", "remove")
+DISPOSITION_VALUES: tuple[str, ...] = ("messaged", "digest", "unimportant", "inaccessible")
+DIGEST_RUN_STATES: tuple[str, ...] = ("composing", "ready", "delivered", "empty")
+NOTICE_KINDS: tuple[str, ...] = ("mention", "share")
+NOTICE_STATES: tuple[str, ...] = ("open", "agent", "fallback", "cancelled")
 
 _NOW = sql_text("CURRENT_TIMESTAMP")
 _EMPTY_OBJECT = sql_text("'{}'::jsonb")
@@ -53,6 +58,7 @@ class PersonalAgent(Base):
     state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'active'"))
     checkpoint_position: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=sql_text("0"))
     paused_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    budget_notice_period: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
 
@@ -75,6 +81,7 @@ class PersonalAgentBatch(Base):
     claim_token: Mapped[str | None] = mapped_column(String, nullable=True)
     dispositions: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=_EMPTY_OBJECT)
     read_deps: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=_EMPTY_ARRAY)
+    undecided_wakes: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sql_text("0"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -116,8 +123,11 @@ class PersonalAgentOutbox(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    intent_id: Mapped[str] = mapped_column(
-        String, ForeignKey("personal_agent_intents.id", ondelete="CASCADE"), nullable=False, unique=True
+    intent_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("personal_agent_intents.id", ondelete="CASCADE"), nullable=True, unique=True
+    )
+    digest_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("personal_agent_digests.id", ondelete="CASCADE"), nullable=True, unique=True
     )
     text: Mapped[str] = mapped_column(Text, nullable=False)
     url: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -132,6 +142,10 @@ class PersonalAgentOutbox(Base):
         CheckConstraint(_in("slack_state", DESTINATION_STATES), name="ck_personal_agent_outbox_slack"),
         CheckConstraint(_in("telegram_state", DESTINATION_STATES), name="ck_personal_agent_outbox_telegram"),
         CheckConstraint(_in("importance", ("normal", "high")), name="ck_personal_agent_outbox_importance"),
+        CheckConstraint(
+            "(intent_id IS NOT NULL AND digest_id IS NULL) OR (intent_id IS NULL AND digest_id IS NOT NULL)",
+            name="ck_personal_agent_outbox_origin",
+        ),
         Index("ix_personal_agent_outbox_user_created", "user_id", "created_at"),
     )
 
@@ -149,12 +163,66 @@ class PersonalAgentDigestItem(Base):
     summary: Mapped[str] = mapped_column(Text, nullable=False)
     deps: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=_EMPTY_ARRAY)
     state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'pending'"))
+    digest_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
 
     __table_args__ = (
         CheckConstraint(_in("state", DIGEST_STATES), name="ck_personal_agent_digest_items_state"),
         Index("ix_personal_agent_digest_items_user_state", "user_id", "state"),
     )
+
+
+class PersonalAgentDigest(Base):
+    __tablename__ = "personal_agent_digests"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    local_date: Mapped[date] = mapped_column(Date, nullable=False)
+    timezone: Mapped[str] = mapped_column(String, nullable=False)
+    cutoff_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'composing'"))
+    claim_token: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(_in("state", DIGEST_RUN_STATES), name="ck_personal_agent_digests_state"),
+        UniqueConstraint("user_id", "local_date", name="uq_personal_agent_digests_day"),
+    )
+
+
+class PersonalAgentDisposition(Base):
+    __tablename__ = "personal_agent_dispositions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    batch_id: Mapped[str] = mapped_column(String, nullable=False)
+    event_id: Mapped[str] = mapped_column(String, nullable=False)
+    disposition: Mapped[str] = mapped_column(String, nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
+    digest_id: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(_in("disposition", DISPOSITION_VALUES), name="ck_personal_agent_dispositions_value"),
+        UniqueConstraint("batch_id", "event_id", name="uq_personal_agent_dispositions_event"),
+        Index("ix_personal_agent_dispositions_user_event", "user_id", "event_id"),
+        Index(
+            "ix_personal_agent_dispositions_unclaimed",
+            "user_id",
+            postgresql_where=sql_text("digest_id IS NULL"),
+        ),
+    )
+
+
+class PersonalAgentMissedReport(Base):
+    __tablename__ = "personal_agent_missed_reports"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    event_id: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
+
+    __table_args__ = (UniqueConstraint("user_id", "event_id", name="uq_personal_agent_missed_reports_event"),)
 
 
 class PersonalAgentNote(Base):
@@ -229,3 +297,28 @@ class PersonalAgentWakeStart(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
 
     __table_args__ = (Index("ix_personal_agent_wake_starts_user_started", "user_id", "started_at"),)
+
+
+class PersonalAgentNotice(Base):
+    __tablename__ = "personal_agent_notices"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    event_id: Mapped[str] = mapped_column(String, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    artifact_id: Mapped[str] = mapped_column(String, nullable=False)
+    mention_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    level: Mapped[str | None] = mapped_column(String, nullable=True)
+    actor_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'open'"))
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
+
+    __table_args__ = (
+        CheckConstraint(_in("kind", NOTICE_KINDS), name="ck_personal_agent_notices_kind"),
+        CheckConstraint(_in("state", NOTICE_STATES), name="ck_personal_agent_notices_state"),
+        UniqueConstraint("user_id", "event_id", name="uq_personal_agent_notices_event"),
+        Index("ix_personal_agent_notices_due", "due_at", postgresql_where=sql_text("state = 'open'")),
+        Index("ix_personal_agent_notices_mention", "mention_id"),
+    )

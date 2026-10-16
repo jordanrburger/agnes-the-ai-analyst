@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { Facet, FacetSelection } from './facets'
 import { IndexPage } from './IndexPage'
 import { IndexSection } from './IndexSection'
-import { sharedSection } from './sharedToolbar'
+import { mergeFacets, sharedSection } from './sharedToolbar'
 
 interface Pkg {
   id: string
@@ -195,5 +195,23 @@ describe('IndexPage sections with a shared toolbar', () => {
       />,
     )
     expect(screen.getByRole('searchbox', { name: 'Search alone' })).toBeInTheDocument()
+  })
+})
+
+describe('mergeFacets', () => {
+  it('shows a shared facet value by the display text of the section that knows it', () => {
+    const owned = (id: string, names: Record<string, string>) =>
+      sharedSection<{ owner: string }>({
+        id,
+        name: id,
+        noun: id,
+        rows: [],
+        searchText: () => '',
+        facets: [
+          { key: 'owner', label: 'Owner', values: (r) => [r.owner], display: (v) => names[v] ?? v },
+        ],
+      })
+    const { list } = mergeFacets([owned('a', { u1: 'Ada' }), owned('b', { u2: 'Bo' })])
+    expect(['u1', 'u2', 'u3'].map(list[0]!.display!)).toEqual(['Ada', 'Bo', 'u3'])
   })
 })

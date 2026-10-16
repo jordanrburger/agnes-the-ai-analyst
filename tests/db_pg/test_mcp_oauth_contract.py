@@ -9,11 +9,12 @@ the same return shapes must come back. Follows the pattern established in
 
 from __future__ import annotations
 
-import time
-from datetime import datetime, timedelta, timezone
+import sys
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from cryptography.fernet import Fernet
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -205,8 +206,17 @@ def test_oauth_client_delete_removes_row(oauth_clients_repo, monkeypatch):
     assert oauth_clients_repo.get("src-1") is None
 
 
-def test_oauth_client_delete_missing_id_is_idempotent(oauth_clients_repo):
-    oauth_clients_repo.delete("never-existed")
+def test_oauth_client_delete_missing_id_is_idempotent(oauth_clients_repo, monkeypatch):
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    oauth_clients_repo.upsert(
+        "src-1",
+        issuer="https://as.example.com",
+        client_id="client-abc",
+        authorization_endpoint="https://as.example.com/authorize",
+        token_endpoint="https://as.example.com/token",
+    )
+    assert oauth_clients_repo.delete("never-existed") is None
+    assert oauth_clients_repo.get("src-1")["client_id"] == "client-abc"
 
 
 # ---------------------------------------------------------------------------
@@ -287,8 +297,11 @@ def test_user_token_delete_removes_row(user_tokens_repo, monkeypatch):
     assert user_tokens_repo.get("src-1", "user-1") is None
 
 
-def test_user_token_delete_missing_pair_is_idempotent(user_tokens_repo):
-    user_tokens_repo.delete("never", "existed")
+def test_user_token_delete_missing_pair_is_idempotent(user_tokens_repo, monkeypatch):
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    user_tokens_repo.upsert("src-1", "user-1", "tok-a")
+    assert user_tokens_repo.delete("never", "existed") is None
+    assert user_tokens_repo.get("src-1", "user-1")["access_token"] == "tok-a"
 
 
 def test_user_token_delete_for_source_drops_all_users(user_tokens_repo, monkeypatch):
@@ -338,8 +351,16 @@ def test_flow_consume_missing_nonce_returns_none(flows_repo):
 
 def test_flow_sweep_expired_removes_old_rows_only(flows_repo, monkeypatch):
     monkeypatch.setenv("AGNES_VAULT_KEY", "TWMxHbnAmXbo9lHXNfLC8_ItqIYWatKQ_rOx1Vgg1yA=")
+    clock = [datetime.now(UTC) - timedelta(minutes=10)]
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    monkeypatch.setattr(sys.modules[type(flows_repo).__module__], "datetime", _Clock)
     flows_repo.create("old-nonce", "src-1", "user-1", "verifier-old")
-    time.sleep(1.1)
+    clock[0] += timedelta(seconds=2)
     flows_repo.create("fresh-nonce", "src-1", "user-1", "verifier-fresh")
 
     deleted = flows_repo.sweep_expired(ttl_seconds=1)

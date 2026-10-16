@@ -218,6 +218,16 @@ CATALOG: dict[str, AuditEvent] = {
         "session-analysis Audit view. Cataloged like session_analysis.run: it "
         "spends money (one LLM call) and overwrites the conversation's stored verdict.",
     ),
+    "session_analysis.failure_issue.filed": AuditEvent(
+        "session_analysis.failure_issue.filed",
+        "system",
+        "Session analysis filed an issue report for a recurring tool failure or capability gap.",
+    ),
+    "session_analysis.failure_issue.evidence_appended": AuditEvent(
+        "session_analysis.failure_issue.evidence_appended",
+        "system",
+        "Session analysis added newly failing conversations to its open issue for a recurring failure.",
+    ),
     "session_analysis.run": AuditEvent(
         "session_analysis.run",
         "system",
@@ -1242,7 +1252,7 @@ CATALOG: dict[str, AuditEvent] = {
     "connection.test": AuditEvent(
         "connection.test",
         "mutation",
-        "The server config page reported the result of a connection test an admin ran (a key or an address).",
+        "The Instance settings page reported the result of a connection test an admin ran (a key or an address).",
     ),
     "chat.session.tail_ticket_issue": AuditEvent(
         "chat.session.tail_ticket_issue",
@@ -2307,6 +2317,16 @@ CATALOG: dict[str, AuditEvent] = {
         "A deploy applied an app's agnes-config/tables.json declarations "
         "(task F — src/data_apps/tables_service.py::apply_tables_file).",
     ),
+    "data_app.credentials_rotate": AuditEvent(
+        "data_app.credentials_rotate",
+        "mutation",
+        "An internal non-draft hosted app renewed its runtime and container git credentials by redeploy.",
+    ),
+    "data_app.credential_expiring": AuditEvent(
+        "data_app.credential_expiring",
+        "mutation",
+        "A hosted app credential is near expiry and was not renewed by the rotation sweep.",
+    ),
     "data_app.tables_compact": AuditEvent(
         "data_app.tables_compact",
         "mutation",
@@ -2904,6 +2924,11 @@ CATALOG: dict[str, AuditEvent] = {
         "personal_agent.settings.update",
         "mutation",
         "A user changed their personal artifact agent settings (automatic following, digest time, time zone).",
+    ),
+    "personal_agent.missed.report": AuditEvent(
+        "personal_agent.missed.report",
+        "mutation",
+        "A user reported a change their personal artifact agent judged unimportant as one it should have told them about.",
     ),
     "personal_agent.rule.set": AuditEvent(
         "personal_agent.rule.set",

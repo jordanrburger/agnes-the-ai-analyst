@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
@@ -14,9 +14,9 @@ from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
 from src.corporate_memory.signal_pass import (
     MemorySignalDraft,
-    SignalPassError,
+    SignalDrop,
+    draft_or_drop,
     missing_knowledge_draft,
-    run_signal_pass,
 )
 from src.corporate_memory.withdrawal import finish_superseded, reconcile_superseded
 from src.repositories import memory_signals_repo
@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 MIN_SIGNAL_CALL_SECONDS = 5.0
 MAX_CAPTURE_ATTEMPTS = 3
 
+UNCAPTURED_GRACE = timedelta(minutes=30)
+
 
 class CaptureStatus(StrEnum):
     OFF = "off"
@@ -45,13 +47,23 @@ class CaptureStatus(StrEnum):
     ABANDONED = "abandoned"
 
 
+OUTCOME_STORED = "stored"
+
+DROPPED_PREFIX = "dropped:"
+
+
+def _outcome(ref: KnowledgeSignalRef, outcome: str) -> dict[str, Any]:
+    return {**ref.to_dict(), "outcome": outcome}
+
+
 def _drafts(
     record: ConversationRecord,
     refs: Sequence[KnowledgeSignalRef],
     extractor: StructuredExtractor,
     deadline: float | None,
-) -> tuple[list[MemorySignalDraft], int, int]:
+) -> tuple[list[MemorySignalDraft], list[dict[str, Any]], int, int]:
     drafts: list[MemorySignalDraft] = []
+    outcomes: list[dict[str, Any]] = []
     skipped = 0
     failed = 0
     for ordinal, ref in enumerate(refs):
@@ -59,6 +71,7 @@ def _drafts(
             continue
         if ref.kind not in EXCERPTABLE_KINDS:
             drafts.append(missing_knowledge_draft(ref, ordinal))
+            outcomes.append(_outcome(ref, OUTCOME_STORED))
             continue
         remaining = None if deadline is None else deadline - time.monotonic()
         if remaining is not None and remaining < MIN_SIGNAL_CALL_SECONDS:
@@ -66,7 +79,7 @@ def _drafts(
             skipped += 1
             continue
         try:
-            draft = run_signal_pass(
+            outcome = draft_or_drop(
                 record,
                 ref,
                 ordinal,
@@ -76,7 +89,7 @@ def _drafts(
                     other.subject for other in refs if other is not ref and other.kind in EXCERPTABLE_KINDS
                 ],
             )
-        except SignalPassError:
+        except Exception:
             logger.warning(
                 "memory-signals: signal pass failed for %s/%s#%d",
                 record.source,
@@ -86,18 +99,22 @@ def _drafts(
             )
             failed += 1
             continue
-        if draft is None:
-            continue
-        if draft.audience_hint == "personal":
-            logger.debug(
-                "memory-signals: dropped personal-audience signal for %s/%s#%d",
+        if isinstance(outcome, MemorySignalDraft) and outcome.audience_hint == "personal":
+            outcome = SignalDrop("personal_audience")
+        if isinstance(outcome, SignalDrop):
+            logger.info(
+                "memory-signals: dropped %s/%s#%d (%s, %s)",
                 record.source,
                 record.thread_id,
                 ordinal,
+                ref.kind,
+                outcome.reason,
             )
+            outcomes.append(_outcome(ref, DROPPED_PREFIX + outcome.reason))
             continue
-        drafts.append(draft)
-    return drafts, skipped, failed
+        drafts.append(outcome)
+        outcomes.append(_outcome(ref, OUTCOME_STORED))
+    return drafts, outcomes, skipped, failed
 
 
 def _repo(repo_factory: Callable[[], Any] | None) -> Any:
@@ -113,20 +130,6 @@ class ReconcileFailed(Exception):
     pass
 
 
-def _record_incomplete(
-    repo: Any, record: ConversationRecord, refs: Sequence[KnowledgeSignalRef], prompt_version: int
-) -> CaptureStatus:
-    status = repo.record_incomplete(
-        source=record.source,
-        thread_id=record.thread_id,
-        conversation_end=record.conversation_end,
-        prompt_version=prompt_version,
-        knowledge_signals=[ref.to_dict() for ref in refs if ref.kind != PERSONAL_KIND],
-        max_attempts=MAX_CAPTURE_ATTEMPTS,
-    )
-    return CaptureStatus.STALE if status is None else CaptureStatus(status)
-
-
 def store_signals(
     repo: Any,
     *,
@@ -135,6 +138,7 @@ def store_signals(
     conversation_end: datetime | None,
     prompt_version: int,
     rows: list[dict[str, Any]],
+    knowledge_signals: list[dict[str, Any]] | None = None,
 ) -> bool:
     superseded: list[dict[str, Any]] = []
 
@@ -162,6 +166,7 @@ def store_signals(
         prompt_version=prompt_version,
         rows=rows,
         on_superseded=reconcile,
+        knowledge_signals=knowledge_signals,
     )
     for result in superseded:
         outcome = finish_superseded(result)
@@ -204,19 +209,9 @@ def capture_signals(
     repo = _repo(repo_factory)
     if repo is None:
         return CaptureStatus.OFF
-    drafts, skipped, failed = _drafts(record, refs, extractor, deadline)
+    drafts, outcomes, skipped, failed = _drafts(record, refs, extractor, deadline)
     if skipped or failed:
-        status = _record_incomplete(repo, record, refs, prompt_version)
-        logger.warning(
-            "memory-signals: degraded run for %s/%s (%d skipped, %d failed); keeping the previously stored set, "
-            "capture is %s",
-            record.source,
-            record.thread_id,
-            skipped,
-            failed,
-            "superseded" if status is CaptureStatus.STALE else status,
-        )
-        return status
+        return _record_incomplete(repo, record, refs, prompt_version, skipped=skipped, failed=failed)
     try:
         stored = store_signals(
             repo,
@@ -225,18 +220,42 @@ def capture_signals(
             conversation_end=record.conversation_end,
             prompt_version=prompt_version,
             rows=[draft.to_row(record, model=extractor_model(extractor) or model) for draft in drafts],
+            knowledge_signals=outcomes,
         )
-    except ReconcileFailed:
-        status = _record_incomplete(repo, record, refs, prompt_version)
-        logger.exception(
-            "memory-signals: evidence of the replaced signals of %s/%s could not be reconciled; the older signals "
-            "are kept and the capture is %s",
-            record.source,
-            record.thread_id,
-            "superseded" if status is CaptureStatus.STALE else status,
-        )
-        return status
+    except Exception:
+        logger.exception("memory-signals: could not store the signals of %s/%s", record.source, record.thread_id)
+        return _record_incomplete(repo, record, refs, prompt_version, skipped=0, failed=max(len(refs), 1))
     return CaptureStatus.STORED if stored else CaptureStatus.STALE
+
+
+def _record_incomplete(
+    repo: Any,
+    record: ConversationRecord,
+    refs: Sequence[KnowledgeSignalRef],
+    prompt_version: int,
+    *,
+    skipped: int,
+    failed: int,
+) -> CaptureStatus:
+    status = repo.record_incomplete(
+        source=record.source,
+        thread_id=record.thread_id,
+        conversation_end=record.conversation_end,
+        prompt_version=prompt_version,
+        knowledge_signals=[ref.to_dict() for ref in refs if ref.kind != PERSONAL_KIND],
+        max_attempts=MAX_CAPTURE_ATTEMPTS,
+        count_attempt=failed > 0,
+    )
+    logger.warning(
+        "memory-signals: degraded run for %s/%s (%d skipped, %d failed); keeping the previously stored set, "
+        "capture is %s",
+        record.source,
+        record.thread_id,
+        skipped,
+        failed,
+        status or "superseded",
+    )
+    return CaptureStatus.STALE if status is None else CaptureStatus(status)
 
 
 def capture_memory_signals(
@@ -269,7 +288,72 @@ def pending_captures(
     repo = _repo(repo_factory)
     if repo is None or not thread_ids:
         return {}
-    return repo.pending_captures(source=source, prompt_version=SIGNALS_PROMPT_VERSION, thread_ids=list(thread_ids))
+    found = repo.pending_captures(source=source, prompt_version=SIGNALS_PROMPT_VERSION, thread_ids=list(thread_ids))
+    found.update(
+        {
+            row["thread_id"]: (row["conversation_end"], row["knowledge_signals"])
+            for row in repo.uncaptured_facets(
+                source=source,
+                prompt_version=SIGNALS_PROMPT_VERSION,
+                limit=len(thread_ids),
+                thread_ids=list(thread_ids),
+            )
+        }
+    )
+    return found
+
+
+def due_captures(
+    source: str, *, limit: int, repo_factory: Callable[[], Any] | None = None
+) -> list[dict[str, Any]]:
+    repo = _repo(repo_factory)
+    if repo is None:
+        return []
+    due = {
+        row["thread_id"]: row
+        for row in repo.pending_captures_due(source=source, prompt_version=SIGNALS_PROMPT_VERSION, limit=limit)
+    }
+    if len(due) < limit:
+        uncaptured = repo.uncaptured_facets(
+            source=source,
+            prompt_version=SIGNALS_PROMPT_VERSION,
+            limit=limit,
+            older_than=UNCAPTURED_GRACE,
+        )
+        for row in uncaptured:
+            if row["thread_id"] in due or len(due) < limit:
+                due[row["thread_id"]] = row
+    return list(due.values())
+
+
+def defer_capture(source: str, thread_id: str, *, repo_factory: Callable[[], Any] | None = None) -> None:
+    repo = _repo(repo_factory)
+    if repo is not None:
+        repo.defer(source=source, thread_id=thread_id, prompt_version=SIGNALS_PROMPT_VERSION)
+
+
+def unreadable_capture(
+    source: str,
+    thread_id: str,
+    conversation_end: datetime | None,
+    stored_refs: list[dict[str, Any]],
+    *,
+    repo_factory: Callable[[], Any] | None = None,
+) -> CaptureStatus:
+    repo = _repo(repo_factory)
+    if repo is None:
+        return CaptureStatus.OFF
+    status = repo.record_incomplete(
+        source=source,
+        thread_id=thread_id,
+        conversation_end=conversation_end,
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        knowledge_signals=stored_refs,
+        max_attempts=MAX_CAPTURE_ATTEMPTS,
+        count_attempt=True,
+    )
+    logger.warning("memory-signals: conversation %s/%s can no longer be read; capture is %s", source, thread_id, status)
+    return CaptureStatus.STALE if status is None else CaptureStatus(status)
 
 
 def retry_capture(

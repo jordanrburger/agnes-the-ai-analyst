@@ -422,11 +422,11 @@ class TestWebLogin:
             "/auth/password/login/web",
             data={"email": "web-forced2@test.com", "password": pw},
         )
-        forced = app_client.get(resp.headers["location"])
+        forced = app_client.get("/_legacy" + resp.headers["location"])
         assert forced.status_code == 200
         assert "one-time password" in forced.text
 
-        plain = app_client.get("/auth/password/reset?email=web-forced2@test.com&token=whatever")
+        plain = app_client.get("/_legacy/auth/password/reset?email=web-forced2@test.com&token=whatever")
         assert plain.status_code == 200
         assert "one-time password" not in plain.text
 

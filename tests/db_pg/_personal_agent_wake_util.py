@@ -112,8 +112,8 @@ def make_artifact(svc, title="Travel policy"):
     )
 
 
-def share_event(pg_engine, artifact_id, target=PERSON):
-    from src.repositories import artifact_events_repo
+def share_event(pg_engine, artifact_id, target=PERSON, agent_owned=True):
+    from src.repositories import artifact_events_repo, personal_agent_notices_repo
 
     with pg_engine.begin() as conn:
         event_id = artifact_events_repo().insert(
@@ -129,6 +129,17 @@ def share_event(pg_engine, artifact_id, target=PERSON):
                 "detail": {"level": "read"},
             },
         )
+        if agent_owned:
+            personal_agent_notices_repo().open_on(
+                conn,
+                user_id=target,
+                event_id=event_id,
+                kind="share",
+                artifact_id=artifact_id,
+                delay_seconds=300,
+                level="read",
+                actor_user_id=OWNER,
+            )
     artifact_events_repo().assign_positions()
     return event_id
 

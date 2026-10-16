@@ -665,6 +665,7 @@ flowchart LR
   e_spaArtifacts -->|"Sharing [HTTPS]"| e_apiStackApi
   e_spaPersonal -->|"Agent memories and schedules [HTTPS]"| e_apiAgentsApi
   e_spaPersonal -->|"Issue reports [HTTPS]"| e_apiIssues
+  e_spaPersonal -->|"Personal artifact agent status, settings, digests and missed-change reports…"| e_apiArtifacts
   e_spaPersonal -->|"Notification inbox [HTTPS]"| e_apiOnboarding
   e_spaPersonal -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaPersonal -->|"Schedule overview, agent runs and run attention [HTTPS]"| e_gwAgentSessions
@@ -1018,6 +1019,7 @@ flowchart LR
   e_apiAccess["Access gates<br/>[Component in role: api: Python]"]
   e_apiGrants["Grant resolution<br/>[Component in role: api: Python]"]
   e_apiDuckdbSessions["DuckDB and DuckLake sessions<br/>[Component in role: api: Python, DuckDB]"]
+  e_apiSharepointAccess["SharePoint read scope<br/>[Component in role: api: Python]"]
   e_apiBuilders["Builder assistants<br/>[Component in role: api: FastAPI]"]
   e_apiMcp["MCP server<br/>[Component in role: api: Python, MCP]"]
   e_apiMcpConnector["Universal MCP connector<br/>[Component in role: api: Python, MCP]"]
@@ -1131,6 +1133,7 @@ flowchart LR
   e_apiSourceConnections -->|"Per-user OAuth consent for BigQuery passthrough [OAuth 2.0]"| e_googleWorkspace
   e_apiSourceConnections -->|"Connections; RBAC-filtered views of system tables [SQL]"| e_appState
   e_apiSourceConnections -->|"Introspects a derived MCP source's tools; PKCE for per-user source OAuth…"| e_apiMcpConnector
+  e_apiSourceConnections -->|"Retires a removed SharePoint connection's collections and drops its access and…"| e_apiSharepointAccess
   e_apiJiraConnector -->|"Issue, comments, attachments, SLA fields and organizations [REST]"| e_jira
   e_apiJiraConnector -->|"Monthly issue parquet and extract.duckdb [File]"| e_extracts
   e_apiJiraConnector -->|"Raw issue JSON and attachments [File]"| e_stateDisk
@@ -1171,7 +1174,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminData,e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiAudit,e_apiAccess,e_apiGrants,e_apiDuckdbSessions,e_apiQuery,e_apiSqlGate,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiJiraConnector,e_apiBuilders,e_apiMcp,e_apiMcpConnector,e_apiArtifactsLiveData,e_apiLibraryModels,e_apiWorkspaceTemplates,e_apiInstanceAdmin,e_apiSessionPipeline,e_gwFileIntake,e_gwGrounding,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkProfiler,e_wkMirror,e_wkAnonymize,e_wkKnowledgePackaging,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliPush,e_cliMcp,e_cliAdminData component
+  class e_spaAdminData,e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiAudit,e_apiAccess,e_apiGrants,e_apiDuckdbSessions,e_apiQuery,e_apiSqlGate,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiJiraConnector,e_apiSharepointAccess,e_apiBuilders,e_apiMcp,e_apiMcpConnector,e_apiArtifactsLiveData,e_apiLibraryModels,e_apiWorkspaceTemplates,e_apiInstanceAdmin,e_apiSessionPipeline,e_gwFileIntake,e_gwGrounding,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkProfiler,e_wkMirror,e_wkAnonymize,e_wkKnowledgePackaging,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliPush,e_cliMcp,e_cliAdminData component
   class e_appState,e_extracts,e_analytics,e_stateDisk datastore
   class e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_googleWorkspace,e_objectStore external
   class e_coordination infra
@@ -1243,6 +1246,7 @@ flowchart LR
   e_apiConfig["Runtime configuration, switches and secrets<br/>[Component in role: api: Python]"]
   e_apiPatResolver["Caller resolution<br/>[Component in role: api: Python]"]
   e_apiRepositories["App-state repositories<br/>[Component in role: api: Python, SQLAlchemy, DuckDB]"]
+  e_apiSourceConnections["Source connections<br/>[Component in role: api: FastAPI]"]
   e_apiMcp["MCP server<br/>[Component in role: api: Python, MCP]"]
   e_apiArtifactsService["Artifacts service<br/>[Component in role: api: Python]"]
   e_apiLibraryModels["Library read models<br/>[Component in role: api: Python]"]
@@ -1285,6 +1289,7 @@ flowchart LR
   end
   e_sharepoint -->|"Change notifications [HTTPS]"| e_apiCollectionsApi
   e_apiRepositories -->|"BM25 indexes on the DuckDB backend [in-process]"| e_apiKnowledgeSearch
+  e_apiSourceConnections -->|"Retires a removed SharePoint connection's collections and drops its access and…"| e_apiSharepointAccess
   e_apiKnowledgeApi -->|"Fans one query over collections, knowledge and tables [in-process]"| e_apiKnowledgeSearch
   e_apiKnowledgeApi -->|"Proposal review, item retirement, problem reports queued for the improvement…"| e_wkMemoryCapture
   e_apiKnowledgeApi -->|"memory_items with their usage and dismissals, proposals…"| e_appState
@@ -1347,7 +1352,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminStore,e_spaImprovement,e_apiConfig,e_apiPatResolver,e_apiRepositories,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiSharepointAccess,e_apiMcp,e_apiArtifactsService,e_apiLibraryModels,e_apiNotify,e_apiWeb,e_gwChatApi,e_gwChatManager,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
+  class e_spaAdminStore,e_spaImprovement,e_apiConfig,e_apiPatResolver,e_apiRepositories,e_apiSourceConnections,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiSharepointAccess,e_apiMcp,e_apiArtifactsService,e_apiLibraryModels,e_apiNotify,e_apiWeb,e_gwChatApi,e_gwChatManager,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
   class e_appState,e_extracts,e_analytics,e_stateDisk datastore
   class e_sharepoint external
   class e_coordination infra
@@ -1504,6 +1509,7 @@ flowchart LR
   e_webhookReceivers["Webhook receivers<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
   e_spaArtifacts["Artifacts pages<br/>[Component in Web SPA: React]"]
+  e_spaPersonal["Personal pages<br/>[Component in Web SPA: React]"]
   e_apiConfig["Runtime configuration, switches and secrets<br/>[Component in role: api: Python]"]
   e_apiPatResolver["Caller resolution<br/>[Component in role: api: Python]"]
   e_apiAccess["Access gates<br/>[Component in role: api: Python]"]
@@ -1614,11 +1620,12 @@ flowchart LR
   e_cliPublish -->|"Artifacts, design systems and content systems [HTTPS]"| e_apiArtifacts
   e_cliAdminContent -->|"Artifacts administration [HTTPS]"| e_apiArtifacts
   e_spaArtifacts -->|"Artifacts, design systems and content systems [HTTPS]"| e_apiArtifacts
+  e_spaPersonal -->|"Personal artifact agent status, settings, digests and missed-change reports…"| e_apiArtifacts
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaArtifacts,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiArtifacts,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
+  class e_spaArtifacts,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiArtifacts,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
   class e_appState,e_stateDisk datastore
   class e_gcp,e_objectStore,e_googleFonts,e_smtpRelay,e_webhookReceivers,e_otlpCollector external
   class e_coordination infra
@@ -1962,10 +1969,11 @@ flowchart LR
   e_wkRuntime -->|"admin-queue-notifications and sharepoint-crawl-watch [in-process]"| e_apiNotify
   e_wkProductJobs -->|"Retries undelivered support reports and comments [in-process]"| e_apiNotify
   e_wkPersonalAgent -->|"One trace per wake model call [in-process]"| e_apiLlmObservability
-  e_wkPersonalAgent -->|"In-app notification of a message the agent decided to send [in-process]"| e_apiNotify
+  e_wkPersonalAgent -->|"In-app notification of a message the agent decided to send, or the standard…"| e_apiNotify
   e_wkDeliveries -->|"In-app notifications for mentions, expiry and agent results [in-process]"| e_apiNotify
   e_wkLlmClient -->|"One trace per call [in-process]"| e_apiLlmObservability
   e_wkSessionAnalysis -->|"Conversation export records, client-session projection and usage events…"| e_apiSessionTelemetry
+  e_wkSessionAnalysis -->|"Mirrors the issue reports it files for recurring tool failures [in-process]"| e_apiNotify
   e_wkArtifactsJobs -->|"Notifies the author of a review verdict [in-process]"| e_apiNotify
   e_cliAuth -->|"Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me [HTTPS]"| e_apiOnboarding
   e_cliKnowledge -->|"Documentation and the connector manifest [HTTPS]"| e_apiOnboarding
@@ -2550,8 +2558,8 @@ flowchart LR
   e_wkRuntime -->|"Per-job leases such as artifacts-refresh [Redis]"| e_coordination
   e_wkRuntime -->|"agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]"| e_wkProductJobs
   e_wkRuntime -->|"Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs…"| e_wkDeliveries
-  e_wkRuntime -->|"personal-agent-provision, -sweep, -wake and -deliver jobs [in-process]"| e_wkPersonalAgent
-  e_wkRuntime -->|"session-facets, session-topics, conversation-export and client-session…"| e_wkSessionAnalysis
+  e_wkRuntime -->|"personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]"| e_wkPersonalAgent
+  e_wkRuntime -->|"session-facets, session-topics, session-failure-issues, conversation-export…"| e_wkSessionAnalysis
   e_wkRuntime -->|"analytics-rebuild materializes the BigQuery extract [in-process]"| e_apiInstanceAdmin
   e_wkRuntime -->|"collections-purge runs the derived-table purge [in-process]"| e_apiCollectionsApi
   e_wkRuntime -->|"collections-purge re-ingests the file [in-process]"| e_apiCollectionsIngest
@@ -2571,10 +2579,10 @@ flowchart LR
   e_wkPersonalAgent -->|"Wake tool loop on Claude on Vertex with application default credentials [HTTPS]"| e_vertex
   e_wkPersonalAgent -->|"One trace per wake model call [in-process]"| e_apiLlmObservability
   e_wkPersonalAgent -->|"Reads the event feed and artifact text, diffs, comments and versions as the…"| e_apiArtifactsService
-  e_wkPersonalAgent -->|"In-app notification of a message the agent decided to send [in-process]"| e_apiNotify
+  e_wkPersonalAgent -->|"In-app notification of a message the agent decided to send, or the standard…"| e_apiNotify
   e_wkPersonalAgent -->|"Slack and Telegram sends of high-importance messages [in-process]"| e_wkDeliveries
   e_wkPersonalAgent -->|"Opens and closes the agent run of a wake [in-process]"| e_gwAgentRuns
-  e_wkPersonalAgent -->|"personal_agents, batches, intents, outbox, digest items, notes, rules and the…"| e_appState
+  e_wkPersonalAgent -->|"personal_agents, batches, intents, outbox, digest items, digests, the…"| e_appState
   e_wkDeliveries -->|"HMAC-signed POST to an owner-registered URL, IP pinned after a public-address…"| e_webhookReceivers
   e_wkDeliveries -->|"Artifact watch digests [HTTPS]"| e_slack
   e_wkDeliveries -->|"Artifact watch digests [HTTPS]"| e_telegram
@@ -2931,7 +2939,7 @@ flowchart LR
   e_wkRuntime -->|"session-collector [in-process]"| e_wkSessionCollector
   e_wkRuntime -->|"knowledge-packaging [in-process]"| e_wkKnowledgePackaging
   e_wkRuntime -->|"artifacts blob delete, reconcile, summarize, code-review and usage jobs…"| e_wkArtifactsJobs
-  e_wkRuntime -->|"session-facets, session-topics, conversation-export and client-session…"| e_wkSessionAnalysis
+  e_wkRuntime -->|"session-facets, session-topics, session-failure-issues, conversation-export…"| e_wkSessionAnalysis
   e_wkMemoryCapture -->|"Signal extraction and improvement proposals [in-process]"| e_wkLlmClient
   e_wkMemoryCapture -->|"Conversation records and knowledge-signal references [in-process]"| e_wkSessionAnalysis
   e_wkMemoryCapture -->|"Redacts contact details before storing [in-process]"| e_wkAnonymize
@@ -2946,6 +2954,7 @@ flowchart LR
   e_wkSessionAnalysis -->|"Chat sessions and messages, facets, topics and export watermarks [SQL]"| e_appState
   e_wkSessionAnalysis -->|"Conversation export records, client-session projection and usage events…"| e_apiSessionTelemetry
   e_wkSessionAnalysis -->|"session-facets captures memory signals [in-process]"| e_wkMemoryCapture
+  e_wkSessionAnalysis -->|"Mirrors the issue reports it files for recurring tool failures [in-process]"| e_apiNotify
   e_wkSessionCollector -->|"Copies home-directory transcripts into /data/user_sessions [File]"| e_stateDisk
   e_wkKnowledgePackaging -->|"Digest regeneration [in-process]"| e_wkLlmClient
   e_wkKnowledgePackaging -->|"Packaged knowledge files under DATA_DIR/knowledge [File]"| e_stateDisk

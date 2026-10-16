@@ -275,9 +275,8 @@ def test_a_finished_conversation_does_not_count_toward_the_cap(manager: ChatMana
             # turn_id set + turn_in_flight False + nothing pending = a turn
             # that ran and ended, not a session that never started one.
             _hold_at(manager, s.id, "u@x", turn_id="t-1", turn_in_flight=False)
-        # Both cap slots are occupied by finished conversations — a 4th (here,
-        # a 3rd against a cap of 2) must still be allowed.
-        await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        third = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        assert manager._repo.get_session(third.id).user_email == "u@x"
 
     asyncio.run(_run())
 
@@ -297,7 +296,8 @@ def test_a_conversation_awaiting_an_answer_does_not_count_toward_the_cap(manager
                 turn_in_flight=True,
                 pending_questions={"q1": {}},
             )
-        await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        third = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        assert manager._repo.get_session(third.id).user_email == "u@x"
 
     asyncio.run(_run())
 
@@ -2426,6 +2426,21 @@ def _stdin_user_texts(handle) -> list[str]:
     return out
 
 
+class _CountingLock(asyncio.Lock):
+    def __init__(self) -> None:
+        super().__init__()
+        self.attempts = 0
+
+    async def acquire(self) -> bool:
+        self.attempts += 1
+        return await super().acquire()
+
+
+async def _yield_to_loop(times: int = 20) -> None:
+    for _ in range(times):
+        await asyncio.sleep(0)
+
+
 def _ws_seated(mgr: ChatManager, chat_id: str, ws) -> bool:
     """True once ``ws`` is registered as a sink on ``chat_id``'s live session.
 
@@ -2460,10 +2475,11 @@ def test_detach_last_sink_does_not_kill(tmp_path):
         await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
         assert s.id in mgr._live
         await mgr.detach_sink(s.id, ws)
-        await asyncio.sleep(0.05)
-        # Session must still be alive (linger window is 999 s)
-        assert s.id in mgr._live, "session killed immediately on detach — expected linger"
         live = mgr._live[s.id]
+        assert await _wait_until(lambda: live.linger_task is not None)
+        await _yield_to_loop()
+        assert s.id in mgr._live, "session killed immediately on detach — expected linger"
+        assert not live.linger_task.done()
         assert live.state == SessionState.ACTIVE
         # Cleanup
         await mgr.kill(s.id, reason="test_done")
@@ -2514,20 +2530,22 @@ def test_reattach_during_linger_cancels_pause(tmp_path):
     """A new sink arriving inside the linger window must cancel the pause task."""
 
     async def _run():
-        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        mgr = _make_pause_manager(tmp_path, linger_seconds=0)
         monkeypatch_workdir(mgr)
         provider = mgr._provider
         s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
         ws1 = FakeWS()
         attach_task = asyncio.create_task(mgr.attach(s.id, ws1))
         await _wait_until(lambda: _ws_seated(mgr, s.id, ws1))
+        live = mgr._live[s.id]
+        live.turn_in_flight = True
         await mgr.detach_sink(s.id, ws1)
-        await asyncio.sleep(0.02)  # inside linger window
-        # Re-attach before linger expires
+        assert await _wait_until(lambda: live.linger_task is not None)
+        linger = live.linger_task
         ws2 = FakeWS()
         await mgr.add_sink(s.id, ws2, "u@x")
-        await asyncio.sleep(0.05)
-        # Pause must NOT have been called
+        live.turn_in_flight = False
+        assert await _wait_until(linger.done)
         assert not provider.paused, "pause should not fire when sink returned during linger"
         live = mgr._live.get(s.id)
         assert live is not None and live.state == SessionState.ACTIVE
@@ -2557,9 +2575,10 @@ def test_pause_waits_for_inflight_turn(tmp_path):
         # Mark a turn in flight before detaching
         live.turn_in_flight = True
         await mgr.detach_sink(s.id, ws)
-        await asyncio.sleep(0.15)  # linger=0 but turn still in flight
-        # Pause should NOT have fired yet
+        assert await _wait_until(lambda: live.linger_task is not None)
+        await _yield_to_loop()
         assert not provider.paused, "pause should wait for in-flight turn"
+        assert not live.linger_task.done()
         # Simulate turn completing
         live.turn_in_flight = False
         await _wait_until(lambda: provider.paused)
@@ -3311,12 +3330,9 @@ def test_crash_respawn_refreshes_sandbox_refs(manager: ChatManager):
         # spawns h2 and must refresh the persisted refs.
         h1.exit_code = 1
         h1.killed = True  # FakeHandle.wait() returns once killed flips
-        for _ in range(100):
-            await asyncio.sleep(0.02)
-            if manager._live[s.id].handle is h2:
-                break
+        assert await _wait_until(lambda: manager._repo.get_session(s.id).sandbox_id == "sbx-new")
         row = manager._repo.get_session(s.id)
-        assert row.sandbox_id == "sbx-new"
+        assert manager._live[s.id].handle is h2
         assert row.runner_pid == h2.pid
         await manager.kill(s.id, reason="test_done")
 
@@ -4278,53 +4294,46 @@ def test_routing_lease_calls_offloaded_to_thread(manager: ChatManager):
     on-loop instead of via to_thread, the ticker would be starved and the
     counter would stay near zero.
     """
-    import time as _time
+    import threading
 
     from app.coordination import factory
     from app.coordination.memory import MemoryCoordinationBackend
 
-    class _SlowLeaseBackend(MemoryCoordinationBackend):
-        """MemoryCoordinationBackend whose lease primitives block
-        synchronously — simulates a slow Redis round-trip."""
-
-        def __init__(self, delay: float) -> None:
+    class _BlockingLeaseBackend(MemoryCoordinationBackend):
+        def __init__(self) -> None:
             super().__init__()
-            self.delay = delay
+            self.release = threading.Event()
+            self.in_flight = False
+            self.released_by_the_loop: list[bool] = []
+
+        def _block_until_the_loop_releases(self) -> None:
+            self.in_flight = True
+            self.released_by_the_loop.append(self.release.wait(5))
+            self.in_flight = False
+            self.release.clear()
 
         def lease_acquire(self, name, holder_id, *, ttl_s):
-            _time.sleep(self.delay)
+            self._block_until_the_loop_releases()
             return super().lease_acquire(name, holder_id, ttl_s=ttl_s)
 
         def lease_renew(self, name, holder_id, *, ttl_s):
-            _time.sleep(self.delay)
+            self._block_until_the_loop_releases()
             return super().lease_renew(name, holder_id, ttl_s=ttl_s)
 
     async def _run():
-        factory._instance = _SlowLeaseBackend(delay=0.3)
+        backend = _BlockingLeaseBackend()
+        factory._instance = backend
+
+        async def _release_from_the_loop():
+            await _wait_until(lambda: backend.in_flight)
+            backend.release.set()
+
         try:
-            ticks = 0
-
-            async def _ticker():
-                nonlocal ticks
-                for _ in range(60):
-                    await asyncio.sleep(0.01)
-                    ticks += 1
-
-            ticker_task = asyncio.create_task(_ticker())
+            releaser = asyncio.create_task(_release_from_the_loop())
             await manager._claim_routing_lease("chat-claim-slow")
-            await asyncio.sleep(0)  # let the ticker record its latest tick
+            await releaser
+            assert backend.released_by_the_loop == [True], "event loop stalled during _claim_routing_lease"
 
-            # A 0.3s blocking call, if truly offloaded, overlaps with ~30
-            # ticker iterations (0.01s each); a call that instead blocked
-            # the loop would leave `ticks` near 0.
-            assert ticks > 10, f"event loop appears stalled during _claim_routing_lease (ticks={ticks})"
-
-            ticker_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await ticker_task
-
-            # Same proof for the reaper's per-tick renew path — needs a
-            # live (non-DEAD) session in self._live to iterate over.
             from datetime import datetime
 
             from app.chat.manager import LiveSession
@@ -4338,14 +4347,11 @@ def test_routing_lease_calls_offloaded_to_thread(manager: ChatManager):
                 last_activity=datetime.now(UTC),
                 sinks=[],
             )
-            ticks = 0
-            ticker_task = asyncio.create_task(_ticker())
+            backend.released_by_the_loop.clear()
+            releaser = asyncio.create_task(_release_from_the_loop())
             await manager._renew_routing_leases()
-            await asyncio.sleep(0)
-            ticker_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await ticker_task
-            assert ticks > 10, f"event loop appears stalled during _renew_routing_leases (ticks={ticks})"
+            await releaser
+            assert backend.released_by_the_loop == [True], "event loop stalled during _renew_routing_leases"
         finally:
             reset_coordination_for_tests()
 
@@ -4388,13 +4394,13 @@ def test_concurrent_resume_live_serialized_no_double_spawn(tmp_path, monkeypatch
     monkeypatch_workdir(mgr)
     provider = mgr._provider
 
-    # Inject realistic resume() latency (per the task) so two concurrent
-    # _resume_live callers actually interleave inside the provider call
-    # instead of one completing before the other is even scheduled.
     orig_resume = provider.resume
+    resume_calls: list[str] = []
+    resume_lock = _CountingLock()
 
     async def _slow_resume(*, sandbox_id, runner_pid, env):
-        await asyncio.sleep(0.05)
+        resume_calls.append(sandbox_id)
+        await _wait_until(lambda: len(resume_calls) >= 2 or resume_lock.attempts >= 2)
         return await orig_resume(sandbox_id=sandbox_id, runner_pid=runner_pid, env=env)
 
     provider.resume = _slow_resume
@@ -4411,6 +4417,7 @@ def test_concurrent_resume_live_serialized_no_double_spawn(tmp_path, monkeypatch
         assert len(provider.spawned) == 1
         live = mgr._live[s.id]
         assert live.state == SessionState.PAUSED
+        live._resume_lock = resume_lock
 
         # Two concurrent resume triggers on the SAME PAUSED LiveSession —
         # mirrors attach() (WS reconnect) racing _inbound_consumer_loop's
@@ -4510,14 +4517,14 @@ def test_concurrent_attach_and_send_user_message_no_double_spawn(tmp_path, monke
         # local live session, but a resumable repo row" — exactly the
         # window send_user_message's own decision used to run unlocked.
         mgr._live.clear()
-
-        # Inject realistic resume() latency so attach() and
-        # send_user_message() actually interleave inside the race window
-        # instead of one completing before the other is even scheduled.
+        session_lock = _CountingLock()
+        mgr._session_locks[s.id] = session_lock
         orig_resume = provider.resume
+        resume_calls: list[str] = []
 
         async def _slow_resume(*, sandbox_id, runner_pid, env):
-            await asyncio.sleep(0.05)
+            resume_calls.append(sandbox_id)
+            await _wait_until(lambda: len(resume_calls) >= 2 or session_lock.attempts >= 2)
             return await orig_resume(sandbox_id=sandbox_id, runner_pid=runner_pid, env=env)
 
         provider.resume = _slow_resume
@@ -4537,7 +4544,7 @@ def test_concurrent_attach_and_send_user_message_no_double_spawn(tmp_path, monke
         assert not provider.paused, f"no sandbox should be left parked/leaked in the provider: {provider.paused}"
         live = mgr._live[s.id]
         assert live.state == SessionState.ACTIVE
-        alive_tasks = [t for t in live.tasks if not t.done()]
+        alive_tasks = [t for t in live.tasks if not t.done() and t.get_coro().__name__ != "_run_auto_title"]
         assert len(alive_tasks) == 2, (
             f"expected exactly 2 live tasks (pump+wait), got {len(alive_tasks)} "
             "— extra tasks are orphaned pump/wait survivors from a double-resume/double-spawn race"
@@ -4559,6 +4566,8 @@ def test_concurrent_attach_and_send_user_message_no_double_spawn(tmp_path, monke
                 await t
             except (asyncio.CancelledError, Exception):
                 pass
+
+    asyncio.run(_run())
 
 
 def test_idle_reaper_loop_survives_sweep_error(tmp_path, monkeypatch):
@@ -5117,16 +5126,13 @@ def test_shutdown_budget_stops_after_the_first_slow_session(tmp_path, caplog):
         async def _slow_pause(live, **kwargs):
             drained.append(live.chat_id)
             if live.chat_id == first:
-                await asyncio.sleep(30)
+                await asyncio.Event().wait()
 
         mgr._pause_live = _slow_pause
 
-        started = time.monotonic()
         with caplog.at_level(logging.WARNING, logger="app.chat.manager"):
             await mgr.shutdown(budget_s=0.2)
-        elapsed = time.monotonic() - started
 
-        assert elapsed < 5.0, f"shutdown must honour the budget, took {elapsed:.1f}s"
         assert drained == [first], f"the budget was spent on the first session; got {drained}"
 
         # The warning is an operator's only signal here, so it must count the
@@ -5388,11 +5394,12 @@ def test_shutdown_pause_waits_for_the_session_lock(tmp_path):
         ws = FakeWS()
         attach_task = asyncio.create_task(mgr.attach(s.id, ws))
         await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
-        lock = mgr._get_session_lock(s.id)
+        lock = _CountingLock()
+        mgr._session_locks[s.id] = lock
         await lock.acquire()
 
         drain = asyncio.create_task(mgr.shutdown())
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: lock.attempts >= 2)
         assert not mgr._provider.paused
         assert mgr._live[s.id].state == SessionState.ACTIVE
 
@@ -5450,7 +5457,8 @@ def test_shutdown_waits_for_an_activation_already_in_flight(tmp_path):
         mgr = _make_kill_manager(tmp_path)
         monkeypatch_workdir(mgr)
 
-        lock = mgr._get_session_lock("chat_spawning")
+        lock = _CountingLock()
+        mgr._session_locks["chat_spawning"] = lock
         await lock.acquire()
 
         now = datetime.now(UTC)
@@ -5464,8 +5472,7 @@ def test_shutdown_waits_for_an_activation_already_in_flight(tmp_path):
         )
 
         async def _finish_spawn():
-            # The in-flight attach settles a beat after the drain starts.
-            await asyncio.sleep(0.05)
+            await _wait_until(lambda: lock.attempts >= 2)
             mgr._live["chat_spawning"] = spawned
             lock.release()
 
@@ -6345,11 +6352,13 @@ def test_a_fast_continuation_during_a_slow_broadcast_does_not_resurrect_the_stal
     async def _run():
         release = asyncio.Event()
         entered = asyncio.Event()
+        received: list[dict] = []
 
         class SlowWeb:
             supports_approvals = False
 
             async def send_json(self, frame):
+                received.append(frame)
                 if frame.get("type") == "confirmation_required":
                     entered.set()
                     await release.wait()
@@ -6372,7 +6381,8 @@ def test_a_fast_continuation_during_a_slow_broadcast_does_not_resurrect_the_stal
         assert live.pending_confirmation is None, "the resuming message must clear it immediately"
 
         release.set()
-        await asyncio.sleep(0.05)  # let the pump's post-broadcast bookkeeping run
+        live.handle.emit({"type": "token", "text": "after the stall"})
+        assert await _wait_until(lambda: any(f.get("text") == "after the stall" for f in received))
         assert live.pending_confirmation is None, "the finishing broadcast resurrected an already-resolved stall"
 
         pump.cancel()
@@ -7153,30 +7163,15 @@ def test_a_stalled_drain_is_bounded_and_reports_failed(manager: ChatManager, mon
                 return None
 
             async def drain(self):
-                await asyncio.sleep(30)
+                await asyncio.Event().wait()
 
         class _StalledHandle:
             stdin = _StalledStdin()
 
         live.handle = _StalledHandle()
-        started = asyncio.get_running_loop().time()
-        result = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
-        assert result.outcome is DeliveryOutcome.FAILED
-        # Pins that the bound applied is the NAMED, monkeypatchable constant
-        # and not a hardcoded fallback (review Minor 4). The discriminator is
-        # the real 5.0s default: this stub's drain blocks for 30s, so an
-        # implementation ignoring the patched 0.05s would return no earlier
-        # than 5.0s. Anything well under that proves the patched constant is
-        # what bounded the wait.
-        #
-        # The ceiling is a sanity margin, not a performance requirement, so
-        # it is set by what scheduling noise can add rather than by the bound
-        # itself. It was 1.0s and flaked: the ~0.1s of actual work here
-        # stretched to 1.107s on a contended CI runner (xdist workers
-        # competing for two cores), failing a test whose subject had behaved
-        # correctly. 3.0s keeps the 5.0s discrimination intact with room that
-        # load cannot plausibly eat.
-        assert asyncio.get_running_loop().time() - started < 3.0
+        delivery = asyncio.create_task(manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x"))
+        assert await _wait_until(delivery.done, timeout=2.5), "the patched bound did not end the stalled drain"
+        assert delivery.result().outcome is DeliveryOutcome.FAILED
 
     asyncio.run(_run())
 
@@ -7380,12 +7375,12 @@ def test_cancel_with_an_expected_turn_id_never_cancels_the_turn_that_replaced_it
         # A replacement turn holds the stdin lock and installs its own id —
         # exactly what `_deliver_local_user_message` does — while the cancel
         # for turn-a is already on its way in.
-        await live._stdin_lock.acquire()
+        stdin_lock = _CountingLock()
+        live._stdin_lock = stdin_lock
+        await stdin_lock.acquire()
         cancel_task = asyncio.create_task(manager.cancel(s.id, expected_turn_id="turn-a"))
-        for _ in range(100):  # let the cancel reach the lock
-            if live._stdin_lock.locked() and not cancel_task.done():
-                break
-            await asyncio.sleep(0.005)
+        assert await _wait_until(lambda: stdin_lock.attempts >= 2)
+        assert not cancel_task.done()
         # turn-a answered (its `done` popped it) and turn-b was delivered.
         live.turns_undone.clear()
         live.turn_id = "turn-b"

@@ -106,9 +106,9 @@ def test_embed_requested(query, expected):
     [
         ("/artifacts/abc", "/artifacts/abc?embedded=1"),
         ("/artifacts/abc#access-requests", "/artifacts/abc?embedded=1#access-requests"),
-        ("/admin/store/submissions?status=blocked_llm", "/admin/store/submissions?status=blocked_llm&embedded=1"),
+        ("/admin/store/submissions?status=blocked_llm", None),
         ("/marketplace/flea/e%201", "/marketplace/flea/e%201?embedded=1"),
-        ("/admin/store/submissions/s1", "/admin/store/submissions/s1?embedded=1"),
+        ("/admin/store/submissions/s1", None),
         ("/admin/users", None),
         ("/agents/schedules?show=attention", None),
         ("/artifacts/abc/ask", None),
@@ -124,10 +124,10 @@ def test_frame_url_for(url, expected):
     assert frame_url_for(url) == expected
 
 
-def test_pane_patterns_keep_store_moderation_in_one_pane():
-    detail = page_for_path("/admin/store/submissions/s1")
-    patterns = [re.compile(p) for p in pane_patterns(detail)]
-    assert any(p.match("/admin/store/submissions") for p in patterns)
+def test_pane_patterns_stay_within_a_section():
+    entry = page_for_path("/marketplace/flea/e1")
+    patterns = [re.compile(p) for p in pane_patterns(entry)]
+    assert not any(p.match("/admin/store/submissions") for p in patterns)
     assert any(p.match("/marketplace/flea/x") for p in patterns)
     assert not any(p.match("/marketplace/flea/x/skill/y") for p in patterns)
     assert not any(p.match("/admin/users") for p in patterns)
@@ -177,8 +177,6 @@ def _probe_app() -> FastAPI:
 
 _SAMPLE_PATHS = {
     "/artifacts/{artifact_id}": "/artifacts/Jc_2CO2dlr54UHpWclCvVrLu",
-    "/admin/store/submissions": "/admin/store/submissions",
-    "/admin/store/submissions/{submission_id}": "/admin/store/submissions/be0a1e53",
     "/marketplace/flea/{entity_id}": "/marketplace/flea/seed-ent-0",
 }
 
@@ -252,29 +250,6 @@ def test_a_route_that_sets_its_own_csp_keeps_it(probe):
 
 def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
-
-
-@pytest.mark.parametrize("path", ["/admin/store/submissions"])
-def test_real_page_renders_without_chrome_only_when_embedded(seeded_app, path):
-    client = seeded_app["client"]
-    headers = _auth(seeded_app["admin_token"])
-
-    embedded = client.get(path + "?embedded=1", headers=headers)
-    assert embedded.status_code == 200
-    assert embedded.headers["content-security-policy"] == SELF_CSP
-    assert "x-frame-options" not in embedded.headers
-    assert 'data-embedded="pane"' in embedded.text
-    assert 'id="agnes-embed-config"' in embedded.text
-    assert 'class="rail' not in embedded.text
-    assert "site-footer" not in embedded.text
-    assert "/app.js" in embedded.text
-
-    plain = client.get(path, headers=headers)
-    assert plain.status_code == 200
-    assert plain.headers["x-frame-options"] == "DENY"
-    assert "data-embedded" not in plain.text
-    assert "agnes-embed-config" not in plain.text
-    assert 'class="rail' in plain.text
 
 
 def test_real_page_outside_the_list_ignores_the_flag(seeded_app):

@@ -7,11 +7,11 @@ import uuid
 
 import pytest
 
+from tests._wait import wait_until
 from tests.remote._chat import (
     CANCEL_AT_S,
     DROP_AFTER_S,
     EXPECTED_SHORT,
-    LATE_CANCEL_WATCH_S,
     LONG_PROMPT,
     LONG_TAIL,
     SHORT_PROMPT,
@@ -198,8 +198,16 @@ def test_c5_003_late_cancel_after_answer_is_silent(analyst_a, remote_config, cha
         seen = len(ws.frames)
         ws.send({"type": "cancel", "turn_id": ack.get("message_id")})
         ws.send({"type": "cancel"})
-        time.sleep(LATE_CANCEL_WATCH_S)
+
+        def both_cancel_results() -> list[dict] | None:
+            results = [f for f in list(ws.frames[seen:]) if f.get("type") == "cancel_result"]
+            return results if len(results) >= 2 else None
+
+        outcomes = [f.get("outcome") for f in wait_until(both_cancel_results, timeout=WS_ACK_S)]
         after = [frame_brief(f) for f in ws.frames[seen:] if f.get("type") in QUIET_FRAME_TYPES]
+    assert set(outcomes) <= {"not_running", "no_runner"}, (
+        f"C5-003: a Stop after the answer must reach no running turn; outcomes={outcomes}"
+    )
     after_rows = len(transcript(analyst_a, chat))
     assert not after and after_rows == before_rows, (
         "C5-003: a Stop after the answer must produce no cancelled/done frame and persist no row; "

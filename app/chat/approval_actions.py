@@ -938,14 +938,15 @@ def _watch_remove(ctx: _Ctx) -> None:
         ctx.quoted(channel)
 
 
-def _personal_agent_settings(ctx: _Ctx) -> None:
+def _personal_agent_settings_update(ctx: _Ctx) -> None:
     ctx.strong("change your personal agent settings")
     for label, key in (("Follow automatically", "auto_follow"), ("Paused", "paused")):
         value = ctx.get(key)
         if isinstance(value, bool):
             ctx.fact(label, "yes" if value else "no")
-    ctx.fact("Digest time", _str(ctx.get("digest_local_time")))
-    ctx.fact("Time zone", _str(ctx.get("timezone")))
+    for label, key in (("Digest time", "digest_local_time"), ("Time zone", "timezone")):
+        value = _str(ctx.get(key))
+        ctx.fact(label, "instance default" if value and value.lower() == "default" else value)
 
 
 def _follow_add(ctx: _Ctx) -> None:
@@ -971,6 +972,12 @@ def _rule_set(ctx: _Ctx) -> None:
         ctx.refuse("it has no rule text")
     ctx.fact("Replaces rule", _str(ctx.get("replaces")))
     ctx.note("The rule takes effect only after you confirm it yourself with `agnes personal-agent rules confirm`.")
+
+
+def _missed_report(ctx: _Ctx) -> None:
+    ctx.strong("tell your personal agent it should have told you about a change")
+    ctx.fact("Change", _str(ctx.get("event_id")))
+    ctx.note("Your agent keeps a count of the changes you reported as missed.")
 
 
 def _rule_remove(ctx: _Ctx) -> None:
@@ -1364,10 +1371,11 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_access_request_decide": ("Answer a request for access", _access_request_decide),
     "artifact_code_review": ("Check live-data code for risks", _code_review),
     "artifact_follow_add": ("Follow an artifact", _follow_add),
-    "personal_agent_settings": ("Change your personal agent settings", _personal_agent_settings),
+    "personal_agent_settings_update": ("Change your personal agent settings", _personal_agent_settings_update),
     "artifact_follow_remove": ("Stop following an artifact", _follow_remove),
     "personal_agent_rule_set": ("Propose a rule for your personal agent", _rule_set),
     "personal_agent_rule_remove": ("Propose removing a rule from your personal agent", _rule_remove),
+    "personal_agent_report_missed": ("Report a missed change to your personal agent", _missed_report),
     "artifact_watch_add": ("Watch an artifact", _watch_add),
     "artifact_watch_remove": ("Stop watching an artifact", _watch_remove),
     "artifact_watch_channel_add": ("Create a watch channel", _channel_add),

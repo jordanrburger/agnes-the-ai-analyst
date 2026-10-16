@@ -152,9 +152,13 @@ from src.models.ops import SyncHistory, SyncState, TableRegistry
 from src.models.personal_agent import (
     PersonalAgent,
     PersonalAgentBatch,
+    PersonalAgentDigest,
     PersonalAgentDigestItem,
+    PersonalAgentDisposition,
     PersonalAgentIntent,
+    PersonalAgentMissedReport,
     PersonalAgentNote,
+    PersonalAgentNotice,
     PersonalAgentOutbox,
     PersonalAgentRule,
     PersonalAgentSpend,
@@ -174,6 +178,7 @@ from src.models.semantic_feedback import SemanticFeedback, SemanticFeedbackOccur
 from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
+from src.models.session_failure_issues import SessionFailureIssue
 from src.models.session_saved_views import SessionSavedView
 from src.models.session_topics import (
     SessionFacetEmbedding,
@@ -395,9 +400,13 @@ __all__ = [
     "PendingCode",
     "PersonalAgent",
     "PersonalAgentBatch",
+    "PersonalAgentDigest",
     "PersonalAgentDigestItem",
+    "PersonalAgentDisposition",
     "PersonalAgentIntent",
+    "PersonalAgentMissedReport",
     "PersonalAgentNote",
+    "PersonalAgentNotice",
     "PersonalAgentOutbox",
     "PersonalAgentRule",
     "PersonalAgentSpend",
@@ -424,6 +433,7 @@ __all__ = [
     "SemanticSource",
     "SessionAnnotation",
     "SessionFacet",
+    "SessionFailureIssue",
     "SessionFacetEmbedding",
     "SessionProcessorState",
     "SessionSavedView",

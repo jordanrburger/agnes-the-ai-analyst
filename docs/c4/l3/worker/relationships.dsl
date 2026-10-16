@@ -17,8 +17,8 @@ wkRuntime -> apiTelemetry "Claim, failure, duration and running-job metrics" "in
 wkRuntime -> coordination "Per-job leases such as artifacts-refresh" "Redis"
 wkRuntime -> wkProductJobs "agent_run, agent-job-sweep, support-sync, voice and wallet jobs" "in-process"
 wkRuntime -> wkDeliveries "Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs" "in-process"
-wkRuntime -> wkPersonalAgent "personal-agent-provision, -sweep, -wake and -deliver jobs" "in-process"
-wkRuntime -> wkSessionAnalysis "session-facets, session-topics, conversation-export and client-session projection" "in-process"
+wkRuntime -> wkPersonalAgent "personal-agent-provision, -sweep, -wake, -digest and -deliver jobs" "in-process"
+wkRuntime -> wkSessionAnalysis "session-facets, session-topics, session-failure-issues, conversation-export and client-session projection" "in-process"
 wkRuntime -> apiInstanceAdmin "analytics-rebuild materializes the BigQuery extract" "in-process"
 wkRuntime -> apiCollectionsApi "collections-purge runs the derived-table purge" "in-process"
 wkRuntime -> apiCollectionsIngest "collections-purge re-ingests the file" "in-process"
@@ -40,10 +40,10 @@ wkPersonalAgent -> anthropic "Wake tool loop on Claude with SDK retries off" "HT
 wkPersonalAgent -> vertex "Wake tool loop on Claude on Vertex with application default credentials" "HTTPS"
 wkPersonalAgent -> apiLlmObservability "One trace per wake model call" "in-process"
 wkPersonalAgent -> apiArtifactsService "Reads the event feed and artifact text, diffs, comments and versions as the owner without admin rights" "in-process"
-wkPersonalAgent -> apiNotify "In-app notification of a message the agent decided to send" "in-process"
+wkPersonalAgent -> apiNotify "In-app notification of a message the agent decided to send, or the standard mention or share notice when no agent message covered it" "in-process"
 wkPersonalAgent -> wkDeliveries "Slack and Telegram sends of high-importance messages" "in-process"
 wkPersonalAgent -> gwAgentRuns "Opens and closes the agent run of a wake" "in-process"
-wkPersonalAgent -> appState "personal_agents, batches, intents, outbox, digest items, notes, rules and the spend ledger" "SQL"
+wkPersonalAgent -> appState "personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices" "SQL"
 
 wkDeliveries -> webhookReceivers "HMAC-signed POST to an owner-registered URL, IP pinned after a public-address check" "HTTPS"
 wkDeliveries -> slack "Artifact watch digests" "HTTPS"
@@ -174,6 +174,7 @@ wkSessionAnalysis -> webhookReceivers "Conversation export as NDJSON batches to 
 wkSessionAnalysis -> appState "Chat sessions and messages, facets, topics and export watermarks" "SQL"
 wkSessionAnalysis -> apiSessionTelemetry "Conversation export records, client-session projection and usage events" "in-process"
 wkSessionAnalysis -> wkMemoryCapture "session-facets captures memory signals" "in-process"
+wkSessionAnalysis -> apiNotify "Mirrors the issue reports it files for recurring tool failures" "in-process"
 
 wkSessionCollector -> stateDisk "Copies home-directory transcripts into /data/user_sessions" "File"
 

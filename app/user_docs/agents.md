@@ -337,14 +337,28 @@ or `--each-person <connection>`.
 
 ## Your personal artifact agent
 
-If your administrator has turned on the personal artifact agent, you get one
-agent of your own that you did not build: **My artifact agent**. It appears on
+If your administrator has turned on the personal artifact agent for you, you
+get one agent of your own that you did not build: **My artifact agent**. An
+administrator can offer it to some groups only; if you are not among them, its
+page is not shown and `agnes artifact follow` answers that it is not available
+to you. Your follows, rules and the agent itself are kept, and it carries on
+when you are included again. It appears on
 [Agents](/agents) once you follow an artifact, belongs to you alone and cannot be
 shared. It reads the changes on the artifacts you follow, in the background,
 using only what you can read, and sends you a message in {{ brand }} when
 something matters to you. Most changes need no message. It never edits an
 artifact and never changes its own instructions because a comment or a
 document says so.
+
+**Mentions and shares reach you once.** When someone mentions you or shares an
+artifact with you while your agent is on, you get one notice in {{ brand }}
+about it: your agent's message, or, when it has not written to you about it
+within about five minutes, the usual mention or share notice. You never get the
+usual notice twice; a message from your agent that is also about other changes
+can mention it again. The
+email arrives as before. If your agent is paused or its allowance for the month
+is used up at that moment, you get the usual notice and the agent leaves that
+mention or share alone, also after it resumes.
 
 To tell it what matters to you, chat with it and ask: "tell me when the pricing
 artifact changes". It proposes the rule and you see the exact wording. The rule
@@ -355,11 +369,47 @@ you, then `agnes personal-agent rules confirm ID` to apply one or
 own proposal. To remove a rule, ask the agent in a chat to propose its removal
 and confirm that the same way.
 
+Chatting with it uses the same model as your other chats; its background work
+uses a low-cost model your administrator chooses. If it cannot decide about a
+change after two tries, it counts the change in your digest as not worth a
+message, so you can still report it as missed.
+
 It is paused when you pause it (`agnes artifact follow settings --pause`) and
-also for the rest of the month when its allowance for background work is used
-up; the settings say which. Nothing is lost while it is paused: it picks up
-where it stopped. `agnes personal-agent runs` shows each of its recent wakes,
+also while its allowance for background work this month has too little left
+for another wake; the settings say which. When the allowance runs out you get
+one notification that month, and the agent tries again every 15 minutes, so it
+resumes on its own when your administrator raises the allowance or on the 1st
+of the next month. Your daily digest still arrives meanwhile. Nothing is lost
+while it is paused: it picks up where it stopped. It has no daily message
+limit; if it messages you too often, tell it in a chat what you want to hear
+about. `agnes personal-agent runs` shows each of its recent wakes,
 how many changes it messaged you about and how many it left alone.
+
+**Your daily digest.** Once a day, at the time and in the time zone you choose,
+or your instance's defaults until you choose, your agent sends one notification with what it
+parked for you and a count of the changes it judged not worth a message. Open it
+to read the digest at [Your artifact agent](/me/personal-agent), which also shows
+the agent's state, this month's spend, your rules, its latest wakes and your
+settings. Everything in a digest is checked against what you can read each time
+you open it: something you lost access to is only counted as no longer
+available. If the agent left alone a change you wanted to hear about, press
+**Report a missed change** next to it, or run `agnes personal-agent missed
+EVENT_ID`; `agnes personal-agent digests` lists them. Set the digest time and
+time zone on the same page (clear a field to go back to the instance default),
+with `agnes artifact follow settings --digest-time 11:00 --timezone
+Europe/Prague` (`default` instead of a value goes back to the instance default),
+or just tell your agent in a chat, for example "send me the digest at 11": it
+changes the setting after you approve the change. Asking what your settings are,
+such as "what is my digest time?", needs no approval. The same works for following:
+"stop following the Q3 pricing artifact" makes the agent find it, ask which one
+you mean if several match, and unfollow it after you approve; it is not followed
+again automatically until you follow it again.
+
+**Suggested chats.** When a change deserves a deeper look, the agent can offer a
+draft request instead of doing the work itself. The notification then opens a
+chat with your agent and the draft already typed in the message box, marked as
+the agent's suggestion. Nothing runs until you send it, so you can edit it or
+close the page.
 
 ## Agent memory
 
@@ -506,7 +556,7 @@ your access.
 
 **Runs that wait too long are not started.** A background run, a scheduled run or a
 triggered run waits in a queue until the server has room for it. If it is still waiting
-15 minutes after it was accepted (an admin can change this in Server configuration), it
+15 minutes after it was accepted (an admin can change this in Instance settings), it
 is not started at all: no prompt is sent, and no conversation is created (if the time
 runs out while its conversation is being opened, that conversation stays empty). The run is
 recorded as failed with the code `start_deadline_passed` and the message says how long
@@ -618,9 +668,9 @@ request to appear in the same listing, marked with their own session id:
 fetch those with that id. A small file (under 256 KB) comes back inline in
 the tool's response; a larger one comes back as a signed `download_url` you
 can open in a browser with no sign-in, valid for ten minutes by default (an
-admin can change this with `agent_runtime.file_link_ttl_s` in server config).
-A link needs the instance's public URL (`server.public_url` in server
-config); an opened link that has expired shows a short "link expired" page.
+admin can change this with `agent_runtime.file_link_ttl_s` in Instance settings).
+A link needs the instance's public URL (`server.public_url` in Instance
+settings); an opened link that has expired shows a short "link expired" page.
 A file larger than `chat.agent_api_artifact_max_bytes` (25 MB by default) is
 not kept once the run's sandbox ends. The same from a terminal:
 `agnes agent ask` prints the session id and the produced files on stderr after
@@ -652,7 +702,7 @@ uploaded files; `agent_session_files` and `agnes agent files` list everything.
 host the agent's sandbox may reach (kai engine on E2B only, DNS names, no IP
 addresses). Two different things are involved: your request, and the instance
 ceiling `agents.execution.allowed_egress_hosts`, which the operator sets in
-`instance.yaml`. It is not editable in [Server config](/admin/server-config)
+`instance.yaml`. It is not editable in [Instance settings](/admin/server-config)
 today. A request outside the ceiling is refused, and the message tells you
 whether the ceiling is empty (no extra host is allowed at all) or lists what it
 allows. `agnes agent profile show <slug>` prints the ceiling and where it comes
@@ -701,4 +751,4 @@ cannot delegate; start a new conversation to delegate.
 
 ## Message size
 
-Agent session messages and one-shot response inputs share the chat message limit: 100,000 characters by default. Longer inputs return a validation error (`message_too_long`). Admins can change `chat.max_message_chars` in [Server config](/admin/server-config) without a restart. When requesting structured output, leave room for the schema instructions appended to the input. Upload long documents instead of pasting them into a message.
+Agent session messages and one-shot response inputs share the chat message limit: 100,000 characters by default. Longer inputs return a validation error (`message_too_long`). Admins can change `chat.max_message_chars` in [Instance settings](/admin/server-config) without a restart. When requesting structured output, leave room for the schema instructions appended to the input. Upload long documents instead of pasting them into a message.

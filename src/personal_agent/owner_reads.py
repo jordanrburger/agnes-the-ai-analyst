@@ -17,6 +17,7 @@ class OwnerReadError(Exception):
 
 
 def _live_owner(user_id: str) -> dict:
+    from src.personal_agent.audience import personal_agent_eligible
     from src.personal_agent.settings import feature_enabled
     from src.repositories import agents_repo, personal_agents_repo, users_repo
 
@@ -32,6 +33,8 @@ def _live_owner(user_id: str) -> dict:
     row = users_repo().get_by_id(user_id)
     if row is None or row.get("active") is False:
         raise OwnerReadError("account_inactive")
+    if not personal_agent_eligible(user_id):
+        raise OwnerReadError("audience")
     return {**row, "is_admin": False}
 
 
@@ -71,6 +74,10 @@ def deps_still_valid(user_id: str, deps: list[dict[str, Any]]) -> bool:
         judged = _live_owner(user_id)
     except OwnerReadError:
         return False
+    return deps_readable_by(judged, deps)
+
+
+def deps_readable_by(judged: dict, deps: list[dict[str, Any]]) -> bool:
     from src.repositories import artifact_comments_repo
 
     for dep in deps:

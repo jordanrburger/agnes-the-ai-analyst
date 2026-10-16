@@ -60,11 +60,12 @@ def test_switch_to_passthrough_refused_on_ducklake_file_catalog(topology):
     [("ducklake", "postgresql://u:p@db:5432/lake"), ("legacy", "/data/analytics/catalog.ducklake")],
 )
 def test_switch_to_passthrough_allowed_elsewhere(topology, backend, dsn):
-    from src.source_access.modes import gate_connection_write
+    from src.source_access.modes import ConnectionModeChange, gate_connection_write
 
     topology.update(backend=backend, dsn=dsn)
 
-    gate_connection_write(_connection("passthrough"), make_default=True)
+    change = gate_connection_write(_connection("passthrough"), make_default=True)
+    assert change == ConnectionModeChange(mode_before=None, mode_after="passthrough", tables_widened=0)
 
 
 def test_connection_save_returns_the_409(seeded_app, monkeypatch):

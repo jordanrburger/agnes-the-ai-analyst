@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import re
-from datetime import datetime
-from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import date, datetime
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -15,10 +13,9 @@ from src.artifacts import feed, follows
 from src.artifacts.errors import ArtifactError
 from src.artifacts.identity import is_agent_credential
 from src.audit_helpers import log_safe
+from src.personal_agent.settings import valid_digest_time, valid_timezone
 
 router = APIRouter(tags=["artifacts"], dependencies=[Depends(require_artifacts_enabled)])
-
-_TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 class FollowCreate(BaseModel):
@@ -62,10 +59,19 @@ class FeedResponse(BaseModel):
     next_after: int
 
 
+SettingSource = Literal["personal", "instance_default"]
+
+
 class PersonalAgentSettings(BaseModel):
     auto_follow: bool
-    digest_local_time: str
-    timezone: str | None = None
+    digest_local_time: str = Field(description="Effective local time of the daily digest, HH:MM.")
+    digest_local_time_source: SettingSource = Field(
+        description="personal (you set it) or instance_default (the instance's default, followed live)."
+    )
+    timezone: str = Field(description="Effective IANA time zone of the daily digest.")
+    timezone_source: SettingSource = Field(
+        description="personal (you set it) or instance_default (the instance's default, followed live)."
+    )
     backfill_state: str
     backfill_done_at: datetime | None = None
     paused: bool = False
@@ -77,8 +83,12 @@ class PersonalAgentSettings(BaseModel):
 class PersonalAgentSettingsUpdate(BaseModel):
     auto_follow: bool | None = None
     paused: bool | None = Field(default=None, description="Pause or resume the agent's autonomous wakes.")
-    digest_local_time: str | None = Field(default=None, description="Local time of the daily digest, HH:MM.")
-    timezone: str | None = Field(default=None, description="IANA time zone name, e.g. Europe/Prague.")
+    digest_local_time: str | None = Field(
+        default=None, description="Local time of the daily digest, HH:MM; null goes back to the instance default."
+    )
+    timezone: str | None = Field(
+        default=None, description="IANA time zone name, e.g. Europe/Prague; null goes back to the instance default."
+    )
 
 
 def _person(user: Any = Depends(get_current_user)) -> dict:
@@ -101,7 +111,25 @@ def _person(user: Any = Depends(get_current_user)) -> dict:
                 "message": "the personal artifact agent is switched off on this instance",
             },
         )
+    from src.personal_agent.audience import audience_decision
+
+    eligible, reason = audience_decision(human_id(user))
+    if not eligible:
+        raise _not_available(reason)
     return user
+
+
+def _not_available(reason: str | None) -> HTTPException:
+    from src.personal_agent.audience import refusal_code
+
+    return HTTPException(
+        status_code=409,
+        detail={
+            "error": refusal_code(reason),
+            "reason": reason,
+            "message": "the personal artifact agent is not available to you on this instance",
+        },
+    )
 
 
 def _pause_state(user_id: str) -> tuple[bool, str | None]:
@@ -117,11 +145,12 @@ def _pause_state(user_id: str) -> tuple[bool, str | None]:
 
 
 def _settings_out(row: dict) -> dict:
+    from src.personal_agent.digest import effective_schedule
+
     paused, reason = _pause_state(row["user_id"])
     return {
         "auto_follow": row["auto_follow"],
-        "digest_local_time": row["digest_local_time"],
-        "timezone": row["timezone"],
+        **effective_schedule(row),
         "backfill_state": row["backfill_state"],
         "backfill_done_at": row["backfill_done_at"],
         "paused": paused,
@@ -196,32 +225,30 @@ def get_settings(user: dict = Depends(_person)) -> dict:
 
 @router.patch("/api/me/personal-agent/settings", response_model=PersonalAgentSettings)
 def update_settings(body: PersonalAgentSettingsUpdate, user: dict = Depends(_person)) -> dict:
-    """Change automatic following, the digest time or the time zone."""
+    """Change automatic following, the digest time or the time zone; null for either goes back to the instance default."""
     from src.repositories import personal_agent_settings_repo
 
     fields = body.model_dump(exclude_unset=True)
     if fields.get("auto_follow") is None:
         fields.pop("auto_follow", None)
     pause = fields.pop("paused", None)
-    if "digest_local_time" in fields and not _TIME.match(fields["digest_local_time"] or ""):
+    for name in ("digest_local_time", "timezone"):
+        if name in fields:
+            fields[name] = (fields[name] or "").strip() or None
+    if fields.get("digest_local_time") is not None and not valid_digest_time(fields["digest_local_time"]):
         raise HTTPException(
             status_code=400,
             detail={"error": "invalid_digest_time", "message": "digest_local_time must be HH:MM, 00:00 to 23:59"},
         )
-    if "timezone" in fields and not fields["timezone"]:
-        fields["timezone"] = None
-    zone = fields.get("timezone")
-    if zone:
-        try:
-            ZoneInfo(zone)
-        except (ZoneInfoNotFoundError, ValueError) as exc:
-            raise HTTPException(
-                status_code=400,
-                detail={"error": "invalid_timezone", "message": "timezone must be an IANA name, e.g. Europe/Prague"},
-            ) from exc
-    row = personal_agent_settings_repo().update(human_id(user), **fields)
+    if fields.get("timezone") is not None and not valid_timezone(fields["timezone"]):
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_timezone", "message": "timezone must be an IANA name, e.g. Europe/Prague"},
+        )
     if pause is not None:
         _set_pause(human_id(user), bool(pause))
+    row = personal_agent_settings_repo().update(human_id(user), **fields)
+    if pause is not None:
         fields["paused"] = pause
     log_safe(
         user_id=human_id(user),
@@ -233,10 +260,13 @@ def update_settings(body: PersonalAgentSettingsUpdate, user: dict = Depends(_per
 
 
 def _set_pause(user_id: str, paused: bool) -> None:
-    from src.personal_agent.provisioning import ensure_personal_agent
+    from src.personal_agent.provisioning import PersonalAgentUnavailable, ensure_personal_agent
     from src.repositories import personal_agents_repo
 
-    binding = ensure_personal_agent(user_id)
+    try:
+        binding = ensure_personal_agent(user_id)
+    except PersonalAgentUnavailable as exc:
+        raise _not_available(exc.reason) from exc
     repo = personal_agents_repo()
     if paused:
         repo.set_state(user_id, "paused", "user")
@@ -282,6 +312,48 @@ class BatchItem(BaseModel):
     run_id: str | None = None
 
 
+class DigestItemOut(BaseModel):
+    id: str
+    event_id: str | None = None
+    summary: str
+    created_at: datetime
+    artifact_id: str
+    artifact_title: str | None = None
+    artifact_url: str | None = None
+
+
+class SkippedEventOut(BaseModel):
+    event_id: str
+    kind: str | None = None
+    created_at: datetime | None = None
+    reported: bool
+    artifact_id: str
+    artifact_title: str | None = None
+    artifact_url: str | None = None
+
+
+class DigestOut(BaseModel):
+    id: str
+    local_date: date
+    timezone: str
+    state: str
+    created_at: datetime
+    delivered_at: datetime | None = None
+    items: list[DigestItemOut]
+    skipped: list[SkippedEventOut]
+    unavailable_count: int = Field(description="Entries you can no longer see, shown only as a count.")
+
+
+class MissedCreate(BaseModel):
+    event_id: str = Field(max_length=200, description="The id of a change your agent judged unimportant.")
+
+
+class MissedOut(BaseModel):
+    event_id: str
+    reported_at: datetime
+    already_reported: bool
+
+
 class PersonalAgentStatus(BaseModel):
     provisioned: bool
     agent_id: str | None = None
@@ -291,6 +363,8 @@ class PersonalAgentStatus(BaseModel):
     spend: SpendState
     rules: list[RuleItem]
     batches: list[BatchItem]
+    pending_digest_items: int = Field(description="Parked items waiting for the next digest.")
+    missed_reports: int = Field(description="Changes you reported as missed.")
 
 
 def _rule_out(row: dict) -> dict:
@@ -334,7 +408,11 @@ BATCHES_SHOWN = 10
 def get_personal_agent(user: dict = Depends(_person)) -> dict:
     """Your personal artifact agent: whether it wakes, this month's spend, your standing rules and its latest wakes."""
     from src.personal_agent import spend
-    from src.repositories import personal_agent_batches_repo, personal_agents_repo
+    from src.repositories import (
+        personal_agent_batches_repo,
+        personal_agent_digests_repo,
+        personal_agents_repo,
+    )
 
     user_id = human_id(user)
     binding = personal_agents_repo().get(user_id)
@@ -348,7 +426,48 @@ def get_personal_agent(user: dict = Depends(_person)) -> dict:
         "spend": spend.month_state(user_id),
         "rules": _listed_rules(user_id),
         "batches": [_batch_out(row) for row in personal_agent_batches_repo().recent_for_user(user_id, BATCHES_SHOWN)],
+        "pending_digest_items": personal_agent_digests_repo().pending_item_count(user_id),
+        "missed_reports": personal_agent_digests_repo().missed_count(user_id),
     }
+
+
+@router.get("/api/me/personal-agent/digests", response_model=list[DigestOut])
+def list_digests(
+    limit: int = Query(7, ge=1, le=30, description="How many of the latest digests to return."),
+    user: dict = Depends(_person),
+) -> list[dict]:
+    """Your latest daily digests. Access is rechecked on every read; an entry you can no longer see is only counted."""
+    from src.personal_agent import digest
+
+    return digest.render_recent({**user, "id": human_id(user)}, limit)
+
+
+@router.get("/api/me/personal-agent/digests/{digest_id}", response_model=DigestOut)
+def get_digest(digest_id: str, user: dict = Depends(_person)) -> dict:
+    """One daily digest of your personal agent, with access rechecked now."""
+    from src.personal_agent import digest
+
+    view = digest.render(digest_id, {**user, "id": human_id(user)})
+    if view is None:
+        raise HTTPException(status_code=404, detail={"error": "digest_not_found"})
+    return view
+
+
+@router.post("/api/me/personal-agent/missed", status_code=201, response_model=MissedOut)
+def report_missed(body: MissedCreate, user: dict = Depends(_person)) -> dict:
+    """Tell your personal agent it should have told you about a change it judged unimportant. Only for changes it judged for you."""
+    from src.personal_agent import digest
+
+    row = digest.report_missed(human_id(user), body.event_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error": "event_not_found"})
+    log_safe(
+        user_id=human_id(user),
+        action="personal_agent.missed.report",
+        resource=body.event_id,
+        params={"already_reported": not row["created"]},
+    )
+    return {"event_id": row["event_id"], "reported_at": row["created_at"], "already_reported": not row["created"]}
 
 
 def _listed_rules(user_id: str) -> list[dict]:

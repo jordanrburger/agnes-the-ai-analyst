@@ -71,9 +71,14 @@ const ITEM_TWO = {
   entity_version_no: 3,
 }
 
+const SUBMITTERS = [
+  { submitter_id: 'u1', submitter_email: 'ada@example.com' },
+  { submitter_id: 'u2', submitter_email: 'bob@example.com' },
+]
+
 function mount(overrides: Record<string, Handler> = {}, entry: string = PILOT) {
   handlers.set('GET /api/admin/store/submissions', () =>
-    json({ items: [ITEM_ONE, ITEM_TWO], total: 2, limit: 100, skip: 0 }),
+    json({ items: [ITEM_ONE, ITEM_TWO], total: 2, limit: 100, skip: 0, submitters: SUBMITTERS }),
   )
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
@@ -125,20 +130,28 @@ describe('StoreSubmissionsPage', () => {
     )
   })
 
-  it('filters by status via the facet and resets to page 1', async () => {
+  it('filters by several statuses from the Filter menu and resets to page 1', async () => {
     mount()
     await screen.findByText('weekly-report')
-    await userEvent.click(screen.getByRole('radio', { name: 'Approved' }))
-    await waitFor(() => expect(calls.some((c) => c.query.get('status') === 'approved')).toBe(true))
-    const last = calls.at(-1)
-    expect(last?.query.get('skip')).toBe('0')
+    await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    await userEvent.click(within(screen.getByRole('menu')).getByRole('button', { name: /^Status/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Approved' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Needs review' }))
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.query.get('status') === 'blocked_inline,blocked_llm,review_error,approved',
+        ),
+      ).toBe(true),
+    )
+    expect(calls.at(-1)?.query.get('skip')).toBe('0')
   })
 
-  it('filters by name substring', async () => {
+  it('searches name, version and submitter through one box', async () => {
     mount()
     await screen.findByText('weekly-report')
-    await userEvent.type(screen.getByLabelText('Name contains'), 'weekly')
-    await waitFor(() => expect(calls.some((c) => c.query.get('name') === 'weekly')).toBe(true))
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search' }), 'weekly')
+    await waitFor(() => expect(calls.some((c) => c.query.get('q') === 'weekly')).toBe(true))
   })
 
   it('sorts by a newly-clicked column, defaulting to asc (unlike "When")', async () => {
@@ -164,12 +177,9 @@ describe('StoreSubmissionsPage', () => {
   })
 
   it('shows a submitter chip when opened with ?submitter=... and clears it', async () => {
-    const { container } = mount({}, `${PILOT}?submitter=u1`)
+    mount({}, `${PILOT}?submitter=u1`)
     await screen.findByText('weekly-report')
-    const chip = container.querySelector('.subs-filter-chip')
-    expect(chip).not.toBeNull()
-    expect(within(chip as HTMLElement).getByText('ada@example.com')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: '✕ clear' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Clear Submitter filter' }))
     await waitFor(() => expect(calls.some((c) => c.query.get('submitter') === null)).toBe(true))
   })
 

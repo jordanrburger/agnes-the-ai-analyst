@@ -1004,7 +1004,7 @@ class PersonalAgentSetting(Base):
     auto_follow: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     backfill_state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'pending'"))
     backfill_done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    digest_local_time: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'08:00'"))
+    digest_local_time: Mapped[str | None] = mapped_column(String, nullable=True)
     timezone: Mapped[str | None] = mapped_column(String, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")

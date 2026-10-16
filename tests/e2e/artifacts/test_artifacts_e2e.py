@@ -41,6 +41,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._wait import wait_until
+
 try:
     import httpx
 
@@ -483,14 +485,14 @@ def test_shared_refresh_stores_and_serves(artifacts_e2e, api, page):
     assert refresh.status in (200, 202), refresh.text()
     job_id = refresh.json().get("job_id")
     if job_id:  # shared mode: the worker runs the queries, so poll the job first
-        deadline = time.monotonic() + 60
-        while time.monotonic() < deadline:
+
+        def finished_job():
             job = req.get(f"{reader_base}/p/{pub['share_id']}/data/jobs/{job_id}", headers=headers)
             assert job.status == 200, job.text()
-            if job.json()["status"] in ("done", "failed"):
-                break
-            time.sleep(1)
-        assert job.json()["status"] == "done", job.text()
+            return job.json() if job.json()["status"] in ("done", "failed") else None
+
+        finished = wait_until(finished_job, timeout=60, interval=1)
+        assert finished["status"] == "done", finished
 
     snapshot = req.get(f"{reader_base}/p/{pub['share_id']}/data/one_row", headers=headers)
     assert snapshot.status == 200, snapshot.text()

@@ -121,8 +121,9 @@ who receives it:
     dismissed question comes back when someone new asks it.
   - Loop health (`/admin/improvement/health`, admins only): whether each
     corporate-memory job runs, what memory checks cost against the daily
-    budget, the memory signals arriving, how reviewers judged each kind of
-    signal, and whether retrieval is on the lexical fallback.
+    budget, the memory signals arriving, how many signal references found in
+    conversations were stored or dropped (and why), how reviewers judged each
+    kind of signal, and whether retrieval is on the lexical fallback.
   - Impact (`/admin/improvement/impact`, admins only): proposals created and
     approved, the share their memory checks verified, items delivered, and the
     success rate of chat conversations that used an item beside comparable
@@ -150,8 +151,8 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
 
 ### Instance
 
-- `/admin/server-config` — server configuration switches (feature flags,
-  caps, providers).
+- `/admin/server-config` — Instance settings: branding, sign-in, feature
+  switches, caps and providers.
 - `/admin/database` — app-state database backend status and the
   DuckDB↔Postgres migration controls. No sidebar row: reached from the command
   palette (`g d`) or from the DuckDB-only notices that link it in context.

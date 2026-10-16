@@ -2470,7 +2470,7 @@ class TestMcpBuilderSmoke:
         assert r.status_code == 404, r.text
 
     def test_builder_page_renders_for_an_admin(self, seeded_app_both):
-        r = seeded_app_both["client"].get("/admin/mcp-sources/new", headers=_admin_headers(seeded_app_both))
+        r = seeded_app_both["client"].get("/_legacy/admin/mcp-sources/new", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200, r.text
         assert "mcp-builder-view" in r.text
 
@@ -4547,6 +4547,30 @@ class TestAgentEffectiveToolsetSmoke:
             ).status_code
             == 403
         )
+
+
+class TestAdminTablesOverviewSmoke:
+    def test_overview_reports_a_packaged_tables_delivery(self, seeded_app_both, registered_table_both):
+        s = seeded_app_both
+        client = s["client"]
+        headers = _admin_headers(s)
+        table_id = registered_table_both["table_id"]
+        pkg = client.post(
+            "/api/admin/data-packages",
+            json={"slug": "tables-overview-smoke", "name": "TablesOverviewSmoke"},
+            headers=headers,
+        )
+        assert pkg.status_code == 201, pkg.text
+        pkg_id = pkg.json()["id"]
+        add = client.post(f"/api/admin/data-packages/{pkg_id}/tables", json={"table_id": table_id}, headers=headers)
+        assert add.status_code in (200, 201), add.text
+
+        r = client.get("/api/admin/tables/overview", headers=headers)
+        assert r.status_code == 200, r.text
+        delivery = r.json()["delivery"][table_id]
+        assert delivery["packages"] == [{"id": pkg_id, "name": "TablesOverviewSmoke"}]
+        assert delivery["people"] == 0
+        assert client.get("/api/admin/tables/overview", headers=_analyst_headers(s)).status_code == 403
 
 
 class TestDataPackageOverviewSmoke:

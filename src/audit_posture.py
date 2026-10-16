@@ -587,6 +587,7 @@ POSTURE: dict[str, str] = {
     # every app — `require_admin`-gated, called by the scheduler whose bearer
     # resolves to a synthetic Admin, same shape as `data_app.reap_idle` above.
     "POST /api/data-apps/compact-tables": "data_app.tables_compact",
+    "POST /api/data-apps/rotate-credentials": "data_app.credentials_rotate",
     "DELETE /api/data-apps/{slug}/tables/{table}": "data_app.table_delete",
     "POST /api/data-apps/{slug}/tables/{table}/rows": "data_app.table_rows_append",
     "PUT /api/data-apps/{slug}/tables/{table}": "data_app.table_declare",
@@ -1029,6 +1030,7 @@ POSTURE: dict[str, str] = {
     "POST /api/me/artifact-follows": "artifact.follow.add",
     "DELETE /api/me/artifact-follows/{artifact_id}": "artifact.follow.remove",
     "PATCH /api/me/personal-agent/settings": "personal_agent.settings.update",
+    "POST /api/me/personal-agent/missed": "personal_agent.missed.report",
     "POST /api/me/personal-agent/rules": "personal_agent.rule.set",
     "DELETE /api/me/personal-agent/rules/{rule_id}": "personal_agent.rule.remove",
     "POST /api/me/personal-agent/rules/{rule_id}/confirmation": "personal_agent.rule.confirm",
@@ -1170,6 +1172,9 @@ EXEMPT_REASONS: frozenset[str] = frozenset(
 )
 
 READ_POSTURE: dict[str, str] = {
+    "GET /api/agnes-features": "exempt:static",
+    "GET /api/agnes-features/news": "exempt:static",
+    "GET /api/agnes-features/{slug}": "exempt:static",
     # -- app.api.access --
     "GET /api/admin/access-overview": "exempt:ui_support",
     "GET /api/admin/ui-previews/{key}/feedback": "ui_preview.feedback_read",
@@ -1199,6 +1204,7 @@ READ_POSTURE: dict[str, str] = {
     # GET /api/admin/sharepoint/extraction/runs below.
     "GET /api/admin/knowledge-packaging/status": "exempt:noise",
     "GET /api/admin/registry": "exempt:ui_support",
+    "GET /api/admin/tables/overview": "exempt:ui_support",
     # RBAC-reviewer finding on #1979 (was `exempt:ui_support`): the response
     # carries profiler-derived `samples` — real row values, potentially PII
     # (the endpoint even has a `pii` flag per column) — the same class of
@@ -1223,6 +1229,7 @@ READ_POSTURE: dict[str, str] = {
     # Same fold the /admin/data-sources template inlines at render time, for
     # the page's own repaint — no data content, secrets, or other users' data.
     "GET /api/admin/source-pipelines": "exempt:ui_support",
+    "GET /api/admin/data-sources/overview": "exempt:ui_support",
     "GET /api/admin/store/submissions": "exempt:ui_support",
     "GET /api/admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /api/admin/store/submissions/{submission_id}/bundle.zip": "store.submission.bundle_downloaded",
@@ -1714,6 +1721,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/documentation/api-reference": "exempt:static",
     "GET /api/documentation/{slug}": "exempt:static",
     "GET /api/setup-advanced": "exempt:static",
+    "GET /api/setup/install": "exempt:static",
+    "GET /api/auth/login-options": "exempt:static",
     "GET /api/mcp-connect": "exempt:ui_support",
     # -- app.api.glossary --
     "GET /api/glossary": "exempt:ui_support",
@@ -2002,6 +2011,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /auth/password/change": "exempt:ui_support",
     "GET /auth/password/reset": "exempt:ui_support",
     "GET /auth/password/setup": "exempt:ui_support",
+    "GET /_legacy/auth/password/change": "exempt:ui_support",
+    "GET /_legacy/auth/password/reset": "exempt:ui_support",
+    "GET /_legacy/auth/password/setup": "exempt:ui_support",
     # -- app.auth.providers.sso --
     "GET /auth/sso/callback": "exempt:ui_support",
     "GET /auth/sso/login": "exempt:ui_support",
@@ -2035,6 +2047,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/adoption": "exempt:ui_support",
     "GET /_legacy/admin/telemetry": "exempt:ui_support",
     "GET /_legacy/admin/ontology": "exempt:ui_support",
+    "GET /_legacy/admin/tables": "exempt:ui_support",
+    "GET /_legacy/admin/data-sources": "exempt:ui_support",
+    "GET /_legacy/admin/activity": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/sessions": "exempt:ui_support",
@@ -2096,7 +2111,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
     "GET /admin/server-config": "exempt:ui_support",
-    "GET /admin/server-config/classic": "exempt:ui_support",
     "GET /admin/server-config/history": "exempt:ui_support",
     "GET /admin/server-config/{area}": "exempt:ui_support",
     "GET /admin/session-analysis": "exempt:ui_support",
@@ -2107,9 +2121,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/store/lint": "exempt:ui_support",
     "GET /admin/store/submissions": "exempt:ui_support",
     "GET /_legacy/admin/store/submissions": "exempt:ui_support",
+    "GET /_legacy/admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /_legacy/admin/data-packages/new": "exempt:ui_support",
     "GET /_legacy/admin/data-packages/{package_id}/edit": "exempt:ui_support",
+    "GET /_legacy/admin/mcp-sources/new": "exempt:ui_support",
     "GET /_legacy/admin/mcp-sources/{source_id}": "exempt:ui_support",
+    "GET /_legacy/admin/linked-apps": "exempt:ui_support",
     "GET /_legacy/admin/users": "exempt:ui_support",
     "GET /_legacy/admin/users/{user_id}": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
@@ -2153,6 +2170,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /documentation/api": "exempt:ui_support",
     "GET /_legacy/documentation/api": "exempt:ui_support",
     "GET /documentation": "exempt:static",
+    "GET /features": "exempt:static",
+    "GET /features/whats-new": "exempt:static",
+    "GET /features/{slug}": "exempt:static",
     "GET /documentation/{slug}": "exempt:static",
     "GET /first-time-setup": "exempt:ui_support",
     "GET /home": "exempt:ui_support",
@@ -2230,6 +2250,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",
+    "GET /me/personal-agent": "exempt:ui_support",
     "GET /inbox": "exempt:ui_support",
     "GET /notifications": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
@@ -2247,6 +2268,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/news": "exempt:ui_support",
     "GET /privacy": "exempt:ui_support",
     "GET /_legacy/privacy": "exempt:ui_support",
+    "GET /_legacy/login": "exempt:ui_support",
+    "GET /_legacy/login/email": "exempt:ui_support",
+    "GET /_legacy/login/password": "exempt:ui_support",
+    "GET /_legacy/auth/logout": "exempt:ui_support",
     "GET /profile/sessions": "exempt:ui_support",
     "GET /profile/sessions/{filename}": "session_download",
     "GET /semantic-layer": "exempt:ui_support",
@@ -2259,6 +2284,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /semantic-layer/{slug}": "exempt:ui_support",
     "GET /semantic-layer/{slug}/{_splat:path}": "exempt:ui_support",
     "GET /setup": "exempt:ui_support",
+    "GET /_legacy/setup": "exempt:ui_support",
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",
     "GET /slack/bind": "exempt:ui_support",
@@ -2303,6 +2329,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/personal-agent/settings": "exempt:self",
     "GET /api/me/personal-agent": "exempt:self",
     "GET /api/me/personal-agent/rules": "exempt:self",
+    "GET /api/me/personal-agent/digests": "exempt:self",
+    "GET /api/me/personal-agent/digests/{digest_id}": "exempt:self",
     # Wave 2 Task 5 (spec §3): a distinct action from "artifact.read" —
     # this is specifically the readership panel, not the document.
     "GET /api/artifacts/{artifact_id}/reads": "artifact.reads.read",
@@ -2665,6 +2693,7 @@ JOB_POSTURE: dict[str, str] = {
     "personal-agent-provision": "job.run",
     "personal-agent-wake": "job.run",
     "personal-agent-sweep": "job.run",
+    "personal-agent-digest": "job.run",
     "personal-agent-deliver": "job.run",
     # The viewer-data security review: its handler writes the more specific
     # `artifact.code_review.complete` row per verdict (a genuine second row,
@@ -2689,6 +2718,7 @@ JOB_POSTURE: dict[str, str] = {
     # already writes is the only one.
     "session-topics-assign": "job.run",
     "session-topics-fit": "job.run",
+    "session-failure-issues": "session_analysis.failure_issue.filed",
     "corpus-chunks-embed": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
@@ -3135,9 +3165,12 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_follow_add": "artifact.follow.add",
     "artifact_follow_remove": "artifact.follow.remove",
     "artifact_events": "exempt:self",
-    "personal_agent_settings": "personal_agent.settings.update",
+    "personal_agent_settings": "exempt:self",
+    "personal_agent_settings_update": "personal_agent.settings.update",
     "personal_agent_status": "exempt:self",
     "personal_agent_rules": "exempt:self",
+    "personal_agent_digests": "exempt:self",
+    "personal_agent_report_missed": "personal_agent.missed.report",
     "personal_agent_rule_set": "personal_agent.rule.set",
     "personal_agent_rule_remove": "personal_agent.rule.remove",
     "issue_unlink_external": "issue.external_unlinked",

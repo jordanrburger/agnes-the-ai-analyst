@@ -31,7 +31,7 @@ export function transcriptHeader(d: SessionTranscript): DetailHeader {
     eyebrow: 'Activity center',
     title: 'Session transcript',
     subtitle: `${d.username}/${d.session_file}`,
-    back: { href: '/admin/sessions', label: 'All sessions' },
+    back: { href: '/admin/sessions', label: 'Analyst sessions' },
     secondaryAction: (
       <Button asChild variant="secondary">
         <a href={downloadHref(d)} download>
@@ -85,6 +85,30 @@ export function transcriptSections(d: SessionTranscript): DetailSection[] {
   ]
 }
 
+const ACTIVITY_WINDOWS = [60, 360, 1440, 10080, 43200]
+
+function activityHref(d: SessionTranscript): string | null {
+  const { user_id, started_at } = d.summary
+  if (!user_id || !started_at) return null
+  const started = new Date(started_at).getTime()
+  if (Number.isNaN(started)) return null
+  const minutesBack = (Date.now() - started) / 60000
+  const window = ACTIVITY_WINDOWS.find((w) => w >= minutesBack + 5) ?? 43200
+  return `/admin/activity?user_id=${encodeURIComponent(user_id)}&window=${window}`
+}
+
 export function transcriptAside(d: SessionTranscript): DetailSection[] {
-  return [{ id: 'session-summary', title: 'Session', body: <FactList facts={summaryFacts(d)} /> }]
+  const activity = activityHref(d)
+  return [
+    {
+      id: 'session-summary',
+      title: 'Session',
+      actions: activity ? (
+        <Button asChild size="small" variant="secondary">
+          <a href={activity}>Activity timeline</a>
+        </Button>
+      ) : undefined,
+      body: <FactList facts={summaryFacts(d)} />,
+    },
+  ]
 }

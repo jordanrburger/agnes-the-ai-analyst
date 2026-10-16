@@ -10,7 +10,7 @@ import {
   MessageSquare,
   Users,
 } from '@keboola/design/icons'
-import { useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useState, type MouseEvent, type ReactNode } from 'react'
 import { formatExact, formatTimestamp, type Column } from '../../patterns'
 import { STATUS_INK } from '../../theme/status-ink'
 import { Snippet } from './Snippet'
@@ -23,25 +23,14 @@ const EXPIRY_WARNING_DAYS = 14
 const DAY_MS = 86_400_000
 const ICON = 14
 
-export type DetailsFocus = 'tags' | 'sharing'
-
-export interface FocusRequest {
-  focus: DetailsFocus
-  seq: number
-  id: string
-}
-
 export interface RowContext {
   me: string | null
   activeTags?: readonly string[]
   show?: (property: Property) => boolean
-  selectedId?: string | null
   watchPendingId?: string | null
   checked: ReadonlySet<string>
   onCheck: (row: ArtifactRowData, checked: boolean) => void
-  onShowDetails: (row: ArtifactRowData, focus?: DetailsFocus) => void
-  detailsHref: (row: ArtifactRowData) => string
-  settingsHref: (row: ArtifactRowData) => string
+  detailsHref: (row: ArtifactRowData, hash?: string) => string
   onWatch: (row: ArtifactRowData) => void
   onCopyLink: (row: ArtifactRowData) => void
   onSetStatus: (row: ArtifactRowData, status: 'final' | 'draft') => void
@@ -49,12 +38,24 @@ export interface RowContext {
   onRestore: (row: ArtifactRowData) => void
 }
 
-export function detailHref(row: ArtifactRowData): string {
-  return `/artifacts/${encodeURIComponent(row.id)}`
+export function readerUrl(row: ArtifactRowData): string | null {
+  return row.status === 'trashed' ? null : row.url || null
 }
 
-export function openHref(row: ArtifactRowData): string {
-  return row.status === 'trashed' ? detailHref(row) : row.url || detailHref(row)
+function isPlainClick(event: MouseEvent<HTMLElement>): boolean {
+  return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
+}
+
+export function toggleCheck(row: ArtifactRowData, ctx: RowContext) {
+  ctx.onCheck(row, !ctx.checked.has(row.id))
+}
+
+function toggleWhileSelecting(row: ArtifactRowData, ctx: RowContext) {
+  return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (ctx.checked.size === 0 || !isPlainClick(event)) return
+    event.preventDefault()
+    toggleCheck(row, ctx)
+  }
 }
 
 export function isMine(row: ArtifactRowData, me: string | null): boolean {
@@ -187,18 +188,30 @@ function TitleLine({
   showFlags?: boolean
 }) {
   const flags = showFlags ? rowFlags(row, ctx.me) : []
+  const opens = readerUrl(row)
+  const link = opens
+    ? {
+        href: opens,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        onClick: toggleWhileSelecting(row, ctx),
+      }
+    : {
+        href: ctx.detailsHref(row),
+        onClick: (event: MouseEvent<HTMLAnchorElement>) => {
+          if (!isPlainClick(event)) return
+          if (ctx.checked.size > 0) {
+            event.preventDefault()
+            toggleCheck(row, ctx)
+          }
+        },
+      }
   return (
     <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
       <a
-        href={ctx.detailsHref(row)}
-        aria-current={ctx.selectedId === row.id ? 'true' : undefined}
+        {...link}
         data-row-title={row.id}
         data-card-title=""
-        onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-          if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
-          event.preventDefault()
-          ctx.onShowDetails(row)
-        }}
         className={`${wrap ? 'tw:line-clamp-2' : 'tw:max-w-full tw:shrink-0 tw:truncate'} tw:rounded tw:text-sm tw:font-semibold tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50`}
         style={{ textDecoration: 'none' }}
         title={row.title || undefined}
@@ -391,10 +404,6 @@ function EditedCell({ row, at = row.updated_at }: { row: ArtifactRowData; at?: s
   )
 }
 
-export function settingsLabel(row: Pick<ArtifactRowData, 'capabilities'>): string {
-  return row.capabilities?.edit === true ? 'Open settings' : 'Open full page'
-}
-
 export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   if (row.status === 'trashed') return null
   const watching = row.i_watch === true
@@ -416,7 +425,6 @@ export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContex
 }
 
 export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  const keepFocus = useRef(false)
   const title = row.title || 'Untitled artifact'
   const canEdit = row.capabilities?.edit === true
   const trashed = row.status === 'trashed'
@@ -427,14 +435,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
           <EllipsisIcon aria-hidden size={16} />
         </Button>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content
-        align="end"
-        data-row-activate-ignore
-        onCloseAutoFocus={(event) => {
-          if (keepFocus.current) event.preventDefault()
-          keepFocus.current = false
-        }}
-      >
+      <DropdownMenu.Content align="end" data-row-activate-ignore>
         {row.url && !trashed && (
           <DropdownMenu.Item asChild>
             <a href={row.url} target="_blank" rel="noopener noreferrer">
@@ -442,28 +443,20 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             </a>
           </DropdownMenu.Item>
         )}
-        <DropdownMenu.Item onSelect={() => ctx.onShowDetails(row)}>Show details</DropdownMenu.Item>
+        <DropdownMenu.Item asChild>
+          <a href={ctx.detailsHref(row)}>{canEdit ? 'Open settings' : 'Open details'}</a>
+        </DropdownMenu.Item>
         {row.url && !trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onCopyLink(row)}>Copy link</DropdownMenu.Item>
         )}
         {!trashed && (
-          <DropdownMenu.Item
-            onSelect={() => {
-              keepFocus.current = true
-              ctx.onShowDetails(row, 'tags')
-            }}
-          >
-            Edit tags…
+          <DropdownMenu.Item asChild>
+            <a href={ctx.detailsHref(row, 'pd-tags')}>Edit tags…</a>
           </DropdownMenu.Item>
         )}
         {row.capabilities?.share === true && !trashed && (
-          <DropdownMenu.Item
-            onSelect={() => {
-              keepFocus.current = true
-              ctx.onShowDetails(row, 'sharing')
-            }}
-          >
-            Share…
+          <DropdownMenu.Item asChild>
+            <a href={ctx.detailsHref(row, 'pd-access')}>Share…</a>
           </DropdownMenu.Item>
         )}
         {canEdit && !trashed && (
@@ -476,9 +469,6 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             </DropdownMenu.Item>
           </>
         )}
-        <DropdownMenu.Item asChild>
-          <a href={ctx.settingsHref(row)}>{settingsLabel(row)}</a>
-        </DropdownMenu.Item>
         {canEdit && !trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onTrash(row)}>Move to trash</DropdownMenu.Item>
         )}
@@ -516,6 +506,7 @@ function GridPreview({
 }) {
   const [near, setNear] = useState(false)
   const shown = NO_HOVER || near || ctx.checked.size > 0
+  const opens = readerUrl(row)
   return (
     <div
       className="tw:relative tw:mb-2"
@@ -526,7 +517,22 @@ function GridPreview({
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setNear(false)
       }}
     >
-      {preview}
+      {opens ? (
+        <a
+          href={opens}
+          target="_blank"
+          rel="noopener noreferrer"
+          tabIndex={-1}
+          aria-hidden
+          data-row-actions
+          onClick={toggleWhileSelecting(row, ctx)}
+          className="tw:block"
+        >
+          {preview}
+        </a>
+      ) : (
+        preview
+      )}
       <span
         className="tw:absolute tw:rounded-md"
         style={{

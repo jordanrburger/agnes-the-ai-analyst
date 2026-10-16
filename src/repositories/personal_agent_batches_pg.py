@@ -66,13 +66,16 @@ class PersonalAgentBatchesPgRepository:
         from_position: int,
         to_position: int,
         positions: list[int],
+        *,
+        retry_at: datetime | None = None,
+        defer_reason: str | None = None,
     ) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
                     "INSERT INTO personal_agent_batches "
-                    "(id, user_id, from_position, to_position, event_positions, state) "
-                    "VALUES (:id, :uid, :from_p, :to_p, CAST(:positions AS jsonb), 'claimed') "
+                    "(id, user_id, from_position, to_position, event_positions, state, retry_at, defer_reason) "
+                    "VALUES (:id, :uid, :from_p, :to_p, CAST(:positions AS jsonb), :state, :retry, :reason) "
                     "ON CONFLICT (user_id) WHERE state IN ('claimed', 'running', 'deferred') DO NOTHING"
                 ),
                 {
@@ -81,6 +84,9 @@ class PersonalAgentBatchesPgRepository:
                     "from_p": int(from_position),
                     "to_p": int(to_position),
                     "positions": json.dumps([int(p) for p in positions]),
+                    "state": "deferred" if defer_reason else "claimed",
+                    "retry": retry_at,
+                    "reason": defer_reason,
                 },
             )
         return bool(result.rowcount)
@@ -103,6 +109,28 @@ class PersonalAgentBatchesPgRepository:
             )
         return bool(result.rowcount)
 
+    def postpone(self, batch_id: str, *, retry_at: datetime, reason: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE personal_agent_batches SET retry_at = :retry, defer_reason = :reason "
+                    "WHERE id = :id AND state = 'deferred'"
+                ),
+                {"id": batch_id, "retry": retry_at, "reason": reason},
+            )
+        return bool(result.rowcount)
+
+    def clamp_retry(self, reason: str, latest: datetime) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE personal_agent_batches SET retry_at = :latest "
+                    "WHERE state = 'deferred' AND defer_reason = :reason AND retry_at > :latest"
+                ),
+                {"reason": reason, "latest": latest},
+            )
+        return int(result.rowcount or 0)
+
     def take_over(self, batch_id: str, token: str, job_id: str) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             row = (
@@ -116,6 +144,13 @@ class PersonalAgentBatchesPgRepository:
                 .mappings()
                 .first()
             )
+            if row is not None:
+                conn.execute(
+                    sa.text(
+                        "UPDATE personal_agent_intents SET state = 'dropped' WHERE batch_id = :id AND state = 'staged'"
+                    ),
+                    {"id": batch_id},
+                )
         return _decode(row) if row else None
 
     def holds(self, conn: Connection, batch_id: str, token: str) -> bool:
@@ -284,6 +319,20 @@ class PersonalAgentBatchesPgRepository:
             ).mappings()
             return [_decode(row) for row in rows]
 
+    def recent_messages(self, user_id: str, since: datetime, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT o.text, o.created_at, i.payload, i.deps, a.title AS artifact_title "
+                    "FROM personal_agent_outbox o JOIN personal_agent_intents i ON i.id = o.intent_id "
+                    "LEFT JOIN artifacts a ON a.id = i.payload->>'artifact_id' "
+                    "WHERE o.user_id = :uid AND o.created_at >= :since AND i.kind = 'message' "
+                    "AND o.inbox_state = 'sent' ORDER BY o.created_at DESC, o.id DESC LIMIT :n"
+                ),
+                {"uid": user_id, "since": since, "n": int(limit)},
+            ).mappings()
+            return [_decode(row) for row in rows]
+
     def finish(
         self,
         conn: Connection,
@@ -294,11 +343,13 @@ class PersonalAgentBatchesPgRepository:
         retry_at: datetime | None,
         defer_reason: str | None,
         now: datetime,
+        undecided_wakes: int,
     ) -> None:
         conn.execute(
             sa.text(
                 "UPDATE personal_agent_batches SET state = :state, dispositions = CAST(:disp AS jsonb), "
-                "retry_at = :retry, defer_reason = :reason, finished_at = :now WHERE id = :id"
+                "retry_at = :retry, defer_reason = :reason, finished_at = :now, undecided_wakes = :undecided "
+                "WHERE id = :id"
             ),
             {
                 "id": batch_id,
@@ -307,6 +358,7 @@ class PersonalAgentBatchesPgRepository:
                 "retry": retry_at,
                 "reason": defer_reason,
                 "now": now if state == "done" else None,
+                "undecided": int(undecided_wakes),
             },
         )
 
@@ -411,7 +463,7 @@ class PersonalAgentBatchesPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT id FROM personal_agent_outbox WHERE inbox_state = 'pending' "
+                    "SELECT id FROM personal_agent_outbox WHERE inbox_state IN ('pending', 'uncertain') "
                     "OR (inbox_state = 'sent' AND (slack_state = 'pending' OR telegram_state = 'pending')) "
                     "ORDER BY created_at LIMIT :n"
                 ),
@@ -428,6 +480,23 @@ class PersonalAgentBatchesPgRepository:
             )
         return bool(result.rowcount)
 
+    def claim_destination_on(
+        self, conn: Connection, outbox_id: str, destination: str, from_state: str, to_state: str
+    ) -> bool:
+        column = {"inbox": "inbox_state", "slack": "slack_state", "telegram": "telegram_state"}[destination]
+        result = conn.execute(
+            sa.text(f"UPDATE personal_agent_outbox SET {column} = :to WHERE id = :id AND {column} = :from"),
+            {"id": outbox_id, "to": to_state, "from": from_state},
+        )
+        return bool(result.rowcount)
+
+    def set_destination_on(self, conn: Connection, outbox_id: str, destination: str, state: str) -> None:
+        column = {"inbox": "inbox_state", "slack": "slack_state", "telegram": "telegram_state"}[destination]
+        conn.execute(
+            sa.text(f"UPDATE personal_agent_outbox SET {column} = :state WHERE id = :id"),
+            {"id": outbox_id, "state": state},
+        )
+
     def set_destination(self, outbox_id: str, destination: str, state: str) -> None:
         column = {"inbox": "inbox_state", "slack": "slack_state", "telegram": "telegram_state"}[destination]
         with self._engine.begin() as conn:
@@ -436,40 +505,12 @@ class PersonalAgentBatchesPgRepository:
                 {"id": outbox_id, "state": state},
             )
 
-    def claim_inbox_within_limit(self, outbox_id: str, user_id: str, since: datetime, limit: int) -> str:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtext('personal_agent_delivery:' || CAST(:uid AS TEXT)))"),
-                {"uid": user_id},
-            )
-            sent = int(
-                conn.execute(
-                    sa.text(
-                        "SELECT COUNT(*) FROM personal_agent_outbox WHERE user_id = :uid AND created_at >= :since "
-                        "AND inbox_state IN ('sent', 'uncertain')"
-                    ),
-                    {"uid": user_id, "since": since},
-                ).scalar_one()
-            )
-            if sent >= limit:
-                return "limit"
-            result = conn.execute(
-                sa.text(
-                    "UPDATE personal_agent_outbox SET inbox_state = 'uncertain' "
-                    "WHERE id = :id AND inbox_state = 'pending'"
-                ),
-                {"id": outbox_id},
-            )
-        return "claimed" if result.rowcount else "taken"
-
-    def messages_since(self, user_id: str, since: datetime) -> int:
+    def inbox_stored(self, user_id: str, event_key: str) -> bool:
         with self._engine.connect() as conn:
-            return int(
+            return (
                 conn.execute(
-                    sa.text(
-                        "SELECT COUNT(*) FROM personal_agent_outbox WHERE user_id = :uid AND created_at >= :since "
-                        "AND inbox_state IN ('sent', 'uncertain')"
-                    ),
-                    {"uid": user_id, "since": since},
-                ).scalar_one()
+                    sa.text("SELECT 1 FROM notifications WHERE user_id = :uid AND event_key = :key"),
+                    {"uid": user_id, "key": event_key},
+                ).first()
+                is not None
             )
