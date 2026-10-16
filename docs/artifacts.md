@@ -3140,7 +3140,7 @@ The ten starter design systems (see below) all reference it. An `href` under
 family/file shape and resolves inside the fonts directory — everything else
 is `404`.
 
-The Artifacts page's Design systems tab (`/artifacts?view=design-systems`) lists them as cards, each
+The Artifacts page's Systems tab (`/artifacts?view=systems`) lists them as cards under Design systems, each
 card linking to its style guide on the reader host (`https://<artifacts
 host>/ds/<slug>`); `GET /ds` on the reader host is the public gallery; `GET
 /ds/{ref}/{bundle,tokens,css,starter,guidance}` are the machine-readable
@@ -3189,8 +3189,8 @@ style. Each file is `{slug, name, description, note, bundle}`, where
 takes, so any one of them can also be pushed by hand with
 `agnes design-system register <file>.json`.
 
-An Admin installs the whole set in one click: the Design systems tab
-shows an **Add N starter design systems** button whenever some of them
+An Admin installs the whole set in one click: the Systems tab's
+**Add examples** menu offers **Add N starter design systems** whenever some of them
 are missing, and it calls `POST /api/admin/design-systems/import-examples`.
 The import is idempotent by slug and reports `{imported, skipped, upgraded,
 conflicts}`. A slug whose head already carries the current starter is
@@ -3260,7 +3260,7 @@ field.
   (`src/repositories/content_system_example_imports_pg.py`); a type's page
   links "Open the example artifact" when the viewer may open it, a style's
   page links the showcase at `#style=<slug>`, and an admin imports them with
-  **Add worked examples** on the Artifacts page's Content systems tab. A
+  **Add examples › Add worked examples** on the Artifacts page's Systems tab. A
   re-import skips unchanged examples, adds a version to one still at its
   imported version, and leaves alone any artifact that has a later version.
 - **The Store.** A content system is a skill whose tree is exactly one
