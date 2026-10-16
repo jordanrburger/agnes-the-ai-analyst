@@ -1,0 +1,525 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { createFileRoute } from '@tanstack/react-router'
+import { useEffect, useMemo, useState } from 'react'
+import { ApiError } from '../../api/errors'
+import {
+  BulkBar,
+  ConfirmAction,
+  DisplayMenu,
+  IndexPage,
+  Note,
+  OverflowMenu,
+  SectionTabs,
+  type FacetSelection,
+} from '../../patterns'
+import { sectionTabsFor } from '../../bootstrap'
+import { toast } from '../../patterns/toast'
+import { adminTablesApi } from '../../features/admin-tables/api'
+import { AssignDialog } from '../../features/admin-tables/AssignDialog'
+import { editHref, TABLE_COLUMNS } from '../../features/admin-tables/columns'
+import {
+  DEFAULT_SORT,
+  keboolaDisconnected,
+  NO_PACKAGE,
+  plural,
+  refreshNudgeRows,
+  searchText,
+  SORTS,
+  sortRows,
+  TABLE_FACETS,
+  toTableRows,
+} from '../../features/admin-tables/model'
+import type { TableRow } from '../../features/admin-tables/types'
+
+const KEY = ['admin-tables'] as const
+const FACET_KEYS = ['source', 'project', 'mode', 'package'] as const
+const NUDGE_DISMISSED = 'agnes.adminTables.refreshModeNudgeDismissed'
+
+interface TablesSearch {
+  q?: string
+  sort?: string
+  source?: string[]
+  project?: string[]
+  mode?: string[]
+  package?: string[]
+  unpackaged?: boolean
+  assign_to?: string
+  edit?: string
+}
+
+function list(value: unknown): string[] | undefined {
+  const values = (Array.isArray(value) ? value : [value]).filter(
+    (v): v is string => typeof v === 'string' && v !== '',
+  )
+  return values.length > 0 ? values : undefined
+}
+
+function validateSearch(raw: Record<string, unknown>): TablesSearch {
+  const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined)
+  const sort = SORTS.find((s) => s.value === raw.sort && s.value !== DEFAULT_SORT)?.value
+  const result: TablesSearch = {
+    ...(text(raw.q) && { q: text(raw.q) }),
+    ...(sort && { sort }),
+    ...((raw.unpackaged === true || raw.unpackaged === 1 || raw.unpackaged === '1') && {
+      unpackaged: true,
+    }),
+    ...(text(raw.assign_to) && { assign_to: text(raw.assign_to) }),
+    ...(text(raw.edit) && { edit: text(raw.edit) }),
+  }
+  for (const key of FACET_KEYS) {
+    const values = list(raw[key])
+    if (values) result[key] = values
+  }
+  return result
+}
+
+export const Route = createFileRoute('/admin/tables')({
+  validateSearch,
+  component: AdminTablesRoute,
+})
+
+function widenTables(error: unknown): number | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null
+  const detail = error.detail as { reason?: unknown; tables?: unknown } | undefined
+  if (detail?.reason !== 'enforcement_mode_would_widen') return null
+  return Array.isArray(detail.tables) ? detail.tables.length : 1
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : 'Request failed.'
+}
+
+function readDismissed(): boolean {
+  try {
+    return window.sessionStorage.getItem(NUDGE_DISMISSED) === '1'
+  } catch {
+    return false
+  }
+}
+
+function AdminTablesRoute() {
+  const { api, bootstrap } = Route.useRouteContext()
+  const client = useMemo(() => adminTablesApi(api), [api])
+  const queryClient = useQueryClient()
+  const navigate = Route.useNavigate()
+  const search = Route.useSearch()
+  const sort = search.sort ?? DEFAULT_SORT
+
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [assigning, setAssigning] = useState<TableRow[]>([])
+  const [unregistering, setUnregistering] = useState<TableRow[]>([])
+  const [widening, setWidening] = useState<{ rows: TableRow[]; count: number } | null>(null)
+  const [nudgeDismissed, setNudgeDismissed] = useState(readDismissed)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    document.title = `Tables — ${bootstrap.instance.name}`
+  }, [bootstrap.instance.name])
+
+  const setSearch = (patch: Partial<TablesSearch>) =>
+    void navigate({
+      search: (prev) => validateSearch({ ...prev, ...patch }),
+      replace: true,
+      resetScroll: false,
+    })
+
+  const registry = useQuery({ queryKey: [...KEY, 'registry'], queryFn: client.registry })
+  const overview = useQuery({ queryKey: [...KEY, 'overview'], queryFn: client.overview })
+  const packages = useQuery({ queryKey: [...KEY, 'packages'], queryFn: client.packages })
+
+  const all = useMemo(
+    () => (registry.data ? toTableRows(registry.data, overview.data) : undefined),
+    [registry.data, overview.data],
+  )
+  const rows = useMemo(() => (all ? sortRows(all, sort) : undefined), [all, sort])
+
+  const packageById = useMemo(() => {
+    const byId = new Map<string, string>()
+    for (const t of all ?? [])
+      for (const p of t.delivery?.packages ?? []) byId.set(p.id, p.name || p.id)
+    for (const p of packages.data ?? []) byId.set(p.id, p.name)
+    return byId
+  }, [all, packages.data])
+  const packageIdByName = useMemo(
+    () => new Map([...packageById].map(([id, name]) => [name, id])),
+    [packageById],
+  )
+  const assignTarget = search.assign_to
+    ? { id: search.assign_to, name: packageById.get(search.assign_to) ?? search.assign_to }
+    : null
+
+  const selection: FacetSelection = useMemo(() => {
+    const packageValues = [
+      ...(search.package ?? []).map((value) => packageById.get(value) ?? value),
+      ...(search.unpackaged ? [NO_PACKAGE] : []),
+    ]
+    return {
+      ...(search.source && { source: search.source }),
+      ...(search.project && { project: search.project }),
+      ...(search.mode && { mode: search.mode }),
+      ...(packageValues.length > 0 && { package: packageValues }),
+    }
+  }, [search.source, search.project, search.mode, search.package, search.unpackaged, packageById])
+
+  const onFacetsChange = (next: FacetSelection) =>
+    setSearch({
+      source: list(next.source),
+      project: list(next.project),
+      mode: list(next.mode),
+      package: list(
+        (next.package ?? [])
+          .filter((name) => name !== NO_PACKAGE)
+          .map((name) => packageIdByName.get(name) ?? name),
+      ),
+      unpackaged: next.package?.includes(NO_PACKAGE) ? true : undefined,
+    })
+
+  const chosen = (rows ?? []).filter((t) => selected.has(t.id))
+  const refresh = () => queryClient.invalidateQueries({ queryKey: KEY })
+
+  const settle = async (
+    targets: TableRow[],
+    action: (t: TableRow) => Promise<unknown>,
+  ): Promise<{ failed: TableRow[]; errors: unknown[] }> => {
+    setBusy(true)
+    const results = await Promise.allSettled(targets.map(action))
+    setBusy(false)
+    void refresh()
+    const failed: TableRow[] = []
+    const errors: unknown[] = []
+    results.forEach((result, i) => {
+      const target = targets[i]
+      if (result.status === 'rejected' && target) {
+        failed.push(target)
+        errors.push(result.reason)
+      }
+    })
+    return { failed, errors }
+  }
+
+  const reportFailures = (targets: TableRow[], failed: number, verb: string, first: unknown) => {
+    const n = targets.length
+    toast(
+      n === 1
+        ? `Could not ${verb} “${targets[0]?.name ?? ''}”: ${errorText(first)}`
+        : failed === n
+          ? `None of the ${n} tables could be ${verb === 'sync' ? 'synced' : verb + 'ed'}: ${errorText(first)}`
+          : `${failed} of ${n} tables failed: ${errorText(first)} The rest succeeded.`,
+      'error',
+    )
+  }
+
+  const syncNow = async (targets: TableRow[]) => {
+    if (targets.length === 0) return
+    setBusy(true)
+    try {
+      await client.sync(targets.map((t) => t.id))
+      toast(
+        targets.length === 1
+          ? `Sync started for “${targets[0]?.id ?? ''}”`
+          : `Sync started for ${targets.length} tables`,
+        'success',
+      )
+      setSelected(new Set())
+    } catch (error) {
+      toast(
+        error instanceof ApiError && error.status === 409
+          ? 'Sync already running — wait for it to finish, then try again.'
+          : `Could not start the sync: ${errorText(error)}`,
+        'error',
+      )
+    } finally {
+      setBusy(false)
+      void refresh()
+    }
+  }
+
+  const assign = async (packageId: string) => {
+    const targets = assigning
+    const name = packageById.get(packageId) ?? packageId
+    const { failed, errors } = await settle(targets, (t) => client.addToPackage(packageId, t.id))
+    if (failed.length > 0) {
+      reportFailures(targets, failed.length, 'add', errors[0])
+      setAssigning(failed)
+      return
+    }
+    setAssigning([])
+    setSelected(new Set())
+    toast(
+      targets.length === 1
+        ? `Added “${targets[0]?.name ?? ''}” to ${name}`
+        : `Added ${targets.length} tables to ${name}`,
+      'success',
+    )
+  }
+
+  const unregister = async (targets: TableRow[], confirmWiden: boolean) => {
+    const { failed, errors } = await settle(targets, (t) => client.unregister(t.id, confirmWiden))
+    setUnregistering([])
+    setWidening(null)
+    const done = targets.length - failed.length
+    if (done > 0) {
+      setSelected(new Set())
+      toast(
+        done === 1 ? 'Table unregistered successfully' : `${done} tables unregistered`,
+        'success',
+      )
+    }
+    if (failed.length === 0) return
+    const widen = failed.filter((_, i) => widenTables(errors[i]) !== null)
+    if (!confirmWiden && widen.length > 0) {
+      const count = errors.reduce<number>((sum, e) => sum + (widenTables(e) ?? 0), 0)
+      setWidening({ rows: widen, count })
+    }
+    const other = errors.filter((e) => widenTables(e) === null)
+    if (other.length > 0) reportFailures(targets, other.length, 'unregister', other[0])
+  }
+
+  const nudge = useMemo(() => (all ? refreshNudgeRows(all) : []), [all])
+  const switchToOnChange = async (targets: TableRow[] = nudge) => {
+    const { failed, errors } = await settle(targets, (t) => client.refreshOnChange(t.id))
+    if (failed.length > 0) {
+      reportFailures(targets, failed.length, 'switch', errors[0])
+      return
+    }
+    toast(
+      `${plural(targets.length, 'table', 'tables')} now refresh when the data changes`,
+      'success',
+    )
+  }
+  const dismissNudge = () => {
+    try {
+      window.sessionStorage.setItem(NUDGE_DISMISSED, '1')
+    } catch {
+      return setNudgeDismissed(true)
+    }
+    setNudgeDismissed(true)
+  }
+
+  const disconnected = all ? keboolaDisconnected(all, overview.data) : 0
+  const drafts = overview.data?.semantic_draft_pending_count ?? 0
+
+  const notice = (
+    <>
+      <Note tone="neutral">
+        Sharing is managed per data package — a table reaches people through the packages that carry
+        it, so grants are set on the package, never on a row here.
+      </Note>
+      {assignTarget ? (
+        <Note
+          tone="neutral"
+          action={{ label: 'Done', onClick: () => setSearch({ assign_to: undefined }) }}
+        >
+          Adding tables to {assignTarget.name} — tick the tables below, then press the bar’s button.
+        </Note>
+      ) : null}
+      {disconnected > 0 ? (
+        <Note
+          tone="warn"
+          action={{ label: 'Connect a project', href: '/admin/data-sources?add=1' }}
+        >
+          Keboola is not connected —{' '}
+          {plural(disconnected, 'registered table points', 'registered tables point')} at it and
+          cannot sync until a project is connected.
+        </Note>
+      ) : null}
+      {nudge.length > 0 && !nudgeDismissed ? (
+        <Note
+          tone="neutral"
+          action={{
+            label: 'Switch to When the data changes',
+            onClick: () => {
+              if (!busy) void switchToOnChange()
+            },
+          }}
+        >
+          {nudge.length === 1
+            ? '1 Keboola table is downloaded on every sync cycle whether or not it changed.'
+            : `${nudge.length} Keboola tables are downloaded on every sync cycle whether or not they changed.`}{' '}
+          <a
+            href="#"
+            onClick={(e) => {
+              e.preventDefault()
+              dismissNudge()
+            }}
+          >
+            Not now
+          </a>
+        </Note>
+      ) : null}
+      {drafts > 0 ? (
+        <Note
+          tone="neutral"
+          action={
+            overview.data?.studio_enabled
+              ? { label: 'Review the queue', href: '/admin/studio/suggestions' }
+              : undefined
+          }
+        >
+          {drafts}
+          {overview.data?.semantic_draft_pending_overflow ? '+' : ''}{' '}
+          {drafts === 1 ? 'table awaits' : 'tables await'} approval of a suggested model — Agnes
+          drafted one for each table with no semantic-layer coverage, and nothing it drafts is
+          applied until you approve it.
+          {overview.data?.studio_enabled
+            ? ''
+            : ' Reviewing them needs the Studio surface — set studio.enabled.'}
+        </Note>
+      ) : null}
+    </>
+  )
+
+  const rowMenu = (t: TableRow) => [
+    { label: 'Edit table…', href: editHref(t.id) },
+    { label: 'Sync now', onSelect: () => void syncNow([t]) },
+    { label: 'Add to a data package…', onSelect: () => setAssigning([t]) },
+    ...(refreshNudgeRows([t]).length > 0
+      ? [{ label: 'Refresh on change', onSelect: () => void switchToOnChange([t]) }]
+      : []),
+    { label: 'Who reaches this?', href: `/admin/groups#table:${encodeURIComponent(t.id)}` },
+    { label: 'Sync history', href: '/admin/sync' },
+    { label: 'Unregister table…', danger: true, onSelect: () => setUnregistering([t]) },
+  ]
+
+  const filtered = Boolean(search.q) || Object.values(selection).some((values) => values.length > 0)
+  const unregisterOne = unregistering.length === 1 ? unregistering[0] : undefined
+
+  return (
+    <IndexPage<TableRow>
+      header={{
+        eyebrow: 'Data',
+        title: 'Tables',
+        subtitle:
+          'Every table Agnes reads from a connected source: how it syncs, which data packages carry it and who it reaches.',
+      }}
+      tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/tables')} />}
+      notice={notice}
+      query={{
+        data: rows,
+        isPending: registry.isPending,
+        isError: registry.isError,
+        error: registry.error,
+      }}
+      search={{
+        label: 'Search tables',
+        placeholder: 'Search by name, source, bucket or package',
+        value: search.q ?? '',
+        onChange: (q) => setSearch({ q }),
+        searchText,
+      }}
+      facets={{
+        label: 'Filter tables',
+        list: TABLE_FACETS,
+        selection,
+        onChange: onFacetsChange,
+        noun: 'table',
+      }}
+      display={
+        <DisplayMenu
+          ordering={{ items: SORTS, value: sort, onChange: (value) => setSearch({ sort: value }) }}
+          changed={sort !== DEFAULT_SORT}
+          onReset={() => setSearch({ sort: undefined })}
+        />
+      }
+      body={{
+        columns: TABLE_COLUMNS,
+        rowKey: (t: TableRow) => t.id,
+        rowActions: (t: TableRow) =>
+          t.internal ? null : <OverflowMenu label={`Actions for ${t.name}`} items={rowMenu(t)} />,
+        selection: {
+          selected,
+          onChange: setSelected,
+          label: (t: TableRow) => `Select ${t.name}`,
+          selectable: (t: TableRow) => !t.internal,
+        },
+        emptyAction: null,
+        messages: {
+          loading: 'Loading tables…',
+          empty: filtered ? (
+            <>
+              <p>No table matches</p>
+              <p>Try a different search, or clear the filters above.</p>
+            </>
+          ) : (
+            <>
+              <p>No tables registered yet</p>
+              <p>
+                Register one from a connected source, then bundle it into a package so analysts can
+                pull it.
+              </p>
+            </>
+          ),
+          nothingFound: 'No table matches this search. Try a shorter search term.',
+          failed: registry.error
+            ? 'Failed to load tables: ' + errorText(registry.error)
+            : undefined,
+        },
+      }}
+    >
+      {chosen.length > 0 ? (
+        <BulkBar
+          count={chosen.length}
+          label="Actions for selected tables"
+          busy={busy}
+          onClear={() => setSelected(new Set())}
+          actions={[
+            assignTarget
+              ? {
+                  label: `Add to ${assignTarget.name}…`,
+                  onClick: () => {
+                    setAssigning(chosen)
+                  },
+                }
+              : { label: 'Add to a data package…', onClick: () => setAssigning(chosen) },
+            { label: 'Sync now', onClick: () => void syncNow(chosen) },
+            { label: 'Unregister…', tone: 'danger', onClick: () => setUnregistering(chosen) },
+          ]}
+        />
+      ) : null}
+      {assigning.length > 0 ? (
+        <AssignDialog
+          count={assigning.length}
+          packages={packages.data ?? []}
+          loading={packages.isPending}
+          error={packages.error}
+          initialPackage={assignTarget?.id ?? ''}
+          busy={busy}
+          onSubmit={(packageId) => void assign(packageId)}
+          onCancel={() => setAssigning([])}
+        />
+      ) : null}
+      <ConfirmAction
+        open={unregistering.length > 0}
+        title={
+          unregisterOne
+            ? `Unregister “${unregisterOne.name}”?`
+            : `Unregister ${unregistering.length} tables?`
+        }
+        body={
+          unregisterOne
+            ? (unregisterOne.delivery?.packages.length ?? 0) > 0
+              ? 'It is in a data package. Unregistering removes it from sync and from every data package that includes it, and revokes any direct access grants on it. This cannot be undone.'
+              : 'This removes it from sync, revokes any direct access grants on it, and cleans up user subscriptions. This cannot be undone.'
+            : 'This removes them from sync, takes any that are in a data package out of it, and revokes any direct access grants on them. This cannot be undone.'
+        }
+        confirmLabel={unregisterOne ? 'Unregister' : `Unregister ${unregistering.length}`}
+        busyLabel="Unregistering…"
+        busy={busy}
+        tone="danger"
+        onCancel={() => setUnregistering([])}
+        onConfirm={() => void unregister(unregistering, false)}
+      />
+      <ConfirmAction
+        open={widening !== null}
+        title="Widen BigQuery access?"
+        body={`${plural(widening?.count ?? 0, 'BigQuery table', 'BigQuery tables')} would stop reading as each person and read with the connection’s service identity instead. People may then see rows and columns BigQuery denies them.`}
+        confirmLabel="Yes, widen access"
+        busyLabel="Unregistering…"
+        busy={busy}
+        tone="danger"
+        onCancel={() => setWidening(null)}
+        onConfirm={() => widening && void unregister(widening.rows, true)}
+      />
+    </IndexPage>
+  )
+}

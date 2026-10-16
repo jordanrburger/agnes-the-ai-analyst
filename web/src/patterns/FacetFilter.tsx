@@ -16,6 +16,7 @@ import {
   chipLabel,
   chipValues,
   facetCounts,
+  facetDisplay,
   facetOptions,
   type ExclusiveFacet,
   type Facet,
@@ -161,6 +162,7 @@ interface CatOptionsProps {
   picked: readonly string[]
   counts?: Map<string, number>
   single?: boolean
+  display?: (value: string) => string
   onToggle: (value: string) => void
   /** The options changed height; re-place them against the viewport. */
   onFilter: () => void
@@ -175,13 +177,14 @@ function CatOptions({
   picked,
   counts,
   single = false,
+  display = (v: string) => v,
   onToggle,
   onFilter,
 }: CatOptionsProps) {
   const [q, setQ] = useState('')
   const needle = q.trim()
   const searchable = options.length > QUICK_FILTER_THRESHOLD
-  const hit = (v: string) => matchesAllTerms(v, needle)
+  const hit = (v: string) => matchesAllTerms(display(v), needle)
   const shown = options.filter(hit).length
 
   useLayoutEffect(() => {
@@ -255,7 +258,7 @@ function CatOptions({
           ) : (
             <input type="checkbox" checked={picked.includes(v)} onChange={() => onToggle(v)} />
           )}
-          <span className="fbar-menu__opt-text">{v}</span>
+          <span className="fbar-menu__opt-text">{display(v)}</span>
           {counts && <span className="fbar-menu__opt-n">{counts.get(v) ?? 0}</span>}
         </label>
       ))}
@@ -562,6 +565,7 @@ export function FacetFilter<T>({
                       picked={picked}
                       counts={optionCounts}
                       single={f.single}
+                      display={facetDisplay(f, options)}
                       onToggle={(v) =>
                         onChange(
                           f.single
@@ -615,7 +619,10 @@ export function FacetChips<T>({
   return (
     <div className="fbar-chips">
       {applied.map((f) => {
-        const vals = selection[f.key] ?? []
+        const picked = selection[f.key] ?? []
+        const vals = picked.map(
+          facetDisplay(f, [...(f.options ?? []), ...Object.keys(f.counts ?? {}), ...picked]),
+        )
         const label = chipLabel(f, vals.length)
         const full = `${label}: ${vals.join(', ')}`
         return (

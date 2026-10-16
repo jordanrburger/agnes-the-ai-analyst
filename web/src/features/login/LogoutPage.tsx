@@ -1,0 +1,25 @@
+import { Button } from '@keboola/design'
+import { useFormValues } from './useFormValues'
+
+export interface LogoutPageProps {
+  brand: string
+  email: string
+  csrfToken: string
+}
+
+export function LogoutPage({ brand, email, csrfToken }: LogoutPageProps) {
+  const formRef = useFormValues({ csrf_token: csrfToken })
+  return (
+    <div className="container">
+      <h1>Log out?</h1>
+      <p>
+        Sign out of {brand || 'Agnes'} on this browser as <strong>{email}</strong>.
+      </p>
+      <form ref={formRef} method="POST" action="/auth/logout">
+        <Button type="submit" variant="primary">
+          Log out
+        </Button>
+      </form>
+    </div>
+  )
+}

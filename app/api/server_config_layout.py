@@ -874,6 +874,24 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many recent per-reader results of each query stay inspectable by id, 1 to 50.",
     },
+    "artifacts.limits.max_rows_per_query": {
+        "label": "Rows per live-data query",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most rows one live-data query of a report returns, 1 to 50,000. A query gets the lower "
+        "of this and its own max_rows, which defaults to 5,000, so a report that needs more must declare it.",
+    },
+    "artifacts.limits.max_result_bytes": {
+        "label": "Largest live-data result",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The largest result one live-data query of a report may store, 64 KiB to 32 MiB. "
+        "A larger result is refused. Results are parsed in server memory on every read, so raise it only "
+        "as far as reports need.",
+    },
     "artifacts.limits.max_filtered_cache_bytes_per_artifact": {
         "label": "Filtered result cache per report",
         "area": "server",
@@ -988,6 +1006,44 @@ FIELDS: dict[str, _Field] = {
         "help": "Topics are normally refitted from the current ones, so they "
         "stay stable. Every this many days they are refitted from scratch "
         "instead. 1 to 3650.",
+    },
+    "session_analysis.failure_issues.enabled": {
+        "label": "File recurring tool failures as issue reports",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "When the same tool keeps failing, or the assistant keeps being "
+        "unable to do something, across several people's conversations, file "
+        "one issue report with links to them. Off by default.",
+    },
+    "session_analysis.failure_issues.min_conversations": {
+        "label": "Failing conversations before a report",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many failing conversations about one tool or gap, within "
+        "the window, before a report is filed. 1 to 10000.",
+    },
+    "session_analysis.failure_issues.min_users": {
+        "label": "Different people before a report",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many different people those conversations must come from. 1 to 1000.",
+    },
+    "session_analysis.failure_issues.window_days": {
+        "label": "Days to look back for failures",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many days back each daily run looks for failing conversations. 1 to 365.",
+    },
+    "session_analysis.failure_issues.max_sessions_per_update": {
+        "label": "Conversation links per report",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most conversation links one report or comment lists; the rest are counted. 1 to 200.",
     },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
@@ -1557,6 +1613,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Metric approvals, the Metrics catalog and verified numbers in Artifacts. Off by default.",
+        "control": "toggle",
+    },
+    "features.agnes_features": {
+        "label": "Agnes features pages",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
     "features.knowledge_digests_enabled": {
@@ -2933,7 +2997,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Personal artifact agent",
         "tier": "advanced",
-        "help": "Model a newly created personal agent is pinned to. Existing agents keep the model they were created with.",
+        "help": "Model every personal agent uses for its background wakes. Chat with the agent uses the instance default model.",
     },
     "personal_agent.autonomous_budget_usd": {
         "label": "Personal agent monthly budget",
@@ -3001,13 +3065,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Most personal agent wakes running at the same time on this instance.",
     },
-    "personal_agent.max_messages_per_day": {
-        "label": "Messages per person per day",
-        "area": "server",
-        "group": "Personal artifact agent",
-        "tier": "advanced",
-        "help": "Most messages a personal agent sends its owner in a day; the daily digest does not count.",
-    },
     "personal_agent.rules_max_chars": {
         "label": "Standing rules size",
         "area": "server",
@@ -3015,6 +3072,41 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "characters",
         "help": "Most characters of standing rules one person's personal agent keeps.",
+    },
+    "personal_agent.default_digest_time": {
+        "label": "Default digest time",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Local time, HH:MM, of the daily digest for everyone who has not chosen their own.",
+    },
+    "personal_agent.default_timezone": {
+        "label": "Default digest time zone",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "IANA time zone, e.g. Europe/Prague, of the daily digest for everyone who has not chosen their own.",
+    },
+    "personal_agent.include_groups": {
+        "label": "Personal agent for these groups",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Only members of these groups get a personal artifact agent. Group names, case-insensitive; empty means everyone.",
+    },
+    "personal_agent.exclude_groups": {
+        "label": "No personal agent for these groups",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Members of these groups get no personal artifact agent. Their follows, rules and agent are kept and automation resumes when they are no longer excluded.",
+    },
+    "personal_agent.group_precedence": {
+        "label": "When a person is in both lists",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "exclude keeps a person in both lists out; include lets membership of an include group win. An empty include list never overrides an exclusion.",
     },
     "features.personal_agent_digest_enabled": {
         "label": "Send the daily personal agent digest",

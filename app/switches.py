@@ -544,6 +544,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_failure_issues",
+        config_keys=("session_analysis", "failure_issues", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Files recurring tool failures and capability gaps found by session analysis as "
+            "issue reports (/admin/issues), mirrored to the support tracker when one is "
+            "configured. One issue per tool or gap, with later failing conversations added as "
+            "comments. Needs `session_analysis` on. Postgres-only. Makes no LLM calls. Off by default."
+        ),
+    ),
+    Switch(
         name="corporate_memory_v2",
         config_keys=("corporate_memory_v2", "enabled"),
         env_var="",
@@ -1475,8 +1491,9 @@ SWITCHES: tuple[Switch, ...] = (
             "Personal artifact agent: Agnes records artifact changes as events and keeps each person's "
             "follow list, filled automatically from what they create, publish, comment on, are mentioned in "
             "or are shared. Off: no events are recorded, no follows are created and the follow routes answer "
-            "`409 personal_artifact_agent_disabled`. Postgres only. Turn on only once every API process and "
-            "worker runs this release."
+            "`409 personal_artifact_agent_disabled`. On, the `personal_agent` settings `include_groups`, "
+            "`exclude_groups` and `group_precedence` narrow it to members of some groups. Postgres only. Turn on "
+            "only once every API process and worker runs this release."
         ),
     ),
     Switch(
@@ -1493,6 +1510,40 @@ SWITCHES: tuple[Switch, ...] = (
             "agent's parked items and the changes it judged unimportant arrive as one Agnes notification that "
             "links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
             "Only has an effect while `personal_artifact_agent` is on."
+        ),
+    ),
+    Switch(
+        name="personal_agent_group_precedence",
+        config_keys=("personal_agent", "group_precedence"),
+        env_var="",
+        kind="select",
+        options=("exclude", "include"),
+        default="exclude",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Which list wins for a person in both `personal_agent.include_groups` and "
+            "`personal_agent.exclude_groups`: `exclude` (default) keeps them out of the personal artifact agent; "
+            "`include` lets membership of an include group override the exclusion. An empty include list never "
+            "overrides an exclusion. Read on every call."
+        ),
+    ),
+    Switch(
+        name="agnes_features",
+        config_keys=("features", "agnes_features"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agnes features: the product pages that explain what Agnes can do and the "
+            "timeline of what is new, reached from the Help menu, plus their API "
+            "(/api/agnes-features*). Off by default. Off: the pages and the API answer 404 "
+            "and the Help menu keeps pointing at the documentation and the changelog. "
+            "Read on every request."
         ),
     ),
     Switch(

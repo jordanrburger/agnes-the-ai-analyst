@@ -1,7 +1,29 @@
 {
   "path": "/setup",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Setup",
+    "chrome": "bare",
+    "admin": false,
+    "public": true
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/setup",
+    "flipped": "2026-10-16",
+    "heads": {
+      "jinja": [
+        "app/web/templates/install.html",
+        "app/web/templates/_install_profile_variant.html"
+      ],
+      "react": [
+        "web/src/routes/setup.tsx",
+        "web/src/features/setup/"
+      ]
+    },
+    "shared": []
   },
   "gate": {
     "maxDiffRatio": 0.001,

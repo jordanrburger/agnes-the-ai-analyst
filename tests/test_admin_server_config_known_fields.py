@@ -19,46 +19,6 @@ def _auth(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_known_field_billing_project_renders_in_ui(seeded_app, monkeypatch, tmp_path):
-    """J3: renderer ships the CSS class + reads known_fields from the API.
-
-    We can't assert the dashed input directly (the page is shell-only — the
-    JS fills `#cfg-sections` from the GET response after the HTML loads).
-    Instead verify the static template ships the two markers the renderer
-    needs: the `is-unset` CSS class and a `known_fields` reference in the
-    JS. The two together prove the wiring exists.
-    """
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    state = tmp_path / "state"
-    state.mkdir(parents=True, exist_ok=True)
-    import yaml as _yaml
-
-    (state / "instance.yaml").write_text(
-        _yaml.dump(
-            {
-                "data_source": {"type": "bigquery", "bigquery": {"project": "p"}},
-            }
-        )
-    )
-    import app.instance_config as ic
-
-    ic._instance_config = None
-    try:
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        c.cookies.set("access_token", token)
-        try:
-            r = c.get("/admin/server-config/classic", headers={"Accept": "text/html"})
-        finally:
-            c.cookies.clear()
-        assert r.status_code == 200, r.text
-        body = r.text
-        assert "is-unset" in body, "cfg-field.is-unset CSS class missing"
-        assert "known_fields" in body, "renderer JS needs to consume known_fields"
-    finally:
-        ic._instance_config = None
-
-
 def test_known_fields_covers_all_editable_sections(seeded_app):
     """The registry has an entry (even if empty) for every editable section
     so subagents 2-4 know where to add their entries without having to
@@ -76,56 +36,6 @@ def test_known_fields_covers_all_editable_sections(seeded_app):
 
 
 # ── Part A: structured nested-field rendering ───────────────────────────────
-
-
-def test_nested_field_renders_as_structured_form_not_json_blob(seeded_app, monkeypatch, tmp_path):
-    """Renderer J3 upgrade: registry-declared nested fields get individual
-    inputs with dotted-path data-key, not a single JSON textarea for the
-    parent object. The JS renderer must contain the dotted-path collection
-    logic so subfields round-trip as a structured patch.
-    """
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    state = tmp_path / "state"
-    state.mkdir(parents=True, exist_ok=True)
-    import yaml as _yaml
-
-    (state / "instance.yaml").write_text(
-        _yaml.dump(
-            {
-                "data_source": {"type": "bigquery", "bigquery": {"project": "p"}},
-            }
-        )
-    )
-    import app.instance_config as ic
-
-    ic._instance_config = None
-    try:
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        c.cookies.set("access_token", token)
-        try:
-            r = c.get("/admin/server-config/classic", headers={"Accept": "text/html"})
-        finally:
-            c.cookies.clear()
-        assert r.status_code == 200, r.text
-        body = r.text
-        # Renderer must ship the structured nested-field path. The JS uses
-        # dotted-path data-key for child inputs (e.g. data-key="bigquery.billing_project")
-        # and the collector reconstructs nested patches.
-        assert "nested-field" in body or "renderNestedField" in body or "dotted" in body or "data-nested" in body, (
-            "renderer JS must support structured nested-field rendering"
-        )
-        # The collector must understand dotted-path keys (parent.child) and
-        # rebuild a nested patch from them — replaces the old JSON-textarea path.
-        assert "splitDotted" in body or '.split(".")' in body or "dotKey" in body or "nestedKey" in body, (
-            "collector JS must rebuild nested patches from dotted-path keys"
-        )
-        # Display-only mode must be GONE — child rows are now first-class inputs.
-        assert "data-display-only" not in body, (
-            "display-only fallback path must be removed; child fields are now editable"
-        )
-    finally:
-        ic._instance_config = None
 
 
 # ── Part B: registry population ─────────────────────────────────────────────
@@ -351,7 +261,7 @@ def test_chat_concurrency_default_is_the_value_in_force(seeded_app, monkeypatch,
 def test_session_analysis_exposes_every_knob_not_just_the_toggle(seeded_app):
     """Declaring ANY known field for a section suppresses the panel's generic
     JSON-bootstrap textarea (`populatedKeys.length === 0 && knownUnsetKeys
-    .length === 0` in admin_server_config.html).
+    .length === 0` in the settings page).
 
     So a section that declares only `enabled` is strictly worse than one that
     declares nothing: the toggle becomes the ONLY reachable field, and the

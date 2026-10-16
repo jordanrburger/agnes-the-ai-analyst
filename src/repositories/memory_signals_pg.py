@@ -4,7 +4,7 @@ import hashlib
 import json
 import secrets
 from collections.abc import Callable, Collection, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -64,6 +64,15 @@ def _decode(row: dict[str, Any]) -> dict[str, Any]:
         elif value is None:
             out[key] = []
     return out
+
+
+def _json_list(value: Any) -> list[Any]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (TypeError, ValueError):
+            return []
+    return value if isinstance(value, list) else []
 
 
 class MemorySignalsPgRepository:
@@ -227,6 +236,7 @@ class MemorySignalsPgRepository:
         prompt_version: int,
         rows: list[dict[str, Any]],
         on_superseded: SupersededHook | None = None,
+        knowledge_signals: list[dict[str, Any]] | None = None,
     ) -> bool:
         table = self._table
         older = table.c.prompt_version < prompt_version
@@ -285,7 +295,7 @@ class MemorySignalsPgRepository:
                 conversation_end=conversation_end,
                 status=CAPTURE_COMPLETE,
                 attempts=0,
-                knowledge_signals=None,
+                knowledge_signals=knowledge_signals,
                 reset_consumed=True,
                 consumed=previous_consumed and unconsumed == 0,
             )
@@ -618,6 +628,7 @@ class MemorySignalsPgRepository:
         prompt_version: int,
         knowledge_signals: list[dict[str, Any]],
         max_attempts: int,
+        count_attempt: bool = True,
     ) -> str | None:
         with self._engine.begin() as conn:
             self._lock(conn, source, thread_id)
@@ -629,7 +640,7 @@ class MemorySignalsPgRepository:
             retrying = (
                 state is not None and state.status == CAPTURE_PENDING and state.conversation_end == conversation_end
             )
-            attempts = state.attempts + 1 if retrying else 1
+            attempts = (state.attempts if retrying else 0) + (1 if count_attempt else 0)
             status = CAPTURE_ABANDONED if attempts >= max_attempts else CAPTURE_PENDING
             self._write_capture_state(
                 conn,
@@ -639,7 +650,7 @@ class MemorySignalsPgRepository:
                 conversation_end=conversation_end,
                 status=status,
                 attempts=attempts,
-                knowledge_signals=knowledge_signals if status == CAPTURE_PENDING else None,
+                knowledge_signals=knowledge_signals,
             )
         return status
 
@@ -661,14 +672,110 @@ class MemorySignalsPgRepository:
                     captures.c.thread_id.in_(chunk),
                 )
                 for row in conn.execute(stmt):
-                    refs = row.knowledge_signals
-                    if isinstance(refs, str):
-                        try:
-                            refs = json.loads(refs)
-                        except (TypeError, ValueError):
-                            refs = []
-                    found[row.thread_id] = (row.conversation_end, refs if isinstance(refs, list) else [])
+                    found[row.thread_id] = (row.conversation_end, _json_list(row.knowledge_signals))
         return found
+
+    def pending_captures_due(self, *, source: str, prompt_version: int, limit: int) -> list[dict[str, Any]]:
+        captures = self._captures
+        stmt = (
+            sa.select(captures.c.thread_id, captures.c.conversation_end, captures.c.knowledge_signals)
+            .where(
+                captures.c.source == source,
+                captures.c.prompt_version == prompt_version,
+                captures.c.status == CAPTURE_PENDING,
+            )
+            .order_by(captures.c.updated_at, captures.c.thread_id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [
+                {
+                    "thread_id": row.thread_id,
+                    "conversation_end": row.conversation_end,
+                    "knowledge_signals": _json_list(row.knowledge_signals),
+                }
+                for row in conn.execute(stmt)
+            ]
+
+    def uncaptured_facets(
+        self,
+        *,
+        source: str,
+        prompt_version: int,
+        limit: int,
+        thread_ids: Sequence[str] | None = None,
+        older_than: timedelta | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses = [
+            "f.source = :source",
+            "f.prompt_version = :version",
+            "(c.thread_id IS NULL OR c.conversation_end < f.conversation_end "
+            "OR (c.conversation_end IS NULL AND f.conversation_end IS NOT NULL))",
+            "json_typeof(f.knowledge_signals) = 'array'",
+            "json_array_length(CASE WHEN json_typeof(f.knowledge_signals) = 'array' "
+            "THEN f.knowledge_signals ELSE '[]'::json END) > 0",
+        ]
+        params: dict[str, Any] = {"source": source, "version": prompt_version, "limit": limit}
+        if thread_ids is not None:
+            wanted = list(dict.fromkeys(t for t in thread_ids if t))
+            if not wanted:
+                return []
+            clauses.append("f.thread_id = ANY(:thread_ids)")
+            params["thread_ids"] = wanted
+        if older_than is not None:
+            clauses.append("f.extracted_at < now() - :older_than")
+            params["older_than"] = older_than
+        stmt = sa.text(
+            "SELECT f.thread_id, f.conversation_end, f.knowledge_signals FROM session_facets f "
+            "LEFT JOIN memory_signal_captures c ON c.source = f.source AND c.thread_id = f.thread_id "
+            "AND c.prompt_version = f.prompt_version "
+            f"WHERE {' AND '.join(clauses)} ORDER BY f.extracted_at, f.thread_id LIMIT :limit"
+        )
+        with self._engine.connect() as conn:
+            return [
+                {
+                    "thread_id": row.thread_id,
+                    "conversation_end": row.conversation_end,
+                    "knowledge_signals": _json_list(row.knowledge_signals),
+                }
+                for row in conn.execute(stmt, params)
+            ]
+
+    def capture_health(self, *, since: datetime) -> dict[str, Any]:
+        params = {"since": since, "direct": DIRECT_PROMPT_VERSION}
+        in_window = "prompt_version > :direct AND updated_at >= :since"
+        with self._engine.connect() as conn:
+            by_status = dict(
+                conn.execute(
+                    sa.text(f"SELECT status, count(*) FROM memory_signal_captures WHERE {in_window} GROUP BY status"),
+                    params,
+                ).all()
+            )
+            outcomes = conn.execute(
+                sa.text(
+                    "SELECT ref ->> 'outcome', count(*) FROM memory_signal_captures, "
+                    "json_array_elements(CASE WHEN json_typeof(knowledge_signals) = 'array' "
+                    "THEN knowledge_signals ELSE '[]'::json END) AS ref "
+                    f"WHERE {in_window} GROUP BY 1"
+                ),
+                params,
+            ).all()
+        refs = stored = 0
+        dropped: dict[str, int] = {}
+        for outcome, count in outcomes:
+            refs += count
+            outcome = str(outcome or "")
+            if outcome == "stored":
+                stored += count
+            elif outcome.startswith("dropped:"):
+                dropped[outcome.removeprefix("dropped:")] = count
+        return {
+            "refs": refs,
+            "stored": stored,
+            "dropped": dropped,
+            "pending": int(by_status.get(CAPTURE_PENDING, 0)),
+            "abandoned": int(by_status.get(CAPTURE_ABANDONED, 0)),
+        }
 
     def unconsumed_conversations(self, *, prompt_version: int, limit: int) -> list[dict[str, Any]]:
         captures = self._captures

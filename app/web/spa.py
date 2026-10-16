@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -43,10 +43,18 @@ from markupsafe import Markup, escape
 from starlette.routing import compile_path
 
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
-from app.auth.dependencies import get_current_user, is_local_dev_mode
+from app.auth.dependencies import (
+    bearer_token,
+    get_current_user,
+    get_optional_user,
+    is_local_dev_mode,
+    require_session_token,
+)
+from app.auth.provider_registry import provider_allowed
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_agent_profiles_enabled,
+    get_agnes_features_enabled,
     get_contribute_skill_enabled,
     get_instance_brand,
     get_instance_brand_short,
@@ -67,6 +75,7 @@ from app.web.router import (
     _artifacts_enabled,
     _build_context,
     _company_decisions_available,
+    _data_apps_nav_enabled,
     _detail_back,
     _get_or_mint_web_csrf,
     _issue_reporting_available,
@@ -125,10 +134,12 @@ def _artifacts_available() -> bool:
     return _artifacts_enabled() and use_pg()
 
 
-def _personal_agent_available() -> bool:
-    from src.artifacts.follows import feature_enabled
+def _personal_agent_available(_request: Request, user: dict[str, Any] | None) -> bool:
+    from src.personal_agent.audience import personal_agent_eligible
 
-    return _artifacts_available() and feature_enabled()
+    if not isinstance(user, dict) or not _artifacts_available():
+        return False
+    return personal_agent_eligible(str(user["id"]))
 
 
 def _chat_page_available(request: Request, user: dict[str, Any] | None) -> bool:
@@ -141,13 +152,24 @@ def _chat_page_available(request: Request, user: dict[str, Any] | None) -> bool:
     return can_access(user["id"], ResourceType.CHAT.value, "chat")
 
 
+def _password_provider_allowed() -> bool:
+    from app.auth.provider_registry import provider_allowed
+
+    return provider_allowed("password")
+
+
+def _sso_forced(email: str) -> bool:
+    from app.auth.providers.sso import sso_forced_for_email
+
+    return sso_forced_for_email(email)
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": _issue_reporting_available,
     "agent_profiles": get_agent_profiles_enabled,
     "artifacts": _artifacts_available,
-    "personal_artifact_agent": _personal_agent_available,
     "store_moderation": get_store_moderation_enabled,
     "chat_user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,
@@ -155,12 +177,30 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "metric_governance": get_metric_governance_enabled,
     "company_decisions": _company_decisions_available,
     "news": get_news_enabled,
+    "agnes_features": get_agnes_features_enabled,
     "corporate_memory_v2": _corporate_memory_available,
+    "password_login": lambda: provider_allowed("password"),
+    "email_login": lambda: provider_allowed("email"),
+    "password_provider": _password_provider_allowed,
+    "password_change": _password_provider_allowed,
+    "data_apps": _data_apps_nav_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
+    "personal_artifact_agent": _personal_agent_available,
 }
-NOT_FOUND_GUARDS: Final = frozenset({"metric_governance", "company_decisions"})
+NOT_FOUND_GUARDS: Final = frozenset(
+    {
+        "agnes_features",
+        "metric_governance",
+        "company_decisions",
+        "password_login",
+        "email_login",
+        "data_apps",
+        "password_provider",
+        "password_change",
+    }
+)
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
     "wallet_settings": wallet_settings_visible,
@@ -168,7 +208,9 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "memory_reviewer": _memory_reviewer_visible,
 }
 CHROMES: Final = frozenset({"admin", "app", "bare"})
-def _data_apps_library_redirect(user: dict[str, Any] | None) -> str | None:
+
+
+def _data_apps_library_redirect(_request: Request, user: dict[str, Any] | None) -> str | None:
     from app.instance_config import feature_enabled
     from app.resource_types import ResourceType
     from src.repositories import data_apps_repo, resource_grants_repo
@@ -187,9 +229,50 @@ def _data_apps_library_redirect(user: dict[str, Any] | None) -> str | None:
     return "/library?section=data_app" if visible else None
 
 
-REDIRECTS: dict[str, Callable[[dict[str, Any] | None], str | None]] = {
-    "privacy_policy": lambda _user: get_privacy_policy_url(),
+def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not is_local_dev_mode():
+        return None
+    from app.auth._common import resolve_post_login_redirect
+    from app.auth.dependencies import _get_local_dev_user
+
+    dev_user = _get_local_dev_user()
+    return resolve_post_login_redirect(dev_user["id"]) if dev_user else None
+
+
+def _email_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.auth.providers.email import is_available
+
+    if provider_allowed("email") and not is_available():
+        return "/login?error=email_not_configured"
+    return None
+
+
+def _password_reset_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    email = request.query_params.get("email", "")
+    if _password_provider_allowed() and email and _sso_forced(email):
+        return "/auth/sso/login"
+    return None
+
+
+def _password_setup_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not _password_provider_allowed():
+        return None
+    email = request.query_params.get("email", "")
+    if not email or not request.query_params.get("token", ""):
+        return "/login/password"
+    if _sso_forced(email):
+        return "/auth/sso/login"
+    return None
+
+
+REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
+    "privacy_policy": lambda _request, _user: get_privacy_policy_url(),
+    "login_page": _local_dev_login_redirect,
+    "email_login": _email_login_redirect,
+    "signed_out_login": lambda _request, user: "/login" if user is None else None,
     "data_apps_library": _data_apps_library_redirect,
+    "password_reset": _password_reset_redirect,
+    "password_setup": _password_setup_redirect,
 }
 _SHELL_TEMPLATES: Final = {
     "admin": "spa_shell_admin.html",
@@ -235,6 +318,7 @@ class SpaRoute:
     app_screen: bool = False
     private: bool = False
     public: bool = False
+    session_only: bool = False
     redirect: str | None = None
 
 
@@ -257,6 +341,7 @@ _ROUTE_KEYS: Final = frozenset(
         "app_screen",
         "private",
         "public",
+        "session_only",
         "redirect",
     }
 )
@@ -368,6 +453,12 @@ def _doc_page_exists(slug: str, user: dict[str, Any]) -> bool:
     from app import documentation
 
     return documentation.get_page(slug) is not None
+
+
+def _agnes_features_page_exists(slug: str, user: dict[str, Any]) -> bool:
+    from app.agnes_features import content
+
+    return content.get_page(slug) is not None
 
 
 def _data_package_slug_readable(slug: str, user: dict[str, Any]) -> bool:
@@ -592,6 +683,7 @@ ENTITIES: dict[str, EntityLookup] = {
     ),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
+    "agnes_features_page": EntityLookup(exists=_agnes_features_page_exists, not_found="Feature page not found"),
     "recipe": EntityLookup(exists=_recipe_exists, not_found="recipe_not_found"),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
     "memory_proposal": EntityLookup(
@@ -645,9 +737,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             raise ValueError(f"web/pages: {where}: missing 'path'")
         unknown = sorted(set(raw) - _ROUTE_KEYS)
         if unknown:
-            raise ValueError(
-                f"web/pages: {where}: unknown field(s) {unknown}; a route may carry {sorted(_ROUTE_KEYS)}"
-            )
+            raise ValueError(f"web/pages: {where}: unknown field(s) {unknown}; a route may carry {sorted(_ROUTE_KEYS)}")
         guard = raw.get("guard")
         if guard is not None and type(guard) is not str:
             raise ValueError(f"web/pages: {where}: guard must be str or null")
@@ -685,6 +775,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             app_screen=_typed(raw, "app_screen", bool, False, where),
             private=_typed(raw, "private", bool, False, where),
             public=_typed(raw, "public", bool, False, where),
+            session_only=_typed(raw, "session_only", bool, False, where),
             redirect=redirect,
         )
         if not route.path.startswith("/"):
@@ -701,6 +792,11 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             raise ValueError(
                 f"web/pages: {where}: a public route serves signed-out visitors, so it takes "
                 f"no 'admin', 'access' or 'entity': {route.path!r}"
+            )
+        if route.session_only and (route.public or route.admin):
+            raise ValueError(
+                f"web/pages: {where}: 'session_only' gates a signed-in, non-admin page, so it takes "
+                f"no 'public' or 'admin': {route.path!r}"
             )
         if route.public != (route.chrome == "bare"):
             raise ValueError(f"web/pages: {where}: 'public' and the 'bare' chrome go together: {route.path!r}")
@@ -719,10 +815,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
         elif route.entity is not None and not is_splat(route.path):
             raise ValueError(f"web/pages: {where}: 'entity' is only for a parameterized path, got {route.path!r}")
         if is_splat(route.path) and (route.entity not in ENTITIES or ENTITIES[route.entity].splat_exists is None):
-            raise ValueError(
-                f"web/pages: {where}: a trailing '/$' needs an entity "
-                f"with a splat lookup: {route.path!r}"
-            )
+            raise ValueError(f"web/pages: {where}: a trailing '/$' needs an entity with a splat lookup: {route.path!r}")
         if route.path in seen:
             raise ValueError(f"web/pages: duplicate path {route.path!r}")
         seen.add(route.path)
@@ -1090,7 +1183,16 @@ def build_bootstrap(
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
     if route.guard == "artifacts":
         bootstrap["artifacts"] = _artifact_settings()
+    if route.guard == "password_change" and uid is not None:
+        bootstrap["password"] = {"has_password": _has_password(str(uid))}
     return bootstrap
+
+
+def _has_password(user_id: str) -> bool:
+    from src.repositories import users_repo
+
+    row = users_repo().get_by_id(user_id) or {}
+    return bool(row.get("password_hash")) and not _sso_forced(str(row.get("email") or ""))
 
 
 def _artifact_settings() -> dict[str, Any]:
@@ -1180,19 +1282,28 @@ def render_shell(request: Request, user: dict | None, route: SpaRoute, routes: l
     return response
 
 
-def _no_user() -> None:
-    return None
-
-
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
-    dependency = require_admin if route.admin else _no_user if route.public else get_current_user
+    dependency = (
+        require_admin
+        if route.admin
+        else get_optional_user
+        if route.public or route.session_only
+        else get_current_user
+    )
     params = _PARAM_RE.findall(route.path)
     param = params[0] if params else None
     splat = is_splat(route.path)
 
     async def handler(request: Request, user: dict | None = Depends(dependency)) -> Response:
+        if route.session_only:
+            if user is None:
+                if bearer_token(request.headers.get("authorization", "")):
+                    raise HTTPException(status_code=401, detail="Not authenticated")
+                target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+                return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
+            user = await run_in_threadpool(require_session_token, request, user)
         if route.redirect is not None:
-            target = await run_in_threadpool(REDIRECTS[route.redirect], user)
+            target = await run_in_threadpool(REDIRECTS[route.redirect], request, user)
             if target:
                 return RedirectResponse(target, status_code=302)
         if route.guard in REQUEST_GUARDS:

@@ -38,7 +38,7 @@ def web_client(tmp_path, monkeypatch, shared_app):
 
 def test_all_cards_render_by_default(web_client, monkeypatch):
     monkeypatch.delenv("AGNES_INSTANCE_HIDE_LOGIN_FEATURES", raising=False)
-    resp = web_client.get("/login")
+    resp = web_client.get("/_legacy/login")
     assert resp.status_code == 200
     assert MCP_CARD in resp.text
     assert DATA_CARD in resp.text
@@ -46,7 +46,7 @@ def test_all_cards_render_by_default(web_client, monkeypatch):
 
 def test_mcp_card_hidden_when_toggled_off(web_client, monkeypatch):
     monkeypatch.setenv("AGNES_INSTANCE_HIDE_LOGIN_FEATURES", "mcp")
-    resp = web_client.get("/login")
+    resp = web_client.get("/_legacy/login")
     assert resp.status_code == 200
     # MCP card gone, but the other cards are untouched.
     assert MCP_CARD not in resp.text

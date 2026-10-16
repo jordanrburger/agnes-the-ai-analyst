@@ -22,9 +22,11 @@ before merging, and dedup on `file:line`.
 
 `agnes-reviewer-adversarial`'s `FALSE_PREMISE` and `SIBLING_BUG_UNFIXED`
 findings are BLOCKING by default — they mean a stated claim is false or a
-reported bug is only partially fixed, not a style nit. `UNVERIFIED_PREMISE`
-and `EXISTENCE_ONLY_TEST` default to NON-BLOCKING unless the traced dataflow
-in the latter came back `BROKEN`, which escalates to BLOCKING.
+reported bug is only partially fixed, not a style nit. So is
+`SAFETY_FACT_REFUTED`: a probe or a walk showed the change breaks something
+beyond the diff. `BLAST_RISK` is a grounded but undemonstrated risk, so
+`UNVERIFIED_PREMISE`, `SAFETY_FACT_UNPROVEN`, `BLAST_RISK` and `EXISTENCE_ONLY_TEST` default to NON-BLOCKING unless the traced dataflow
+in the last came back `BROKEN`, which escalates to BLOCKING.
 
 ## Merge rules
 

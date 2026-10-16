@@ -176,6 +176,10 @@ class FilteredRuns:
                 "generation": int(artifact.get("data_generation") or 0),
                 "principal": principal,
                 "request": effective.material,
+                "caps": [
+                    live.limits.get("max_rows_per_query"),
+                    live.limits.get("max_result_bytes"),
+                ],
             }
         )
         return Plan(

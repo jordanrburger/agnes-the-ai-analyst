@@ -10,7 +10,13 @@ import {
 } from './sharedToolbar'
 import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
 import { useFacetMenu } from './FacetFilter'
-import { IndexBody, type IndexBodyProps, type IndexView } from './IndexBody'
+import {
+  IndexBody,
+  IndexResults,
+  type IndexBodyProps,
+  type IndexResultsProps,
+  type IndexView,
+} from './IndexBody'
 import { usePaneHost } from './PaneHost'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { matchesAllTerms } from './quickFilter'
@@ -103,7 +109,9 @@ export interface IndexPageSingle<T> {
   facets?: ListFacets<T> & { noun?: string }
   display?: ReactNode
   cards?: IndexCards<T>
-  body: Omit<IndexBodyProps<T>, 'rows' | 'state' | 'view' | 'card' | 'onClear'>
+  body:
+    | Omit<IndexBodyProps<T>, 'rows' | 'state' | 'view' | 'card' | 'onClear'>
+    | (Omit<IndexResultsProps<T>, 'onClear'> & { groups?: never })
   sections?: never
   sharedToolbar?: never
 }
@@ -434,15 +442,25 @@ function SingleList<T>({
           )}
         </div>
       )}
-      <IndexBody
-        {...body}
-        emptyAction={'emptyAction' in body ? body.emptyAction : pagePrimary}
-        onClear={narrowed ? clear : undefined}
-        rows={rows}
-        state={state}
-        view={cards ? shownView : 'table'}
-        card={cards?.card}
-      />
+      {body.results ? (
+        <IndexResults
+          {...body}
+          emptyAction={body.emptyAction ?? pagePrimary}
+          onClear={narrowed ? clear : undefined}
+          rows={rows}
+          state={state}
+        />
+      ) : (
+        <IndexBody
+          {...body}
+          emptyAction={'emptyAction' in body ? body.emptyAction : pagePrimary}
+          onClear={narrowed ? clear : undefined}
+          rows={rows}
+          state={state}
+          view={cards ? shownView : 'table'}
+          card={cards?.card}
+        />
+      )}
     </>
   )
 }
