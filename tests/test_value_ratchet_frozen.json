@@ -297,7 +297,7 @@
     "tests/test_mcp_oauth_client.py": 1,
     "tests/test_mcp_source_health_chokepoint.py": 1,
     "tests/test_mcp_source_url_policy.py": 2,
-    "tests/test_mcp_tool_parity.py": 3,
+    "tests/test_mcp_tool_parity.py": 2,
     "tests/test_mcp_tooling.py": 2,
     "tests/test_metadata_api.py": 1,
     "tests/test_news_sanitizer.py": 9,
