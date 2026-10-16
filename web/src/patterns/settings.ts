@@ -127,14 +127,53 @@ export interface Displayable {
 
 const EMBEDDED_FILE_MIN_LENGTH = 120
 
+function afterToken(text: string, token: string, from: number): number {
+  const at = text.indexOf(token, from)
+  return at < 0 ? -1 : at + token.length
+}
+
+function declarationEnd(text: string, pos: number): number {
+  const close = text.indexOf('>', pos)
+  const bracket = text.indexOf('[', pos)
+  if (bracket >= 0 && (close < 0 || bracket < close)) {
+    const bracketEnd = text.indexOf(']', bracket)
+    return bracketEnd < 0 ? -1 : afterToken(text, '>', bracketEnd)
+  }
+  return close < 0 ? -1 : close + 1
+}
+
+function firstElementStart(text: string): number {
+  let pos = 0
+  for (;;) {
+    while (pos < text.length && text.charAt(pos).trim() === '') pos += 1
+    let next: number
+    if (text.startsWith('<!--', pos)) next = afterToken(text, '-->', pos + 4)
+    else if (text.startsWith('<?', pos)) next = afterToken(text, '?>', pos + 2)
+    else if (text.startsWith('<!', pos)) next = declarationEnd(text, pos)
+    else return pos
+    if (next < 0) return -1
+    pos = next
+  }
+}
+
+function embeddedFileKind(value: string): string | null {
+  const text = value.trim().toLowerCase()
+  if (text.startsWith('data:image/')) return 'embedded image'
+  const start = firstElementStart(text)
+  if (start < 0) return null
+  if (text.startsWith('<svg', start) && (text.endsWith('</svg>') || text.endsWith('/>'))) {
+    return 'SVG'
+  }
+  const singleTag = text.indexOf('<', start + 1) < 0
+  if (text.startsWith('<img', start) && singleTag && text.includes('data:image/')) {
+    return 'embedded image'
+  }
+  return null
+}
+
 function embeddedFileLabel(value: string): string | null {
   if (value.length <= EMBEDDED_FILE_MIN_LENGTH) return null
-  const lower = value.toLowerCase()
-  const kind = lower.includes('<svg')
-    ? 'SVG'
-    : lower.includes('data:image/')
-      ? 'embedded image'
-      : null
+  const kind = embeddedFileKind(value)
   return kind ? `${kind}, ${formatSize(new TextEncoder().encode(value).length)}` : null
 }
 

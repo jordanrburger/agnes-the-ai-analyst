@@ -1869,8 +1869,29 @@ def is_safe_link_href(value: str) -> bool:
 
 
 def is_logo_mark_markup(value: str) -> bool:
-    text = value.lstrip("﻿").lstrip().lower()
-    return text.startswith("<") and ("<svg" in text or "<img" in text)
+    text = value.lower()
+    pos = 0
+    while True:
+        while pos < len(text) and (text[pos].isspace() or text[pos] == "\ufeff"):
+            pos += 1
+        if text.startswith("<!--", pos):
+            close = text.find("-->", pos + 4)
+            after = close + 3
+        elif text.startswith("<?", pos):
+            close = text.find("?>", pos + 2)
+            after = close + 2
+        elif text.startswith("<!", pos):
+            close = text.find(">", pos)
+            bracket = text.find("[", pos, close if close >= 0 else len(text))
+            if bracket >= 0:
+                bracket_end = text.find("]", bracket)
+                close = text.find(">", bracket_end) if bracket_end >= 0 else -1
+            after = close + 1
+        else:
+            return text.startswith(("<svg", "<img"), pos)
+        if close < 0:
+            return False
+        pos = after
 
 
 def get_privacy_policy_url() -> str:

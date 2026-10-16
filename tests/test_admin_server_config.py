@@ -1185,7 +1185,13 @@ class TestDangerFields:
         assert resp.status_code == 400
         assert "instance.custom_scripts" in resp.json()["detail"]
 
-    def test_a_web_address_as_the_logo_mark_is_refused_before_confirmation(self, seeded_app, tmp_path, monkeypatch):
+    @pytest.mark.parametrize(
+        "value",
+        ["https://example.com/mark.svg", "<!-- <svg --> https://example.com/mark.svg"],
+    )
+    def test_a_web_address_as_the_logo_mark_is_refused_before_confirmation(
+        self, value, seeded_app, tmp_path, monkeypatch
+    ):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         state = tmp_path / "state"
         state.mkdir(parents=True, exist_ok=True)
@@ -1194,7 +1200,7 @@ class TestDangerFields:
         before = overlay.read_bytes()
         resp = seeded_app["client"].post(
             "/api/admin/server-config",
-            json={"sections": {"instance": {"logo_mark_svg": "https://example.com/mark.svg"}}},
+            json={"sections": {"instance": {"logo_mark_svg": value}}},
             headers=_auth(seeded_app["admin_token"]),
         )
         assert resp.status_code == 422, resp.text
@@ -1320,7 +1326,6 @@ class TestDangerFields:
 
         spy("_danger_fields_touched")
         spy("_validate_sink_values_in_patch")
-        spy("_validate_logo_mark_in_patch")
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
         resp = seeded_app["client"].post(
@@ -1329,11 +1334,7 @@ class TestDangerFields:
             headers=_auth(seeded_app["admin_token"]),
         )
         assert resp.status_code == 200, resp.text
-        assert seen == {
-            "_danger_fields_touched": True,
-            "_validate_sink_values_in_patch": True,
-            "_validate_logo_mark_in_patch": True,
-        }
+        assert seen == {"_danger_fields_touched": True, "_validate_sink_values_in_patch": True}
 
     def test_a_multiline_leaf_resent_verbatim_is_not_a_change_and_is_not_rewritten(
         self, seeded_app, tmp_path, monkeypatch
