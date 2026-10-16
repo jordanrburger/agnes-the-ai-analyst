@@ -1371,7 +1371,7 @@ otherwise mix with app-state tables), created via
 `deploy/postgres/init-ducklake-db.sql` on first boot.
 
 **Postgres catalog sizing.** The count is **per attach, not per process**,
-and it is a pool, not a single connection (verified against DuckDB 1.5.2):
+and it is a pool, not a single connection (verified against DuckDB 1.5.6):
 
 - The ATTACH itself opens exactly one libpq connection.
   `src/ducklake_session.py::_attach_ducklake` disables the postgres
@@ -1380,13 +1380,12 @@ and it is a pool, not a single connection (verified against DuckDB 1.5.2):
   thread ran the nested catalog attach, and a closed session's cached
   connection outlived it.
 - Every further backend is a pooled connection borrowed by a transaction on
-  the metadata catalog. A statement that enumerates catalogs
-  (`duckdb_tables()`, `information_schema` — routine on the read path) runs a
-  second transaction on the metadata catalog beside DuckLake's own and
-  borrows a second backend; statements running concurrently on one attach
-  each borrow one for their duration. Pooled connections stay open once
-  opened, until the session closes.
-- So each `api`/`gateway` replica's long-lived reader attach settles at two
+  the metadata catalog: statements running concurrently on one attach each
+  borrow one for their duration. Pooled connections stay open once opened,
+  until the session closes. A statement that enumerates catalogs
+  (`duckdb_tables()`, `information_schema`) does not borrow one on 1.5.6. On
+  1.5.2 it borrowed a second backend.
+- So each `api`/`gateway` replica's long-lived reader attach settles at one
   and grows with its peak request concurrency, capped by the extension's
   `pg_pool_max_connections` (default `max(8, CPU count)`). Each `worker`
   process holds one writer attach (opened lazily on first rebuild or
