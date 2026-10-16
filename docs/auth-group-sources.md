@@ -447,6 +447,7 @@ What it does:
   ([`auth-microsoft-oauth.md`](auth-microsoft-oauth.md)), which replaces the
   whole set on every Microsoft sign-in. While the Entra source is on with an
   admin group, the sign-in sync applies the same rule to the groups the token
-  returns (the source's group prefix included), so a sign-in keeps the Admin
-  membership of someone in the admin group instead of dropping it until the
-  next refresh.
+  returns (the source's group prefix included, and only for a sign-in through
+  the source's own tenant and a mapped group row a directory sync owns), so a
+  sign-in keeps the Admin membership of someone in the admin group instead of
+  dropping it until the next refresh.
