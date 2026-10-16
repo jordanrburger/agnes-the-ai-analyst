@@ -289,9 +289,15 @@ class NotificationsInboxPgRepository:
                 or 0
             )
 
-    def counts(self, user_id: str, needs_you_kinds: Sequence[str]) -> dict[str, int]:
+    def counts(
+        self, user_id: str, needs_you_kinds: Sequence[str], rolled_up_queues: Sequence[str] = ()
+    ) -> dict[str, int]:
         weight = (
-            "CASE WHEN kind = 'admin_queue' AND target_type = 'admin_queue' AND event_key = 'admin_queue:' || target_id "
+            "CASE WHEN kind = 'admin_queue' AND target_type = ANY(CAST(:rolled AS text[])) "
+            "AND event_key = 'admin_queue:' || target_type "
+            "THEN GREATEST(1, (SELECT s.last_count FROM admin_queue_notification_state s "
+            "WHERE s.queue_key = notifications.target_type)) "
+            "WHEN kind = 'admin_queue' AND target_type = 'admin_queue' AND event_key = 'admin_queue:' || target_id "
             "THEN GREATEST(1, (SELECT count(*) FROM admin_queue_backlog b WHERE b.queue_key = notifications.target_id)) "
             "ELSE 1 END"
         )
@@ -309,7 +315,7 @@ class NotificationsInboxPgRepository:
                         f"AS updates_unread "
                         f"FROM notifications WHERE user_id = :uid"
                     ),
-                    {"uid": user_id, "nyk": list(needs_you_kinds)},
+                    {"uid": user_id, "nyk": list(needs_you_kinds), "rolled": list(rolled_up_queues)},
                 )
                 .mappings()
                 .one()
