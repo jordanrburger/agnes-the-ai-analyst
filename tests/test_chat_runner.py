@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.chat_fakes import _wait_until
+
 # Project root as seen from this worktree — needed so the subprocess can
 # import app.chat.runner when the editable install points at a different
 # checkout (e.g. running tests from a git worktree).
@@ -1594,6 +1596,14 @@ def test_an_abandoned_stream_leaves_the_compaction_count_incomplete(monkeypatch)
     assert emitted[1]["facts"]["compactions_complete"] is True
 
 
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 @pytest.mark.parametrize(("background", "stop_fails"), [(False, False), (True, False), (False, True)])
 def test_real_sdk_bash_timeout_stops_only_expired_foreground_children(tmp_path, background, stop_fails):
     import shlex
@@ -1766,9 +1776,7 @@ def test_real_sdk_bash_timeout_stops_only_expired_foreground_children(tmp_path, 
                 assert await proc.wait() != 0
                 assert not any(frame["type"] in ("done", "tool_result") for frame in frames)
                 return
-            async with asyncio.timeout(3):
-                while not (work / "child.pid").exists():
-                    await asyncio.sleep(0.01)
+            assert await _wait_until(lambda: (work / "child.pid").exists(), timeout=3)
             child_pid = int((work / "child.pid").read_text())
             result = next(frame for frame in frames if frame["type"] == "tool_result")
             assert bool(result.get("is_error")) is not background
@@ -1776,17 +1784,9 @@ def test_real_sdk_bash_timeout_stops_only_expired_foreground_children(tmp_path, 
             if background:
                 os.kill(child_pid, 0)
                 (work / "release").touch()
-                async with asyncio.timeout(3):
-                    while not (work / "effect").exists():
-                        await asyncio.sleep(0.01)
+                assert await _wait_until(lambda: (work / "effect").exists(), timeout=3)
             else:
-                async with asyncio.timeout(3):
-                    while True:
-                        try:
-                            os.kill(child_pid, 0)
-                        except ProcessLookupError:
-                            break
-                        await asyncio.sleep(0.01)
+                assert await _wait_until(lambda: not _pid_alive(child_pid), timeout=3)
                 (work / "release").touch()
                 assert not (work / "effect").exists()
             frames.clear()

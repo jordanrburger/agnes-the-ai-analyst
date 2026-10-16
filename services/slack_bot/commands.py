@@ -148,7 +148,7 @@ def _is_attached(mgr, chat_id: str) -> bool:
 async def _cmd_agnes(app, cmd: dict) -> None:
     from app.auth.access import can_access
     from app.chat.config import concurrency_cap
-    from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable, require_native_session
+    from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable
     from app.chat.types import Surface
     from app.resource_types import ResourceType
     from src.repositories import users_repo
@@ -207,7 +207,6 @@ async def _cmd_agnes(app, cmd: dict) -> None:
                 surface=Surface.SLACK_DM,
                 slack_channel_id=im_channel,
             )
-            require_native_session(session)
         except SessionRuntimeUnavailable as exc:
             await send_ephemeral(response_url, str(exc))
             return
@@ -237,7 +236,6 @@ async def _cmd_agnes(app, cmd: dict) -> None:
             surface=Surface.SLACK_DM,
             slack_channel_id=im_channel,
         )
-        require_native_session(session)
     except SessionRuntimeUnavailable as exc:
         await send_ephemeral(response_url, str(exc))
         return

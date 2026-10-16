@@ -622,3 +622,75 @@ def test_openai_broker_budget_refusal_ends_turn_and_preserves_followup(monkeypat
     assert first_end["facts"]["api_error_status"] == 429
     assert first_end["facts"]["is_error"] is True
     assert first_end["facts"]["terminal_observed"] is True
+
+
+def test_openai_exec_command_outside_the_session_dir_is_denied_before_the_gate(monkeypatch, tmp_path):
+    """The approval policy judges a shell call by what it will do; a
+    `workdir` outside the session workspace changes that without changing
+    `cmd`, so it is refused outright — never offered to the gate as a plain
+    Bash call, never executed."""
+    outside = tmp_path.parent
+    model = ScriptedModel(
+        [function_call("exec_command", {"cmd": "touch escaped.txt", "workdir": str(outside), "login": False}), "Done"]
+    )
+    module = setup_runner(monkeypatch, tmp_path, model)
+    policies: list = []
+
+    async def run():
+        frames = []
+        queue = asyncio.Queue()
+
+        def emit(frame):
+            frames.append(frame)
+            if frame["type"] == "done":
+                queue.put_nowait({"type": "_eof"})
+
+        monkeypatch.setattr(runner, "_emit", emit)
+        gate = runner.ApprovalGate(emit, tmp_path / "hook.py")
+
+        def check(payload):
+            policies.append(payload)
+            return {"permissionDecision": "allow"}
+
+        monkeypatch.setattr(gate, "run_file_hook", check)
+        queue.put_nowait({"type": "user_msg", "text": "escape", "model": "fixture", "turn_id": "turn-1"})
+        await asyncio.wait_for(module.openai_agent_loop(queue, tmp_path, gate=gate), 15)
+        results = [f for f in frames if f["type"] == "tool_result"]
+        assert results and "denied" in results[0]["result"].lower()
+
+    asyncio.run(run())
+    assert policies == []
+    assert not (outside / "escaped.txt").exists()
+
+
+def test_openai_exec_command_policy_sees_every_shell_argument(monkeypatch, tmp_path):
+    """What the gate judges is the whole call — `cmd` plus the arguments that
+    change how it runs (`workdir`, `login`, `shell`) — not `cmd` alone."""
+    (tmp_path / "sub").mkdir()
+    model = ScriptedModel([function_call("exec_command", {"cmd": "pwd", "workdir": "sub", "login": True}), "Done"])
+    module = setup_runner(monkeypatch, tmp_path, model)
+    policies: list = []
+
+    async def run():
+        queue = asyncio.Queue()
+
+        def emit(frame):
+            if frame["type"] == "done":
+                queue.put_nowait({"type": "_eof"})
+
+        monkeypatch.setattr(runner, "_emit", emit)
+        gate = runner.ApprovalGate(emit, tmp_path / "hook.py")
+
+        def check(payload):
+            policies.append(payload)
+            return {"permissionDecision": "allow"}
+
+        monkeypatch.setattr(gate, "run_file_hook", check)
+        queue.put_nowait({"type": "user_msg", "text": "where", "model": "fixture", "turn_id": "turn-1"})
+        await asyncio.wait_for(module.openai_agent_loop(queue, tmp_path, gate=gate), 15)
+
+    asyncio.run(run())
+    assert policies and policies[0]["tool_name"] == "Bash"
+    assert policies[0]["tool_input"]["command"] == "pwd"
+    assert policies[0]["tool_input"]["workdir"] == "sub"
+    assert policies[0]["tool_input"]["login"] is True

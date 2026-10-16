@@ -1164,7 +1164,7 @@ def test_answer_frames_are_never_sequenced(monkeypatch):
     from unittest.mock import AsyncMock
 
     from app.api import chat as chat_mod
-    from app.chat.manager import SessionMigrationRequired, SessionPluginsChanged, SessionRuntimeUnavailable
+    from app.chat.manager import SessionPluginsChanged, SessionRuntimeUnavailable
 
     def _never(chat_id, frame):
         raise AssertionError("answer frames must not be stamped")
@@ -1180,7 +1180,7 @@ def test_answer_frames_are_never_sequenced(monkeypatch):
     assert failed["persisted"] is False
     for frame in ws.sent:
         assert "seq" not in frame and "id" not in frame, frame
-    for refusal_type in (SessionMigrationRequired, SessionPluginsChanged):
+    for refusal_type in (SessionPluginsChanged,):
         for persisted in (False, True):
             refusal = refusal_type("chat-x")
             refusal.persisted = persisted
@@ -1200,7 +1200,7 @@ def test_answer_frames_are_never_sequenced(monkeypatch):
                         outcome=outcome,
                     )
                 )
-            asyncio.run(chat_mod._close_migration_required(ws, "chat-x", caught.value))
+            asyncio.run(chat_mod._close_session_runtime_unavailable(ws, "chat-x", caught.value))
             frame = ws.sent[-1]
             assert frame["kind"] == refusal.code
             assert frame["client_msg_id"] == "submit-runtime"

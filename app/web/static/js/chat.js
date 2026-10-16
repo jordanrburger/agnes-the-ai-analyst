@@ -1173,10 +1173,10 @@ function _requireResumableSession(chatId = currentChatId) {
 }
 
 function _isSessionReadOnlyKind(kind) {
-  return kind === "session_runtime_migration_required" || kind === "session_plugins_changed";
+  return kind === "session_plugins_changed";
 }
 
-function _markSessionReadOnly(chatId, message, kind = "session_runtime_migration_required") {
+function _markSessionReadOnly(chatId, message, kind = "session_plugins_changed") {
   if (!chatId) return;
   const notice = chatErrorCopy(message, kind);
   _sessionReadOnlyNotices.set(chatId, notice);

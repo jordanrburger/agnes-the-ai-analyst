@@ -3193,7 +3193,7 @@ async def _send_answer_frame(ws: WebSocket, chat_id: str, frame: dict[str, Any])
 WS_CLOSE_COMPANION_REFUSED = 4409
 
 
-async def _close_migration_required(ws: WebSocket, chat_id: str, exc: SessionRuntimeUnavailable) -> None:
+async def _close_session_runtime_unavailable(ws: WebSocket, chat_id: str, exc: SessionRuntimeUnavailable) -> None:
     try:
         frame = {"type": "error", "kind": exc.code, "message": str(exc), "persisted": exc.persisted}
         if exc.client_msg_id:
@@ -3927,7 +3927,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         await _flush_gap_replay(ws, gate, mgr, chat_id_v, last_seq)
         await reader_loop()
     except SessionRuntimeUnavailable as exc:
-        await _close_migration_required(ws, chat_id_v, exc)
+        await _close_session_runtime_unavailable(ws, chat_id_v, exc)
     except SessionNotFound:
         await ws.close(code=4404, reason="session_not_found")
     except CompanionRefused as refused:
@@ -4132,7 +4132,7 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
         await _flush_gap_replay(ws, gate, mgr, session_id, last_seq)
         await joiner_reader_loop()
     except SessionRuntimeUnavailable as exc:
-        await _close_migration_required(ws, session_id, exc)
+        await _close_session_runtime_unavailable(ws, session_id, exc)
     except PermissionError:
         await ws.close(code=4403, reason="not_a_live_participant")
     except CompanionRefused as refused:

@@ -63,7 +63,7 @@ def _undelivered_submit_block() -> str:
 def _session_readonly_block() -> str:
     js = _read()
     start = js.index("const _sessionReadOnlyNotices = new Map();")
-    return js[start:js.index("function _wsStallDeadline", start)]
+    return js[start : js.index("function _wsStallDeadline", start)]
 
 
 def _onclose_body() -> str:
@@ -213,7 +213,9 @@ def test_a_successful_attempt_reopens_the_same_conversation_with_the_ticket():
         }));
         """
     )
-    assert res["opened"] == [["c1", "/ws?ticket=fresh", {"reconnecting": True, "turnInFlight": True, "turnStatus": None}]]
+    assert res["opened"] == [
+        ["c1", "/ws?ticket=fresh", {"reconnecting": True, "turnInFlight": True, "turnStatus": None}]
+    ]
     assert res["statuses"] == [], "a recovery that worked says nothing"
     # The replay watermark is not checked here any more: `openSession` is
     # stubbed in this harness, and dropping the watermark is now its job rather
@@ -1256,7 +1258,8 @@ def test_resend_keeps_the_original_submit_id_and_leaves_the_composer_alone():
     )
     assert 'if (ta && !keepComposer) {\n    ta.value = "";' in submit
     assert (
-        "const pendingAttachments = _resendAttachments.get(submitId) || (!keepComposer && ChatAttachments.count() ? ChatAttachments.take() : []);" in submit
+        "const pendingAttachments = _resendAttachments.get(submitId) || (!keepComposer && ChatAttachments.count() ? ChatAttachments.take() : []);"
+        in submit
     )
     assert "const nextActionSeed = keepComposer ? null : _takeComposerSeed();" in submit
     assert "if (taFailed && !keepComposer && !taFailed.value) {" in submit
@@ -1476,8 +1479,8 @@ def test_a_fatal_reconnect_answer_gives_the_pending_submits_up_too():
             "const statuses = [];\n"
             "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
             "const _stopTurnWatcher = () => {};\n"
-        "const _turnWatcher = { trackedIds: () => [] };\n"
-        "const turnFlags = [];\n"
+            "const _turnWatcher = { trackedIds: () => [] };\n"
+            "const turnFlags = [];\n"
             "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
             "let turnEnded = 0;\n"
             "const onboardingNoteTurnEnded = () => { turnEnded += 1; };\n"
@@ -1764,146 +1767,8 @@ def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not
     assert switched_exit < refreshed
     assert "_neverLeft();" in submit[send_idx:pending_idx], "a throwing send"
     takeover = submit[
-        submit.index("const onboardingTook = await onboardingOnUserMessage(") : submit.index("_reattachGuessedTurn = false;")
+        submit.index("const onboardingTook = await onboardingOnUserMessage(") : submit.index(
+            "_reattachGuessedTurn = false;"
+        )
     ]
     assert "_neverLeft" not in takeover
-
-
-@pytest.mark.parametrize("kind", ["session_runtime_migration_required", "session_plugins_changed"])
-@pytest.mark.parametrize("phase", ["before", "connecting", "ready", "sent_unpersisted", "sent_persisted"])
-def test_migration_refusal_survives_close_and_send_without_replacing_the_conversation(kind, phase):
-    from tests.test_chat_artifact_attachment_wiring_js import ARTS, UPLOAD, _run_submit
-
-    js = _read()
-    migration = _session_readonly_block()
-    start = js.index("function _paintPausedComposer(")
-    paint = js[start:js.index("\n}\n", start) + 3]
-    start = js.index("const _PREWARM_MIN_GAP_MS")
-    prewarm = js[start:js.index("\n}\n", start) + 3]
-    start = js.index("  sock.onmessage = (ev) => {")
-    onmessage = js[start:js.index("\n  };", start)] + "\n};\n"
-    result = _run_submit(
-        migration + paint + prewarm + f"var refusalKind = {json.dumps(kind)}, refusalPhase = {json.dumps(phase)}, arts = {json.dumps(ARTS)}, uploads = {json.dumps(UPLOAD)};\n" + """
-const statuses = [];
-const send = { disabled: false };
-document.querySelector = () => send;
-function _agentPaused() { return false; }
-function _selectedAgent() { return null; }
-function _stopTurnWatcher() {}
-function _journeyCancel() {}
-function _flushStreamingTail() {}
-function _collapseFinishedToolCalls() {}
-function setStatus(text, tone) { statuses.push({ text, tone }); }
-function chatErrorCopy(message) { return message; }
-function chatErrorTone() { return 'warn'; }
-function chatErrorDetail() { return ''; }
-function resetServerReady() {}
-function wsCloseAction() { return 'rejected'; }
-const WS_CLOSE_REJECTED = new Set([4404, 4409]);
-const WS_CLOSE_SHUTTING_DOWN = new Set([4512]);
-const QUIESCE_COPY = {};
-const WS_RECONNECT_FAILED_COPY = 'generic resend';
-let capabilities = 0, restarts = 0, prewarms = 0;
-function showCapabilities() { capabilities++; }
-function _markConversationNotStarted() { restarts++; }
-const currentAssistantArticle = null;
-let resolveServerReady = null;
-let _serverReadyChatId = 'c1';
-const history = new El('article'); history.textContent = 'Saved answer'; messages.appendChild(history);
-_composer.value = 'Keep my draft';
-_sessionHasTurns = true;
-ws = fakeWs;
-var sock = ws, chatId = 'c1';
-function deliver(frame) { switch(frame.type) {
-""" + _error_case_block() + """
-} }
-""" + _onclose_body() + """
-};
-const heartbeat = { heard() {} };
-let idlePongs = 0;
-function handleFrame(frame) { deliver(frame); }
-""" + onmessage + """
-(async () => {
-  const refuse = (metadata = {}) => {
-    deliver({type: 'error', kind: refusalKind, message: 'Authored migration guidance', ...metadata});
-    sock.readyState = 3;
-    sock.onclose({code: 4409, reason: refusalKind});
-  };
-  let submitted = null;
-  if (refusalPhase.startsWith('sent_')) {
-    gate.fail = false;
-    window.ChatArtifactPicker.stage(arts[0]);
-    ChatAttachments._items = uploads;
-    await submitUserMessage('Keep my draft');
-    const id = fakeWs.sent[0].client_msg_id;
-    const el = _pendingUndeliveredSubmits.get(id).el;
-    _composer.value = 'Newer draft';
-    const persisted = refusalPhase === 'sent_persisted';
-    refuse({ client_msg_id: id, persisted, ...(persisted ? { message_id: 42 } : {}) });
-    const row = el.querySelector('msg-unsent');
-    const buttons = row ? row.children.filter(c => c.tagName === 'BUTTON') : [];
-    submitted = { persisted, buttons: buttons.map(b => b.textContent), draft: _composer.value,
-      tracked: _pendingUndeliveredSubmits.size, kept: el.isConnected };
-    const restore = buttons.find(b => b.textContent === 'Restore');
-    if (restore) restore.listeners.click[0]();
-    submitted.after = { draft: _composer.value, tracked: _pendingUndeliveredSubmits.size, kept: el.isConnected,
-      artifacts: window.ChatArtifactPicker.list().map(a => a.ref),
-      files: ChatAttachments._items.map(f => f.uploadName), readOnly: _composer.readOnly };
-  } else if (refusalPhase === 'before') {
-    refuse();
-    await submitUserMessage('Keep my draft');
-  } else if (refusalPhase === 'connecting') {
-    const priorEnsure = ensureWsReady;
-    ensureWsReady = async () => { await Promise.resolve(); refuse(); };
-    await submitUserMessage('Keep my draft');
-    ensureWsReady = priorEnsure;
-  } else {
-    gate.fail = false;
-    serverReadyPromise = new Promise((resolve) => { resolveServerReady = resolve; });
-    const pending = submitUserMessage('Keep my draft');
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    refuse();
-    await pending;
-  }
-  _paintPausedComposer(null);
-  api = async () => { prewarms++; };
-  prewarmSession('c1');
-  const refused = { draft: _composer.value, readOnly: _composer.readOnly, disabled: !!_composer.disabled,
-    sendDisabled: send.disabled, capabilities, restarts, prewarms, sent: fakeWs.sent.length,
-    history: messages.children.includes(history), status: statuses.at(-1), notes: notes.map(n => n.text) };
-  currentChatId = 'c2';
-  _paintPausedComposer(null);
-  const switched = { readOnly: !!_composer.readOnly, sendDisabled: send.disabled };
-  gate.fail = false; fakeWs.readyState = 1;
-  await submitUserMessage('New native question');
-  ws = {readyState: 1};
-  sock.onmessage({data: JSON.stringify({type: 'error', kind: refusalKind, message: 'Stale old chat'})});
-  const staleIgnored = !_sessionReadOnlyNotice('c2');
-  currentChatId = 'c1';
-  _paintPausedComposer(null);
-  console.log(JSON.stringify({refused, switched, submitted, sentAfterSwitch: fakeWs.sent.length, staleIgnored,
-    back: {readOnly: _composer.readOnly, sendDisabled: send.disabled}}));
-  process.exit(0);
-})();
-""")
-    sent = phase.startswith("sent_")
-    draft = "Newer draft" if phase == "sent_persisted" else "Newer draft\n\nKeep my draft" if sent else "Keep my draft"
-    assert result["refused"] == {
-        "draft": draft, "readOnly": True, "disabled": False, "sendDisabled": True,
-        "capabilities": 0, "restarts": 0, "prewarms": 0, "sent": int(sent), "history": True,
-        "status": {"text": "Authored migration guidance", "tone": "warn"},
-        "notes": ["Authored migration guidance"],
-    }
-    assert result["switched"] == {"readOnly": False, "sendDisabled": False}
-    assert result["sentAfterSwitch"] == 1 + int(sent)
-    if sent:
-        persisted = phase == "sent_persisted"
-        assert result["submitted"] == {
-            "persisted": persisted, "buttons": [] if persisted else ["Restore", "Discard"],
-            "draft": "Newer draft", "tracked": 0 if persisted else 1, "kept": True,
-            "after": {"draft": draft, "tracked": 0, "kept": persisted,
-                      "artifacts": [] if persisted else ["art1"],
-                      "files": [] if persisted else ["a.png"], "readOnly": True},
-        }
-    assert result["staleIgnored"] is True
-    assert result["back"] == {"readOnly": True, "sendDisabled": True}

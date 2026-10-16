@@ -525,13 +525,10 @@ async def await_completion(
     Returns the same shape as :func:`run_one_shot` minus the answer having
     necessarily come from a prompt sent in THIS call.
     """
-    from app.chat.manager import SessionRuntimeUnavailable, require_native_session
+    from app.chat.manager import SessionRuntimeUnavailable
 
     sink = HeadlessSink(expected_turn_id=expected_turn_id)
     try:
-        repo = getattr(manager, "_repo", None)
-        if repo is not None:
-            require_native_session(await asyncio.to_thread(repo.get_session, chat_id))
         if await _owned_elsewhere(manager, chat_id):
             observed, remaining = await _observe_foreign_turn(manager, chat_id, timeout_s, expected_turn_id)
             if observed is not None:

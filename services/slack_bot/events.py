@@ -472,7 +472,7 @@ async def _handle_dm(app, event: dict) -> None:
         await send_thread_reply(channel, thread_ts, _SENDER_LIMIT_MESSAGES["message_too_long"])
         return
     mgr = app.state.chat_manager
-    from app.chat.manager import SessionRuntimeUnavailable, require_native_session
+    from app.chat.manager import SessionRuntimeUnavailable
     from app.chat.types import Surface
 
     if mgr is None:
@@ -499,11 +499,6 @@ async def _handle_dm(app, event: dict) -> None:
         surface=Surface.SLACK_DM,
         slack_channel_id=channel,
     )
-    try:
-        require_native_session(session)
-    except SessionRuntimeUnavailable as exc:
-        await send_thread_reply(channel, thread_ts, str(exc))
-        return
     # wave-2F task 7: this HTTP webhook can land on ANY gateway replica, not
     # necessarily the one that owns this session. Only attach/spawn locally
     # when THIS replica would actually become (or already is) the owner —
@@ -743,7 +738,7 @@ async def _handle_mention(app, event: dict) -> None:
             slack_user_id,
         )
         return
-    from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable, require_native_session
+    from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable
 
     try:
         session = await mgr.create_session(
@@ -753,7 +748,6 @@ async def _handle_mention(app, event: dict) -> None:
             slack_thread_ts=thread_ts,
             agent_id=agent["id"] if agent else None,
         )
-        require_native_session(session)
     except SessionRuntimeUnavailable as exc:
         await send_ephemeral_to_user(channel, slack_user_id, str(exc))
         return

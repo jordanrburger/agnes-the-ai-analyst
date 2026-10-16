@@ -300,9 +300,6 @@ export function chatErrorCopy(raw, kind, opts) {
   if (k === "session_plugins_changed") {
     return msg || "This conversation's plugins have changed. Its history and saved files remain readable; start a new conversation to keep working.";
   }
-  if (k === "session_runtime_migration_required") {
-    return msg || "This conversation needs migration before it can continue. Its history and saved files remain readable; start a new conversation to keep working.";
-  }
   /* Mistyping a command, or reaching for a skill this session was never
      given, is the most ordinary way to get an error frame — and entirely the
      reader's to fix. The generic copy below framed it as Agnes breaking and

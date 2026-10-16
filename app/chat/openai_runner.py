@@ -144,12 +144,46 @@ async def _validate_history_api(session: SQLiteSession, api: str) -> None:
             )
 
 
+#: Shells the approval policy knows how to read a `cmd` for. Anything else
+#: (another interpreter, an arbitrary binary) would make the policy judge a
+#: command string that is not what runs.
+_PERMITTED_SHELLS = frozenset({"", "bash", "sh", "/bin/bash", "/bin/sh", "/usr/bin/bash", "/usr/bin/sh"})
+#: exec_command arguments that change how `cmd` runs and therefore travel
+#: to the policy with it (the hook sees the whole call, not `cmd` alone).
+_EXEC_POLICY_ARGS = ("workdir", "login", "shell", "tty", "yield_time_ms", "max_output_tokens")
+
+
+def _exec_command_refusal(args: dict, workdir: Path | None) -> str | None:
+    """Why an `exec_command` call must not reach the gate at all, or ``None``.
+
+    The approval policy reads ``cmd`` as a Bash command line. A ``shell``
+    that is not a POSIX shell, or a ``workdir`` outside the session
+    workspace, changes what that line does without changing the line — the
+    classic parser differential — so both are refused here, before the gate
+    sees a plausible-looking Bash call. (The SDK refuses an outside workdir
+    too; this keeps the refusal independent of its wording.)
+    """
+    shell = str(args.get("shell") or "").strip()
+    if shell not in _PERMITTED_SHELLS:
+        return f"Denied: exec_command may only run under a POSIX shell, not {shell!r}."
+    raw = args.get("workdir")
+    if raw and workdir is not None:
+        try:
+            target = (workdir / str(raw)).resolve() if not os.path.isabs(str(raw)) else Path(str(raw)).resolve()
+            if not target.is_relative_to(workdir.resolve()):
+                return "Denied: exec_command workdir must stay inside the session workspace."
+        except (OSError, RuntimeError, ValueError):
+            return "Denied: exec_command workdir could not be resolved."
+    return None
+
+
 class _ToolControls:
-    def __init__(self, gate, question_gate, budget: int, timeout: float) -> None:
+    def __init__(self, gate, question_gate, budget: int, timeout: float, workdir: Path | None = None) -> None:
         self.gate = gate
         self.question_gate = question_gate
         self.budget = budget
         self.timeout = timeout
+        self.workdir = workdir
         self.calls = 0
         self.cancelled = False
 
@@ -180,10 +214,13 @@ class _ToolControls:
         denied = None
         if runner._action_mode_active() and not runner._action_mode_tool_allowed(name):
             denied = "This tool is unavailable in action mode."
+        elif name == "exec_command" and (refusal := _exec_command_refusal(args, self.workdir)) is not None:
+            denied = refusal
         elif self.gate is not None:
             policy_name, policy_args = name, args
             if name == "exec_command":
-                policy_name, policy_args = "Bash", {"command": args.get("cmd", "")}
+                policy_name = "Bash"
+                policy_args = {"command": args.get("cmd", ""), **{k: args[k] for k in _EXEC_POLICY_ARGS if k in args}}
             elif name == "write_stdin":
                 policy_name = "WriteStdin" if args.get("chars") else "Read"
             elif name == "apply_patch":
@@ -579,7 +616,7 @@ async def openai_agent_loop(
                     continue
                 if stop_signal is not None:
                     stop_signal.reset()
-                controls = _ToolControls(gate, question_gate, tool_calls_per_turn, timeout)
+                controls = _ToolControls(gate, question_gate, tool_calls_per_turn, timeout, workdir)
                 facts = runner.RunFacts(engine="openai-agents")
                 facts.begin_turn(turn_id)
                 api = _api_for_frame(frame)

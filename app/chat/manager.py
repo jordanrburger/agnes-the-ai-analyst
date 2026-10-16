@@ -724,26 +724,6 @@ class SessionPluginsChanged(SessionRuntimeUnavailable):
         )
 
 
-class SessionMigrationRequired(SessionRuntimeUnavailable):
-    code = "session_runtime_migration_required"
-
-    def __init__(self, chat_id: str) -> None:
-        self.chat_id = chat_id
-        super().__init__(
-            "This conversation used the retired Kai runtime and cannot resume in a native sandbox. "
-            "Its history and saved files remain readable. Export any remote-only files from the old deployment, "
-            "then start a new conversation; the old runtime state has not been converted."
-        )
-
-
-def _retired_sandbox_ref(sandbox_id: object) -> bool:
-    return isinstance(sandbox_id, str) and sandbox_id.startswith("kai-engine:")
-
-
-def require_native_session(session: ChatSession | None) -> None:
-    return None
-
-
 class AgentRunCancelled(SessionNotFound):
     def __init__(self, chat_id: str, run_id: str | None = None) -> None:
         super().__init__(f"session {chat_id} belongs to a cancelled agent run {run_id or ''}".rstrip())
