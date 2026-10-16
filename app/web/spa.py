@@ -50,6 +50,7 @@ from app.auth.dependencies import (
     is_local_dev_mode,
     require_session_token,
 )
+from app.auth.provider_registry import provider_allowed
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_agent_profiles_enabled,
@@ -176,6 +177,8 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "company_decisions": _company_decisions_available,
     "news": get_news_enabled,
     "corporate_memory_v2": _corporate_memory_available,
+    "password_login": lambda: provider_allowed("password"),
+    "email_login": lambda: provider_allowed("email"),
     "password_provider": _password_provider_allowed,
     "password_change": _password_provider_allowed,
     "data_apps": _data_apps_nav_enabled,
@@ -185,7 +188,15 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "personal_artifact_agent": _personal_agent_available,
 }
 NOT_FOUND_GUARDS: Final = frozenset(
-    {"metric_governance", "company_decisions", "data_apps", "password_provider", "password_change"}
+    {
+        "metric_governance",
+        "company_decisions",
+        "password_login",
+        "email_login",
+        "data_apps",
+        "password_provider",
+        "password_change",
+    }
 )
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
@@ -215,6 +226,24 @@ def _data_apps_library_redirect(_request: Request, user: dict[str, Any] | None) 
     return "/library?section=data_app" if visible else None
 
 
+def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not is_local_dev_mode():
+        return None
+    from app.auth._common import resolve_post_login_redirect
+    from app.auth.dependencies import _get_local_dev_user
+
+    dev_user = _get_local_dev_user()
+    return resolve_post_login_redirect(dev_user["id"]) if dev_user else None
+
+
+def _email_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.auth.providers.email import is_available
+
+    if provider_allowed("email") and not is_available():
+        return "/login?error=email_not_configured"
+    return None
+
+
 def _password_reset_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     email = request.query_params.get("email", "")
     if _password_provider_allowed() and email and _sso_forced(email):
@@ -235,6 +264,9 @@ def _password_setup_redirect(request: Request, _user: dict[str, Any] | None) -> 
 
 REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "privacy_policy": lambda _request, _user: get_privacy_policy_url(),
+    "login_page": _local_dev_login_redirect,
+    "email_login": _email_login_redirect,
+    "signed_out_login": lambda _request, user: "/login" if user is None else None,
     "data_apps_library": _data_apps_library_redirect,
     "password_reset": _password_reset_redirect,
     "password_setup": _password_setup_redirect,
@@ -1240,18 +1272,12 @@ def render_shell(request: Request, user: dict | None, route: SpaRoute, routes: l
     return response
 
 
-def _no_user() -> None:
-    return None
-
-
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
     dependency = (
         require_admin
         if route.admin
-        else _no_user
-        if route.public
         else get_optional_user
-        if route.session_only
+        if route.public or route.session_only
         else get_current_user
     )
     params = _PARAM_RE.findall(route.path)

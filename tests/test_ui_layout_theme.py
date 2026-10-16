@@ -202,7 +202,7 @@ class TestRailBodyClearance:
     def test_pre_auth_page_carries_no_rail(self, web_client, monkeypatch):
         """The premise of the fix: on a logged-out page the rail is absent
         while the layout attribute is still stamped."""
-        resp = web_client.get("/login/password")
+        resp = web_client.get("/_legacy/login/password")
         assert resp.status_code == 200
         assert 'data-ui-layout="rail"' in resp.text, "layout attribute should still be stamped"
         assert 'class="rail"' not in resp.text, "the rail nav must not render pre-auth"

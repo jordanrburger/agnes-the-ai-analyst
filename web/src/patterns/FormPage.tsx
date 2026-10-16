@@ -92,7 +92,7 @@ export type FormField =
       compareLabel?: string
       tools?: CodeTool[]
     })
-  | (FieldBase & { kind: 'readonly'; value: ComputedNode })
+  | (FieldBase & { kind: 'readonly'; value: ComputedNode; autoComplete?: 'username' })
 
 export interface FieldAction {
   label: string
@@ -192,15 +192,22 @@ function ReadonlyRow({
   label,
   value,
   help,
+  name,
+  autoComplete,
 }: {
   label: string
   value: ReactNode
   help?: ReactNode
+  name?: string
+  autoComplete?: 'username'
 }) {
   return (
     <div className="form-page__readonly" role="group" aria-label={label}>
       <span className="form-page__readonly-label">{label}</span>
       <div className="form-page__readonly-value">{value}</div>
+      {autoComplete && typeof value === 'string' && (
+        <input type="text" hidden readOnly name={name} value={value} autoComplete={autoComplete} />
+      )}
       {help && <p className="form-page__readonly-help">{help}</p>}
     </div>
   )
@@ -448,7 +455,15 @@ function FieldControl({
 }) {
   const help = resolve(spec.help, values)
   if (spec.kind === 'readonly') {
-    return <ReadonlyRow label={spec.label} value={resolve(spec.value, values)} help={help} />
+    return (
+      <ReadonlyRow
+        label={spec.label}
+        value={resolve(spec.value, values)}
+        help={help}
+        name={spec.name}
+        autoComplete={spec.autoComplete}
+      />
+    )
   }
   if (spec.kind === 'secret' && spec.state === 'pinned') {
     return <ReadonlyRow label={spec.label} value={spec.pinned ?? 'Set on the server'} help={help} />

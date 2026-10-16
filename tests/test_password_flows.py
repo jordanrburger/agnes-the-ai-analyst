@@ -194,7 +194,7 @@ class TestResetRequest:
         """Forgot Password is a plain link to the request page — not a POST
         of a hidden email field that submits empty when the user clicks it
         before typing their address into the sign-in form."""
-        resp = app_client.get("/login/password")
+        resp = app_client.get("/_legacy/login/password")
         assert resp.status_code == 200
         assert 'href="/auth/password/reset"' in resp.text
         assert 'id="reset-email"' not in resp.text
