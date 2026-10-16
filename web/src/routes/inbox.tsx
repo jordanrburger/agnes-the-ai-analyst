@@ -14,8 +14,12 @@ function InboxRoute() {
   const navigate = Route.useNavigate()
   const onSearch = useCallback(
     (next: InboxSearch, replace = false) =>
-      void navigate({ search: next, replace, resetScroll: false }),
-    [navigate],
+      void navigate({
+        search: search.from ? { ...next, from: search.from } : next,
+        replace,
+        resetScroll: false,
+      }),
+    [navigate, search.from],
   )
   const onLeave = useCallback((href: string) => void navigate({ href }), [navigate])
   return (

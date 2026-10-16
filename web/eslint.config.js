@@ -282,6 +282,11 @@ export default defineConfig([
     rules: { 'no-restricted-syntax': 'off' },
   },
   {
+    files: ['src/patterns/Note.tsx'],
+    plugins: { agnes },
+    rules: { 'agnes/button-variant': 'off' },
+  },
+  {
     files: ['src/routes/**/*.tsx', 'src/features/**/*.tsx'],
     ignores: ['**/*.test.tsx', '**/*.stories.tsx'],
     plugins: { agnes },

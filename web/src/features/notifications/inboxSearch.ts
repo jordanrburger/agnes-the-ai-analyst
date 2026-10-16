@@ -4,6 +4,7 @@ export interface InboxSearch {
   tab?: InboxTab
   item?: string
   type?: string
+  from?: 'admin'
 }
 
 const MAX_TYPE = 400
@@ -15,6 +16,7 @@ export function validateInboxSearch(raw: Record<string, unknown>): InboxSearch {
     search.item = raw.item
   if (typeof raw.type === 'string' && raw.type.length > 0 && raw.type.length <= MAX_TYPE)
     search.type = raw.type
+  if (raw.from === 'admin') search.from = 'admin'
   return search
 }
 
