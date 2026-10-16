@@ -46,6 +46,8 @@ CHANGED_FILE_COLUMNS = [
 ]
 COVERAGE_COLUMNS = ["run_id", "head_sha", "test_id", "source_file", "recorded_at"]
 COMMON_TEST_ID = "*"
+SHARED_ONLY_MARKER = "*"
+STACK_SUFFIXES = (".keboola.com", ".keboola.cloud")
 COMMON_FILE_SHARE = 0.2
 ARTIFACT_PREFIX = "ci-results-"
 GCS_UPLOAD_BASE = "https://storage.googleapis.com/upload/storage/v1/b"
@@ -156,8 +158,12 @@ def to_csv_gz(columns: list[str], rows: list[dict[str, str]]) -> bytes:
 
 class Storage:
     def __init__(self, api_url: str, token: str, timeout_s: int, retries: int = 3) -> None:
-        if not api_url.startswith("https://"):
-            raise UploadError("the Keboola API URL must be https://")
+        parsed = urllib.parse.urlparse(api_url)
+        host = parsed.hostname or ""
+        if parsed.scheme != "https" or not host.startswith("connection.") or not host.endswith(STACK_SUFFIXES):
+            raise UploadError(
+                "the Keboola API URL must be https://connection.<stack> on a keboola.com or keboola.cloud host"
+            )
         self.base = f"{api_url.rstrip('/')}/v2/storage"
         self.token = token
         self.deadline = time.monotonic() + timeout_s
@@ -357,7 +363,8 @@ def build_coverage_rows(
     rows = [{**base, "test_id": COMMON_TEST_ID, "source_file": file_path} for file_path in common]
     shared = set(common)
     for test_id in sorted(coverage):
-        rows.extend({**base, "test_id": test_id, "source_file": f} for f in sorted(coverage[test_id] - shared))
+        own = sorted(coverage[test_id] - shared) or [SHARED_ONLY_MARKER]
+        rows.extend({**base, "test_id": test_id, "source_file": f} for f in own)
     return rows
 
 

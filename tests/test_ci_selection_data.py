@@ -4,9 +4,11 @@ import csv
 import json
 from pathlib import Path
 
+import pytest
+
 from scripts.ci import flakiness_score, shadow_recall
 from scripts.ci.test_data import TABLE_COLUMNS
-from scripts.ci.test_results_upload import build_coverage_rows
+from scripts.ci.test_results_upload import Storage, UploadError, build_coverage_rows
 
 
 def write_table(directory: Path, table: str, rows: list[dict[str, str]]) -> None:
@@ -116,4 +118,23 @@ def test_coverage_rows_collapse_files_nearly_every_test_touches_into_one_shared_
     }
     rows = build_coverage_rows(coverage, {"run_id": "7", "head_sha": "abc"}, "now", common_share=0.5)
     pairs = {(row["test_id"], row["source_file"]) for row in rows}
-    assert pairs == {("*", "src/db.py"), ("t/test_a.py::a", "src/a.py"), ("t/test_b.py::b", "src/b.py")}
+    assert pairs == {
+        ("*", "src/db.py"),
+        ("t/test_a.py::a", "src/a.py"),
+        ("t/test_b.py::b", "src/b.py"),
+        ("t/test_c.py::c", "*"),
+    }
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.example.com",
+        "https://connection.keboola.com.evil.example.com",
+        "http://connection.keboola.com",
+    ],
+)
+def test_storage_refuses_to_send_its_token_to_a_host_outside_keboola(url: str) -> None:
+    with pytest.raises(UploadError):
+        Storage(url, "token", 10)
+    Storage("https://connection.europe-west3.gcp.keboola.com", "token", 10)

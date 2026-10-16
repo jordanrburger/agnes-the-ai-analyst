@@ -15,6 +15,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 from scripts.ci.test_data import Source, open_source, window_start
+from scripts.ci.test_results_upload import SHARED_ONLY_MARKER
 
 DEFAULT_WINDOW_DAYS = 14
 DEFAULT_TOP = 20
@@ -106,14 +107,18 @@ def load_changed(source: Source, since: datetime) -> dict[str, set[str]]:
     return changed
 
 
+def run_order(run_id: str) -> tuple[int, str]:
+    return (int(run_id) if run_id.isdigit() else -1, run_id)
+
+
 def load_coverage(source: Source, since: datetime) -> dict[str, set[str]]:
     latest: dict[str, tuple[str, set[str]]] = {}
     for row in source.rows("test_coverage", since):
         run_id = row["run_id"]
         entry = latest.get(row["test_id"])
-        if entry is None or entry[0] < run_id:
+        if entry is None or run_order(entry[0]) < run_order(run_id):
             entry = latest[row["test_id"]] = (run_id, set())
-        if entry[0] == run_id:
+        if entry[0] == run_id and row["source_file"] != SHARED_ONLY_MARKER:
             entry[1].add(row["source_file"])
     common = latest.get(COMMON_TEST_ID, ("", set()))[1]
     return {test_id: files | common for test_id, (_, files) in latest.items() if test_id != COMMON_TEST_ID}

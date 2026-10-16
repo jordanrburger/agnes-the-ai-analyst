@@ -102,7 +102,7 @@ class KeboolaSource(Source):
 
     def export(self, table: str, columns: list[str], since: datetime) -> dict:
         days = max(1, (datetime.now(UTC) - since).days + 1)
-        fields = [("gzip", "1"), ("changedSince", f"-{days} days")] + [("columns[]", column) for column in columns]
+        fields = [("gzip", "1"), ("changedSince", f"-{days} days"), ("columns", ",".join(columns))]
         job = self.storage.request(
             f"export {table}",
             self.storage.path("tables", f"{self.bucket}.{table}", "export-async"),
@@ -121,23 +121,26 @@ class KeboolaSource(Source):
         )
 
     def download(self, table: str, described: dict) -> Iterator[bytes]:
-        gcs = described.get("gcsPath") or {}
-        credentials = described.get("gcsCredentials") or {}
-        if described.get("provider") != "gcp" or not gcs or not credentials.get("access_token"):
-            raise UploadError(f"export {table}: file storage provider '{described.get('provider')}' is not supported")
-        headers = {"Authorization": f"Bearer {credentials['access_token']}"}
-
-        def object_bytes(bucket: str, key: str) -> bytes:
-            url = f"{GCS_API}/{urllib.parse.quote(bucket, safe='')}/o/{urllib.parse.quote(key, safe='')}?alt=media"
-            return self.fetch(f"download {table}", url, headers)
-
+        url = described.get("url")
+        if not url:
+            raise UploadError(f"export {table}: the file detail has no url")
+        token = (described.get("gcsCredentials") or {}).get("access_token", "")
+        first = self.fetch(f"download {table}", url, {})
         if not described.get("isSliced"):
-            yield object_bytes(gcs["bucket"], gcs["key"])
+            yield first
             return
-        manifest = json.loads(object_bytes(gcs["bucket"], f"{gcs['key']}manifest"))
-        for entry in manifest.get("entries", []):
+        for entry in json.loads(first).get("entries", []):
             location = urllib.parse.urlparse(entry["url"])
-            yield object_bytes(location.netloc, location.path.lstrip("/"))
+            if location.scheme == "gs":
+                if not token:
+                    raise UploadError(f"export {table}: a gs:// slice needs the file's access token")
+                api = f"{GCS_API}/{urllib.parse.quote(location.netloc, safe='')}/o/"
+                media = f"{api}{urllib.parse.quote(location.path.lstrip('/'), safe='')}?alt=media"
+                yield self.fetch(f"download {table}", media, {"Authorization": f"Bearer {token}"})
+            elif location.scheme == "https":
+                yield self.fetch(f"download {table}", entry["url"], {})
+            else:
+                raise UploadError(f"export {table}: slice scheme '{location.scheme}' is not supported")
 
     def rows(self, table: str, since: datetime) -> Iterator[dict[str, str]]:
         columns = TABLE_COLUMNS[table]
