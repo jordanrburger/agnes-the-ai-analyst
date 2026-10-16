@@ -9,6 +9,8 @@ on:
     branches:
       - main
       - "**"  # build :dev-<slug> image for any branch push (e.g. feature/x, zs/edit, fix/y)
+      - "!gh-readonly-queue/**"
+      - "!dependabot/**"
   workflow_dispatch:  # manual trigger for explicit dev-<slug> builds
 
 permissions:
