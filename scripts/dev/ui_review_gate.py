@@ -168,10 +168,23 @@ def prune_old_state() -> None:
     try:
         cutoff = time.time() - STATE_MAX_AGE_SECONDS
         for entry in STATE_DIR.iterdir():
-            if entry.suffix != ".lock" and entry.is_file() and entry.stat().st_mtime < cutoff:
+            if not entry.is_file() or entry.stat().st_mtime >= cutoff:
+                continue
+            if entry.suffix != ".lock":
+                entry.unlink(missing_ok=True)
+                continue
+            with open(entry, "a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    continue
                 entry.unlink(missing_ok=True)
     except OSError:
         pass
+
+
+def has_state(name: str) -> bool:
+    return (STATE_DIR / f"{_safe(name)}.json").is_file()
 
 
 @contextmanager
@@ -389,6 +402,8 @@ def handle(event: str, payload: dict) -> dict | None:
         return None
 
     if event == "stop":
+        if not has_state(session_name):
+            return None
         stop_hook_active = bool(payload.get("stop_hook_active"))
         with locked_state(session_name) as session:
             turn_touched = bool(session.get("turn_touched"))
