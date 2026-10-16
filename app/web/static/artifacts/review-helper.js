@@ -27,7 +27,8 @@
  * Messages out: `pub-ready`, `pub-select` ({exact, prefix, suffix}),
  * `pub-open` (a highlight was clicked), `pub-anchored` (which thread ids
  * actually matched this rendering), `pub-scroll` (offset, so the parent can
- * tell whether swapping in a new version would yank the reader).
+ * tell whether swapping in a new version would yank the reader),
+ * `pub-dirty` (whether a form field in the document holds reader input).
  * Messages in: `pub-anchors` (the quotes to highlight).
  */
 (function () {
@@ -450,6 +451,38 @@
   window.addEventListener("scroll", function () {
     if (scrollTimer !== null) { return; }
     scrollTimer = window.setTimeout(reportScroll, SCROLL_THROTTLE_MS);
+  }, true);
+
+  var lastDirty = false;
+  function controlHoldsInput(el) {
+    var type = String(el.type || "").toLowerCase();
+    if (type === "hidden" || type === "submit" || type === "button" || type === "reset" || type === "image") { return false; }
+    if (type === "checkbox" || type === "radio") { return el.checked !== el.defaultChecked; }
+    if (el.tagName === "SELECT") {
+      for (var i = 0; i < el.options.length; i++) {
+        if (el.options[i].selected !== el.options[i].defaultSelected) { return true; }
+      }
+      return false;
+    }
+    return String(el.value || "") !== String(el.defaultValue || "");
+  }
+  function reportDirty() {
+    var dirty = false;
+    try {
+      var controls = document.querySelectorAll("input, textarea, select");
+      for (var i = 0; i < controls.length && !dirty; i++) { dirty = controlHoldsInput(controls[i]); }
+    } catch (err) { dirty = false; }
+    if (dirty === lastDirty) { return; }
+    lastDirty = dirty;
+    post({ type: "pub-dirty", dirty: dirty });
+  }
+  document.addEventListener("input", reportDirty, true);
+  document.addEventListener("change", reportDirty, true);
+  document.addEventListener("reset", function () { window.setTimeout(reportDirty, 0); }, true);
+  document.addEventListener("agnes:responded", function () {
+    if (!lastDirty) { return; }
+    lastDirty = false;
+    post({ type: "pub-dirty", dirty: false });
   }, true);
 
   window.addEventListener("message", function (event) {

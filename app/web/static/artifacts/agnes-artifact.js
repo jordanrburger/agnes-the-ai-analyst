@@ -664,6 +664,7 @@
         if (url.length > MAX_RESPOND_URL) { throw helperError("too_large", "the answer is too long to send"); }
         var opened = window.open(url, "_blank");
         if (!opened) { throw helperError("popup_blocked", "the confirmation window was blocked"); }
+        try { document.dispatchEvent(new CustomEvent("agnes:responded")); } catch (err) { return; }
         resolve({ opened: true });
       });
     },
