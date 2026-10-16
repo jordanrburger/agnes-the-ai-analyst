@@ -869,10 +869,15 @@ def test_a_call_carrying_a_credential_argument_is_refused_and_nothing_is_registe
     for secret in (
         {**LINEAR_ARGS, "api_token": "s3cr3t"},
         {**LINEAR_ARGS, "nested": [{"password": "hunter2"}]},
+        {**LINEAR_ARGS, "apiToken": "s3cr3t"},
+        {**LINEAR_ARGS, "clientSecret": "s3cr3t"},
     ):
         assert _admit(env, arguments=secret).kind == "refuse"
     assert env["dispatches"].open_for_run(env["run_id"]) is None
-    assert _admit(env, arguments={**LINEAR_ARGS, "token_id": "t-1", "secret_name": "prod"}).kind == "register"
+    assert (
+        _admit(env, arguments={**LINEAR_ARGS, "token_id": "t-1", "secret_name": "prod", "tokenId": "t-2"}).kind
+        == "register"
+    )
 
 
 def test_a_tool_without_an_explicit_read_only_classification_counts_as_mutating():

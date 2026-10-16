@@ -1,6 +1,6 @@
 """tool registry: the upstream's own readOnlyHint
 
-Revision ID: 0338_tool_registry_read_only_hint
+Revision ID: 0338_tool_read_only_hint
 Revises: 0337_report_action_dispatches
 Create Date: 2026-10-17
 """
@@ -12,7 +12,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0338_tool_registry_read_only_hint"
+revision: str = "0338_tool_read_only_hint"
 down_revision: str | None = "0337_report_action_dispatches"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

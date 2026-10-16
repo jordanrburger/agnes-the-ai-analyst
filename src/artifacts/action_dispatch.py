@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -114,7 +115,7 @@ IDENTIFIER_SUFFIXES = ("_id", "_ids", "_name", "_type", "_count", "_url", "_uri"
 
 
 def is_credential_name(name: str) -> bool:
-    key = name.strip().lower().replace("-", "_")
+    key = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name.strip()).lower().replace("-", "_")
     if key.endswith(IDENTIFIER_SUFFIXES):
         return False
     return any(key == noun or key.endswith("_" + noun) for noun in CREDENTIAL_NOUNS)
