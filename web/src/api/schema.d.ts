@@ -17295,8 +17295,11 @@ export interface paths {
          *     app reads data with its owner's grants, "sharing is publication") or
          *     ``'viewer'`` (the proxy hands the container a per-request viewer token
          *     and reads are authorized as ``owner ∩ viewer``, row policies bound to
-         *     the viewer — ``app/auth/data_app_viewer.py``). The owner may flip it
-         *     themselves. Postgres-backed instances only: the column is PG-only (A3),
+         *     the viewer — ``app/auth/data_app_viewer.py``). The owner or an Admin may
+         *     flip it either way; a collaborator may narrow it to ``'viewer'`` but never
+         *     widen it to ``'owner'`` (403 ``collaborator_cannot_grant_owner_data_access``) —
+         *     that grant hands every viewer the owner's own data access, so only the
+         *     owner or an Admin may make it. Postgres-backed instances only: the column is PG-only (A3),
          *     so on DuckDB the repo raises ``RequiresPostgresBackend`` → 501 before
          *     anything else is touched. A reachable app is redeployed synchronously
          *     (see ``_redeploy_for_data_identity_locked``); the response carries the outcome
@@ -17319,16 +17322,19 @@ export interface paths {
          *     Postgres-backed instances only: the column is PG-only (A3), so on
          *     DuckDB the repo raises ``RequiresPostgresBackend`` → 501.
          *
-         *     **Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s`` and
-         *     ``sleep_mode`` (``recreate``|``pause``) take effect live; ``env`` (merge
-         *     ``env``, drop ``unset_env``) and ``size`` are baked into the container, so
-         *     the response carries ``redeploy_required`` and ``redeploy_required_fields``
-         *     and a redeploy applies them. ``size`` is one of ``xsmall``, ``small``,
-         *     ``medium``, ``large`` and is set by an Admin only (``403
-         *     admin_required_for_app_size``; an unknown name is ``422 invalid_app_size``);
-         *     owners read it from ``GET /{slug}`` (``size`` and ``resources``). Postgres
-         *     app-state only (501 otherwise). ``env`` is NOT for secrets: it is stored in
-         *     clear and readable by the owner and Admins in ``GET /{slug}``; use
+         *     **Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s``,
+         *     ``sleep_mode`` (``recreate``|``pause``) and ``files_cache_ttl_s`` take
+         *     effect live; ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are
+         *     baked into the container, so the response carries ``redeploy_required``
+         *     and ``redeploy_required_fields`` and a redeploy applies them. ``size`` is
+         *     one of ``xsmall``, ``small``, ``medium``, ``large`` and is set by an Admin
+         *     only (``403 admin_required_for_app_size``; an unknown name is ``422
+         *     invalid_app_size``); owners read it from ``GET /{slug}`` (``size`` and
+         *     ``resources``). ``files_cache_ttl_s`` (0-86400, 0 = off) sets the
+         *     ``Cache-Control`` max-age the app's own ``/_files/*`` route sends for
+         *     Files-feature content; Postgres app-state only (501 otherwise), same as
+         *     ``size``. ``env`` is NOT for secrets: it is stored in clear and readable
+         *     by the owner and Admins in ``GET /{slug}``; use
          *     ``PUT /{slug}/secrets/{name}`` for credentials.
          */
         patch: operations["patch_data_app_api_data_apps__slug__patch"];
@@ -38795,6 +38801,8 @@ export interface components {
             env?: string | null;
             /** External Url */
             external_url?: string | null;
+            /** Files Cache Ttl S */
+            files_cache_ttl_s?: number | null;
             /** Id */
             id: string;
             /** Idle Timeout S */
@@ -39021,6 +39029,8 @@ export interface components {
             env?: string | null;
             /** External Url */
             external_url?: string | null;
+            /** Files Cache Ttl S */
+            files_cache_ttl_s?: number | null;
             /** Id */
             id: string;
             /** Idle Timeout S */
@@ -39129,6 +39139,8 @@ export interface components {
             env?: string | null;
             /** External Url */
             external_url?: string | null;
+            /** Files Cache Ttl S */
+            files_cache_ttl_s?: number | null;
             /** Id */
             id: string;
             /** Idle Timeout S */
@@ -47820,6 +47832,8 @@ export interface components {
             env?: {
                 [key: string]: string;
             } | null;
+            /** Files Cache Ttl S */
+            files_cache_ttl_s?: number | null;
             /** Idle Timeout S */
             idle_timeout_s?: number | null;
             /** Size */

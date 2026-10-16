@@ -844,7 +844,17 @@ function bytesLabel(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`
 }
 
-export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
+const FILES_CACHE_TTL_MAX_SECONDS = 86400
+
+export function FilesSection({
+  api,
+  app,
+  form,
+}: {
+  api: ApiClient
+  app: DataAppDetail
+  form: FormSections
+}) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const [picked, setPicked] = useState<File | null>(null)
@@ -904,6 +914,38 @@ export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail 
         Files this app can read at runtime, served at{' '}
         <code>/apps/{app.slug}/_files/&lt;path&gt;</code>.
       </p>
+      {!unavailable &&
+        form.body(
+          {
+            id: 'files-caching',
+            title: 'Caching',
+            submitLabel: 'Save',
+            disableSubmitUntilDirty: true,
+            fields: [
+              {
+                kind: 'number',
+                name: 'files_cache_ttl_s',
+                label: 'Cache files for (seconds)',
+                required: true,
+                min: 0,
+                max: FILES_CACHE_TTL_MAX_SECONDS,
+                help: `0 keeps every file live — the browser always checks back before using a cached copy. A higher value (up to ${FILES_CACHE_TTL_MAX_SECONDS}, one day) lets the browser reuse a file without asking, for that many seconds after it last fetched it.`,
+              },
+            ],
+            values: { files_cache_ttl_s: app.files_cache_ttl_s ?? 0 },
+            onSubmit: async (values) => {
+              const seconds =
+                typeof values.files_cache_ttl_s === 'number' ? values.files_cache_ttl_s : 0
+              await client.patch(app.slug, {
+                files_cache_ttl_s: seconds,
+                confirm_broad_share: false,
+              })
+              toast('Saved', 'success')
+              await queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
+            },
+          },
+          app.slug,
+        )}
       {unavailable ? (
         <FilesUnavailableNotice reason={unavailableReason ?? ''} />
       ) : (
@@ -1214,7 +1256,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       title: 'Files',
       meta: 'Uploads the app can read at runtime',
       collapsible: 'closed',
-      body: <FilesSection api={ctx.api} app={app} />,
+      body: <FilesSection api={ctx.api} app={app} form={ctx.form} />,
     })
     if (!app.is_draft) {
       sections.push({
