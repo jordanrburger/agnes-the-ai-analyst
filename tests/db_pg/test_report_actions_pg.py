@@ -698,12 +698,20 @@ def _admit(env, **kwargs):
     return action_dispatch.admit(env["session_id"], _frame(**kwargs), 1)
 
 
+class _NoManager:
+    pass
+
+
 def _approve(env, request_id="appr-1", decision="allow", reader=None, manager=None):
     from src.artifacts import action_dispatch
 
+    if isinstance(manager, _NoManager):
+        manager = None
+    elif manager is None:
+        manager = ApprovalManager()
     return asyncio.run(
         action_dispatch.answer(
-            manager or ApprovalManager(),
+            manager,
             env["artifact"],
             reader or _reader(),
             env["run_id"],
@@ -927,3 +935,30 @@ def test_arguments_are_normalized_once_and_non_json_values_are_refused():
     for bad in ({"a": {1, 2}}, {"a": float("nan")}, {"a": object()}, {1: "x"}, ["not", "an", "object"]):
         with pytest.raises(action_dispatch.ArgumentsRefused):
             action_dispatch.normalize_arguments(bad)
+
+
+def test_without_a_local_manager_the_decision_rides_the_coordination_stream(dispatch_env, monkeypatch):
+    env = dispatch_env
+    published: list[tuple] = []
+
+    async def publish_control(chat_id, command, *, reason=None, extra=None):
+        published.append((chat_id, command, extra))
+        return 1
+
+    monkeypatch.setattr("app.chat.routing.owner_of", lambda chat_id: "gateway-2")
+    monkeypatch.setattr("app.chat.inbound.publish_control", publish_control)
+    _admit(env)
+    answered = _approve(env, manager=_NoManager())
+    assert answered["delivered"] is True and answered["outcome"] == "published" and answered["state"] == "authorized"
+    assert published == [
+        (
+            env["session_id"],
+            "approval",
+            {"request_id": "appr-1", "decision": "allow", "sender": "artdata-reader@example.com"},
+        )
+    ]
+    monkeypatch.setattr("app.chat.routing.owner_of", lambda chat_id: None)
+    env["dispatches"].retire(env["session_id"], "appr-1", "test")
+    assert _admit(env, request_id="appr-2").kind == "register"
+    unowned = _approve(env, request_id="appr-2", manager=_NoManager())
+    assert unowned["delivered"] is False and unowned["state"] == "retired"

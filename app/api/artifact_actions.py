@@ -229,11 +229,10 @@ async def answer_action_approval(
     user, pub, _level = ctx
     reader = _person(user, request, what="Answering a report action approval is")
     _gate()
-    manager = get_current_chat_manager()
-    if manager is None:
-        raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
     try:
-        out = await action_dispatch.answer(manager, pub, reader, run_id, body.approval_id, body.decision, request)
+        out = await action_dispatch.answer(
+            get_current_chat_manager(), pub, reader, run_id, body.approval_id, body.decision, request
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(

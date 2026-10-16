@@ -198,7 +198,7 @@ def admit(session_id: str, frame: dict[str, Any], generation: int) -> Admission:
         args_hash=normalized.digest,
         arguments=normalized.value,
         preview=preview,
-        ttl_seconds=approval_ttl_seconds(),
+        ttl_seconds=_runner_window(frame),
     )
     if outcome == "registered" and row is not None:
         return Admission("register", external_call=preview)
@@ -207,6 +207,14 @@ def admit(session_id: str, frame: dict[str, Any], generation: int) -> Admission:
     if outcome == "busy":
         return _refuse_admission("Another change is already waiting for approval in this action.")
     return _refuse_admission("This approval request was already seen.")
+
+
+def _runner_window(frame: dict[str, Any]) -> int:
+    configured = approval_ttl_seconds()
+    announced = frame.get("timeout_seconds")
+    if isinstance(announced, int) and not isinstance(announced, bool) and announced > 0:
+        return min(configured, announced)
+    return configured
 
 
 def approval_view(row: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -250,6 +258,30 @@ def write_state(run_id: str) -> str | None:
     if row.get("attempt_finished_at") is not None and row.get("is_error") is False:
         return "confirmed"
     return "uncertain"
+
+
+async def _deliver(
+    manager: Any, session_id: str, approval_id: str, decision: str, sender_email: str
+) -> tuple[bool, str]:
+    if manager is not None:
+        delivery = await manager.deliver_approval_decision(
+            session_id, approval_id, decision, sender_email=sender_email, action_run=True
+        )
+        return bool(delivery.delivered), str(delivery.outcome.value)
+    from app.chat import inbound, routing
+
+    owner = await asyncio.to_thread(routing.owner_of, session_id)
+    if owner is None:
+        return False, "no_destination"
+    try:
+        await inbound.publish_control(
+            session_id,
+            "approval",
+            extra={"request_id": approval_id, "decision": decision, "sender": sender_email},
+        )
+    except inbound.InboundPublishFailed:
+        return False, "failed"
+    return True, "published"
 
 
 async def answer(
@@ -301,12 +333,7 @@ async def answer(
             raise action_runs._refuse(
                 "approval_not_pending", 409, "this approval was already answered, has expired or was withdrawn"
             )
-    delivery = await manager.deliver_approval_decision(
-        session_id, approval_id, decision, sender_email=reader["email"], action_run=True
-    )
-    delivered = bool(getattr(delivery, "delivered", False)) or getattr(
-        getattr(delivery, "outcome", None), "value", None
-    ) in ("accepted_local", "published")
+    delivered, outcome = await _deliver(manager, session_id, approval_id, decision, reader["email"])
     if decision == "allow" and not delivered:
         await asyncio.to_thread(_repo().retire, session_id, approval_id, "delivery_failed")
     final = await asyncio.to_thread(_repo().get_by_approval, session_id, approval_id)
@@ -314,7 +341,7 @@ async def answer(
         "approval_id": approval_id,
         "decision": decision,
         "delivered": delivered,
-        "outcome": getattr(getattr(delivery, "outcome", None), "value", None),
+        "outcome": outcome,
         "state": (final or row)["state"],
         "resolved": bool(final and final.get("runner_decision")),
     }

@@ -5612,7 +5612,7 @@ class ChatManager:
             "AGNES_TOOL_CALLS_PER_TURN": str(self._config.tool_calls_per_turn_budget),
             # ApprovalGate window for a pending approval_request (runner
             # denies the suspended tool call on expiry).
-            "AGNES_APPROVAL_TIMEOUT_SECONDS": str(self._config.approval_timeout_seconds),
+            "AGNES_APPROVAL_TIMEOUT_SECONDS": str(self._approval_window_seconds(session)),
             # QuestionGate window, separately: an unanswered question STOPS
             # the turn rather than denying one tool call, so it waits far
             # longer than an approval does.
@@ -5850,7 +5850,7 @@ class ChatManager:
         return {
             "AGNES_SESSION_ID": session.id,
             "AGNES_USER_EMAIL": session.user_email,
-            "AGNES_APPROVAL_TIMEOUT_SECONDS": str(self._config.approval_timeout_seconds),
+            "AGNES_APPROVAL_TIMEOUT_SECONDS": str(self._approval_window_seconds(session)),
             "AGNES_QUESTION_TIMEOUT_SECONDS": str(self._config.question_timeout_seconds),
             # See ``_spawn_runner``'s env dict — same reason: the native
             # runner has no host-side access to instance.yaml, so the brand
@@ -8104,6 +8104,11 @@ class ChatManager:
         return artifact_state_notes.note_for(changes) + text, {
             artifact_id: state for artifact_id, _title, state in changes
         }
+
+    def _approval_window_seconds(self, session: ChatSession) -> int:
+        if is_action_mode_session(session):
+            return action_dispatch.approval_ttl_seconds()
+        return self._config.approval_timeout_seconds
 
     async def _is_action_chat(self, chat_id: str) -> bool:
         live = self._live.get(chat_id)
