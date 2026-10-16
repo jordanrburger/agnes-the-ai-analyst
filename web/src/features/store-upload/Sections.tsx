@@ -1,5 +1,5 @@
-import { FormGroup, Label, RadioGroup, Select, TextInput, Textarea } from '@keboola/design'
-import { Note, StateView } from '../../patterns'
+import { FormGroup, Label, Link, RadioGroup, Select, TextInput, Textarea } from '@keboola/design'
+import { AppLink, Note, StateView } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
 import type { GuardrailThresholds } from './api'
 import { FileField } from './FileField'
@@ -99,7 +99,8 @@ export function PackageSection({
         <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
           Descriptions need at least {guardrails.min_description_chars} characters and{' '}
           {guardrails.min_distinct_words} distinct words; bodies at least{' '}
-          {guardrails.min_body_chars} characters. <a href="/store/examples">See examples</a>
+          {guardrails.min_body_chars} characters.{' '}
+          <AppLink href="/store/examples">See examples</AppLink>
         </p>
       )}
       {read.kind === 'reading' && <StateView state="loading" message="Reading the package" />}
@@ -127,7 +128,7 @@ function LintNote({ lint }: { lint: LintState }) {
         {lint.findings.map((finding, index) => (
           <li key={index}>
             <strong>{finding.severity}</strong> {finding.message}{' '}
-            {finding.docUrl && <a href={finding.docUrl}>Guideline →</a>}
+            {finding.docUrl && <Link href={finding.docUrl}>Guideline →</Link>}
           </li>
         ))}
       </ul>

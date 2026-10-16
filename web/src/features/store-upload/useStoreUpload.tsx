@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { ApiClient } from '../../api/client'
-import { Note, builderErrorText, type BuilderShellContent } from '../../patterns'
+import { AppLink, Note, builderErrorText, type BuilderShellContent } from '../../patterns'
 import { storeUploadApi, type PackagePreview } from './api'
 import {
   blockedEntity,
@@ -169,6 +169,7 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
 
   async function recheck(nextFile: File, nextType: EntityType, current: Check) {
     const my = ++gen.current
+    const previous = checked.current
     checked.current = current
     try {
       const result = await client.preview(nextFile, nextType, {
@@ -177,8 +178,11 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
       })
       if (my === gen.current) setPkg(result)
     } catch (error) {
-      if (my === gen.current && sameCheck(latest.current, current)) {
+      if (my !== gen.current) return
+      if (sameCheck(latest.current, current)) {
         setRead({ kind: 'error', message: uploadError(error) })
+      } else if (checked.current === current) {
+        checked.current = previous
       }
       return
     }
@@ -302,7 +306,7 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
       {submitError && (
         <Note tone="warn" heading="Not uploaded.">
           <span className="tw:whitespace-pre-line">{submitError}</span>{' '}
-          <a href="/store/examples">See examples</a>
+          <AppLink href="/store/examples">See examples</AppLink>
         </Note>
       )}
     </div>
