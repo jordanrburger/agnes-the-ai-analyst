@@ -61,15 +61,9 @@ GET /api/broker/data-apps.git/{slug}/{path}
 GET /api/catalog/metrics/{metric_path}
 GET /api/catalog/profile/{table_name}
 GET /api/chat/citation
-GET /api/chat/journey
-GET /api/chat/sessions
-GET /api/chat/sessions/{chat_id}/cost
 GET /api/chat/sessions/{chat_id}/files/download
 GET /api/chat/sessions/{chat_id}/files/raw
 GET /api/chat/sessions/{chat_id}/files/thumb
-GET /api/chat/sessions/{chat_id}/messages
-GET /api/chat/skills
-GET /api/chat/suggestions
 GET /api/chat/{session_id}/messages
 GET /api/collections/search
 GET /api/collections/{collection_id}
@@ -243,12 +237,6 @@ POST /api/broker/data-apps
 POST /api/broker/data-apps.git/{slug}/{path}
 POST /api/broker/otlp/v1/{signal}
 POST /api/catalog/profile/{table_name}/refresh
-POST /api/chat/sessions
-POST /api/chat/sessions/{chat_id}/feedback
-POST /api/chat/sessions/{chat_id}/next-actions/accept
-POST /api/chat/sessions/{chat_id}/prepare
-POST /api/chat/sessions/{chat_id}/ticket
-POST /api/chat/status/ticket
 POST /api/chat/{session_id}/fork
 POST /api/chat/{session_id}/invite
 POST /api/chat/{session_id}/join-ticket
@@ -325,7 +313,6 @@ PUT /api/admin/semantic-models/{model_id}
 PUT /api/admin/source-connections/{connection_id}
 PUT /api/admin/welcome-template
 PUT /api/admin/workspace-prompt-template
-PUT /api/chat/journey
 PUT /api/data-apps/{slug}/secrets
 PUT /api/data-apps/{slug}/tables/{table}
 PUT /api/graph/corrections/{subject_kind}/{subject_id}
