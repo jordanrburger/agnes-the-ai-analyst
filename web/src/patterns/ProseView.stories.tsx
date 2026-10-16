@@ -5,6 +5,7 @@ import { DetailPage } from './DetailPage'
 import { FactList } from './FactList'
 import {
   ProseBlock,
+  ProseDocument,
   ProseHtml,
   ProseView,
   type ProseDocBlock,
@@ -243,6 +244,10 @@ export const TypedBlocks: Story = {
     blocks: () => DOC_BLOCKS,
     toc: true,
   },
+}
+
+export const ProseDocumentInDetailSection: Story = {
+  render: () => <ProseDocument blocks={DOC_BLOCKS} />,
 }
 
 export const ProseHtmlInDetailSection: Story = {
