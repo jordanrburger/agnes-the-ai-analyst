@@ -5283,6 +5283,7 @@ async def activity_center_redirect():
     return RedirectResponse(url="/admin/activity", status_code=308)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/activity", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/activity", response_class=HTMLResponse)
 async def admin_activity(
     request: Request,

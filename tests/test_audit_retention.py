@@ -221,7 +221,7 @@ class TestRunAuditPruneEndpoint:
 class TestActivityCenterFanOutLinks:
     def test_page_links_to_sessions_and_telemetry(self, seeded_app, admin_user):
         c = seeded_app["client"]
-        resp = c.get("/admin/activity", headers=admin_user)
+        resp = c.get("/_legacy/admin/activity", headers=admin_user)
         assert resp.status_code == 200
         assert 'href="/admin/sessions"' in resp.text
         assert 'href="/admin/telemetry"' in resp.text

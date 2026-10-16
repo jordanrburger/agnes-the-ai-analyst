@@ -127,7 +127,7 @@ def test_library_table_scrolls_inside_its_wrapper(open_page, seeded_app, viewpor
 
 
 def test_admin_activity_kpi_cards_wrap_inside_the_viewport(open_page, seeded_app):
-    page = open_page("/admin/activity", PHONE, seeded_app["admin_token"])
+    page = open_page("/_legacy/admin/activity", PHONE, seeded_app["admin_token"])
     page.wait_for_function("document.getElementById('kpi-events').textContent.trim() !== '—'")
 
     assert page.evaluate(_SCROLL_OVERFLOW) <= 0
