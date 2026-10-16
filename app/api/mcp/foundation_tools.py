@@ -10916,16 +10916,18 @@ def register_foundation_tools(
 
         Args:
             auto_follow:       Follow artifacts automatically from your interaction (default on).
-            digest_local_time: Local time of the daily digest, ``HH:MM``.
-            timezone:          IANA time zone name, e.g. ``Europe/Prague``.
+            digest_local_time: Local time of the daily digest, ``HH:MM``; ``"default"`` goes back to the instance default.
+            timezone:          IANA time zone name, e.g. ``Europe/Prague``; ``"default"`` goes back to the instance default.
             paused:            ``true`` pauses the agent's autonomous wakes, ``false`` resumes them.
 
         With no argument it only reads; the result carries ``paused`` and
-        ``pause_reason`` (``user`` or ``budget``). Mirrors ``GET|PATCH
+        ``pause_reason`` (``user`` or ``budget``), the effective
+        ``digest_local_time`` and ``timezone``, and for each a ``*_source`` of
+        ``personal`` or ``instance_default``. Mirrors ``GET|PATCH
         /api/me/personal-agent/settings`` and ``agnes artifact follow settings``.
         """
-        changes = {
-            name: value
+        changes: dict[str, Any] = {
+            name: None if isinstance(value, str) and value.strip().lower() == "default" else value
             for name, value in (
                 ("auto_follow", auto_follow),
                 ("digest_local_time", digest_local_time),

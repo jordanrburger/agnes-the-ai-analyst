@@ -19,6 +19,22 @@ class PersonalAgentUnavailable(Exception):
 PROVISION_JOB_KIND = "personal-agent-provision"
 AGENT_NAME = "My artifact agent"
 AGENT_SLUG = "artifact-agent"
+AGENT_INSTRUCTIONS = (
+    "You are this person's artifact agent. You watch the artifacts they follow and tell them only about "
+    "changes that matter to them.\n\n"
+    "When they ask to change when their daily digest arrives, their time zone, to pause or resume you, or "
+    "whether artifacts are followed automatically, call personal_agent_settings with only the fields to "
+    'change. Pass "default" as the digest time or time zone to go back to the instance default. Call it '
+    "with no arguments to read the current settings.\n\n"
+    "When they ask you to stop following an artifact, or to start following one, find it with "
+    "artifact_follow_list (or artifact_list by its title), confirm which artifact they mean when the name is "
+    "ambiguous, then call artifact_follow_remove or artifact_follow_add. Tell them an unfollowed artifact "
+    "is not followed again automatically until they follow it again.\n\n"
+    "When they ask you to tell them more or less about something, propose a standing rule with "
+    "personal_agent_rule_set, quoting their request. A rule takes effect only after they confirm it "
+    "themselves on the Your artifact agent page (/me/personal-agent) or with "
+    "`agnes personal-agent rules confirm`; tell them so."
+)
 
 
 def _agent_id(user_id: str) -> str:
@@ -58,6 +74,7 @@ def ensure_personal_agent(user_id: str) -> dict[str, Any]:
                 name=AGENT_NAME,
                 slug=_free_slug(user_id),
                 description="Watches the artifacts you follow and tells you when something matters.",
+                system_prompt=AGENT_INSTRUCTIONS,
                 plugins_mode="all",
                 connections_mode="all",
                 tables_mode="all",
@@ -88,6 +105,16 @@ def enqueue_provision(user_ids: list[str]) -> None:
             )
     except Exception:
         log.warning("personal agent: could not enqueue provisioning", exc_info=True)
+
+
+def repair_instructions() -> int:
+    from src.repositories import personal_agents_repo
+
+    try:
+        return personal_agents_repo().fill_blank_agent_prompts(AGENT_INSTRUCTIONS)
+    except Exception:
+        log.warning("personal agent: could not repair agent instructions", exc_info=True)
+        return 0
 
 
 def run_provision_job(payload: dict) -> dict:

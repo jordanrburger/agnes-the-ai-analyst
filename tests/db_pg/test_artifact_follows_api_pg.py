@@ -229,3 +229,24 @@ def test_missed_report_only_for_own_events(env, pg_engine):
     assert (first.status_code, first.json()["already_reported"]) == (201, False)
     assert again.json()["already_reported"] is True
     assert c.get("/api/me/personal-agent", headers=env["reader"]).json()["missed_reports"] == 1
+
+
+def test_digest_schedule_inherits_the_instance_default_until_set_and_resets_with_null(env, monkeypatch):
+    from tests.db_pg._personal_agent_wake_util import setting_overrides
+
+    setting_overrides(monkeypatch).update(default_digest_time="07:15", default_timezone="Europe/Prague")
+    c, path = env["c"], "/api/me/personal-agent/settings"
+
+    inherited = c.get(path, headers=env["reader"]).json()
+    assert (inherited["digest_local_time"], inherited["digest_local_time_source"]) == ("07:15", "instance_default")
+    assert (inherited["timezone"], inherited["timezone_source"]) == ("Europe/Prague", "instance_default")
+
+    own = c.patch(path, json={"digest_local_time": "11:00"}, headers=env["reader"]).json()
+    assert (own["digest_local_time"], own["digest_local_time_source"]) == ("11:00", "personal")
+    assert own["timezone_source"] == "instance_default"
+
+    bad = c.patch(path, json={"digest_local_time": "24:00"}, headers=env["reader"])
+    assert (bad.status_code, bad.json()["detail"]["error"]) == (400, "invalid_digest_time")
+
+    reset = c.patch(path, json={"digest_local_time": None}, headers=env["reader"]).json()
+    assert (reset["digest_local_time"], reset["digest_local_time_source"]) == ("07:15", "instance_default")
