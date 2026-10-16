@@ -57,7 +57,7 @@ class ClaudeCode:
         return Report(
             rows=[
                 ArtifactState(self.definition.id, "hooks", "ok", "workspace settings.json"),
-                ArtifactState(self.definition.id, "commands", "ok", "workspace slash commands"),
+                ArtifactState(self.definition.id, "commands", "ok", "slash commands"),
             ]
         )
 

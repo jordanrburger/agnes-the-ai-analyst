@@ -49,7 +49,13 @@ def mark_private(
     # order): the private mark must land in the workspace `agnes push`
     # scans, which is anchored on workspace_root exclusively.
     workspace_root = get_workspace_root()
-    workspace = Path(workspace_root) if workspace_root else (resolve_data_workspace() or Path.cwd().resolve())
+    workspace = Path(workspace_root) if workspace_root else resolve_data_workspace()
+    if workspace is None:
+        typer.echo(
+            f"Session {session_id} marked as private. No Agnes workspace is set up here, so only the server is told."
+        )
+        _hide_telemetry(None, session_id)
+        return
     newly_added = add_private(workspace, session_id)
 
     if newly_added:
@@ -61,14 +67,14 @@ def mark_private(
     _hide_telemetry(workspace, session_id)
 
 
-def _hide_telemetry(workspace: Path, session_id: str) -> None:
+def _hide_telemetry(workspace: Path | None, session_id: str) -> None:
     from cli.lib.telemetry_private import FAILED, FOREIGN, REMOVED, send_private, server_supports_private
 
     try:
         if not server_supports_private():
             typer.echo(
-                "This server does not erase the content from live session telemetry yet; "
-                "`agnes push` tells it once the server is updated."
+                "This server does not erase the content from live session telemetry yet"
+                + ("; `agnes push` tells it once the server is updated." if workspace else ".")
             )
             return
         outcome = send_private(workspace, session_id)
@@ -82,7 +88,10 @@ def _hide_telemetry(workspace: Path, session_id: str) -> None:
     elif outcome == FOREIGN:
         typer.echo("The server holds this session under another account, so it was not changed.")
     elif outcome == FAILED:
-        typer.echo("Could not erase the content from live session telemetry; `agnes push` will retry.")
+        typer.echo(
+            "Could not erase the content from live session telemetry; "
+            + ("`agnes push` will retry." if workspace else "run `agnes mark-private` again to retry.")
+        )
     else:
         typer.echo("The server will keep live session telemetry of it without its content.")
 

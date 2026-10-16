@@ -55,6 +55,10 @@ def user_claude_md_path() -> Path:
     return user_settings_path().parent / "CLAUDE.md"
 
 
+def user_commands_dir() -> Path:
+    return user_settings_path().parent / "commands"
+
+
 def _split_on_block(text: str, begin: str = RAILS_BEGIN, end_marker: str = RAILS_END) -> tuple[str, str, str] | None:
     """(before, inside, after) for exactly one well-formed marker pair;
     None when markers are absent; raises ValueError when malformed

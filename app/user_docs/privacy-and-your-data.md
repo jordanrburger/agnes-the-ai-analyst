@@ -96,7 +96,8 @@ given or returned; which tools it used, and its usage, stay. See
 
 ### Going off the record in Claude Code
 
-To keep a Claude Code session from being uploaded, type this in the session:
+To keep a Claude Code session from being uploaded, type this in the session.
+It works in any folder, not only in your workspace folder:
 
 ```
 /agnes-private
@@ -113,6 +114,11 @@ is listed with its token counts, cost, models, timing, and which tools, skills
 and subagents it used, so usage reports still add up. If the server cannot be reached at that moment, the next `agnes push`
 does both. Marking it at the start is still the safest: what was sent in the
 seconds before you marked it stayed on the server until then.
+
+A session that runs outside your workspace folder is never uploaded by
+`agnes push`, so there the command matters for live session telemetry, which
+covers sessions in every folder: the server erases the content it already
+received from that session and keeps what follows without it.
 
 Marking a session private does not stop live telemetry from sending it: the
 session keeps arriving and is stored without its content, so it is still

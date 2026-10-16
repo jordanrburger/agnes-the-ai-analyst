@@ -283,6 +283,21 @@ def test_mark_private_drops_live_telemetry_on_the_server(tmp_path, monkeypatch, 
     assert read_private_sent(tmp_path) == {"abc-123"}
 
 
+def test_mark_private_outside_any_workspace_tells_the_server_and_writes_no_files(tmp_path, monkeypatch, deletes, puts):
+    project = tmp_path / "some-project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.delenv("AGNES_LOCAL_DIR", raising=False)
+    monkeypatch.setattr("cli.commands.mark_private.get_workspace_root", lambda: None)
+    monkeypatch.setattr("cli.lib.workspace_resolve.get_workspace_root", lambda: None)
+
+    result = runner.invoke(mark_private_app, ["--session", "abc-123"])
+
+    assert result.exit_code == 0, result.output
+    assert puts == ["/api/upload/private-sessions/abc-123"]
+    assert list(project.iterdir()) == []
+
+
 def test_push_retries_a_telemetry_mark_the_server_did_not_receive(tmp_path, monkeypatch, deletes, puts):
     _anchor(monkeypatch, tmp_path)
     puts.outcome["resp"] = RuntimeError("offline")
