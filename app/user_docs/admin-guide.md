@@ -618,7 +618,12 @@ Microsoft account through the SSO sign-in: their Entra groups, the Microsoft
 365 groups they own, whether their account is enabled, and the members of
 each SharePoint site group. A new person gets a snapshot within about 15
 minutes of their first sign-in, and each snapshot is renewed every
-`sharepoint.access.refresh_interval_hours`. If a refresh fails, even when
+`sharepoint.access.refresh_interval_hours`. In the `document` read model, a
+library with change notifications also refreshes the site groups of its site
+when a notification arrives, at most once per site every 30 seconds, so adding
+a person to a SharePoint site group or removing one takes effect within about
+two minutes instead of at the next scheduled refresh.
+If a refresh fails, even when
 Microsoft cannot be reached at all, the last complete snapshot is kept and the
 failure is shown as `last_attempt_failed` under site groups and membership
 snapshots.
