@@ -80,8 +80,7 @@ at a time across three shards. Do all six in the same change:
 4. `docs/api-reference.md` — the path, or `tests/test_api_docs_coverage.py` fails.
 5. `tests/test_route_auth_guard.py` — only if the route carries no user auth
    dependency (a system-to-system channel): `_EXEMPT` with the reason.
-6. `tests/snapshots/openapi.json` — regenerate:
-   `.venv/bin/python scripts/generate_openapi.py > tests/snapshots/openapi.json`
+6. `tests/snapshots/openapi.json` — regenerate with `make update-openapi-snapshot`.
 
 ## Traps that have actually bitten
 
@@ -122,5 +121,7 @@ sender falls back to the raw email/id rather than dropping the row.
 The middleware writes a row per unaudited mutating request and per declared
 sensitive read, and `audit.retention_days` defaults to 365.
 `scripts/audit_volume_estimate.py` measures rows/day, the top actions, and
-the projected table size; `audit.sampling.<action>` is an opt-in,
-deterministic per-action sampler. Never sample a security-relevant action.
+the projected table size. `audit.sampling.<action>` exists in
+`config/instance.yaml.example` and `src/audit_helpers.py::should_sample`, but
+no audit write calls it, so setting it changes nothing today. Never sample a
+security-relevant action once it is wired.

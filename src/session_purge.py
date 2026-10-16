@@ -187,6 +187,23 @@ def _erase_agent_lessons_from(user_id: str) -> int:
     return erase_agent_lessons_from(user_id)
 
 
+def purge_session_analysis(thread_ids: Sequence[str]) -> PurgeReport:
+    from src.repositories import improvement_proposals_repo, memory_signals_repo, session_facets_repo
+
+    report = PurgeReport()
+    keys = [(ANALYST_SOURCE, thread_id) for thread_id in dict.fromkeys(thread_ids) if thread_id]
+    if not keys:
+        return report
+    report.facets += _attempt(report, "session_facets", lambda: session_facets_repo().delete_threads(keys))
+    report.memory_signals += _attempt(report, "memory_signals", lambda: memory_signals_repo().delete_threads(keys))
+    report.proposal_evidence += _attempt(
+        report,
+        "improvement_proposal_evidence",
+        lambda: improvement_proposals_repo().delete_evidence_for_threads(keys),
+    )
+    return report
+
+
 def purge_expired_transcripts(retention_days: int, *, now: datetime | None = None) -> PurgeReport:
     if retention_days <= 0:
         return PurgeReport()

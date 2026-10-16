@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import abc
 import hashlib
+import json
 import os
 import time
 from datetime import UTC, datetime
@@ -48,8 +49,12 @@ import httpx
 from scripts.eval.prompts import Prompt
 from scripts.eval.records import RunRecord, TokenCounts, ToolCall, Turn
 from scripts.eval.tool_chain import extract_tool_calls
+from src.tool_call_capture import MalformedTranscript
 
 _ANTHROPIC_TIMEOUT_S = 120.0
+_MESSAGES_PAGE_SIZE = 500
+_FINISHED_TOOL_STATES = ("output-available", "output-error")
+_AGENT_PAT_REFUSED = "persona token cannot read tool results; use the persona user's PAT, not an agent PAT"
 
 
 class ArmExecutionError(RuntimeError):
@@ -107,6 +112,7 @@ class AnthropicArm(ArmExecutor):
         max_tokens: int = 4096,
         system: str | None = None,
         system_file: str | None = None,
+        cache_system: bool = True,
     ) -> None:
         if system is not None and system_file is not None:
             raise ValueError("`system` and `system_file` are mutually exclusive -- configure exactly one")
@@ -114,6 +120,7 @@ class AnthropicArm(ArmExecutor):
         self.model = model
         self.api_key_env = api_key_env
         self.max_tokens = max_tokens
+        self.cache_system = cache_system
         self.system_path: Path | None = None
         if system_file is not None:
             self.system_path = Path(system_file).resolve()
@@ -151,7 +158,10 @@ class AnthropicArm(ArmExecutor):
                 "messages": [{"role": "user", "content": prompt.text}],
             }
             if self.system is not None:
-                request["system"] = [{"type": "text", "text": self.system, "cache_control": {"type": "ephemeral"}}]
+                block: dict[str, Any] = {"type": "text", "text": self.system}
+                if self.cache_system:
+                    block["cache_control"] = {"type": "ephemeral"}
+                request["system"] = [block]
             response = client.messages.create(**request)
         except Exception as exc:  # noqa: BLE001 -- any SDK/transport failure is a run failure, not a crash
             return RunRecord(
@@ -229,6 +239,37 @@ class AgentSurface(abc.ABC):
         see `RunRecord.tool_calls` for why that distinction is load-bearing.
         """
         return None
+
+    def fetch_tool_results(
+        self, result: dict[str, Any], *, token: str, timeout_s: float
+    ) -> list[dict[str, str]] | None:
+        return None
+
+    def session_id(self, result: dict[str, Any]) -> str | None:
+        return None
+
+
+def finished_tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for message in messages:
+        if not isinstance(message, dict):
+            raise MalformedTranscript(f"transcript row is {type(message).__name__}, not an object")
+        parts = message.get("parts")
+        if parts is not None and not isinstance(parts, list):
+            raise MalformedTranscript(f"`parts` is {type(parts).__name__}, not a list")
+        for part in parts or []:
+            if not isinstance(part, dict) or part.get("type") != "tool":
+                continue
+            if part.get("state") not in _FINISHED_TOOL_STATES:
+                continue
+            name = part.get("tool") or part.get("name")
+            if not name:
+                continue
+            result = part.get("result")
+            content = result if isinstance(result, str) else json.dumps(result, sort_keys=True, default=str)
+            failed = part.get("state") == "output-error" or bool(part.get("is_error"))
+            out.append({"tool": str(name), "content": content, "is_error": failed})
+    return out
 
 
 class ChatSurface(AgentSurface):
@@ -323,6 +364,50 @@ class ChatSurface(AgentSurface):
             # cannot be re-run for free.
             return None
 
+    def session_id(self, result: dict[str, Any]) -> str | None:
+        return self._session_id(result)
+
+    def fetch_tool_results(
+        self, result: dict[str, Any], *, token: str, timeout_s: float
+    ) -> list[dict[str, Any]] | None:
+        session_id = self._session_id(result)
+        if not session_id:
+            return None
+        with httpx.Client(
+            base_url=self.base_url,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=timeout_s,
+            transport=self._transport,
+        ) as client:
+            messages = self._messages(client, session_id)
+        try:
+            return finished_tool_results(messages)
+        except MalformedTranscript as exc:
+            raise ArmExecutionError(f"session {session_id} transcript is malformed: {exc}") from exc
+
+    def _messages(self, client: httpx.Client, session_id: str) -> list[dict[str, Any]]:
+        path = f"/api/chat/sessions/{session_id}/messages"
+        params: dict[str, Any] = {"limit": _MESSAGES_PAGE_SIZE}
+        out: list[dict[str, Any]] = []
+        while True:
+            try:
+                resp = client.get(path, params=params)
+            except httpx.HTTPError as exc:
+                raise ArmExecutionError(f"GET {path} failed: {exc}") from exc
+            if resp.status_code in (401, 403):
+                raise ArmExecutionError(f"GET {path} -> {resp.status_code}: {_AGENT_PAT_REFUSED}")
+            if resp.status_code != 200:
+                raise ArmExecutionError(f"GET {path} -> {resp.status_code}: {resp.text[:500]}")
+            body = resp.json()
+            page = body.get("messages") if isinstance(body, dict) else None
+            if not isinstance(page, list):
+                raise ArmExecutionError(f"GET {path} returned no paged `messages` list")
+            out += page
+            cursor = body.get("next_cursor")
+            if not cursor:
+                return out
+            params = {"limit": _MESSAGES_PAGE_SIZE, "cursor": cursor}
+
     def _fetch_messages(self, client: httpx.Client, session_id: str) -> Any:
         """The run's messages, from whichever transcript endpoint the token can read.
 
@@ -339,9 +424,10 @@ class ChatSurface(AgentSurface):
         the very credential the A4 arm is meant to run on got a 401 here and
         recorded every completed run as unobserved (#2531 review).
         """
-        resp = client.get(f"/api/chat/sessions/{session_id}/messages")
-        if resp.status_code == 200:
-            return resp.json()
+        try:
+            return self._messages(client, session_id)
+        except ArmExecutionError:
+            pass
         resp = client.get(f"/api/v1/sessions/{session_id}")
         if resp.status_code != 200:
             return None
@@ -389,7 +475,9 @@ class AgnesArm(ArmExecutor):
         *,
         persona_tokens: dict[str, str],
         timeout_s: float = 120.0,
+        arm: str = "A4",
     ) -> None:
+        self.arm = arm
         self.surface = surface
         self.persona_tokens = persona_tokens
         self.timeout_s = timeout_s
@@ -441,6 +529,17 @@ class AgnesArm(ArmExecutor):
         # After the answer, never instead of it: a transcript read that fails
         # costs the observation (`None`), not the run.
         tool_calls = self.surface.fetch_tool_calls(result, token=token, timeout_s=self.timeout_s)
+        raw = dict(result.get("raw") or {})
+        raw["session_id"] = self.surface.session_id(result)
+        capture_errors: list[str] = []
+        try:
+            tool_results = self.surface.fetch_tool_results(result, token=token, timeout_s=self.timeout_s)
+        except ArmExecutionError as exc:
+            tool_results = None
+            capture_errors.append(str(exc))
+        if tool_results is None and not capture_errors:
+            capture_errors.append("tool results unobservable: the response carried no session_id")
+        raw["tool_results"] = tool_results
         return RunRecord(
             round=round_id,
             arm=self.arm,
@@ -457,8 +556,9 @@ class AgnesArm(ArmExecutor):
             tokens=TokenCounts(),  # Agnes token visibility per README!C24 -- filled by the caller/OTel export, not this HTTP client
             turns=1,
             answer=answer,
-            raw=result.get("raw"),
+            raw=raw,
             tool_calls=tool_calls,
+            errors=capture_errors,
         )
 
 

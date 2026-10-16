@@ -16,6 +16,7 @@ from src.models.sharepoint_access import (
     SpDriveFolder,
     SpFileBinding,
     SpSiteGroupSnapshot,
+    SpSitePolicy,
     SpWalkItem,
     SpWalkRead,
 )
@@ -1083,6 +1084,19 @@ class SharePointAclPgRepository:
         )
         with self._engine.connect() as conn:
             return int(conn.execute(sql, {"collections": wanted, "fresh_after": fresh_after}).scalar_one() or 0)
+
+    def purge_connection(self, connection_id: str) -> int:
+        roots = (self._drives, self._groups, cast(sa.Table, SpSitePolicy.__table__))
+        with self._engine.begin() as conn:
+            return sum(
+                conn.execute(sa.delete(t).where(t.c.connection_id == connection_id)).rowcount or 0 for t in roots
+            )
+
+    def connection_ids(self) -> set[str]:
+        roots = (self._drives, self._groups, cast(sa.Table, SpSitePolicy.__table__))
+        stmt = sa.union(*(sa.select(t.c.connection_id) for t in roots))
+        with self._engine.connect() as conn:
+            return {str(r[0]) for r in conn.execute(stmt)}
 
     def connections_with_walk(self, connection_ids: Iterable[str]) -> set[str]:
         wanted = sorted(set(connection_ids))

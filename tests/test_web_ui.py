@@ -71,10 +71,6 @@ def analyst_cookie(web_client, tmp_path, monkeypatch):
 
 
 class TestWebUISmoke:
-    def test_login_page(self, web_client):
-        resp = web_client.get("/login")
-        assert resp.status_code == 200
-
     def test_login_page_has_no_logo_by_default(self, web_client):
         # Vendor-neutral default: no operator logo configured → the login card
         # renders no brand lockup, just the text heading.
@@ -86,29 +82,11 @@ class TestWebUISmoke:
         resp = web_client.get("/dashboard", cookies=admin_cookie)
         assert resp.status_code in (200, 302)
 
-    def test_catalog(self, web_client, admin_cookie):
-        resp = web_client.get("/catalog", cookies=admin_cookie)
-        assert resp.status_code == 200
-
-    def test_corporate_memory(self, web_client, admin_cookie):
-        resp = web_client.get("/corporate-memory", cookies=admin_cookie)
-        assert resp.status_code == 200
-
     def test_analyst_can_access_corporate_memory(self, web_client, analyst_cookie):
         """Curated Memory is user-facing (get_current_user) — non-admins
         reach it."""
         resp = web_client.get("/corporate-memory", cookies=analyst_cookie)
         assert resp.status_code == 200
-
-    def test_activity_center(self, web_client, admin_cookie):
-        resp = web_client.get("/activity-center", cookies=admin_cookie)
-        assert resp.status_code == 200
-
-    def test_admin_permissions_route_removed(self, web_client, admin_cookie):
-        """v19 dropped the half-shipped /admin/permissions page (replaced by
-        the unified /admin/access page). Verify the route is gone."""
-        resp = web_client.get("/admin/permissions", cookies=admin_cookie)
-        assert resp.status_code == 404
 
     def test_profile_requires_auth(self, web_client):
         """/me/profile requires auth (was a 302 back-compat redirect before)."""
@@ -147,7 +125,7 @@ class TestClaudeSetupPreview:
         # Admin sees the same layout as everyone else; the marketplace
         # block appears iff the caller has plugin grants in
         # `resource_grants` (the seeded admin in this fixture has none).
-        resp = web_client.get("/setup", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/setup", cookies=admin_cookie)
         assert resp.status_code == 200
         body = resp.text
         # Preview card renders; no token placeholder to render any more.
@@ -188,7 +166,7 @@ class TestClaudeSetupPreview:
         payload has no per-caller content left."""
         import re
 
-        resp = web_client.get("/setup", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/setup", cookies=admin_cookie)
         assert resp.status_code == 200
         body = resp.text
         match = re.search(
@@ -233,7 +211,7 @@ class TestClaudeSetupPreview:
         response) is registered FROM the setup script, not as a /setup-
         page card; that's an unrelated wiring direction.
         """
-        resp = web_client.get("/setup")
+        resp = web_client.get("/_legacy/setup")
         assert resp.status_code == 200
         body = resp.text
         assert "Use with Claude Code / MCP" not in body
@@ -435,7 +413,7 @@ class TestUnauthenticatedHtmlRedirects:
         assert resp.headers["content-type"].startswith("application/json")
 
     def test_login_page_propagates_next_to_password_button(self, web_client):
-        resp = web_client.get("/login?next=/catalog")
+        resp = web_client.get("/_legacy/login?next=/catalog")
         assert resp.status_code == 200
         body = resp.text
         # Password button URL should carry next.
@@ -451,7 +429,7 @@ class TestUnauthenticatedHtmlRedirects:
             "app.auth.providers.google.is_available",
             lambda: True,
         )
-        resp = web_client.get("/login?next=/catalog")
+        resp = web_client.get("/_legacy/login?next=/catalog")
         assert resp.status_code == 200
         body = resp.text
         assert "/auth/google/login?next=%2Fcatalog" in body, (
@@ -465,7 +443,7 @@ class TestUnauthenticatedHtmlRedirects:
         # Email is opt-in-only by default (B6) — this test exercises the page
         # itself, not the default-offering policy, so name it explicitly.
         monkeypatch.setenv("AGNES_AUTH_PROVIDERS", "email,password")
-        resp = web_client.get("/login/email?next=/catalog")
+        resp = web_client.get("/_legacy/login/email?next=/catalog")
         assert resp.status_code == 200
         body = resp.text
         # The template renders <input type="hidden" name="next" value="/catalog">
@@ -476,7 +454,7 @@ class TestUnauthenticatedHtmlRedirects:
         the hidden field is rendered."""
         monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
         monkeypatch.setenv("AGNES_AUTH_PROVIDERS", "email,password")
-        resp = web_client.get("/login/email?next=//evil.example/")
+        resp = web_client.get("/_legacy/login/email?next=//evil.example/")
         assert resp.status_code == 200
         body = resp.text
         assert "evil.example" not in body
@@ -490,7 +468,7 @@ class TestUnauthenticatedHtmlRedirects:
         to lock the whole web UI out (regression)."""
         monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
         monkeypatch.setenv("AGNES_AUTH_PROVIDERS", "email,password")
-        resp = web_client.get("/login/email")
+        resp = web_client.get("/_legacy/login/email")
         assert resp.status_code == 200
         body = resp.text
         assert 'action="/auth/email/send-link/web"' in body

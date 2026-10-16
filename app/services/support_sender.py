@@ -690,6 +690,17 @@ def _guarded(what: str, ref: str, fn: Any) -> bool:
         return False
 
 
+def _warn_not_linked(issue_id: str, external_id: str, current: dict[str, Any]) -> None:
+    linked = current.get("external_key")
+    if linked:
+        advice = f"it is linked to {linked} and Agnes ignores {external_id}; close whichever one is not in use"
+    elif current.get("status") == "resolved":
+        advice = f"it was resolved locally while it was being filed and Agnes will not apply its updates; close {external_id}"
+    else:
+        advice = f"the report changed while it was being filed; check whether {external_id} is needed"
+    logger.warning("issue %s was not linked to %s, which the tracker created: %s", issue_id, external_id, advice)
+
+
 def _deliver_report(issue_id: str) -> bool:
     """File one report if it still needs filing. Safe to call twice.
 
@@ -773,17 +784,8 @@ def _deliver_report(issue_id: str) -> bool:
             current = repo.get(issue_id) or {}
             if current.get("external_key") == result.external_id:
                 return True
-            resolved_here = current.get("status") == "resolved" and current.get("external_key") is None
-            logger.warning(
-                "issue %s was not linked to %s, which the tracker created: %s. Close %s there.",
-                issue_id,
-                result.external_id,
-                "it was resolved locally while it was being filed, and Agnes will not apply that ticket's updates"
-                if resolved_here
-                else "the report changed while it was being filed",
-                result.external_id,
-            )
-            return False
+            _warn_not_linked(issue_id, result.external_id, current)
+            return bool(current.get("external_key"))
         from src.audit_helpers import log_safe
 
         log_safe(
@@ -1650,12 +1652,20 @@ _FETCH_GIVE_UP_ATTEMPTS = 17
 _FETCH_GAVE_UP_ERROR = f"not fetched: {_FETCH_GIVE_UP_ATTEMPTS} attempts failed, so the instance stopped trying"
 
 
+def _stamp_attachment(repo: Any, attachment_id: str, error: str) -> bool:
+    if repo.mark_attachment_error(attachment_id, error=error):
+        return True
+    logger.info("support attachment %s was stored by another fetch; it is not stamped", attachment_id)
+    return False
+
+
 def _back_off_attachment(repo: Any, attachment_id: str, *, file_fault: bool) -> None:
     attempts, faults = repo.record_failed_attachment_fetch(
         attachment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS, file_fault=file_fault
     )
     if faults >= _FETCH_GIVE_UP_ATTEMPTS:
-        repo.mark_attachment_error(attachment_id, error=_FETCH_GAVE_UP_ERROR)
+        if not _stamp_attachment(repo, attachment_id, _FETCH_GAVE_UP_ERROR):
+            return
         logger.error(
             "support attachment %s failed %d times (%d of them its own); giving up, it is stamped and not fetched again",
             attachment_id,
@@ -1700,7 +1710,7 @@ def _fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> 
             "than retrying a value that cannot become valid",
             attachment_id,
         )
-        repo.mark_attachment_error(attachment_id, error="unusable attachment id from support intake")
+        _stamp_attachment(repo, attachment_id, "unusable attachment id from support intake")
         return False
 
     declared = int(row.get("size_bytes") or 0)
@@ -1712,9 +1722,7 @@ def _fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> 
             declared,
             _MAX_FETCH_BYTES,
         )
-        repo.mark_attachment_error(
-            attachment_id, error=f"{declared} bytes is over the {_MAX_FETCH_BYTES} byte fetch limit"
-        )
+        _stamp_attachment(repo, attachment_id, f"{declared} bytes is over the {_MAX_FETCH_BYTES} byte fetch limit")
         return False
 
     try:
@@ -1722,7 +1730,7 @@ def _fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> 
             received = _receive_attachment(row, out, declared, deadline)
     except _FetchStopped as stopped:
         if stopped.stamp is not None:
-            repo.mark_attachment_error(attachment_id, error=stopped.stamp)
+            _stamp_attachment(repo, attachment_id, stopped.stamp)
         elif stopped.backoff:
             _back_off_attachment(repo, attachment_id, file_fault=stopped.file_fault)
         return False

@@ -106,7 +106,10 @@ function KnowledgeDigestsRoute() {
       if (claim === openRequest.current) setEditOpen(false)
       void invalidate()
     },
-    onError: (e: Error) => toast('Save failed: ' + e.message, 'error'),
+    meta: { errorShownInline: true },
+    onError: (e: Error, { claim }: SaveRequest) => {
+      if (claim !== openRequest.current) toast('Save failed: ' + e.message, 'error')
+    },
   })
 
   const remove = useMutation({
@@ -125,19 +128,8 @@ function KnowledgeDigestsRoute() {
     onError: (e: Error) => toast('Delete failed: ' + e.message, 'error'),
   })
 
-  // Same order as the legacy `saveDigest()`: title → instructions → (create only) slug.
-  const onSave = (raw: DigestFormValues) => {
-    const values = {
-      ...raw,
-      title: raw.title.trim(),
-      slug: raw.slug.trim(),
-      instructions: raw.instructions.trim(),
-    }
-    if (!values.title) return toast('Title is required', 'error')
-    if (!values.instructions) return toast('Instructions are required', 'error')
-    if (!editing && !values.slug) return toast('Slug is required', 'error')
-    save.mutate({ values, target: editing, claim: openRequest.current })
-  }
+  const onSave = (values: DigestFormValues) =>
+    save.mutateAsync({ values, target: editing, claim: openRequest.current })
 
   const openCreate = () => {
     openRequest.current += 1

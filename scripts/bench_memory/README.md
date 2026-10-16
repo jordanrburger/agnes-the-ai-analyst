@@ -11,7 +11,7 @@ Everything runs on one laptop: no tunnel, no hosted sandbox, no shared instance,
 | `a0` no memory | nothing |
 | `a1` full context | the whole history, every session dated |
 | `a2` raw-turn RAG | the 10 best-matching raw turns (BM25, lexical only), dated |
-| `b1` Memory Notes, neutral relay | the `agnes_memory.md` a fresh session of that user receives, after every session was relayed to the user's default agent as one real one-shot `/responses` turn |
+| `b1` Memory Notes, neutral relay | the `agnes_memory.md` a fresh session of that user receives, after every session was relayed to the user's default agent as one real one-shot `/responses` turn. It is read through the engine's own delivery path (`app/api/kai.py` `_user_memory_agent` and `_user_memory_members`), gates included; a gate that refuses stops the run rather than scoring an empty notebook. Each note's `created_at` is backdated to the date of the session that wrote it, so once the notebook shows saved dates (M8, #4247) they match the conversation, not the run |
 | `b1i` Memory Notes, instructed relay | the same, each relay ending "Keep anything worth remembering about me." A diagnostic ceiling for the write path, never a headline |
 | `b2` Memory Notes, automatic capture | the same `agnes_memory.md`, after every session was uploaded as a Claude Code session (one user turn per dialogue line, each carrying the relay's framing) and session analysis captured personal notes from it; the notes that waited are approved after each session, so B2 measures what capture wrote, not who approved it. Session analysis reads only uploaded sessions on the bench instance, so B1's chat relays never feed it |
 | `b1e2e` end-to-end | the question asked to the same agent through `/responses`, its own model and tools; reported beside the headline, never pooled with it |
@@ -21,7 +21,9 @@ Everything runs on one laptop: no tunnel, no hosted sandbox, no shared instance,
 Judges:
 - **LongMemEval:** the official per-type prompts, verbatim (`xiaowu0162/LongMemEval@9e0b455f`).
 - **LoCoMo, categories 1–4:** the official token F1 (`snap-research/locomo@3eb6f2c5`), plus the Mem0-paper J judge
-  as reproduced in `getzep/zep-papers@4434662f`.
+  as reproduced in `getzep/zep-papers@4434662f`, plus a **Strict** column: the same answers judged with LongMemEval's
+  "contains the correct answer" prompt. J is generous by design ("as long as it touches on the same topic"); the gap
+  between the two columns shows how much of a score is leniency.
 - **LoCoMo category 5 (adversarial):** scored separately with LongMemEval's abstention prompt, never in the headline.
 - **Judge model:** `claude-opus-5-5`. The spec's `gpt-4o-2024-08-06` needs an OpenAI key, so pass `--judge-model` to
   change it.
@@ -80,7 +82,9 @@ Measured from a clean shell on 2026-10-10 (fresh worktree, `env -i`, M-series Ma
 ## What the report holds
 
 `bench.md` and `bench.json` are written to `.bench-runs/<tier>/`. They contain:
-- per dataset and per arm: the headline accuracy with a 95% bootstrap interval, F1, and mean context size;
+- per dataset and per arm: the headline accuracy with a 95% bootstrap interval, the Strict judge's accuracy beside it
+  (LoCoMo), F1, and mean context size. The interval resamples conversations, since questions about one conversation
+  share its notebook; a tier with one conversation (`regression`, `dev`) resamples questions;
 - per category or question type;
 - the LoCoMo owner/partner split, which separates questions about the notebook's owner from questions about the
   other speaker;
@@ -99,6 +103,23 @@ Cost:
 
 Per-question rows are in `<arm>/judged.jsonl`. Notebooks are frozen per item at
 `<arm>/items/<dataset>/<item>/notebook.md`, with `ingest.jsonl` beside them.
+
+## Before a paid run: audit the judges
+
+Run this on an earlier run's verdicts (a `dev` run is enough) before asking for the budget of a `regression`,
+`prepublication` or `publication` run. It makes no model calls.
+
+1. `python -m scripts.bench_memory.audit sample --run-dir .bench-runs/<tier-or-dev-run>` writes
+   `audit/sheet.csv`: 50 LoCoMo category 1–4 verdicts (`--n` to change), half of them answers where J and Strict
+   disagree when the run has that many, drawn with a fixed seed. The sheet shows the question, the gold answer and the
+   response, never the judges' labels; those are in `audit/key.jsonl`.
+2. A person fills the `human` column with `c` (correct) or `w` (wrong), judging the response against the gold answer
+   only, and may add a `note`. Do not open `key.jsonl` first.
+3. `python -m scripts.bench_memory.audit score --run-dir <same>` writes `audit/audit.md`: for each judge, how often it
+   agrees with the auditor, how many wrong answers it accepted, and how many right ones it rejected.
+
+Put the table in the budget request. If J accepts several wrong answers that Strict rejects, read the Strict column
+as the headline's check, not J alone.
 
 ## What the stack is
 

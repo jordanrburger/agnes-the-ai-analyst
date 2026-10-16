@@ -81,8 +81,13 @@ class TestSeedDefaultMcpSourceGrants:
         assert len(grants) == 1
 
     def test_no_op_on_empty_registry(self, system_conn):
-        # Must not raise when there are no mcp sources at all.
+        from src.repositories import mcp_sources_repo, resource_grants_repo
+
+        assert mcp_sources_repo().list_all() == []
+
         seed_default_mcp_source_grants()
+
+        assert resource_grants_repo().list_all(resource_type="mcp_source") == []
 
     def test_seeds_every_ungranted_source_in_one_sweep(self, system_conn):
         _create_source(system_conn, "src_d1")

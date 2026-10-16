@@ -42,6 +42,17 @@ export const TallScreenshot: Story = {
   },
 }
 
+export const LazyWithDimensions: Story = {
+  args: {
+    src: picture(1600, 900),
+    alt: 'Dashboard overview',
+    width: 1600,
+    height: 900,
+    loading: 'lazy',
+    style: { maxWidth: '100%', height: 'auto' },
+  },
+}
+
 export const SmallerThanTheScreen: Story = {
   args: { src: picture(120, 80), alt: 'small.png' },
 }

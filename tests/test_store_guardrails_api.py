@@ -14,12 +14,34 @@ def test_guardrails_requires_a_signed_in_caller(seeded_app):
 def test_guardrails_reports_the_defaults(seeded_app):
     r = seeded_app["client"].get("/api/store/guardrails", headers=_headers(seeded_app))
     assert r.status_code == 200, r.text
-    assert r.json() == {
+    body = r.json()
+    assert {
+        k: body[k]
+        for k in ("min_description_chars", "min_command_description_chars", "min_distinct_words", "min_body_chars")
+    } == {
         "min_description_chars": 60,
         "min_command_description_chars": 25,
         "min_distinct_words": 5,
         "min_body_chars": 200,
     }
+
+
+def test_guardrails_carries_what_the_upload_form_previews(seeded_app):
+    body = seeded_app["client"].get("/api/store/guardrails", headers=_headers(seeded_app)).json()
+    assert body["owner_username"] == "analyst"
+    assert body["title_acronyms"]["api"] == "API"
+
+
+def test_guardrails_reports_llm_review_only_when_enabled_and_ready(seeded_app, monkeypatch):
+    monkeypatch.setattr(instance_config, "get_guardrails_enabled", lambda: True)
+    monkeypatch.setattr(instance_config, "get_guardrails_llm_provider_ready", lambda: False)
+    body = seeded_app["client"].get("/api/store/guardrails", headers=_headers(seeded_app)).json()
+    assert (body["guardrails_enabled"], body["llm_review_ready"]) == (True, False)
+
+    monkeypatch.setattr(instance_config, "get_guardrails_enabled", lambda: False)
+    monkeypatch.setattr(instance_config, "get_guardrails_llm_provider_ready", lambda: True)
+    body = seeded_app["client"].get("/api/store/guardrails", headers=_headers(seeded_app)).json()
+    assert (body["guardrails_enabled"], body["llm_review_ready"]) == (False, False)
 
 
 def test_guardrails_follows_the_instance_config_on_every_call(seeded_app, monkeypatch):

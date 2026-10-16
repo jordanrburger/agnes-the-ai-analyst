@@ -273,6 +273,7 @@ export function asideSections(d: StoreSubmissionDetailResponse): DetailSection[]
     {
       id: 'subdet-reference',
       title: 'Reference',
+      frame: true,
       body: <FactList facts={referenceFacts(d)} />,
     },
   ]

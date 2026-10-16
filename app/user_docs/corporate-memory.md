@@ -69,7 +69,7 @@ To get a fact into corporate memory, state it in a chat conversation. That is ho
 
 If you want a fact shared, you can suggest it yourself while you chat: when the line under an answer reads **Remember for everyone**, press **Suggest for everyone**. The fact goes to your organization's reviewers as a proposal, usually within minutes, and nobody receives it until a reviewer approves it. See [What the chat remembers about you](/documentation/chat-memory).
 
-Memory items are checked again over time. Each item's checks are re-run every couple of weeks, and sooner after a reviewer reworded it or a note supporting it was withdrawn. When an item's check stops passing, or nobody has used an item for a long time, reviewers receive a proposal to update or retire it. Nothing changes until a reviewer decides.
+Memory items are checked again over time. Each item's checks are re-run every couple of weeks, and sooner after a reviewer reworded it or a note supporting it was withdrawn. When an item's check stops passing, or nobody has used an item for a long time, reviewers receive a proposal to update or retire it. When {{ brand }} reads past conversations again with an improved reading, a lesson it no longer finds in a conversation stops counting as support for its proposal, and if that lesson was all that supported an item, reviewers receive a proposal to retire it. Nothing changes until a reviewer decides.
 
 If your organization also uses Kai with the same Keboola project, the notes a Kai admin approved arrive in {{ brand }} as proposals for review. Nobody receives one until a reviewer approves it, unless an administrator has chosen to trust notes Kai already approved, which takes effect only once {{ brand }} can check them. If a note is deleted or edited in Kai, {{ brand }} proposes retiring the knowledge it supported, or reverting it to its earlier wording, and only when nothing else supports it. A reviewer decides.
 
@@ -101,7 +101,7 @@ If you work with the {{ brand }} CLI (see [The {{ brand }} CLI and Claude Code](
 - `agnes search "<words>"` searches documents, knowledge, metrics, glossary terms and tables in one go.
 - {{ brand }} counts which memory items your Claude Code sessions used, so reviewers can see whether an item helps. `agnes pull` remembers which items it wrote, and `agnes push` sends that list with each session it uploads. A knowledge search inside a Claude Code session, through `agnes search` or the agent's `knowledge_search` tool, also records the items it found for that session. Only item ids are recorded, never your messages, and only items you can still receive count.
 - `agnes memory items list` shows the memory items you receive. `agnes memory items dismiss <id>` and `restore <id>` change what reaches you, and `agnes memory items report <id> --note "<what is wrong>"` reports a problem to a reviewer.
-- Type `/agnes-private` in a Claude Code session to keep that session's transcript from being uploaded. It also removes any copy of that session that was already uploaded.
+- Type `/agnes-private` in a Claude Code session to keep that session's transcript from being uploaded. It also removes any copy of that session that was already uploaded, and erases its content from live session telemetry.
 
 ### For admins and curators
 

@@ -1015,7 +1015,7 @@ def test_test_mode_requires_configured(sso_pg, monkeypatch):
 
 def test_login_page_offers_sso_button_with_display_name(sso_pg):
     client, _ = sso_pg
-    page = client.get("/login").text
+    page = client.get("/_legacy/login").text
     assert "Sign in with Fabrikam" in page
     assert "/auth/sso/login" in page
 
@@ -1025,7 +1025,7 @@ def test_login_page_hides_button_when_disabled(sso_pg):
     from src.repositories import sso_config_repo
 
     sso_config_repo().set_enabled(False, updated_by="admin1")
-    page = client.get("/login").text
+    page = client.get("/_legacy/login").text
     assert "Sign in with Fabrikam" not in page
 
 
@@ -1041,7 +1041,7 @@ def test_login_page_escapes_display_name(sso_pg):
         enabled=True,
         updated_by="admin1",
     )
-    page = client.get("/login").text
+    page = client.get("/_legacy/login").text
     assert "<script>alert(1)</script>" not in page
     assert "&lt;script&gt;" in page
 
@@ -1059,7 +1059,7 @@ def test_login_page_renders_sso_error_copy(sso_pg):
         "sso_email_unverified",
         "sso_identity_conflict",
     ):
-        page = client.get(f"/login?error={code}").text
+        page = client.get(f"/_legacy/login?error={code}").text
         assert 'role="alert"' in page, code
 
 

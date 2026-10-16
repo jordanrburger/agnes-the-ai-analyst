@@ -142,20 +142,6 @@ def test_a_number_the_excerpt_does_not_contain_drops_the_signal():
     assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
 
 
-def test_a_thousands_suffix_in_the_excerpt_supports_the_spelled_out_amount():
-    messages = (
-        Message("assistant", "The draft uses a fee of $50,000."),
-        Message("user", "No, for the four-week offering the fee should be 110k."),
-    )
-    ref = KnowledgeSignalRef("user_corrected", "fee of the four-week offering", (1,))
-    payload = dict(
-        GOOD,
-        statement="The four-week offering's fee is $110,000.",
-        evidence_quote="the fee should be 110k",
-    )
-    assert run_signal_pass(_record(messages), ref, 0, Fake(payload)) is not None
-
-
 def _number_check(statement, evidence):
     messages = (Message("user", f"For the record, {evidence}"),)
     ref = KnowledgeSignalRef("user_taught", "a figure", (0,))
@@ -183,6 +169,7 @@ def test_a_changed_figure_drops_the_signal(statement, evidence):
     [
         ("The margin changed by -20% last quarter.", "the margin changed by -20% last quarter"),
         ("The four-week offering's fee is $110k.", "the four-week offering's fee is $110,000"),
+        ("The four-week offering's fee is $110,000.", "the four-week offering's fee should be 110k"),
         ("The target billability rate is 12.5%.", "the target billability rate is 12,5%"),
         ("Allocations run between 100 and 125 hours.", "allocations run 100-125 hours"),
         ("Rows dated before 2020-01-01 are placeholders.", "rows dated before 2020-01-01 are placeholders"),

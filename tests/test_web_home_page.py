@@ -187,53 +187,6 @@ def test_home_reads_onboarded_through_repo_factory_not_raw_duckdb(fresh_db, monk
     assert 'class="install-block"' not in resp.text
 
 
-# ── GWS Email-admin button render tests (admin_email knob coverage) ────────
-
-
-def test_home_no_longer_shows_email_admin_button(fresh_db, monkeypatch):
-    """The Email-admin mailto CTA used to live inside the /home GWS
-    connector tile. With the dedicated `<details data-section="connectors">`
-    block removed (see test_connectors_section_removed_from_home above),
-    the button has no rendering site even when admin_email is set + GWS
-    is unconfigured. The escalation path lives inside the install
-    script's GWS step now — Claude prompts the user with the admin
-    email when the connector setup hits an OAuth gating wall, so the
-    affordance moves to the surface where it's actually useful."""
-    monkeypatch.setenv("AGNES_INSTANCE_ADMIN_EMAIL", "ops@example.com")
-    monkeypatch.delenv("AGNES_GWS_CLIENT_ID", raising=False)
-    monkeypatch.delenv("AGNES_GWS_CLIENT_SECRET", raising=False)
-    from src.db import get_system_db, close_system_db
-
-    conn = get_system_db()
-    try:
-        _, sess = _make_user_and_session(conn)
-    finally:
-        conn.close()
-        close_system_db()
-    body = _client().get("/home", cookies={"access_token": sess}).text
-    assert "Email admin" not in body
-    assert "mailto:ops@example.com" not in body
-
-
-def test_home_hides_email_admin_button_when_gws_configured(fresh_db, monkeypatch):
-    """Even with admin_email set, when GWS OAuth is operator-provisioned
-    (gws_oauth.configured = True), the Email-admin CTA is redundant —
-    user can just connect. Template gates on `not gws_oauth.configured`."""
-    monkeypatch.setenv("AGNES_INSTANCE_ADMIN_EMAIL", "ops@example.com")
-    monkeypatch.setenv("AGNES_GWS_CLIENT_ID", "abc.apps.googleusercontent.com")
-    monkeypatch.setenv("AGNES_GWS_CLIENT_SECRET", "GOCSPX-secret")
-    from src.db import get_system_db, close_system_db
-
-    conn = get_system_db()
-    try:
-        _, sess = _make_user_and_session(conn)
-    finally:
-        conn.close()
-        close_system_db()
-    body = _client().get("/home", cookies={"access_token": sess}).text
-    assert "Email admin" not in body
-
-
 # `test_home_renders_connector_prompts_from_shared_module` was dropped here
 # alongside the removal of the /home `<details data-section="connectors">`
 # block. The test pinned source-of-truth parity between the home tile

@@ -120,6 +120,7 @@ CI_REASONS = frozenset({"failed_checks", "checks_timed_out"})
 CONFLICT_REASONS = frozenset({"merge_conflict"})
 BUILD_REASONS = frozenset({"invalid_merge_commit"})
 MANUAL_REASONS = frozenset({"manual"})
+QUEUE_GUARD_ACTOR = "github-actions"
 
 TEST = "test"
 CRASH = "crash"
@@ -631,6 +632,9 @@ def queue_state(events: Sequence[dict]) -> QueueState:
     if removal.reason in LANDED_REASONS:
         return QueueState("landed", removal, disabled)
     if removal.reason in MANUAL_REASONS:
+        ejection = latest_ejection(events) if removal.actor == QUEUE_GUARD_ACTOR else None
+        if ejection is not None:
+            return QueueState("ejected", ejection, disabled)
         return QueueState("removed_manually", removal, disabled)
     return QueueState("ejected", removal, disabled)
 
@@ -655,7 +659,7 @@ def entered_queue_before(events: Sequence[dict], at: datetime) -> datetime | Non
 
 def latest_ejection(events: Sequence[dict]) -> Removal | None:
     removals = [_removal(e) for e in events if e["__typename"] == "RemovedFromMergeQueueEvent"]
-    removals = [r for r in removals if r.reason not in LANDED_REASONS]
+    removals = [r for r in removals if r.reason not in LANDED_REASONS | MANUAL_REASONS]
     return max(removals, key=lambda r: r.at, default=None)
 
 
@@ -709,7 +713,7 @@ def next_action(
     if stale:
         return "review: the ejection tested an earlier head; queue the current head once Devin's review is on it"
     if state == "queued" and verdict.cls == OWN_DEFECT and attempts > 0:
-        return "dequeue: queued again on the failing head; gh pr merge <N> --disable-auto, then fix"
+        return "fix: queued again on the failing head; the queue re-entry guard takes it back out, fix it meanwhile"
     if state == "queued":
         return "none: the PR is in the queue again"
     if verdict.cls == OWN_DEFECT:

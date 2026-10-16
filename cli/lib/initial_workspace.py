@@ -741,6 +741,7 @@ def apply_override(
                 server_url=server_url,
                 template_source=status.template_source,
                 template_sha=status.template_sha,
+                reset_edits=force,
             )
             result = ExtractResult(
                 overwritten=sorted(list(upd.updated) + [name for name, _ in upd.backed_up]),

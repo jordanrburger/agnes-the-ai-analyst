@@ -34,6 +34,7 @@ import pytest
 
 from connectors.sharepoint import crawler
 from connectors.sharepoint import graph_client as gc
+from tests._wait import wait_until
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 DRIVE_DELTA = f"{GRAPH}/drives/b!drive1/root/delta"
@@ -1653,7 +1654,7 @@ class TestDoomedAfterRepeatedFailure:
         monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 0.3)
 
         def _hang(path, mime, **_kw):
-            time.sleep(2)  # far longer than the tiny budget above
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _hang)
@@ -2638,7 +2639,7 @@ class TestItemProcessingTimeoutEndToEnd:
 
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
             if Path(path).read_bytes() == b"HANG-ME":
-                time.sleep(30)
+                threading.Event().wait()
             return ConvertResult("# converted fine")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -2869,10 +2870,7 @@ class TestConvertProcessPoolRetirement:
             f.write_bytes(b"x")
             assert pool.convert(0, f, "text/plain").ok  # budget 1 -> recycles
             assert pool._procs[0] is not retiree
-            deadline = time.monotonic() + 10
-            while retiree.is_alive() and time.monotonic() < deadline:
-                time.sleep(0.05)
-            assert not retiree.is_alive(), "the retired conversion child must not outlive its slot"
+            wait_until(lambda: not retiree.is_alive(), timeout=10)
             assert retiree.exitcode is not None, "and it must be REAPED, not left a zombie"
         finally:
             pool.shutdown()
@@ -3030,7 +3028,7 @@ class TestConvertProcessPoolItemTimeout:
 
     def test_a_hung_worker_is_killed_after_the_timeout_and_counted_as_a_timeout(self, tmp_path, monkeypatch):
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
-            time.sleep(30)  # far longer than the pool's own timeout below
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3063,7 +3061,7 @@ class TestConvertProcessPoolItemTimeout:
             # from "first call on the pool" — the same reason the crash
             # tests above key off content too.
             if Path(path).read_bytes() == b"HANG-ME":
-                time.sleep(30)
+                threading.Event().wait()
             return ConvertResult("# ok")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3090,7 +3088,7 @@ class TestConvertProcessPoolItemTimeout:
         poll interval elapses."""
 
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
-            time.sleep(30)
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3280,7 +3278,7 @@ class TestConvertChildMemoryLimit:
         below for the real, Linux-only enforcement."""
 
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
-            time.sleep(30)  # never reached — the watchdog kills this child first
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3309,7 +3307,7 @@ class TestConvertChildMemoryLimit:
     def test_the_slot_recovers_via_the_spare_after_a_memory_guard_kill(self, tmp_path, monkeypatch):
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
             if Path(path).read_bytes() == b"HOG-ME":
-                time.sleep(30)
+                threading.Event().wait()
             return ConvertResult("# ok")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3338,7 +3336,7 @@ class TestConvertChildMemoryLimit:
         exactly as before the RSS watchdog existed."""
 
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
-            time.sleep(30)
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3452,7 +3450,7 @@ class TestConvertChildMemoryLimit:
 
         def _convert(path, mime, **_kw):
             _hog = bytearray(200 * 1024 * 1024)  # noqa: F841 — zero-fills, forcing real RSS growth
-            time.sleep(10)  # long enough for the parent's watchdog to notice and kill
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -6662,9 +6660,7 @@ class TestParallelOrdering:
                     # If a cTag were held until the page boundary this would
                     # time out with an empty map, which is the regression to
                     # catch.
-                    deadline = time.monotonic() + 10
-                    while len(_peek()) < 3 and time.monotonic() < deadline:
-                        time.sleep(0.01)
+                    wait_until(lambda: len(_peek()) >= 3, timeout=10)
                     observed["ctags"] = _peek()
                 return super().ingest(stable_id=stable_id, **kwargs)
 
@@ -10494,14 +10490,24 @@ class TestFinalizeRaceAndAggregation:
         assert finalize_calls == []
         assert runs.shards["er_parent1"]["shards_done"] == 1
 
-    def test_finish_shard_and_maybe_finalize_never_raises_on_a_coordination_failure(self, monkeypatch):
+    def test_finish_shard_and_maybe_finalize_never_raises_on_a_coordination_failure(self, monkeypatch, caplog):
         class BoomRepo:
             def finish_shard(self, parent_run_id):
                 raise RuntimeError("boom")
 
         monkeypatch.setattr("src.repositories.extraction_runs_repo", lambda: BoomRepo())
+        finalize_calls: list[str] = []
+        monkeypatch.setattr(
+            crawler, "_finalize_site_run", lambda connection, parent_run_id: finalize_calls.append(parent_run_id)
+        )
 
-        crawler._finish_shard_and_maybe_finalize({"id": "conn1"}, "er_parent1")  # must not raise
+        with caplog.at_level(logging.WARNING, logger=crawler.logger.name):
+            crawler._finish_shard_and_maybe_finalize({"id": "conn1"}, "er_parent1")
+
+        assert finalize_calls == []
+        warnings = [r for r in caplog.records if r.name == crawler.logger.name and "er_parent1" in r.getMessage()]
+        assert len(warnings) == 1
+        assert warnings[0].exc_info[0] is RuntimeError
 
     def test_any_failed_child_makes_the_aggregate_status_failed_and_names_the_shard(self):
         children = [

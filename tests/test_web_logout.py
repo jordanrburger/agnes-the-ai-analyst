@@ -36,7 +36,7 @@ def _cookies(seeded_app, **extra: str) -> dict[str, str]:
 
 def test_get_logout_page_renders_confirm_form_with_csrf(seeded_app):
     c = seeded_app["client"]
-    r = c.get("/auth/logout", cookies=_cookies(seeded_app), follow_redirects=False)
+    r = c.get("/_legacy/auth/logout", cookies=_cookies(seeded_app), follow_redirects=False)
     assert r.status_code == 200
     token = r.cookies.get("web_csrf")
     assert token, "GET /auth/logout must set the web_csrf cookie"
@@ -112,7 +112,7 @@ def test_post_logout_csrf_failure_does_not_clear_the_cookie(seeded_app):
 
 def test_post_logout_with_valid_csrf_clears_the_cookie_and_redirects(seeded_app):
     c = seeded_app["client"]
-    csrf = _extract_csrf(c.get("/auth/logout", cookies=_cookies(seeded_app), follow_redirects=False).text)
+    csrf = _extract_csrf(c.get("/_legacy/auth/logout", cookies=_cookies(seeded_app), follow_redirects=False).text)
 
     r = c.post(
         "/auth/logout",

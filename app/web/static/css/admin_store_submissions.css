@@ -78,8 +78,8 @@
   animation: subs-pulse 1.6s ease-in-out infinite;
 }
 @keyframes subs-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.55; }
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 0 3px var(--ds-accent-warn-bg); }
 }
 .subs-queue .badge.approved      { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
 .subs-queue .badge.overridden    { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }

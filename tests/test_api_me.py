@@ -80,7 +80,14 @@ def test_body_is_the_spec_shape(client):
         "telemetry",
     }
     assert set(body["telemetry"]) == {"required"}
-    assert set(body["features"]) == {"can_chat", "can_agent_profiles", "can_news", "password_auth", "data_apps"}
+    assert set(body["features"]) == {
+        "can_chat",
+        "can_agent_profiles",
+        "can_news",
+        "can_agnes_features",
+        "password_auth",
+        "data_apps",
+    }
     assert set(body["brand"]) == {"name", "short"}
     assert set(body["instance"]) == {"id", "web_url"}
     assert set(body["journey"]) == {"started", "completed_steps", "total_steps"}

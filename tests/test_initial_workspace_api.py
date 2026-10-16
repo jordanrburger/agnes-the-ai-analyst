@@ -191,7 +191,7 @@ def test_validate_template_tree_requires_workspace_subdir(tmp_path):
 
 def test_validate_template_tree_ignores_root_files(tmp_path):
     """Files OUTSIDE workspace/ (README, CI configs) are silently ignored."""
-    from src.initial_workspace import validate_template_tree
+    from src.initial_workspace import TemplateValidationError, validate_template_tree
 
     root = tmp_path / "tree"
     workspace = root / "workspace"
@@ -205,8 +205,11 @@ def test_validate_template_tree_ignores_root_files(tmp_path):
     # Even a "reserved" path at REPO ROOT is fine — only workspace/ scope matters
     (root / ".claude").mkdir(exist_ok=True)
     (root / ".claude" / "init-complete").write_text("not in workspace/\n", encoding="utf-8")
-    # Should NOT raise
     validate_template_tree(root)
+    (workspace / ".claude").mkdir()
+    (workspace / ".claude" / "init-complete").write_text("in workspace/\n", encoding="utf-8")
+    with pytest.raises(TemplateValidationError):
+        validate_template_tree(root)
 
 
 def test_sync_template_rejects_repo_without_workspace_subdir(clean_env, tmp_path):
@@ -1197,20 +1200,6 @@ def test_admin_initial_workspace_page_denies_non_admin(web_client):
     headers = _make_user(web_client)
     r = web_client.get("/admin/initial-workspace", headers=headers, follow_redirects=False)
     assert r.status_code in (302, 303, 307, 403), r.status_code
-
-
-def test_server_config_still_renders_after_iw_relocation(web_client):
-    """Regression guard: deleting the IW markup/JS/harness hooks from
-    /admin/server-config must not break its render, and it must leave a
-    working cross-link to the new page."""
-    headers = _make_admin(web_client)
-    r = web_client.get("/admin/server-config/classic", headers=headers)
-    assert r.status_code == 200, r.text
-    # The heavy IW lifecycle JS is gone …
-    assert "const IW_API" not in r.text
-    assert "function iwLoad" not in r.text
-    # … but the stub anchor + cross-link to the new page remain.
-    assert "/admin/initial-workspace" in r.text
 
 
 def test_nav_has_initial_workspace_link():

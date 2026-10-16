@@ -57,7 +57,13 @@ export interface TextLimits {
 export type FileAccept = Record<string, string[]>
 
 export type FormField =
-  | (FieldBase & TextLimits & { kind: 'text'; required?: boolean; placeholder?: string })
+  | (FieldBase &
+      TextLimits & {
+        kind: 'text'
+        required?: boolean
+        placeholder?: string
+        type?: 'email'
+      })
   | (FieldBase & { kind: 'number'; required?: boolean; min?: number; max?: number })
   | (FieldBase &
       TextLimits & {
@@ -92,7 +98,7 @@ export type FormField =
       compareLabel?: string
       tools?: CodeTool[]
     })
-  | (FieldBase & { kind: 'readonly'; value: ComputedNode })
+  | (FieldBase & { kind: 'readonly'; value: ComputedNode; autoComplete?: 'username' })
 
 export interface FieldAction {
   label: string
@@ -180,6 +186,7 @@ export interface FormPageProps<T> {
   tabs?: FormPageTabs<T>
   loading: ReactNode
   failed?: ReactNode
+  width?: 'narrow'
   children?: ReactNode
 }
 
@@ -191,15 +198,22 @@ function ReadonlyRow({
   label,
   value,
   help,
+  name,
+  autoComplete,
 }: {
   label: string
   value: ReactNode
   help?: ReactNode
+  name?: string
+  autoComplete?: 'username'
 }) {
   return (
     <div className="form-page__readonly" role="group" aria-label={label}>
       <span className="form-page__readonly-label">{label}</span>
       <div className="form-page__readonly-value">{value}</div>
+      {autoComplete && typeof value === 'string' && (
+        <input type="text" hidden readOnly name={name} value={value} autoComplete={autoComplete} />
+      )}
       {help && <p className="form-page__readonly-help">{help}</p>}
     </div>
   )
@@ -447,7 +461,15 @@ function FieldControl({
 }) {
   const help = resolve(spec.help, values)
   if (spec.kind === 'readonly') {
-    return <ReadonlyRow label={spec.label} value={resolve(spec.value, values)} help={help} />
+    return (
+      <ReadonlyRow
+        label={spec.label}
+        value={resolve(spec.value, values)}
+        help={help}
+        name={spec.name}
+        autoComplete={spec.autoComplete}
+      />
+    )
   }
   if (spec.kind === 'secret' && spec.state === 'pinned') {
     return <ReadonlyRow label={spec.label} value={spec.pinned ?? 'Set on the server'} help={help} />
@@ -473,6 +495,7 @@ function FieldControl({
                 help={help}
                 required={spec.required}
                 placeholder={spec.placeholder}
+                type={spec.type}
                 action={
                   spec.maxLength !== undefined && (
                     <LengthCounter value={field.state.value} max={spec.maxLength} />
@@ -968,6 +991,7 @@ export function FormPage<T>({
   tabs,
   loading,
   failed,
+  width,
   children,
 }: FormPageProps<T>) {
   const { dirty, onDirtyChange } = useDirtySections()
@@ -999,7 +1023,7 @@ export function FormPage<T>({
   )
   return (
     <>
-      <div className="form-page">
+      <div className={width ? `form-page form-page--${width}` : 'form-page'}>
         <PageHeader {...header(data)} />
         {notes?.(data)}
         {tabs ? (
