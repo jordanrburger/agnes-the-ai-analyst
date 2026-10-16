@@ -84,17 +84,20 @@ def test_history_pages_back_to_the_oldest_message(world):
         chat_message_repo().append_message(session_id=session.id, role="user", content=f"m{index}")
 
     url = f"/api/v1/sessions/{session.id}"
-    first = world.client.get(url, params={"limit": 2}, headers=_auth(world.grantee_token)).json()
+    headers = _auth(world.grantee_token)
+    first = world.client.get(url, params={"direction": "backward", "limit": 2}, headers=headers).json()
     second = world.client.get(
-        url, params={"limit": 2, "before": first["next_before"]}, headers=_auth(world.grantee_token)
+        url, params={"direction": "backward", "limit": 2, "cursor": first["next_cursor"]}, headers=headers
     ).json()
     last = world.client.get(
-        url, params={"limit": 2, "before": second["next_before"]}, headers=_auth(world.grantee_token)
+        url, params={"direction": "backward", "limit": 2, "cursor": second["next_cursor"]}, headers=headers
     ).json()
+    everything = world.client.get(url, headers=headers).json()
 
-    assert [m["content"] for m in first["messages"]] == ["m3", "m4"] and first["has_more"]
-    assert [m["content"] for m in second["messages"]] == ["m1", "m2"] and second["has_more"]
-    assert [m["content"] for m in last["messages"]] == ["m0"] and not last["has_more"]
+    assert [m["content"] for m in first["messages"]] == ["m3", "m4"]
+    assert [m["content"] for m in second["messages"]] == ["m1", "m2"]
+    assert [m["content"] for m in last["messages"]] == ["m0"] and last["next_cursor"] is None
+    assert [m["content"] for m in everything["messages"]] == ["m0", "m1", "m2", "m3", "m4"]
 
 
 def test_agent_post_with_the_same_key_is_stored_once(world):

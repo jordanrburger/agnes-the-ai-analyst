@@ -82,7 +82,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -981,6 +981,8 @@ async def post_session_message(
         finally:
             await _release_lease()
         reason = str(exc)
+        if reason == "agent_access_revoked":
+            raise HTTPException(status_code=404, detail={"code": "session_not_found"}) from exc
         if reason in SENDER_LIMIT_REASONS:
             status = 422 if reason == "message_too_long" else 429
             raise HTTPException(status_code=status, detail={"code": reason}) from exc
@@ -1159,46 +1161,49 @@ async def answer_session_question(
 
 @router.get("/sessions/{session_id}")
 async def get_session(
-    before: str | None = Query(None),
+    cursor: str | None = Query(None),
+    direction: Literal["forward", "backward"] = Query("forward"),
     limit: int | None = Query(None, ge=1, le=MAX_PAGE_SIZE),
     principal: SessionRuntimePrincipal = Depends(require_session_principal),
 ) -> dict:
+    """The session and its messages. By default the whole history, oldest first,
+    as before. ``direction=backward`` returns the newest ``limit`` messages
+    instead (oldest first within the page) plus ``next_cursor``, which names
+    the page just older and is null at the start of the conversation; pass it
+    back as ``cursor``. Backward paging needs a Postgres app-state backend."""
     session = principal.session
-    paged = is_main_conversation(session) or before is not None or limit is not None
-    has_more = False
-    if paged:
-        from app.cursor import raise_invalid_cursor
-        from src.repositories import agent_conversation_repo
-
-        try:
-            msgs, has_more = await asyncio.to_thread(
-                agent_conversation_repo().list_messages_before,
-                session.id,
-                before_id=before,
-                limit=limit or DEFAULT_PAGE_SIZE,
-            )
-        except LookupError:
-            raise_invalid_cursor()
-    else:
-        msgs = chat_message_repo().list_messages(session.id)
     body: dict[str, Any] = {
         "session_id": session.id,
         "agent_id": session.agent_id,
         "state": "archived" if session.archived else "active",
-        "messages": [
-            {
-                "id": m.id,
-                "role": m.role,
-                "content": m.content,
-                "tool_calls": m.tool_calls,
-                "created_at": m.created_at.isoformat(),
-            }
-            for m in msgs
-        ],
     }
-    if paged:
-        body["has_more"] = has_more
-        body["next_before"] = msgs[0].id if has_more and msgs else None
+    if direction == "backward":
+        from app.cursor import decode_id_cursor, encode_id_cursor, raise_invalid_cursor
+        from src.repositories import agent_conversation_repo
+
+        try:
+            before_id = decode_id_cursor(cursor, scope=session.id) if cursor else None
+            msgs, more = await asyncio.to_thread(
+                agent_conversation_repo().list_messages_before,
+                session.id,
+                before_id=before_id,
+                limit=limit or DEFAULT_PAGE_SIZE,
+            )
+        except (ValueError, LookupError):
+            raise_invalid_cursor()
+        body["next_cursor"] = encode_id_cursor(msgs[0].id, scope=session.id) if more and msgs else None
+    else:
+        msgs = chat_message_repo().list_messages(session.id)
+    body["messages"] = [
+        {
+            "id": m.id,
+            "role": m.role,
+            "content": m.content,
+            "tool_calls": m.tool_calls,
+            "created_at": m.created_at.isoformat(),
+        }
+        for m in msgs
+    ]
     return body
 
 

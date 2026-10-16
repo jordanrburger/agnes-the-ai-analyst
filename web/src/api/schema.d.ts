@@ -15710,6 +15710,13 @@ export interface paths {
          *     repository read per page instead of re-reading the thread each time;
          *     `ChatRepository.list_messages`' own 500-row default never bounds it,
          *     because each page asks for exactly `limit + 1`.
+         *
+         *     ``direction=backward`` selects from the newest end instead, in the same
+         *     envelope: the page holds the newest ``limit`` messages (oldest first
+         *     within the page) and ``next_cursor`` names the page just older, or is
+         *     null at the start of the conversation. It needs a Postgres app-state
+         *     backend. A main conversation read without ``limit``/``cursor``/
+         *     ``direction`` returns the historical bare array like any other.
          */
         get: operations["list_messages_api_chat_sessions__chat_id__messages_get"];
         put?: never;
@@ -26500,7 +26507,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Session */
+        /**
+         * Get Session
+         * @description The session and its messages. By default the whole history, oldest first,
+         *     as before. ``direction=backward`` returns the newest ``limit`` messages
+         *     instead (oldest first within the page) plus ``next_cursor``, which names
+         *     the page just older and is null at the start of the conversation; pass it
+         *     back as ``cursor``. Backward paging needs a Postgres app-state backend.
+         */
         get: operations["get_session_api_v1_sessions__session_id__get"];
         put?: never;
         post?: never;
@@ -88311,7 +88325,7 @@ export interface operations {
                 after_id?: string | null;
                 limit?: number | null;
                 cursor?: string | null;
-                before?: string | null;
+                direction?: "forward" | "backward";
             };
             header?: {
                 authorization?: string | null;
@@ -110771,7 +110785,8 @@ export interface operations {
     get_session_api_v1_sessions__session_id__get: {
         parameters: {
             query?: {
-                before?: string | null;
+                cursor?: string | null;
+                direction?: "forward" | "backward";
                 limit?: number | null;
             };
             header?: {

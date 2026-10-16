@@ -71,6 +71,22 @@ class AgentConversationPgRepository:
             )
         return _row_to_session(row) if row else None
 
+    def list_main_for_user(self, user_email: str) -> list[tuple[ChatSession, bool]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions WHERE user_email = :user_email AND agent_thread = 'main' "
+                        "ORDER BY COALESCE(last_message_at, started_at) DESC, id DESC"
+                    ),
+                    {"user_email": user_email},
+                )
+                .mappings()
+                .all()
+            )
+        sessions = [_row_to_session(r) for r in rows]
+        return [(session, session.thread_agent_post_seq > session.thread_read_seq) for session in sessions]
+
     def ensure_main(
         self,
         *,
@@ -112,6 +128,16 @@ class AgentConversationPgRepository:
                     "WHERE id = :id AND agent_thread = 'main'"
                 ),
                 {"now": datetime.now(UTC), "base": int(token_base), "id": session_id},
+            )
+
+    def mark_segment_due(self, session_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET thread_segment_started_at = NULL "
+                    "WHERE id = :id AND agent_thread = 'main'"
+                ),
+                {"id": session_id},
             )
 
     def mark_read(self, session_id: str, seq: int) -> int:

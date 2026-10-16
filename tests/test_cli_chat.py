@@ -454,7 +454,7 @@ class TestTruncatedStream:
         assert "(no answer)" not in result.output
         # The session is only cleaned up on the deliberate /exit, not
         # mid-loop because of the truncated turn.
-        assert mock_post.call_args_list[1].args[0] == "/api/v1/agents/myagent/sessions"
+        assert "/api/v1/agents/myagent/sessions" in [c.args[0] for c in mock_post.call_args_list]
         assert mock_delete.call_args.args[0] == "/api/v1/sessions/sess-1"
 
 
@@ -487,7 +487,7 @@ class TestTransportErrorSurvival:
         assert call_count["n"] == 2
         # Session created once and only deleted on the deliberate /exit —
         # not torn down by the mid-conversation transport blip.
-        assert mock_post.call_args_list[1].args[0] == "/api/v1/agents/myagent/sessions"
+        assert "/api/v1/agents/myagent/sessions" in [c.args[0] for c in mock_post.call_args_list]
         assert mock_delete.call_args.args[0] == "/api/v1/sessions/sess-1"
 
     def test_once_transport_error_exits_nonzero_and_keeps_the_session(self):
@@ -562,7 +562,7 @@ class TestAgentEscapeHatch:
             result = runner.invoke(app, ["chat", "--agent", "skills", "--once", "hi"])
 
         assert result.exit_code == 0
-        assert mock_post.call_args_list[1].args[0] == "/api/v1/agents/skills/sessions"
+        assert "/api/v1/agents/skills/sessions" in [c.args[0] for c in mock_post.call_args_list]
 
 
 #: The sandbox workspace prompt asks the agent to end every answer with a
