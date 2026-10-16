@@ -192,7 +192,7 @@ Postgres app-state backend.
 **Queued runs have a start deadline.** Background, scheduled and triggered
 runs wait in a queue. One still waiting 15 minutes after it was accepted is
 not started and fails with `start_deadline_passed` (an admin can change the
-deadline in Server configuration).
+deadline in Instance settings).
 
 **Durable runs.** With `agent_job_durable_runs` on, runs from the agent API,
 schedules, triggers and artifact watches become durable `agent_run` jobs that
@@ -217,9 +217,9 @@ run executes as the agent's owner.
 |---|---|---|---|
 | Agents | `agent_profiles` (on) | Operator only (`editable=False`, restart) | — |
 | Inbound triggers | `agent_inbound_triggers` (off) | Operator only (`editable=False`; `instance.yaml` `agents.inbound_triggers.enabled`) | Postgres |
-| Durable runs | `agent_job_durable_runs` (off) | Admin, Server configuration | Postgres, chat on |
-| Stop a run | `agent_run_cancel` (off) | Admin, Server configuration | Postgres |
-| Voice calls | `voice_calls` (off) | Admin, Server configuration | Postgres, voice secrets |
+| Durable runs | `agent_job_durable_runs` (off) | Admin, Instance settings | Postgres, chat on |
+| Stop a run | `agent_run_cancel` (off) | Admin, Instance settings | Postgres |
+| Voice calls | `voice_calls` (off) | Admin, Instance settings | Postgres, voice secrets |
 
 ## Build on it {#build}
 

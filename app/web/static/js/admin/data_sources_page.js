@@ -2360,7 +2360,7 @@ async function importKeboolaConnection(id) {
   }
   if (!row.token_env_allowlisted) {
     showToast(
-      "This instance's configured token_env isn't on the credential allowlist — use Instance settings to add it via AGNES_CONFIG_SECRET_ENVS, or connect a new project from “+ Add data source” instead.",
+      "This instance's configured token_env isn't on the credential allowlist — add the name to AGNES_CONFIG_SECRET_ENVS on the server, or connect a new project from “+ Add data source” instead.",
       false,
     );
     return;
