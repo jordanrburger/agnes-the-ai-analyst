@@ -52,16 +52,17 @@ backlog before filing, and it showed:
 The sweep done right looks like #3993: PR #4008 fixed every template and made
 the macro refuse the bad input, so the next sibling cannot appear.
 
-## Files this skill reads, and what to do while they are missing
+## Files this skill reads
 
-| File | Added by | If it is not on `main` yet |
-|---|---|---|
-| `.github/backlog/rules.yml` | #4146 | Use the templates in Step 7 as the rule set and say in the report "linted by hand, rules.yml not on main yet (#4146)". |
-| `.github/backlog/labels.yml` | #4146 | Use only labels that exist (`gh label list --repo "$R" --limit 300`). Any other label, `area:*` and `ready:*` included, is skipped and reported as *does not exist*. |
-| `.github/backlog/features.yml` | #4147 | Use no `feature:*` label. |
-| `scripts/backlog/lint_issue.py` | #4149 | Go through the rules by hand (Step 7b). |
+| File | What it holds |
+|---|---|
+| `.github/backlog/rules.yml` | the lint rule set |
+| `.github/backlog/labels.yml` | every label the skill may set, `area:*` and `ready:*` included |
+| `.github/backlog/features.yml` | the active features a `feature:*` label may name |
+| `scripts/backlog/lint_issue.py` | the linter (Step 7b) |
 
-Check once per run: `ls .github/backlog scripts/backlog 2>&1` in `$RUN/main`.
+All four are on `main`. If one is missing from `$RUN/main`, the checkout is
+wrong: stop and report it rather than linting by hand.
 
 ## Hard rules
 
@@ -84,8 +85,7 @@ Check once per run: `ls .github/backlog scripts/backlog 2>&1` in `$RUN/main`.
    numbers (Step 10), Priority and Effort are set, and the person is assigned
    when their request says they will work on it or asks to be assigned.
    Nothing else is ever edited.
-3. **Labels only from `.github/backlog/labels.yml`** (or, until it exists, from
-   the repo's existing labels). A new `feature:*` or `area:*` label is a
+3. **Labels only from `.github/backlog/labels.yml`**. A new `feature:*` or `area:*` label is a
    proposal for the person, never created. GitHub creates a missing label when
    an issue names it, so a proposed label that does not exist is left out of
    the labels to file and reported as skipped (Step 10a), and the write
@@ -638,15 +638,8 @@ lint reads both, so neither text reaches a command line (hard rule 9).
 10a (never a label taken from issue text), comma-separated. A sub-issue adds
 `--kind sub-issue --parent 1`: its parent has no number before filing, so `1`
 stands in for it and only says that a parent exists. A parent adds
-`--sub-issues <number of sub-issues>`. Leave out an option whose file is not
-on `main` yet. Every value is decided by Step 8, so none is left out as
-undecided. If the lint script does not exist yet (#4149), go through the rules
-by hand.
-If `rules.yml` does not exist yet either (#4146), check the draft against its
-template in Step 7 instead: every section present, ACs in WHEN/IF ... SHALL
-form, a `path:line` for every code claim, the title at most 72 characters, the
-footer line as the last non-empty line. Say in the report which of the two
-you used.
+`--sub-issues <number of sub-issues>`. Every value is decided by Step 8, so
+none is left out as undecided.
 
 Fix every `error` in the draft and lint again. **An `error` that cannot be
 fixed in the draft** (for example it needs a fact only the person has, or a
@@ -659,11 +652,11 @@ you cannot fix goes into the report with its rule id, so the person sees it.
 | Field | Where | How |
 |---|---|---|
 | Type | org issue type: `Bug`, `Feature`, `Task` | Bug = behaviour differs from intent; Feature = new capability; Task = everything else |
-| Area | label `area:<slug>` | from `.github/backlog/labels.yml`; until it exists only `area:connectors` is a real label, the rest are skipped and reported |
+| Area | label `area:<slug>` | from `.github/backlog/labels.yml` |
 | Feature | label `feature:<slug>` | only if the work belongs to an active feature in `.github/backlog/features.yml`; otherwise none |
 | Priority | org issue field `Priority` (Urgent, High, Medium, Low) | rubric below |
 | Effort | org issue field `Effort` (Low, Medium, High) | Low <= 1 day, Medium <= 1 week, High > 1 week |
-| Readiness | label `ready:r0`..`ready:r3` (skipped and reported until #4146 adds them) | R0 idea; R1 cause known, or a feature whose shape is known; R2 ACs + code pointers + **no unchecked Open question**; R3 R2 + Effort Low/Medium + approved for an agent |
+| Readiness | label `ready:r0`..`ready:r3` | R0 idea; R1 cause known, or a feature whose shape is known; R2 ACs + code pointers + **no unchecked Open question**; R3 R2 + Effort Low/Medium + approved for an agent |
 
 An unchecked item under *Open questions* keeps a draft at **R1** at most, and
 an open implementation choice (server or browser, which component, which
@@ -712,7 +705,7 @@ Filed - <n> issue(s), <m> comment(s) as @<login>    (Proposal (DRY RUN) in a dry
 Anchor: <path:line>   Pattern: <one line>   Sweep: <c> confirmed, <l> likely, <x> not affected
 Backlog: <#n same (assignee @x | unassigned) | overlaps | none found>
 Linear:  <TEAG-n: needs GitHub issue | TEAG-n links #m | none found | not checked: <reason>>
-Lint: <lint_issue.py | by hand against rules.yml | by hand against the templates>
+Lint: <errors> errors, <warnings> warnings (lint_issue.py)
 
 [P] #<n> <title> <url>          Bug  area:<a>  Priority Medium  Effort Low  R2
  ├─ [1] #<n> <title> <url>      Bug  area:<a>  Priority Medium  Effort Low  R2
@@ -1018,9 +1011,7 @@ done
 gh api "repos/$R/issues/<parent number>/sub_issues" --jq '[.[].number]'
 ```
 
-Leave out an option whose file is not on `main` yet (see "Files this skill
-reads"); without `rules.yml` check the filed issues by hand against the
-templates and say so. The last line runs only for shape "parent with
+The last line runs only for shape "parent with
 sub-issues" and must list every sub-issue.
 
 Report in the format of Step 9, with the real numbers and links: every

@@ -15,7 +15,7 @@ import {
 import type { FormSection, FormSections, FormValues } from '../../patterns/FormPage'
 import { plural } from '../admin-users/format'
 import type { AgentSettings, AgentStatus, Digest, Rule } from './api'
-import { agentState, digestLabel, dispositionText, wakeStateText } from './format'
+import { agentState, digestLabel, dispositionText, settingsValues, wakeStateText } from './format'
 
 export function agentHeader(
   status: AgentStatus,
@@ -63,6 +63,8 @@ function settingsSection(
   settings: AgentSettings,
   onSave: (values: FormValues) => Promise<unknown>,
 ): FormSection {
+  const inheritedTime = settings.digest_local_time_source === 'instance_default'
+  const inheritedZone = settings.timezone_source === 'instance_default'
   return {
     id: 'agent-settings',
     title: 'Settings',
@@ -77,23 +79,25 @@ function settingsSection(
         kind: 'text',
         name: 'digest_local_time',
         label: 'Digest time',
-        required: true,
-        placeholder: '08:00',
+        placeholder: inheritedTime ? settings.digest_local_time : 'HH:MM',
         pattern: { regex: '^([01]\\d|2[0-3]):[0-5]\\d$', message: 'Use HH:MM, for example 08:00.' },
+        help: (values) =>
+          values.digest_local_time
+            ? 'Your own time. Clear it to follow the instance default.'
+            : 'Follows the instance default. Type a time to choose your own.',
       },
       {
         kind: 'text',
         name: 'timezone',
         label: 'Time zone',
-        placeholder: 'Europe/Prague',
-        help: 'An IANA name. Left empty, the digest follows UTC.',
+        placeholder: inheritedZone ? settings.timezone : 'Europe/Prague',
+        help: (values) =>
+          values.timezone
+            ? 'Your own IANA time zone. Clear it to follow the instance default.'
+            : 'Follows the instance default. Type an IANA name, for example Europe/Prague, to choose your own.',
       },
     ],
-    values: {
-      auto_follow: settings.auto_follow,
-      digest_local_time: settings.digest_local_time,
-      timezone: settings.timezone ?? '',
-    },
+    values: settingsValues(settings),
     onSubmit: onSave,
   }
 }
@@ -357,7 +361,7 @@ export function agentSections({
       title: 'Settings',
       body: form.body(
         settingsSection(settings, onSaveSettings),
-        `${settings.auto_follow}:${settings.digest_local_time}:${settings.timezone ?? ''}`,
+        JSON.stringify(settingsValues(settings)),
       ),
     })
   }

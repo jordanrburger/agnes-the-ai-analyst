@@ -13,7 +13,6 @@ const NATIVE_ELEMENT_CEILING: Record<string, number> = {
   'src/features/mcp-sources/columns.tsx': 2,
   'src/features/store-lint/Toolbar.tsx': 2,
   'src/features/store-lint/columns.tsx': 1,
-  'src/features/store-submissions/FilterBar.tsx': 3,
   'src/features/store-submissions/Pagination.tsx': 2,
   'src/features/store-submissions/columns.tsx': 1,
   'src/features/studio-suggestions/columns.tsx': 2,

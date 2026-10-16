@@ -13,12 +13,12 @@ import { Timestamp } from '../../../patterns'
 type SsoConfig = components['schemas']['SsoConfigStatus']
 type OktaStatus = components['schemas']['OktaSourceStatus']
 type OktaTest = components['schemas']['OktaTestResult']
+type OktaBinding = components['schemas']['OktaBinding']
 type EntraStatus = components['schemas']['EntraSourceStatus']
 type EntraTest = components['schemas']['EntraTestResult']
 type AdminGroupReport = components['schemas']['AdminGroupReport']
 
 const POSTGRES_ONLY = 'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.'
-const CLASSIC = '/admin/server-config/classic'
 const NO_VAULT =
   "The server can't store secrets yet. Ask whoever runs it to set up the secrets vault."
 
@@ -470,6 +470,103 @@ function describeOktaTest(t: OktaTest): { ok: boolean; text: string } {
   )
 }
 
+function OktaConflicts({
+  api,
+  count,
+  onChange,
+}: {
+  api: ApiClient
+  count: number
+  onChange: () => Promise<void>
+}) {
+  const queryClient = useQueryClient()
+  const [unlinking, setUnlinking] = useState<OktaBinding | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<Msg>(null)
+  const query = useQuery({
+    queryKey: ['server-config', 'okta-conflicts', count],
+    queryFn: async () =>
+      (
+        await unwrap(
+          api.GET('/api/admin/group-sources/okta/bindings', {
+            params: { query: { only_conflicts: true } },
+          }),
+        )
+      ).bindings,
+  })
+
+  const unlink = async (binding: OktaBinding) => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      await unwrap(
+        api.DELETE('/api/admin/group-sources/okta/bindings/{user_id}', {
+          params: { path: { user_id: binding.user_id } },
+        }),
+      )
+      await Promise.all([
+        onChange(),
+        queryClient.invalidateQueries({ queryKey: ['server-config', 'okta-conflicts'] }),
+      ])
+      setMsg({
+        ok: true,
+        text: `Unlinked ${binding.email}. Its Okta groups return at the next refresh.`,
+      })
+    } catch (err) {
+      setMsg({ ok: false, text: plain(err) })
+    } finally {
+      setBusy(false)
+      setUnlinking(null)
+    }
+  }
+
+  return (
+    <>
+      <p className="settings__error">
+        {count} identity conflict{count === 1 ? '' : 's'}: an Okta user is linked to a different
+        account. Unlink the account so it is matched again at the next refresh.
+      </p>
+      {query.isPending ? (
+        <StateView state="loading" message="Loading identity conflicts…" />
+      ) : query.isError ? (
+        <p className="settings__error">
+          Couldn't load the conflicts. Reload the page to try again.
+        </p>
+      ) : (
+        <ul>
+          {query.data.map((b) => (
+            <li key={b.user_id}>
+              {b.email}
+              {b.last_outcome ? ` (${b.last_outcome})` : ''}{' '}
+              {b.external_id && (
+                <Button
+                  size="small"
+                  variant="danger"
+                  disabled={busy}
+                  onClick={() => setUnlinking(b)}
+                >
+                  Unlink
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Message msg={msg} />
+      <ConfirmAction
+        open={unlinking !== null}
+        title="Unlink this account from Okta?"
+        body="Its Okta memberships are removed until the next refresh."
+        confirmLabel="Unlink"
+        busyLabel="Unlinking…"
+        busy={busy}
+        onCancel={() => setUnlinking(null)}
+        onConfirm={() => unlinking && void unlink(unlinking)}
+      />
+    </>
+  )
+}
+
 function OktaConnection({ api }: { api: ApiClient }) {
   const queryClient = useQueryClient()
   const query = useQuery({
@@ -639,15 +736,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
           {noteLines.map((n) => (
             <p key={n}>{n}</p>
           ))}
-          {s.conflicts > 0 && (
-            <p className="settings__error">
-              {s.conflicts} identity conflict{s.conflicts === 1 ? '' : 's'}: an Okta user is linked
-              to a different account.{' '}
-              <a href={`${CLASSIC}#group-sources-section`} target="_blank" rel="noopener">
-                Review them in classic settings ↗
-              </a>
-            </p>
-          )}
+          {s.conflicts > 0 && <OktaConflicts api={api} count={s.conflicts} onChange={refresh} />}
           <p className="settings__label tw:mt-3">What to read from Okta</p>
           <Actions>
             {[

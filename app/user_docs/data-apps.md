@@ -130,6 +130,14 @@ static site, an existing internal tool — so it appears in the Library with a
 description and the same sharing controls. {{ brand }} hosts nothing for a
 linked app; it only records where it lives and who may find it.
 
+When a connected MCP server lists apps of its own, an admin can catalog all
+of them at once on [Linked apps](/admin/linked-apps): choose the server, read
+its app list (and, if {{ brand }} guessed the wrong columns, name which ones
+carry the app id, URL and name), turn off the apps that should stay out, pick
+the groups that get the rest, and publish them to the Library. Reading the
+list catalogs the apps but shares nothing; only the groups you grant see
+them. Reading again later keeps the apps you turned off turned off.
+
 ## Best practices
 
 - **Start from a question, not a layout.** "Which regions are falling

@@ -247,9 +247,37 @@
     }
   }
 
+  var cadenceTimer = null;
+  var CADENCE_SKEW_RETRY_MS = 30000;
+  var MAX_TIMEOUT_MS = 2147483647;
+  var CADENCE_MAX_RETRIES = 10;
+  var cadenceRetries = 0;
+
+  function watchCadence() {
+    if (cadenceTimer) { window.clearTimeout(cadenceTimer); cadenceTimer = null; }
+    if (!token || disconnected || !manifest || manifest.can_refresh || !manifest.next_allowed_at) { return; }
+    var due = Date.parse(manifest.next_allowed_at);
+    if (isNaN(due)) { return; }
+    cadenceRetries = 0;
+    scheduleCadenceCheck(due > Date.now() ? due - Date.now() + 1000 : CADENCE_SKEW_RETRY_MS);
+  }
+
+  function scheduleCadenceCheck(wait) {
+    cadenceTimer = window.setTimeout(function () {
+      cadenceTimer = null;
+      if (disconnected) { return; }
+      loadManifest().then(announce, function () {
+        if (disconnected || cadenceTimer || cadenceRetries >= CADENCE_MAX_RETRIES) { return; }
+        cadenceRetries += 1;
+        scheduleCadenceCheck(CADENCE_SKEW_RETRY_MS);
+      });
+    }, Math.min(wait, MAX_TIMEOUT_MS));
+  }
+
   function loadManifest() {
     return call("", { method: "GET" }).then(function (body) {
       manifest = body;
+      watchCadence();
       return body;
     });
   }

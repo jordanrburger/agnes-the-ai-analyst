@@ -49,7 +49,7 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual. Removing a SharePoint connection also removes its document permission data and deletes the collections that no other SharePoint connection uses |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
@@ -225,14 +225,15 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   amber seven days before and red once it has passed, and a sync the host
   rejects says which token to check instead of a bare git error.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
-  tools to people. **+ Connect an MCP server** opens a catalog of popular
-  servers; pick one, connect it, choose which of its tools to turn on and
-  grant it to groups in one pass. A list at the top of the panel shows where
-  you are: **Connect**, **Choose tools**, **Who can use it** and **Done**, or
-  **Connect**, **Client details** and **Sign-in ready** for a service that
-  signs people in through OAuth. A step you skip, such as granting access
-  later, stays unticked on the last screen. A server that is not listed is
-  added by its URL from the catalog's footer. A service that signs each person in through
+  tools to people. **+ Connect an MCP server** opens a builder: describe the
+  server in the conversation on the left and it fills in the configuration on
+  the right, which you can also edit by hand — **Connection**,
+  **Authentication**, **Tools** and **Access**. **Check connection** reads the
+  tools the server offers; read-only tools arrive on, tools that write or are
+  not marked arrive off. Groups you add get the read-only tools you turned on;
+  tools that write stay admin-only until you allow them per tool on the source
+  page. **Register** saves the source and opens its page, or its sign-in page
+  for a service that signs people in through OAuth. A service that signs each person in through
   OAuth needs the instance's public URL first: set `public_url` under
   **Server** in [Server config](/admin/server-config).
   A server added by URL that signs people in through OAuth is registered
@@ -302,6 +303,14 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   you fix the repository and sync again. The same tab binds an agent's system
   prompt to a file in the repository, so the prompt follows that file on
   every sync.
+- [Submissions](/admin/store/submissions): the skills, plugins and agent
+  templates people upload to the store, with their review state. One search
+  box finds a submission by its name, version or submitter's email; every
+  word you type must match. **Filter** narrows the list by status and type,
+  where you can pick several of each, and by one submitter. The search and
+  filters stay in the page address, so a reload or a shared link keeps them.
+  Open a submission to read its review findings, override a blocked review,
+  rescan it or download its bundle.
 
 ## 8. Server configuration
 

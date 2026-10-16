@@ -834,37 +834,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/mcp-sources/new": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Mcp Builder
-         * @description Connect a tool server, in the same builder shell the other four use.
-         *
-         *     /admin/mcp-sources stays the LIST. What moved here is the create path,
-         *     which was the least builder-shaped surface in the product: a modal with
-         *     eleven fields, then a second page to introspect, curate the tools and grant
-         *     them — an order the admin was expected to know, with no way to find out
-         *     whether the server was even reachable until step three.
-         *
-         *     It suits the shell better than it looks. The procedure is fixed, so the
-         *     conversation sequences work and reports what the server said rather than
-         *     inventing anything; the exact values still arrive by paste, into fields,
-         *     because a URL and an env var name are values from another system.
-         */
-        get: operations["admin_mcp_builder_admin_mcp_sources_new_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/mcp-sources/{source_id}": {
         parameters: {
             query?: never;
@@ -1073,33 +1042,6 @@ export interface paths {
          *     is actually scored on.
          */
         get: operations["admin_semantic_layer_page_admin_semantic_layer_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/server-config/classic": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Server Config Page
-         * @description Server configuration editor — instance.yaml fields grouped by section.
-         *
-         *     Shell-only page. The form is populated client-side from
-         *     GET /api/admin/server-config (which redacts secrets) and submitted
-         *     section-by-section to POST /api/admin/server-config. Auth/server
-         *     sections require an explicit confirmation dialog before save (see
-         *     ``_DANGER_SECTIONS`` in the API). Saves trigger the "restart required"
-         *     banner — hot-reload is out of scope for #91.
-         */
-        get: operations["admin_server_config_page_admin_server_config_classic_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11561,10 +11503,12 @@ export interface paths {
          * @description List flea-market guardrail submissions newest-first.
          *
          *     All filters AND together. ``status`` is comma-separated
-         *     (e.g. ``blocked_inline,blocked_llm``). ``submitter`` matches
-         *     ``submitter_id`` exactly. ``type`` is one of ``skill`` / ``agent`` /
-         *     ``plugin``. ``name`` and ``version`` are case-insensitive substrings.
-         *     ``limit`` clamped to [1, 500].
+         *     (e.g. ``blocked_inline,blocked_llm``); ``archived`` and ``deleted`` are
+         *     lifecycle states and combine with the verdict statuses as alternatives.
+         *     ``submitter`` matches ``submitter_id`` exactly. ``type`` is a
+         *     comma-separated list of ``skill`` / ``agent`` / ``plugin``. ``name`` and
+         *     ``version`` are case-insensitive substrings; ``q`` matches the name,
+         *     version or submitter email. ``limit`` clamped to [1, 500].
          */
         get: operations["admin_list_store_submissions_api_admin_store_submissions_get"];
         put?: never;
@@ -11840,6 +11784,26 @@ export interface paths {
          * @description Drop the vault row for ``name``. Resolution falls back to env / unset.
          */
         delete: operations["delete_support_secret_api_admin_support_secrets__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/tables/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Admin Tables Overview
+         * @description Typed read model for the /admin/tables page: per-table delivery (packages, reach, last sync), source project names, connected source types, pending semantic drafts and the switches the page branches on.
+         */
+        get: operations["get_admin_tables_overview_api_admin_tables_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -14435,6 +14399,28 @@ export interface paths {
          *     refresh) continues as a background task after the response.
          */
         post: operations["import_discovered_projects_api_auth_keboola_projects_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/login-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Login Options
+         * @description What the signed-out sign-in pages show: the offered providers, the
+         *     instance branding and the message for an OAuth callback error. Public and
+         *     free of anything sensitive; `next` is kept only when it is a same-site path.
+         */
+        get: operations["login_options_api_auth_login_options_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -20854,7 +20840,7 @@ export interface paths {
         head?: never;
         /**
          * Update Settings
-         * @description Change automatic following, the digest time or the time zone.
+         * @description Change automatic following, the digest time or the time zone; null for either goes back to the instance default.
          */
         patch: operations["update_settings_api_me_personal_agent_settings_patch"];
         trace?: never;
@@ -22972,6 +22958,28 @@ export interface paths {
          *     local workspace folder name filled in.
          */
         get: operations["get_setup_advanced_guide_api_setup_advanced_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/setup/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Setup Install
+         * @description What the `/setup` page shows: this server's URL, version and CLI profile
+         *     name for everyone, and the Claude Code setup script only for a signed-in
+         *     caller.
+         */
+        get: operations["get_setup_install_api_setup_install_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -32074,6 +32082,33 @@ export interface components {
             render_dry_run: components["schemas"]["RenderDryRun"];
             /** Synced At */
             synced_at: string;
+        };
+        /** AdminTablesOverview */
+        AdminTablesOverview: {
+            /** Access Policies Enabled */
+            access_policies_enabled: boolean;
+            /** Connected Source Types */
+            connected_source_types: string[];
+            /** Connected Sources */
+            connected_sources: string[];
+            /** Data Source Type */
+            data_source_type: string;
+            /** Delivery */
+            delivery: {
+                [key: string]: components["schemas"]["TableDelivery"];
+            };
+            /** Semantic Draft Pending Count */
+            semantic_draft_pending_count: number;
+            /** Semantic Draft Pending Overflow */
+            semantic_draft_pending_overflow: boolean;
+            /** Source Connections */
+            source_connections: {
+                [key: string]: string;
+            };
+            /** Studio Enabled */
+            studio_enabled: boolean;
+            /** Sync Cycle Minutes */
+            sync_cycle_minutes: number;
         };
         /**
          * AdminTokenItem
@@ -43245,6 +43280,39 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** LoginOptions */
+        LoginOptions: {
+            /** Allowed Domains */
+            allowed_domains: string[];
+            /** Error */
+            error: string | null;
+            /** Google Url */
+            google_url: string | null;
+            /** Hidden Features */
+            hidden_features: string[];
+            /** Logo Svg */
+            logo_svg: string;
+            /** Next */
+            next: string;
+            /** Operator */
+            operator: string;
+            /** Providers */
+            providers: components["schemas"]["LoginProvider"][];
+        };
+        /** LoginProvider */
+        LoginProvider: {
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /** Url */
+            url: string;
+            /**
+             * Variant
+             * @enum {string}
+             */
+            variant: "primary" | "secondary";
+        };
         /**
          * MCPCatalogEntryResponse
          * @description One catalog entry (``src/mcp_catalog_data.json``) merged with live
@@ -44313,6 +44381,25 @@ export interface components {
             /** Type */
             type?: string | null;
         };
+        /** McpPatch */
+        McpPatch: {
+            /** Args */
+            args?: string[] | null;
+            /** Auth Method */
+            auth_method?: string | null;
+            /** Auth Secret Env */
+            auth_secret_env?: string | null;
+            /** Command */
+            command?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Scope */
+            scope?: string | null;
+            /** Transport */
+            transport?: string | null;
+            /** Url */
+            url?: string | null;
+        };
         /** McpTurnRequest */
         McpTurnRequest: {
             draft?: components["schemas"]["McpDraft"] | null;
@@ -44323,6 +44410,18 @@ export interface components {
              * @default
              */
             message: string;
+        };
+        /** McpTurnResponse */
+        McpTurnResponse: {
+            /** Engine */
+            engine: string;
+            patch: components["schemas"]["McpPatch"];
+            /** Reply */
+            reply: string;
+            /** Slots */
+            slots: components["schemas"]["BuilderSlotOut"][];
+            /** Suggestions */
+            suggestions: string[];
         };
         /** MemberAccess */
         MemberAccess: {
@@ -46773,8 +46872,17 @@ export interface components {
             backfill_done_at?: string | null;
             /** Backfill State */
             backfill_state: string;
-            /** Digest Local Time */
+            /**
+             * Digest Local Time
+             * @description Effective local time of the daily digest, HH:MM.
+             */
             digest_local_time: string;
+            /**
+             * Digest Local Time Source
+             * @description personal (you set it) or instance_default (the instance's default, followed live).
+             * @enum {string}
+             */
+            digest_local_time_source: "personal" | "instance_default";
             /**
              * Pause Reason
              * @description Why the agent is not waking: user (you paused it) or budget (monthly cap reached).
@@ -46785,8 +46893,17 @@ export interface components {
              * @default false
              */
             paused: boolean;
-            /** Timezone */
-            timezone?: string | null;
+            /**
+             * Timezone
+             * @description Effective IANA time zone of the daily digest.
+             */
+            timezone: string;
+            /**
+             * Timezone Source
+             * @description personal (you set it) or instance_default (the instance's default, followed live).
+             * @enum {string}
+             */
+            timezone_source: "personal" | "instance_default";
         };
         /** PersonalAgentSettingsUpdate */
         PersonalAgentSettingsUpdate: {
@@ -46794,7 +46911,7 @@ export interface components {
             auto_follow?: boolean | null;
             /**
              * Digest Local Time
-             * @description Local time of the daily digest, HH:MM.
+             * @description Local time of the daily digest, HH:MM; null goes back to the instance default.
              */
             digest_local_time?: string | null;
             /**
@@ -46804,7 +46921,7 @@ export interface components {
             paused?: boolean | null;
             /**
              * Timezone
-             * @description IANA time zone name, e.g. Europe/Prague.
+             * @description IANA time zone name, e.g. Europe/Prague; null goes back to the instance default.
              */
             timezone?: string | null;
         };
@@ -51410,6 +51527,19 @@ export interface components {
             /** Server Url */
             server_url: string;
         };
+        /** SetupInstall */
+        SetupInstall: {
+            /** Agnes Version */
+            agnes_version: string | null;
+            /** Cli Profile Name */
+            cli_profile_name: string;
+            /** Script */
+            script: string | null;
+            /** Server Url */
+            server_url: string;
+            /** Signed In */
+            signed_in: boolean;
+        };
         /** SetupStepFact */
         SetupStepFact: {
             /** Label */
@@ -51761,6 +51891,10 @@ export interface components {
          * @description What ``GET /api/admin/slack-secrets`` answers.
          */
         SlackSecretsStatus: {
+            /** Manifest Http */
+            manifest_http: string;
+            /** Manifest Socket */
+            manifest_socket: string;
             /** Secrets */
             secrets: components["schemas"]["SlackSecretStatus"][];
         };
@@ -52545,8 +52679,20 @@ export interface components {
             limit: number;
             /** Skip */
             skip: number;
+            /**
+             * Submitters
+             * @default []
+             */
+            submitters: components["schemas"]["StoreSubmitterItem"][];
             /** Total */
             total: number;
+        };
+        /** StoreSubmitterItem */
+        StoreSubmitterItem: {
+            /** Submitter Email */
+            submitter_email?: string | null;
+            /** Submitter Id */
+            submitter_id: string;
         };
         /**
          * StoredExecutionProfile
@@ -52786,6 +52932,15 @@ export interface components {
             /** Table Id */
             table_id: string;
         };
+        /** TableDelivery */
+        TableDelivery: {
+            /** Last Sync */
+            last_sync?: number | null;
+            /** Packages */
+            packages: components["schemas"]["TablePackageRef"][];
+            /** People */
+            people: number;
+        };
         /**
          * TableDocsRequest
          * @description Per-table docs surface — v52 (sample_questions / things_to_know /
@@ -52824,6 +52979,13 @@ export interface components {
              * @default false
              */
             key: boolean;
+        };
+        /** TablePackageRef */
+        TablePackageRef: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /**
          * TablePolicyDiagnosis
@@ -56894,37 +57056,6 @@ export interface operations {
             };
         };
     };
-    admin_mcp_builder_admin_mcp_sources_new_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_mcp_source_detail_page_admin_mcp_sources__source_id__get: {
         parameters: {
             query?: never;
@@ -57116,37 +57247,6 @@ export interface operations {
         };
     };
     admin_semantic_layer_page_admin_semantic_layer_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_server_config_page_admin_server_config_classic_get: {
         parameters: {
             query?: never;
             header?: {
@@ -64758,7 +64858,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["McpTurnResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -64807,7 +64907,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceIntrospection"];
                 };
             };
             /** @description Not authenticated */
@@ -77434,6 +77534,7 @@ export interface operations {
                 type?: string | null;
                 name?: string | null;
                 version?: string | null;
+                q?: string | null;
                 sort?: string | null;
                 order?: string | null;
                 limit?: number;
@@ -77974,6 +78075,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_admin_tables_overview_api_admin_tables_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTablesOverview"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -84317,6 +84463,52 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    login_options_api_auth_login_options_get: {
+        parameters: {
+            query?: {
+                next?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginOptions"];
                 };
             };
             /** @description Not authenticated */
@@ -100918,6 +101110,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetupAdvancedGuide"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_setup_install_api_setup_install_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupInstall"];
                 };
             };
             /** @description Not authenticated */

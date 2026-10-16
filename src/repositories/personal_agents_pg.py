@@ -61,7 +61,31 @@ class PersonalAgentsPgRepository:
             )
             return self.get_in(conn, user_id)
 
+    def claim_budget_notice(self, user_id: str, period: str) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE personal_agents SET budget_notice_period = :period "
+                    "WHERE user_id = :uid AND budget_notice_period IS DISTINCT FROM :period RETURNING user_id"
+                ),
+                {"uid": user_id, "period": period},
+            ).first()
+        return row is not None
+
     def list_active_user_ids(self) -> list[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("SELECT user_id FROM personal_agents WHERE state = 'active' ORDER BY user_id"))
             return [str(row[0]) for row in rows]
+
+    def refresh_agent_prompts(self, prompt: str, previous: tuple[str, ...] = ()) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE agents SET system_prompt = :prompt, updated_at = CURRENT_TIMESTAMP "
+                    "WHERE id IN (SELECT agent_id FROM personal_agents) "
+                    "AND (system_prompt IS NULL OR btrim(system_prompt) = '' "
+                    "OR system_prompt = ANY(CAST(:previous AS TEXT[])))"
+                ),
+                {"prompt": prompt, "previous": [text for text in previous if text != prompt]},
+            )
+            return int(result.rowcount or 0)
