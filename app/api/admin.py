@@ -5516,19 +5516,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "metric entries in an Artifact are not published or verified."
             ),
         },
-        "native_agent_runtime": {
-            "kind": "bool",
-            "default": _flag_default("features", "native_agent_runtime", False),
-            "hint": (
-                "Serve the OpenAI Agents harness surfaces of the native chat "
-                "runtime: the server-side OpenAI broker the docker chat sandbox "
-                "relays model calls through and the write-only admin key route "
-                "(/api/admin/chat/openai-key). OFF by default. Off: both answer "
-                "404 and no OpenAI credential is ever read. Only meaningful with "
-                "chat.provider: docker and chat.harness: openai-agents. Read on "
-                "every request."
-            ),
-        },
         "agnes_features": {
             "kind": "bool",
             "default": _flag_default("features", "agnes_features", False),
