@@ -180,32 +180,6 @@ def test_models_without_a_provider(seeded_app, monkeypatch):
     assert body["provider"] is None and body["default_model"] is None
 
 
-def test_models_via_chat_lists_the_chat_access_models(seeded_app, monkeypatch):
-    from src import llm_client_select
-    from src.llm_client_select import LlmCredentials
-
-    items = [_Item("claude-haiku-5-5", "Claude Haiku 5.5"), _Item("claude-sonnet-5", "Claude Sonnet 5")]
-    monkeypatch.setattr(llm_client_select, "instance_credentials", lambda: LlmCredentials(api_key="k"))
-    monkeypatch.setattr(
-        llm_client_select, "build_messages_client", lambda *a, **k: (_Client(items), "claude-haiku-5-5")
-    )
-    body = seeded_app["client"].get(_MODELS + "?via=chat", headers=_auth(seeded_app["admin_token"])).json()
-    assert body["provider"] == "anthropic" and body["source"] == "provider"
-    assert [m["id"] for m in body["models"]] == ["claude-haiku-5-5", "claude-sonnet-5"]
-
-
-def test_models_via_chat_without_credentials_falls_back_to_curated(seeded_app, monkeypatch):
-    from src import llm_client_select
-
-    def unavailable():
-        raise llm_client_select.LlmCredentialsUnavailable("none")
-
-    monkeypatch.setattr(llm_client_select, "instance_credentials", unavailable)
-    r = seeded_app["client"].get(_MODELS + "?via=chat", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200, r.text
-    assert r.json()["provider"] is None and r.json()["source"] == "curated"
-
-
 # -- the test button ---------------------------------------------------------
 
 

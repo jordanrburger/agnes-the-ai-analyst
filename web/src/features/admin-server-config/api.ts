@@ -165,7 +165,9 @@ export function serverConfigApi(api: ApiClient) {
           params: { query: area ? { area, limit } : { limit } },
         }),
       ),
-    aiModels: (via: 'ai' | 'chat' = 'ai'): Promise<components['schemas']['CodeReviewModelsResponse']> =>
+    aiModels: (
+      via: 'ai' | 'chat' = 'ai',
+    ): Promise<components['schemas']['CodeReviewModelsResponse']> =>
       unwrap(api.GET('/api/admin/artifacts/code-review/models', { params: { query: { via } } })),
     connectionTests: (): Promise<ConnectionTests> =>
       unwrap(api.GET('/api/admin/server-config/connection-tests')),
