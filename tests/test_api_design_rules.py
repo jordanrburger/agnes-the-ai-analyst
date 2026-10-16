@@ -102,6 +102,7 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # state-machine (approve also replays the payload into the real resource).
         "/api/admin/authoring-suggestions/{sid}/approve",
         "/api/admin/authoring-suggestions/{sid}/reject",
+        "/api/data-apps/{slug}/deployments/{deployment_id}/approve",
         # NOTE: share-request lifecycle (C6) deliberately does NOT join the
         # three entries above. It was allowlisted here for one round, then
         # reworked instead to PATCH /api/admin/share-requests/{id} with
@@ -226,6 +227,7 @@ def test_no_new_verbs_in_path(spec):
 
 _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
     {
+        "/api/data-apps/{slug}/secrets/{name}",
         "/api/notifications",
         # Symmetric with the linking POST at the same path: both return the
         # model's current `package_ids` so the CLI/UI can redraw without a

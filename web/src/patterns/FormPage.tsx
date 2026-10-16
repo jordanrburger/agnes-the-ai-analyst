@@ -22,6 +22,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react'
+import { humanError } from '../api/errorMessages'
 import { ApiError } from '../api/errors'
 import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
@@ -41,6 +42,7 @@ interface FieldBase {
   name: string
   label: string
   help?: ComputedNode
+  tooltip?: ReactNode
   visibleWhen?: (values: FormValues) => boolean
 }
 
@@ -108,6 +110,7 @@ export interface FieldAction {
 export interface SelectOption {
   value: string
   label: string
+  hint?: ReactNode
 }
 
 export type SecretState = 'set' | 'unset' | 'pinned'
@@ -136,6 +139,7 @@ export interface FormSection {
   revision?: string
   submitLabel?: string
   submitDisabled?: boolean
+  disableSubmitUntilDirty?: boolean
   submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm)
   test?: SectionTest
   onSubmit: (values: FormValues) => Promise<unknown>
@@ -191,7 +195,7 @@ export interface FormPageProps<T> {
 }
 
 function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return humanError(error)
 }
 
 function ReadonlyRow({
@@ -571,6 +575,7 @@ function FieldControl({
             return (
               <field.SelectField
                 label={spec.label}
+                tooltip={spec.tooltip}
                 help={help}
                 required={spec.required}
                 items={spec.options}
@@ -773,6 +778,9 @@ function SectionForm({
 }) {
   const form = useSectionForm(section)
   const formId = `${section.id}-form`
+  const greyUntilDirty =
+    section.disableSubmitUntilDirty === true &&
+    section.fields.some((field) => field.kind !== 'readonly')
   const [confirming, setConfirming] = useState(false)
   const confirm = section.submitConfirm
   const askFirst = (event: FormEvent) => {
@@ -827,7 +835,23 @@ function SectionForm({
                 )}
               </form.Subscribe>
             ) : (
-              <form.SubmitButton form={formId}>{section.submitLabel ?? 'Save'}</form.SubmitButton>
+              <form.Subscribe
+                selector={(state) => ({
+                  pristine: state.isDefaultValue,
+                  submitting: state.isSubmitting,
+                })}
+              >
+                {({ pristine, submitting }) => (
+                  <Button
+                    type="submit"
+                    form={formId}
+                    variant={greyUntilDirty && pristine ? 'secondary' : 'primary'}
+                    disabled={(greyUntilDirty && pristine) || submitting}
+                  >
+                    {section.submitLabel ?? 'Save'}
+                  </Button>
+                )}
+              </form.Subscribe>
             )}
           </div>
         </form.FormBody>

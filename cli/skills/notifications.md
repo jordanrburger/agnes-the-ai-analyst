@@ -37,9 +37,7 @@ the notification, `image_path` (optional) is attached as a photo:
 import duckdb, json
 
 conn = duckdb.connect("/data/analytics/server.duckdb", read_only=True)
-revenue = conn.execute(
-    "SELECT sum(amount) FROM orders WHERE order_date = current_date"
-).fetchone()[0]
+revenue = conn.execute("SELECT sum(amount) FROM orders WHERE order_date = current_date").fetchone()[0]
 print(json.dumps({"notify": True, "title": "Sales alert", "message": f"Today's revenue: ${revenue:,.2f}"}))
 ```
 Scripts live in the owning user's `~/user/notifications/` directory on the

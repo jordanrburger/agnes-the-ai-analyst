@@ -429,6 +429,32 @@ transcription, scan OCR, auto-titles and the store's security review fail.
 A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
+If you host data apps, the files those apps let people upload (pictures,
+PDFs) go to a store of their own, chosen by **Backend** under the **Data apps**
+section here. The apps never hold a storage credential: they ask {{ brand }},
+which is the only client of the store.
+
+- **s3** (the default): any S3-compatible bucket. Enter the bucket name,
+  optional folder prefix, endpoint and region, and store the access key and
+  secret key with `agnes admin data-app-files-secret set access_key` and `...
+  set secret_key` (with neither stored, the server's own ambient credentials
+  are used).
+- **gcs**: a Google Cloud Storage bucket, reached with the instance's own
+  service account, so there is no key to store. Enter the bucket name and an
+  optional prefix; the service account needs object access on that bucket.
+  Endpoint and region do not apply and are refused.
+- **local**: a folder on the instance's data disk, for single-host instances.
+  The folder defaults to `data-apps-files` inside the data directory; a
+  different **Root** must also be inside the data directory.
+
+Each app's files sit under their own folder named after the app's id. The
+store is separate from the artifacts and distribution stores, a save takes
+effect without a restart, and with no bucket set (s3 or gcs) apps report that
+file storage is not available. Once any app has files, the backend, bucket,
+prefix, endpoint and root cannot be changed, because the files would be left
+behind. The same section holds the per-app caps on file size, count and total
+size.
+
 Corporate memory uses Claude Haiku 5.5 (`claude-haiku-5-5`) on such an
 instance unless **Corporate memory → Memory model** names another model, so
 enable Haiku 5.5 in the project's Vertex Model Garden. Until it is enabled,
@@ -903,7 +929,9 @@ and `/api/admin/telemetry/identities`.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
-  knowledge is shared with, the check result and the next step; its
+  knowledge is shared with, the check result and the next step; opening a
+  proposal shows each piece of evidence with the person and kind of source it
+  came from, who decided it, and the checks with what each expects; its
   [Corporate memory](/admin/improvement/items) tab is the approved knowledge
   itself, with the conversations that used each item. The other tabs are
   conflicts between items, source gaps (data sources people found wrong or

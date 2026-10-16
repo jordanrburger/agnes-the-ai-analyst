@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0328_pa_digest_defaults",
+    "0329_pa_undecided_wakes",
+    "0330_pa_notices"
+  ],
+  "stamp": "0331_data_app_files_deployments"
+}

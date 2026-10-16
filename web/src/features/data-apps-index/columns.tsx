@@ -1,6 +1,15 @@
+import type { ReactNode } from 'react'
 import { Badge } from '@keboola/design'
-import type { Column } from '../../patterns'
-import type { DataAppRow } from './types'
+import {
+  IndexCardLink,
+  OverflowMenu,
+  Timestamp,
+  type Column,
+  type OverflowMenuItem,
+} from '../../patterns'
+import { STATUS_INK, type StatusTone } from '../../theme/status-ink'
+import { AppArt } from './appArt'
+import { opensOf, type DataAppRow } from './types'
 
 type BadgeColor = 'green-inverse' | 'blue-inverse' | 'amber-inverse' | 'red' | 'gray-inverse'
 
@@ -20,6 +29,11 @@ function Muted({ children }: { children: string }) {
   return <span className="tw:text-muted-foreground">{children}</span>
 }
 
+function lastDeployedCell(row: DataAppRow) {
+  if (row.kind === 'linked' || !row.last_deploy_at) return <Muted>—</Muted>
+  return <>{row.last_deploy_at.replace('T', ' ').slice(0, 16)}</>
+}
+
 export const dataAppColumns: Column<DataAppRow>[] = [
   {
     id: 'name',
@@ -34,6 +48,11 @@ export const dataAppColumns: Column<DataAppRow>[] = [
     cell: (r) => (r.kind === 'linked' ? <Muted>Keboola</Muted> : r.owner_email),
   },
   {
+    id: 'last_deployed',
+    header: 'Last deployed',
+    cell: lastDeployedCell,
+  },
+  {
     id: 'open',
     header: 'Open',
     cell: (r) =>
@@ -46,3 +65,61 @@ export const dataAppColumns: Column<DataAppRow>[] = [
       ),
   },
 ]
+
+export function stateLabel(row: DataAppRow): string {
+  return row.kind === 'linked' ? 'linked' : row.state
+}
+
+export const STATE_TONE: Record<string, StatusTone> = {
+  running: 'success',
+  deploying: 'info',
+  sleeping: 'warning',
+  error: 'destructive',
+}
+
+export function dataAppCard(
+  row: DataAppRow,
+  menu: OverflowMenuItem[] = [],
+  onActivate?: () => void,
+) {
+  const deployed = row.kind === 'linked' ? null : row.last_deploy_at
+  const opens = opensOf(row)
+  const meta: ReactNode[] = [
+    row.kind === 'linked' ? 'Keboola' : row.owner_email,
+    ...(deployed ? [<Timestamp key="deployed" value={deployed} />] : []),
+    ...(opens ? [`${opens.total} ${opens.total === 1 ? 'open' : 'opens'}`] : []),
+  ]
+  return (
+    <IndexCardLink
+      href={`/apps/detail/${row.slug}`}
+      onActivate={onActivate}
+      media={
+        row.cover_url ? (
+          <img
+            src={row.cover_url}
+            alt=""
+            loading="lazy"
+            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+          />
+        ) : (
+          <AppArt name={row.name} slug={row.slug} description={row.effective_description} />
+        )
+      }
+      actions={
+        menu.length > 0 ? (
+          <OverflowMenu label={`More actions for ${row.name}`} items={menu} />
+        ) : undefined
+      }
+      title={row.name}
+      description={row.effective_description || undefined}
+      detail={
+        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-1.5">
+          <span style={STATUS_INK[STATE_TONE[row.state] ?? 'neutral']}>{stateLabel(row)}</span>
+          {meta.map((part, index) => (
+            <span key={index}>· {part}</span>
+          ))}
+        </span>
+      }
+    />
+  )
+}

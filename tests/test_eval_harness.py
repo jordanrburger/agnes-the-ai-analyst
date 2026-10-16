@@ -1839,3 +1839,7 @@ def test_check_cache_never_reuses_another_question_or_another_judge(tmp_path):
     assert scripted.get("lock", "fp", case, 1).graded == Graded(True, None)
     assert scripted.get("lock", "fp", reworded, 1) is None
     assert BaselineCache(tmp_path, judge_key="anthropic:judge").get("lock", "fp", case, 1).graded is None
+
+
+def test_outfitters_protocol_lock_matches_committed_files():
+    verify_lock(load_lock(Path(__file__).resolve().parent / "fixtures" / "eval" / "outfitters" / "protocol.lock"))
