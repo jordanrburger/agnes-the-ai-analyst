@@ -3879,7 +3879,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "claude-haiku-5-5",
             "hint": (
-                "The model a new personal artifact agent is pinned to. An existing agent keeps the model it is pinned to. Read when an agent is provisioned and on every wake, so a save applies without a restart."
+                "The model every personal artifact agent uses for its background wakes; chat with the agent uses the instance default model. Read on every wake, so a save applies without a restart."
             ),
         },
         "autonomous_budget_usd": {

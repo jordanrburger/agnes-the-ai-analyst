@@ -359,6 +359,11 @@ you, then `agnes personal-agent rules confirm ID` to apply one or
 own proposal. To remove a rule, ask the agent in a chat to propose its removal
 and confirm that the same way.
 
+Chatting with it uses the same model as your other chats; its background work
+uses a low-cost model your administrator chooses. If it cannot decide about a
+change after two tries, it counts the change in your digest as not worth a
+message, so you can still report it as missed.
+
 It is paused when you pause it (`agnes artifact follow settings --pause`) and
 also while its allowance for background work this month has too little left
 for another wake; the settings say which. When the allowance runs out you get

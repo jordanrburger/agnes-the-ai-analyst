@@ -5,7 +5,7 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from src.personal_agent.audience import audience_decision, personal_agent_eligible
-from src.personal_agent.settings import feature_enabled, setting
+from src.personal_agent.settings import feature_enabled
 
 log = logging.getLogger(__name__)
 
@@ -75,7 +75,6 @@ def ensure_personal_agent(user_id: str) -> dict[str, Any]:
                 slug=_free_slug(user_id),
                 description="Watches the artifacts you follow and tells you when something matters.",
                 system_prompt=AGENT_INSTRUCTIONS,
-                model=str(setting("model")),
                 plugins_mode="all",
                 connections_mode="all",
                 tables_mode="all",

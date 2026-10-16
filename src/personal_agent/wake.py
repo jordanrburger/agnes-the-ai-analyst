@@ -23,6 +23,8 @@ NOTE_MAX_CHARS = 800
 SUMMARY_MAX_CHARS = 300
 SUGGEST_CHAT_MAX_CHARS = 500
 NOTES_IN_PROMPT = 20
+SENT_IN_PROMPT = 10
+SENT_LOOKBACK = timedelta(days=7)
 LIVE_STOP_CODES = frozenset({"feature_off", "paused", "account_inactive", "audience"})
 
 
@@ -194,6 +196,28 @@ def _prompt_notes(user_id: str) -> tuple[list[str], list[dict[str, Any]]]:
     return texts, deps
 
 
+def _prompt_sent(user_id: str, room_chars: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    from src.repositories import personal_agent_batches_repo
+
+    since = datetime.now(UTC) - SENT_LOOKBACK
+    views: list[dict[str, Any]] = []
+    deps: list[dict[str, Any]] = []
+    used = len(wake_prompt.sent_block([]))
+    for message in personal_agent_batches_repo().recent_messages(user_id, since, SENT_IN_PROMPT * 5):
+        if len(views) >= SENT_IN_PROMPT:
+            break
+        if not deps_still_valid(user_id, message["deps"]):
+            continue
+        view = wake_prompt.sent_view(message)
+        size = len(json.dumps(view, default=str)) + 8
+        if used + size > room_chars:
+            break
+        views.append(view)
+        deps = merge_deps(deps, message["deps"])
+        used += size
+    return views, deps
+
+
 def _event_deps(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return merge_deps([{"artifact_id": str(event["artifact_id"]), "thread_ids": []} for event in events])
 
@@ -240,7 +264,7 @@ def _unusable(agent: dict[str, Any] | None, model: str) -> str | None:
 
     if agent is None:
         return "no_agent"
-    return check_model_value(model, agent, None)
+    return check_model_value(model, agent, [model])
 
 
 def _model_loop(
@@ -359,7 +383,7 @@ def run_wake(payload: dict, claim: Any) -> dict:
     reason = live_reason(user_id) if binding is not None else "paused"
     if binding is not None and reason is None:
         agent = agents_repo().get_by_id(str(binding["agent_id"]))
-        model = str((agent or {}).get("model") or setting("model"))
+        model = spend.wake_model()
         reason = _unusable(agent, model)
     if reason is not None or binding is None:
         if binding is not None:
@@ -388,6 +412,9 @@ def run_wake(payload: dict, claim: Any) -> dict:
     system = wake_prompt.system_prompt(_prompt_rules(user_id))
     notes, note_deps = _prompt_notes(user_id)
     overhead = len(system) + len(json.dumps(wake_prompt.TOOLS)) + sum(len(note) + 4 for note in notes) + 500
+    sent, sent_deps = _prompt_sent(user_id, (int(setting("max_input_tokens")) - overhead) // 2)
+    if sent:
+        overhead += len(wake_prompt.sent_block(sent))
     budget_chars = int(setting("max_input_tokens")) - overhead
     fitted, overflow = _fit(todo, budget_chars)
     for event in overflow:
@@ -399,7 +426,7 @@ def run_wake(payload: dict, claim: Any) -> dict:
         token=token,
         reads=OwnerReads(user_id, batch_id),
         events={str(event["event_id"]): event for event in fitted},
-        context_deps=merge_deps(note_deps, _event_deps(fitted)),
+        context_deps=merge_deps(note_deps, sent_deps, _event_deps(fitted)),
     )
     if fitted:
         deadline = time.monotonic() + int(setting("wake_deadline_seconds"))
@@ -408,7 +435,7 @@ def run_wake(payload: dict, claim: Any) -> dict:
             agent=agent or {},
             model=model,
             system=system,
-            first_message=wake_prompt.build(notes, fitted),
+            first_message=wake_prompt.build(notes, fitted, sent),
             summary=summary,
             deadline=deadline,
         )

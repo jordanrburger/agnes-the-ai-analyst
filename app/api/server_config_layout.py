@@ -2989,7 +2989,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Personal artifact agent",
         "tier": "advanced",
-        "help": "Model a newly created personal agent is pinned to. Existing agents keep the model they were created with.",
+        "help": "Model every personal agent uses for its background wakes. Chat with the agent uses the instance default model.",
     },
     "personal_agent.autonomous_budget_usd": {
         "label": "Personal agent monthly budget",

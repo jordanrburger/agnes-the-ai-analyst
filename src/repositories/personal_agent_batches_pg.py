@@ -144,6 +144,13 @@ class PersonalAgentBatchesPgRepository:
                 .mappings()
                 .first()
             )
+            if row is not None:
+                conn.execute(
+                    sa.text(
+                        "UPDATE personal_agent_intents SET state = 'dropped' WHERE batch_id = :id AND state = 'staged'"
+                    ),
+                    {"id": batch_id},
+                )
         return _decode(row) if row else None
 
     def holds(self, conn: Connection, batch_id: str, token: str) -> bool:
@@ -312,6 +319,20 @@ class PersonalAgentBatchesPgRepository:
             ).mappings()
             return [_decode(row) for row in rows]
 
+    def recent_messages(self, user_id: str, since: datetime, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT o.text, o.created_at, i.payload, i.deps, a.title AS artifact_title "
+                    "FROM personal_agent_outbox o JOIN personal_agent_intents i ON i.id = o.intent_id "
+                    "LEFT JOIN artifacts a ON a.id = i.payload->>'artifact_id' "
+                    "WHERE o.user_id = :uid AND o.created_at >= :since AND i.kind = 'message' "
+                    "AND o.inbox_state = 'sent' ORDER BY o.created_at DESC, o.id DESC LIMIT :n"
+                ),
+                {"uid": user_id, "since": since, "n": int(limit)},
+            ).mappings()
+            return [_decode(row) for row in rows]
+
     def finish(
         self,
         conn: Connection,
@@ -322,11 +343,13 @@ class PersonalAgentBatchesPgRepository:
         retry_at: datetime | None,
         defer_reason: str | None,
         now: datetime,
+        undecided_wakes: int,
     ) -> None:
         conn.execute(
             sa.text(
                 "UPDATE personal_agent_batches SET state = :state, dispositions = CAST(:disp AS jsonb), "
-                "retry_at = :retry, defer_reason = :reason, finished_at = :now WHERE id = :id"
+                "retry_at = :retry, defer_reason = :reason, finished_at = :now, undecided_wakes = :undecided "
+                "WHERE id = :id"
             ),
             {
                 "id": batch_id,
@@ -335,6 +358,7 @@ class PersonalAgentBatchesPgRepository:
                 "retry": retry_at,
                 "reason": defer_reason,
                 "now": now if state == "done" else None,
+                "undecided": int(undecided_wakes),
             },
         )
 
