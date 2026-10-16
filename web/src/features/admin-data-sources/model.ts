@@ -39,10 +39,10 @@ export function sourceStatus(s: DataSource): { tone: StatusTone; reason: string 
     if (f.crawl_status === 'failed') return { tone: 'failed', reason: 'Failed' }
     if (f.crawl_status === 'stalled') return { tone: 'stuck', reason: 'Stalled' }
     if (f.crawl_status === 'running') return { tone: 'running', reason: 'Running' }
-    if (!f.crawl_status) return { tone: 'scheduled', reason: 'Never run' }
-    if (f.crawl_status !== 'done') return { tone: 'needs-you', reason: 'Last run did not finish' }
     if (f.collections_no_group > 0 || f.certificate_status === 'expiring_soon')
       return { tone: 'needs-you', reason: 'Needs attention' }
+    if (!f.crawl_status) return { tone: 'scheduled', reason: 'Never run' }
+    if (f.crawl_status !== 'done') return { tone: 'needs-you', reason: 'Last run did not finish' }
     return { tone: 'ready', reason: 'Up to date' }
   }
   if (!s.tables && !s.sync && !s.feeds) return null
@@ -51,6 +51,7 @@ export function sourceStatus(s: DataSource): { tone: StatusTone; reason: string 
   if (!s.tables?.count && !s.tables?.unlinked) return { tone: 'needs-you', reason: 'No tables yet' }
   const next = s.feeds?.next?.key
   if (next) return { tone: 'needs-you', reason: NEXT_REASON[next] }
+  if (!s.tables?.count && !s.feeds?.packages) return { tone: 'needs-you', reason: 'Reaches nobody' }
   return { tone: 'ready', reason: 'Healthy' }
 }
 

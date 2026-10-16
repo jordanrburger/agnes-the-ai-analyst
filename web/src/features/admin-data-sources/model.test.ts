@@ -66,6 +66,14 @@ describe('sourceStatus', () => {
     },
   )
 
+  it('asks for delivery of unlinked-only tables the server cannot attribute', () => {
+    const s = keboola({
+      tables: { count: 0, basis: 'source_type', unlinked: 3, distributable: 0, unpackaged: 0 },
+      feeds: { packages: 0, groups: 0, people: 0 },
+    })
+    expect(sourceStatus(s)?.tone).toBe('needs-you')
+  })
+
   it('settles a remote-only source the server asks nothing of', () => {
     const s = keboola({
       tables: { count: 4, basis: 'connection', unlinked: 0, distributable: 0, unpackaged: 0 },
@@ -89,6 +97,11 @@ describe('sourceStatus', () => {
     [{ certificate_status: 'ok', crawl_status: 'done', collections_no_group: 2 }, 'needs-you'],
     [{ certificate_status: 'ok', crawl_status: 'done', collections_no_group: 0 }, 'ready'],
     [{ certificate_status: null, crawl_status: null, collections_no_group: 0 }, 'scheduled'],
+    [
+      { certificate_status: 'expiring_soon', crawl_status: null, collections_no_group: 0 },
+      'needs-you',
+    ],
+    [{ certificate_status: 'ok', crawl_status: null, collections_no_group: 2 }, 'needs-you'],
     [
       { certificate_status: 'ok', crawl_status: 'interrupted', collections_no_group: 0 },
       'needs-you',
