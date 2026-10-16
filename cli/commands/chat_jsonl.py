@@ -2633,7 +2633,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
                 return _startup_failed(guard, out, err, None)
             if owned:
                 created = session_id
-                guard.created = created  # a signal timer firing from here on can name it
+                guard.created = created
         if signal_state.reason is not None:
             return _signal_during_startup(guard, out, signal_state.reason, created)
         abort = _startup_abort_reason(lines)

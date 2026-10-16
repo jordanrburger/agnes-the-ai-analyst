@@ -19,7 +19,6 @@ Everything here answers ``409 agent_conversations_disabled`` while the
 
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime
 
 import duckdb
@@ -82,12 +81,12 @@ def _conversation_agent(
 
 
 @router.get("/agents/{agent_id}/conversation", response_model=ConversationOut)
-async def get_agent_conversation(
+def get_agent_conversation(
     resolved: tuple[dict, dict] = Depends(_conversation_agent),
 ) -> dict:
     """The caller's main conversation with this agent; `404 conversation_not_found` when there is none yet."""
     user, agent = resolved
-    session = await asyncio.to_thread(agent_conversation_repo().get_main, user["email"], agent["id"])
+    session = agent_conversation_repo().get_main(user["email"], agent["id"])
     if session is None:
         raise HTTPException(status_code=404, detail={"code": "conversation_not_found"})
     return conversation_view(session)
@@ -117,17 +116,17 @@ async def ensure_agent_conversation(
 
 
 @router.post("/agents/{agent_id}/conversation/read", response_model=ConversationOut)
-async def mark_agent_conversation_read(
+def mark_agent_conversation_read(
     body: MarkReadBody,
     resolved: tuple[dict, dict] = Depends(_conversation_agent),
 ) -> dict:
     """Record that the caller has read the agent's posts up to `seq`; only ever moves forward."""
     user, agent = resolved
     repo = agent_conversation_repo()
-    session = await asyncio.to_thread(repo.get_main, user["email"], agent["id"])
+    session = repo.get_main(user["email"], agent["id"])
     if session is None:
         raise HTTPException(status_code=404, detail={"code": "conversation_not_found"})
-    await asyncio.to_thread(repo.mark_read, session.id, body.seq)
-    refreshed = await asyncio.to_thread(repo.get_main, user["email"], agent["id"])
+    repo.mark_read(session.id, body.seq)
+    refreshed = repo.get_main(user["email"], agent["id"])
     assert refreshed is not None
     return conversation_view(refreshed)
