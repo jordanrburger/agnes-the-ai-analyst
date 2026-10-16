@@ -25,6 +25,9 @@ __all__ = [
     "collection_file_not_found_hint",
     "collection_name_conflict_hint",
     "column_not_found_hint",
+    "data_app_error_hint",
+    "data_app_not_found_hint",
+    "data_app_parent_hint",
     "decision_not_found_hint",
     "graph_not_found_hint",
     "library_not_found_hint",
@@ -168,6 +171,25 @@ def library_not_found_hint() -> str:
     something this caller cannot reach — so the hint can never be used to
     probe for an id's existence."""
     return "Not found. List what you can reach: agnes library list"
+
+
+_DATA_APP_NEXT_STEPS = {
+    "invalid_sha": "Find a commit with: agnes app deployments ls <slug>",
+    "invalid_data_package_ids": "Browse the packages you can reach: agnes stack browse",
+    "nothing_to_update": "Pass --description, an identity, a data package, or a setting.",
+}
+
+
+def data_app_not_found_hint() -> str:
+    return "List the apps you can reach: agnes app list"
+
+
+def data_app_parent_hint(parent: str) -> str:
+    return f"See the drafts of {parent}: agnes app show {parent}. List the apps you can reach: agnes app list"
+
+
+def data_app_error_hint(code: str) -> str | None:
+    return _DATA_APP_NEXT_STEPS.get(code)
 
 
 def collection_file_not_found_hint(collection_id: str) -> str:

@@ -1571,7 +1571,7 @@ def _validate_artifacts_object_store(object_store: Any) -> None:
             detail="artifacts.object_store.endpoint_url must be an http(s):// URL (or empty for the S3 default)",
         )
     if endpoint_url:
-        reason = _artifacts_endpoint_refusal(endpoint_url)
+        reason = _object_store_endpoint_refusal(endpoint_url)
         if reason:
             raise HTTPException(status_code=422, detail=f"artifacts.object_store.endpoint_url {reason}")
 
@@ -1597,7 +1597,7 @@ def _literal_ip(host: str) -> _ipaddress.IPv4Address | _ipaddress.IPv6Address | 
     return address
 
 
-def _artifacts_endpoint_refusal(endpoint_url: str) -> str | None:
+def _object_store_endpoint_refusal(endpoint_url: str) -> str | None:
     try:
         parts = _urlsplit(endpoint_url)
         host = (parts.hostname or "").rstrip(".")
@@ -1717,6 +1717,15 @@ def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None
         )
 
 
+_DATA_APPS_OBJECT_STORE_KEYS: tuple[str, ...] = ("backend", "bucket", "prefix", "endpoint_url", "region", "root")
+_DATA_APPS_FILE_LIMIT_KEYS: tuple[str, ...] = (
+    "files_max_file_bytes",
+    "files_max_files_per_app",
+    "files_max_total_bytes_per_app",
+    "deployments_keep",
+)
+
+
 def _inherit_default_mcp_redirect_allowlist(sections: dict[str, dict[str, Any]]) -> None:
     from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS
 
@@ -1749,6 +1758,100 @@ def _static_mcp_redirect_allowlist_is_set() -> bool:
     return isinstance(static_mcp, dict) and static_mcp.get("oauth_redirect_uri_allowlist") is not None
 
 
+def _normalized_data_apps_store_value(key: str, value: Any, default_root: str) -> str:
+    text = value.strip() if isinstance(value, str) else ""
+    if key == "backend":
+        return text.lower() or "s3"
+    if key == "root":
+        return text or default_root
+    return text
+
+
+def _reject_data_apps_object_store_relocation(store: dict[str, Any]) -> None:
+    relevant = [k for k in _DATA_APPS_OBJECT_STORE_KEYS if k in store]
+    if not relevant:
+        return
+    from app.instance_config import data_apps_files_object_store_settings
+    from src.repositories import RequiresPostgresBackend, data_app_files_repo, use_pg
+
+    current = data_apps_files_object_store_settings()
+    relocates = any(
+        _normalized_data_apps_store_value(key, store.get(key), current["root"]) != current[key] for key in relevant
+    )
+    if not relocates or not use_pg():
+        return
+    try:
+        has_files = bool(data_app_files_repo().list_app_ids())
+    except RequiresPostgresBackend:
+        has_files = False
+    if has_files:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "data_apps.object_store.* cannot be changed while any data app has files stored: the files "
+                "would be stranded in the old backend, bucket, prefix, endpoint or folder. "
+                "Delete or export those files first."
+            ),
+        )
+
+
+def _validate_data_apps_object_store(store: dict[str, Any]) -> None:
+    from app.instance_config import DATA_APPS_FILES_BACKENDS, data_apps_files_object_store_settings
+    from src.data_apps.files_store import LocalRootInvalid, resolve_local_root
+
+    extra = sorted(k for k in store if k not in _DATA_APPS_OBJECT_STORE_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"data_apps.object_store.{extra[0]} cannot be changed here; only "
+                f"{', '.join(_DATA_APPS_OBJECT_STORE_KEYS)} are. The access and secret keys are a vault "
+                "secret: PUT /api/admin/data-app-files-secrets/{name} (`agnes admin data-app-files-secret set`)."
+            ),
+        )
+    for key in _DATA_APPS_OBJECT_STORE_KEYS:
+        if key in store and store[key] is not None and not isinstance(store[key], str):
+            raise HTTPException(status_code=422, detail=f"data_apps.object_store.{key} must be a string")
+    current = data_apps_files_object_store_settings()
+    effective = {
+        key: _normalized_data_apps_store_value(key, store[key], current["root"]) if key in store else current[key]
+        for key in _DATA_APPS_OBJECT_STORE_KEYS
+    }
+    backend = effective["backend"]
+    if backend not in DATA_APPS_FILES_BACKENDS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"data_apps.object_store.backend must be one of {', '.join(DATA_APPS_FILES_BACKENDS)}",
+        )
+    if backend != "s3":
+        supplied = [name for name in ("endpoint_url", "region") if (store.get(name) or "").strip()]
+        if supplied:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"data_apps.object_store.{supplied[0]} only applies to backend 's3'; "
+                    f"clear it for backend '{backend}'"
+                ),
+            )
+    if backend == "s3":
+        endpoint = effective["endpoint_url"]
+        if endpoint and not endpoint.lower().startswith(("http://", "https://")):
+            raise HTTPException(status_code=422, detail="data_apps.object_store.endpoint_url must be an http(s) URL")
+        if endpoint:
+            reason = _object_store_endpoint_refusal(endpoint)
+            if reason:
+                raise HTTPException(status_code=422, detail=f"data_apps.object_store.endpoint_url {reason}")
+    if backend in ("s3", "gcs") and not effective["bucket"] and backend != current["backend"]:
+        raise HTTPException(
+            status_code=422, detail=f"data_apps.object_store.bucket is required for backend '{backend}'"
+        )
+    if backend == "local" or (store.get("root") or "").strip():
+        try:
+            resolve_local_root(effective["root"])
+        except LocalRootInvalid as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("data_apps")
     if patch is None:
@@ -1760,15 +1863,37 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
     }
-    for key, value in patch.items():
-        if key not in bounds:
-            raise HTTPException(status_code=422, detail=f"data_apps.{key} cannot be changed here")
+    allowed_top = {"object_store", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
+    unknown = sorted(k for k in patch if k not in allowed_top)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
+                "data_apps.deploy_wait_seconds, data_apps.credential_refresh_days, "
+                "data_apps.credential_expiry_warning_days, data_apps.files_max_* and data_apps.deployments_keep are. "
+                "The rest of data_apps is set in instance.yaml or by the deployment."
+            ),
+        )
+    for key, (lower, upper) in bounds.items():
+        value = patch.get(key)
         if value is None:
             continue
-        lower, upper = bounds[key]
         numeric = isinstance(value, (int, float)) if key == "deploy_wait_seconds" else isinstance(value, int)
         if isinstance(value, bool) or not numeric or not lower <= value <= upper:
             raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a number from {lower} to {upper}")
+    for key in _DATA_APPS_FILE_LIMIT_KEYS:
+        if key in patch:
+            value = patch[key]
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a positive integer")
+    if "object_store" not in patch:
+        return
+    store = patch["object_store"]
+    if not isinstance(store, dict):
+        raise HTTPException(status_code=422, detail="data_apps.object_store must be an object")
+    _validate_data_apps_object_store(store)
+    _reject_data_apps_object_store_relocation(store)
 
 
 def _validate_voice_switchboard_number(sections: dict[str, dict[str, Any]]) -> None:
@@ -2811,6 +2936,12 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
 #: validator refuses it on save. `tests/test_admin_configure_api.py` holds
 #: every entry to both conditions.
 _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
+    "data_apps": (
+        "only data_apps.object_store.* (where hosted apps store their files), "
+        "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length) "
+        "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
+        "switches stay locked and _validate_data_apps_section refuses everything else"
+    ),
     "artifacts": (
         "only artifacts.code_review.model (the security check's model), "
         "artifacts.status_bars.* (the reader-host status bars), "
@@ -2829,11 +2960,6 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
     ),
-    "data_apps": (
-        "only data_apps.deploy_wait_seconds, data_apps.credential_refresh_days and "
-        "data_apps.credential_expiry_warning_days; the data_apps and data_apps.allow_same_origin "
-        "switches stay locked and _validate_data_apps_section refuses everything else"
-    ),
     "agents": (
         "only agents.run_start_deadline_seconds, agents.agent_run_cancel_lock_timeout_ms and "
         "agents.agent_run_cancel_teardown_deadline_seconds; the agents.inbound_triggers switch stays locked "
@@ -2849,6 +2975,19 @@ _SECTIONS_REFUSING_LOCKED_SWITCHES: tuple[str, ...] = ("agents",)
 #: key it renders, and an export must be valid `apply` input, so either would
 #: otherwise carry a key the section's validator refuses.
 _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
+    "data_apps": (
+        ("object_store", "backend"),
+        ("object_store", "bucket"),
+        ("object_store", "prefix"),
+        ("object_store", "endpoint_url"),
+        ("object_store", "region"),
+        ("object_store", "root"),
+        ("files_max_file_bytes",),
+        ("files_max_files_per_app",),
+        ("files_max_total_bytes_per_app",),
+        ("deployments_keep",),
+        ("deploy_wait_seconds",),
+    ),
     "artifacts": (
         ("code_review", "model"),
         ("status_bars", "expiry_warning_days"),
@@ -2884,7 +3023,6 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("follows", "feed_scan_limit"),
     ),
     "observability": (("otlp", "endpoint"),),
-    "data_apps": (("deploy_wait_seconds",), ("credential_refresh_days",), ("credential_expiry_warning_days",)),
     "agents": (
         ("run_start_deadline_seconds",),
         ("agent_run_cancel_lock_timeout_ms",),
@@ -3048,7 +3186,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
-    "artifacts": "live",
+    "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()) and chat.enabled (read per call via app/instance_config.py's artifact_chat_enabled()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
     "jira": "live",
     "group_sources": "live",
@@ -3847,6 +3985,101 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "data_apps": {
+        "object_store": {
+            "kind": "object",
+            "hint": (
+                "Where hosted data apps store their uploaded files (images, PDFs, text). Separate from "
+                "the artifacts and distribution stores - nothing falls back to them. backend s3 is any "
+                "S3-compatible bucket whose access and secret keys are a vault secret "
+                "(PUT /api/admin/data-app-files-secrets/{name}, `agnes admin data-app-files-secret set`), "
+                "never a field here; gcs is a Google Cloud Storage bucket reached with the instance's "
+                "service account, no key; local keeps the files on the instance's data disk. Read on "
+                "every request, so a save applies without a restart; s3 or gcs with no bucket turns app "
+                "files off."
+            ),
+            "fields": {
+                "backend": {
+                    "kind": "select",
+                    "default": "s3",
+                    "options": ["s3", "gcs", "local"],
+                    "hint": (
+                        "s3 (default): any S3-compatible bucket, keys in the vault. gcs: a Google Cloud "
+                        "Storage bucket through the instance's service account, no key. local: a folder "
+                        "on the data disk."
+                    ),
+                },
+                "bucket": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Bucket name (s3 and gcs). Empty turns app files off.",
+                },
+                "prefix": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Optional key prefix inside the bucket or folder; objects land under <prefix>/data-apps/<app id>/files/.",
+                },
+                "endpoint_url": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "s3 only: S3-compatible endpoint (MinIO, SeaweedFS). Empty = AWS S3.",
+                },
+                "region": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "s3 only: bucket region, if the endpoint needs one.",
+                },
+                "root": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "local only: folder for the files, inside the instance's data directory. "
+                        "Empty = data-apps-files under it."
+                    ),
+                },
+            },
+        },
+        "files_max_file_bytes": {
+            "kind": "int",
+            "default": 10485760,
+            "hint": "Largest single file an app may upload, in bytes.",
+        },
+        "files_max_files_per_app": {
+            "kind": "int",
+            "default": 1000,
+            "hint": "Most files one app may hold.",
+        },
+        "files_max_total_bytes_per_app": {
+            "kind": "int",
+            "default": 1073741824,
+            "hint": "Total bytes one app may hold across all its files.",
+        },
+        "credential_refresh_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Days before expiry to renew internal non-draft app credentials by redeploy (1-364). Read on every call.",
+        },
+        "credential_expiry_warning_days": {
+            "kind": "int",
+            "default": 14,
+            "hint": "Days before expiry to audit credentials that were not rotated (1-364). Read on every call.",
+        },
+        "deploy_wait_seconds": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Seconds a hosted-app deploy waits for the new container's health check before "
+                "answering (0-120; 0 = do not wait). Serving in time answers running; still "
+                "starting answers 202 deploying; a container that exits answers 502. Read fresh "
+                "on every deploy, so a save applies without a restart."
+            ),
+        },
+        "deployments_keep": {
+            "kind": "int",
+            "default": 50,
+            "hint": "Deployments kept per app in its history (newest first); older ones are pruned on each new deploy.",
+        },
+    },
     "observability": {
         "otlp": {
             "kind": "object",
@@ -3869,28 +4102,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
-        },
-    },
-    "data_apps": {
-        "credential_refresh_days": {
-            "kind": "int",
-            "default": 30,
-            "hint": "Days before expiry to renew internal non-draft app credentials by redeploy (1-364). Read on every call.",
-        },
-        "credential_expiry_warning_days": {
-            "kind": "int",
-            "default": 14,
-            "hint": "Days before expiry to audit credentials that were not rotated (1-364). Read on every call.",
-        },
-        "deploy_wait_seconds": {
-            "kind": "int",
-            "default": 30,
-            "hint": (
-                "Seconds a hosted-app deploy waits for the new container's health check before "
-                "answering (0-120; 0 = do not wait). Serving in time answers running; still "
-                "starting answers 202 deploying; a container that exits answers 502. Read fresh "
-                "on every deploy, so a save applies without a restart."
-            ),
         },
     },
     "personal_agent": {

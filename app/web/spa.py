@@ -210,25 +210,6 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
 CHROMES: Final = frozenset({"admin", "app", "bare"})
 
 
-def _data_apps_library_redirect(_request: Request, user: dict[str, Any] | None) -> str | None:
-    from app.instance_config import feature_enabled
-    from app.resource_types import ResourceType
-    from src.repositories import data_apps_repo, resource_grants_repo
-
-    if user is None or not feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
-        return None
-    try:
-        grants = set(resource_grants_repo().list_resource_ids_for_user(user["id"], ResourceType.DATA_APP.value))
-    except Exception as e:
-        log.warning("/apps: could not resolve data-app grants: %s", e)
-        grants = set()
-    visible = any(
-        r.get("state") != "linked_hidden" and (r["owner_user_id"] == user["id"] or r["slug"] in grants)
-        for r in data_apps_repo().list(include_drafts=False, limit=100000)
-    )
-    return "/library?section=data_app" if visible else None
-
-
 def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
     if not is_local_dev_mode():
         return None
@@ -270,7 +251,6 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "login_page": _local_dev_login_redirect,
     "email_login": _email_login_redirect,
     "signed_out_login": lambda _request, user: "/login" if user is None else None,
-    "data_apps_library": _data_apps_library_redirect,
     "password_reset": _password_reset_redirect,
     "password_setup": _password_setup_redirect,
 }

@@ -2491,6 +2491,90 @@ FIELDS: dict[str, _Field] = {
         "is a deliberate security lock and cannot be changed here.",
         "hidden": "locked",
     },
+    "data_apps.object_store.backend": {
+        "label": "File storage type",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Where hosted apps keep their own files: s3 (any S3-compatible storage, "
+        "keys in the vault), gcs (Google Cloud Storage through the instance's own "
+        "identity, no key) or local (a folder on the instance's data disk). "
+        "Defaults to s3.",
+    },
+    "data_apps.object_store.root": {
+        "label": "File storage folder",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "For the local type only: the folder, inside the instance data "
+        "directory, where hosted-app files are kept. Leave empty for the default.",
+    },
+    "data_apps.object_store.bucket": {
+        "label": "File storage bucket",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "The bucket hosted apps store their own files in, for the s3 and gcs "
+        "types. Files answer unavailable until this is set.",
+    },
+    "data_apps.object_store.prefix": {
+        "label": "File storage key prefix",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "A folder-like prefix under the bucket, so hosted-app files share "
+        "a bucket with other data without colliding. Leave empty for none.",
+    },
+    "data_apps.object_store.endpoint_url": {
+        "label": "File storage endpoint",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Address of your S3-compatible storage if you host it "
+        "yourself, for example https://storage.example.com. Leave "
+        "empty to use the provider's default.",
+    },
+    "data_apps.object_store.region": {
+        "label": "File storage region",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "The region of the file storage bucket. Leave empty if your storage does not need one.",
+    },
+    "data_apps.files_max_file_bytes": {
+        "label": "Largest app file",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "MiB",
+        "display_scale": 1048576,
+        "help": "The largest single file a hosted app may store.",
+    },
+    "data_apps.files_max_files_per_app": {
+        "label": "Files kept per app",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "files",
+        "help": "How many files one hosted app may store at once.",
+    },
+    "data_apps.files_max_total_bytes_per_app": {
+        "label": "File storage per app",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Total size of all files one hosted app may store at once.",
+    },
+    "data_apps.deployments_keep": {
+        "label": "Deployment history kept",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "deployments",
+        "help": "How many past deployments one hosted app keeps a history row for.",
+    },
     "artifacts.enabled": {
         "label": "Artifacts on",
         "area": "integrations",

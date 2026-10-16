@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
 import httpx
@@ -64,6 +65,7 @@ from app.api.data_apps import (
     credential_due,
     get_data_app_readiness,
     preview_cookie_name,
+    recorded_deployment,
     redeploy_current,
     release_op_lease,
     rotation_eligible,
@@ -79,6 +81,7 @@ from app.auth.session_binding import request_chat_session_id
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
+from src.data_apps import files, files_service, files_store, usage
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
 from src.repositories import data_apps_repo
 from src.source_access.refusals import SourceAccessRefusal
@@ -343,7 +346,8 @@ async def _run_wake_fn(fn, row: dict, slug: str, holder: str) -> None:
 
     def _call() -> None:
         try:
-            fn(row)
+            with recorded_deployment(row, sha=row.get("deployed_sha") or "", trigger="wake-redeploy", triggered_by=""):
+                fn(row)
         finally:
             release_op_lease(slug, holder)
 
@@ -775,6 +779,51 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: Optiona
     )
 
 
+async def _stream_object(stream) -> AsyncIterator[bytes]:
+    try:
+        while True:
+            chunk = await run_in_threadpool(next, stream, None)
+            if chunk is None:
+                return
+            yield chunk
+    finally:
+        close = getattr(stream, "close", None)
+        if callable(close):
+            await run_in_threadpool(close)
+
+
+async def _serve_app_file(request: Request, row: dict, file_path: str) -> Response:
+    if request.method != "GET":
+        return Response(status_code=405, headers={"Allow": "GET"})
+    try:
+        file_row = await run_in_threadpool(files_service.get_file_row, row["id"], file_path)
+    except files_service.FileNotFound:
+        return JSONResponse({"detail": "file_not_found"}, status_code=404)
+    headers = files.serving_headers(
+        file_row["content_type"], file_row["path"], file_row["sha256"], row.get("files_cache_ttl_s")
+    )
+    if files.etag_matches(request.headers.get("if-none-match"), file_row["sha256"]):
+        return Response(
+            status_code=304,
+            headers={key: headers[key] for key in ("ETag", "Cache-Control", "X-Content-Type-Options")},
+        )
+    try:
+        stream = await run_in_threadpool(files_service.open_file_stream, row["id"], file_row)
+    except files_service.FileNotFound:
+        return JSONResponse({"detail": "file_not_found"}, status_code=404)
+    except files_store.FilesStoreUnavailable as exc:
+        return JSONResponse({"detail": "data_app_files_unavailable", "reason": exc.reason}, status_code=503)
+    return StreamingResponse(_stream_object(stream), headers=headers)
+
+
+def _record_open_if_tracked(request: Request, row: dict, user: dict, via_preview: bool, response: Response) -> None:
+    if via_preview or row.get("is_draft") or response.status_code >= 400:
+        return
+    if not usage.tracking_enabled(row) or not usage.is_document_navigation(request.method, request.headers):
+        return
+    asyncio.get_running_loop().run_in_executor(None, usage.record_open, row, user["id"])
+
+
 @router.get("/apps/{slug}")
 async def proxy_redirect_trailing_slash(slug: str, request: Request):
     qs = f"?{request.url.query}" if request.url.query else ""
@@ -869,6 +918,9 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     if refused is not None:
         return refused
 
+    if path == files.FILES_URL_SEGMENT or path.startswith(f"{files.FILES_URL_SEGMENT}/"):
+        return await _serve_app_file(request, row, path[len(files.FILES_URL_SEGMENT) + 1 :])
+
     _touch(row)
 
     state = row["state"]
@@ -882,7 +934,9 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             build_viewer_headers, row, user, viewer_via(user, via_preview), request_chat_session_id(request, user)
         )
         try:
-            return await _proxy(request, slug, path, viewer_headers)
+            response = await _proxy(request, slug, path, viewer_headers)
+            _record_open_if_tracked(request, row, user, via_preview, response)
+            return response
         except (httpx.ConnectError, httpx.ConnectTimeout):
             # A refused connection is not proof the app is broken, and this
             # is a latch: nothing clears `error` except a redeploy, because
