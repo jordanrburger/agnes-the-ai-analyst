@@ -79,7 +79,11 @@ def actions_env(stack, pg_engine, monkeypatch):  # noqa: F811
     runs = ReportActionRunsPgRepository(pg_engine)
     policies.replace("agent-linear", {"linear_create_issue": {"team": {"fixed": "ENG"}}}, OWNER)
     monkeypatch.setattr("src.repositories.agents_repo", lambda: agents)
+    from src.repositories.report_action_dispatches_pg import ReportActionDispatchesPgRepository
+
     monkeypatch.setattr("src.repositories.report_action_runs_repo", lambda: runs)
+    dispatch_repo = ReportActionDispatchesPgRepository(pg_engine)
+    monkeypatch.setattr("src.repositories.report_action_dispatches_repo", lambda: dispatch_repo)
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
     with pg_engine.begin() as conn:
         conn.execute(

@@ -285,7 +285,7 @@ async def _forward_with_gates(
                 arguments=call.arguments,
                 caller_user_id=call.forward_user_id,
                 caller_agent_id=call.caller_agent_id,
-                before_call=before_call,
+                **({"before_call": before_call} if before_call is not None else {}),
                 **({"reader_credential_only": True} if call.reader_credential_only else {}),
             ),
         )

@@ -540,7 +540,7 @@ async def invoke_passthrough_tool(
                 arguments=arguments,
                 caller_user_id=sign_in_user,
                 caller_agent_id=forwarded_agent_id,
-                before_call=before_call,
+                **({"before_call": before_call} if before_call is not None else {}),
                 **({"reader_credential_only": True} if authority.action_mode else {}),
             ),
         )
