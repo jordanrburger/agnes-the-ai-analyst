@@ -1866,12 +1866,12 @@ function _ensureThreadMoreMenu(header) {
           },
         },
         copyBtn && { id: "copy", label: "Copy transcript", run: () => copyBtn.click() },
-        _currentTopicMeta() && _openTopic && !_openTopic.closed_at && {
+        _currentTopicMeta() && _openTopicIsCurrent() && !_openTopic.closed_at && {
           id: "rename-topic",
           label: "Rename topic",
           run: () => renameOpenTopic(),
         },
-        _currentTopicMeta() && _openTopic && !_openTopic.closed_at && {
+        _currentTopicMeta() && _openTopicIsCurrent() && !_openTopic.closed_at && {
           id: "close-topic",
           label: "Close topic",
           run: () => closeOpenTopic(),
@@ -7434,8 +7434,7 @@ async function _syncTopicChrome(chatId) {
 
 async function _fetchAgentThreads(agentId) {
   try {
-    const list = await api(`/api/v1/agents/${encodeURIComponent(agentId)}/threads?include_closed=true`);
-    return Array.isArray(list) ? list : [];
+    return _threadRows(await api(`/api/v1/agents/${encodeURIComponent(agentId)}/threads?include_closed=true`));
   } catch (_err) {
     return [];
   }
@@ -7447,11 +7446,18 @@ function _markTopicRead(view) {
   rail.markThreadRead(view.session_id, view.agent_post_seq);
 }
 
+function _threadRows(body) {
+  if (Array.isArray(body)) return body;
+  if (body && Array.isArray(body.items)) return body.items;
+  if (body && Array.isArray(body.rows)) return body.rows;
+  return [];
+}
+
 function _applyTopicState(view) {
-  _openTopic = view;
   const meta = _sessionsCache.find(s => s.id === view.session_id);
   if (meta) meta.title = view.title;
   if (view.session_id === currentChatId) {
+    _openTopic = view;
     setThreadTitle(view.title || "Untitled topic");
     _paintTopicBanner(!!view.closed_at);
   }
@@ -7472,8 +7478,12 @@ function _topicErrorMessage(err, fallback) {
   return fallback;
 }
 
+function _openTopicIsCurrent() {
+  return !!_openTopic && _openTopic.session_id === currentChatId;
+}
+
 async function _patchOpenTopic(body, failure) {
-  if (!_openTopic) return;
+  if (!_openTopicIsCurrent()) return;
   try {
     const view = await api(`/api/v1/agent-threads/${encodeURIComponent(_openTopic.session_id)}`, {
       method: "PATCH",
@@ -7486,7 +7496,8 @@ async function _patchOpenTopic(body, failure) {
 }
 
 async function renameOpenTopic() {
-  if (!_openTopic || typeof window.promptModal !== "function") return;
+  if (!_openTopicIsCurrent() || typeof window.promptModal !== "function") return;
+  const renamingId = _openTopic.session_id;
   const next = await window.promptModal({
     title: "Rename topic",
     message: "This is the name shown under the agent in the sidebar.",
@@ -7496,6 +7507,7 @@ async function renameOpenTopic() {
   });
   if (next === null) return;
   const title = next.trim();
+  if (!_openTopicIsCurrent() || _openTopic.session_id !== renamingId) return;
   if (!title || title === (_openTopic.title || "")) return;
   await _patchOpenTopic({ title }, "The topic could not be renamed. Try again.");
 }
@@ -7537,7 +7549,7 @@ async function openTopicConversation(topic) {
 
 document.addEventListener("click", (event) => {
   const reopen = event.target.closest && event.target.closest("#chat-topic-reopen");
-  if (reopen) reopenOpenTopic();
+  if (reopen && _openTopicIsCurrent()) reopenOpenTopic();
 });
 
 async function _markMainConversationRead(chatId) {
@@ -7611,8 +7623,30 @@ if (window.railAgents) {
   });
 }
 
+async function _reconcileOpenTopicWithRail(meta) {
+  const rail = window.railAgents;
+  if (!rail || !_agentTopicsOn()) return;
+  const chatId = meta.id;
+  const listed = rail.topicForSession(chatId);
+  const closedHere = _openTopicClosed;
+  if ((listed && closedHere) || (!listed && !closedHere && _openTopicIsCurrent())) {
+    await _syncTopicChrome(chatId);
+    return;
+  }
+  if (!listed || !listed.unread || document.visibilityState !== "visible" || _turnInFlight) return;
+  const reconciled = await reconcileHistory(chatId).catch(() => null);
+  if (reconciled && reconciled.ok && !reconciled.superseded && chatId === currentChatId) {
+    rail.markThreadRead(chatId, listed.agent_post_seq);
+  }
+}
+
 document.addEventListener("agnes:agent-conversations-updated", async () => {
   _applyMainConversationTitles();
+  const openTopicMeta = _currentTopicMeta();
+  if (openTopicMeta) {
+    await _reconcileOpenTopicWithRail(openTopicMeta);
+    return;
+  }
   const current = _currentMainConversation();
   if (!current) return;
   if (current.row) _resyncOpenSessionMeta();
@@ -16023,7 +16057,7 @@ if (typeof ResizeObserver === "function") {
 }
 
 const _THREAD_TOP_ROW_SELECTOR =
-  ".cloud-chat-main > .cloud-chat-tools-note, .cloud-chat-main > .cloud-chat-subject, .cloud-chat-main > .cloud-chat-artifacts, .cloud-chat-main > .cloud-chat-artifact-questions";
+  ".cloud-chat-main > .cloud-chat-tools-note, .cloud-chat-main > .cloud-chat-topic-banner, .cloud-chat-main > .cloud-chat-subject, .cloud-chat-main > .cloud-chat-artifacts, .cloud-chat-main > .cloud-chat-artifact-questions";
 
 function _syncThreadTopHeightVar() {
   const shell = document.querySelector(".cloud-chat-shell");

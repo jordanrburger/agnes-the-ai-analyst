@@ -5002,7 +5002,8 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .clo
   position: relative; z-index: 3;
   background: var(--ds-surface);
 }
-html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-tools-note {
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-tools-note,
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-topic-banner {
   position: relative; z-index: 3;
 }
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after {

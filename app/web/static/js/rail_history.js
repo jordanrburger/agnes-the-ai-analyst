@@ -165,6 +165,8 @@
     const closedCache = new Map();
     const newTopicOpen = new Set();
     const newTopicError = new Map();
+    const newTopicDraft = new Map();
+    let newTopicFocusAgent = null;
     const CHEVRON_SVG =
       '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" ' +
       'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -268,6 +270,9 @@
       input.className = "rail-topic-new-input";
       input.maxLength = 400;
       input.placeholder = "Topic title";
+      input.dataset.agentId = row.agent_id;
+      input.value = newTopicDraft.get(row.agent_id) || "";
+      input.addEventListener("input", () => newTopicDraft.set(row.agent_id, input.value));
       input.setAttribute("aria-label", `New topic title for ${row.agent_name}`);
       form.appendChild(input);
       form.addEventListener("submit", (event) => {
@@ -279,10 +284,17 @@
         event.preventDefault();
         newTopicOpen.delete(row.agent_id);
         newTopicError.delete(row.agent_id);
+        newTopicDraft.delete(row.agent_id);
         render();
       });
       li.appendChild(form);
-      queueMicrotask(() => input.focus());
+      if (newTopicFocusAgent === row.agent_id) {
+        newTopicFocusAgent = null;
+        queueMicrotask(() => {
+          input.focus();
+          input.setSelectionRange(input.value.length, input.value.length);
+        });
+      }
       return li;
     }
 
@@ -395,6 +407,7 @@
       expandedAgents.add(row.agent_id);
       newTopicOpen.add(row.agent_id);
       newTopicError.delete(row.agent_id);
+      newTopicFocusAgent = row.agent_id;
       render();
     }
 
@@ -409,6 +422,13 @@
         body = await r.json();
       } catch (_) {}
       return { ok: r.ok, status: r.status, body };
+    }
+
+    function threadRows(body) {
+      if (Array.isArray(body)) return body;
+      if (body && Array.isArray(body.items)) return body.items;
+      if (body && Array.isArray(body.rows)) return body.rows;
+      return [];
     }
 
     function errorDetail(result) {
@@ -442,6 +462,7 @@
       }
       newTopicOpen.delete(row.agent_id);
       newTopicError.delete(row.agent_id);
+      newTopicDraft.delete(row.agent_id);
       expandedAgents.add(row.agent_id);
       await reload();
       const fresh = rowForAgent(row.agent_id) || row;
@@ -456,7 +477,7 @@
       );
       closedCache.set(
         agentId,
-        result.ok && Array.isArray(result.body) ? result.body.filter((t) => t.kind === "topic" && t.closed_at) : [],
+        result.ok ? threadRows(result.body).filter((t) => t.kind === "topic" && t.closed_at) : [],
       );
     }
 
@@ -498,6 +519,10 @@
     }
 
     function render() {
+      const focused = document.activeElement;
+      if (focused && focused.classList && focused.classList.contains("rail-topic-new-input")) {
+        newTopicFocusAgent = focused.dataset.agentId;
+      }
       agentsList.innerHTML = "";
       for (const row of rows) {
         agentsList.appendChild(makeRow(row));
