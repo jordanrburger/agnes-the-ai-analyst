@@ -2658,6 +2658,13 @@ calls `Agnes.data()` and treats a `no_data` rejection as "no live data" (or
 relies on its own knowledge), and it uses `Agnes.formResponses()` to know
 whether the form can send.
 
+**On the review page.** `/p/{share_id}/review/frame` carries the same helper
+for an artifact with `form_responses` on, so a reader who is also leaving
+passage comments can send the form from there. The tag has no `data-token`:
+the frame is the one embeddable document and never holds the reader's data
+credential, so `Agnes.data()` is unavailable there, while `formResponses()` and
+`respond()` open the same confirmation window as on `/p/{share_id}`.
+
 **The confirmation window.** The answer travels in the URL *fragment* of
 `GET /p/{share_id}/respond`, which a browser never sends to a server, and
 `respond.js` (a static file, not author code) renders it, as Markdown through
@@ -2775,11 +2782,14 @@ link**; the created thread and reply carry `url`. A link grants no access.
   page's frame, which opens `…/embed?c=<code>&ask=1` in ask mode — see
   *Security model* below for what that mode adds; a code carries its
   purpose, so a compare code can never open ask mode.
-  *Local stack:* the bundled e2e stack serves the reader host through Caddy
-  with `tls internal` (a self-signed certificate — see
-  `tests/e2e/artifacts/Caddyfile`), so the frames stay blank until the
-  browser trusts Caddy's local CA, or until you open `https://hub.localhost`
-  once and accept the certificate.
+  *Local stack:* a reader host named `localhost` or `*.localhost` (other than the main site's own host) takes its
+  scheme and port from `server.public_url` (`artifacts_origin()` in
+  `app/instance_config.py`), so with `server.public_url:
+  http://127.0.0.1:9100` the frames, the sign-in handoff and every reader
+  link use `http://<host>:9100`. Any other host is always `https://<host>`
+  with no port. `*.localhost` resolves to the browser's own machine
+  (RFC 6761) and can hold no public certificate, so a deployed instance whose
+  readers use their own browsers never has a reason to name one.
 - The retention cap (`max_live_versions` 50) never evicts silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
   scripts running, inside a sandboxed same-host iframe
@@ -3140,7 +3150,7 @@ The ten starter design systems (see below) all reference it. An `href` under
 family/file shape and resolves inside the fonts directory — everything else
 is `404`.
 
-The Artifacts page's Design systems tab (`/artifacts?view=design-systems`) lists them as cards, each
+The Artifacts page's Systems tab (`/artifacts?view=systems`) lists them as cards under Design systems, each
 card linking to its style guide on the reader host (`https://<artifacts
 host>/ds/<slug>`); `GET /ds` on the reader host is the public gallery; `GET
 /ds/{ref}/{bundle,tokens,css,starter,guidance}` are the machine-readable
@@ -3189,8 +3199,8 @@ style. Each file is `{slug, name, description, note, bundle}`, where
 takes, so any one of them can also be pushed by hand with
 `agnes design-system register <file>.json`.
 
-An Admin installs the whole set in one click: the Design systems tab
-shows an **Add N starter design systems** button whenever some of them
+An Admin installs the whole set in one click: the Systems tab's
+**Add examples** menu offers **Add N starter design systems** whenever some of them
 are missing, and it calls `POST /api/admin/design-systems/import-examples`.
 The import is idempotent by slug and reports `{imported, skipped, upgraded,
 conflicts}`. A slug whose head already carries the current starter is
@@ -3260,7 +3270,7 @@ field.
   (`src/repositories/content_system_example_imports_pg.py`); a type's page
   links "Open the example artifact" when the viewer may open it, a style's
   page links the showcase at `#style=<slug>`, and an admin imports them with
-  **Add worked examples** on the Artifacts page's Content systems tab. A
+  **Add examples › Add worked examples** on the Artifacts page's Systems tab. A
   re-import skips unchanged examples, adds a version to one still at its
   imported version, and leaves alone any artifact that has a later version.
 - **The Store.** A content system is a skill whose tree is exactly one

@@ -26,8 +26,16 @@ export interface Toast {
   info: KindToast
 }
 
+const shownErrors = new Set<string | number>()
+
+function dismissShownErrors(): void {
+  shownErrors.forEach((id) => designToast.dismiss(id))
+  shownErrors.clear()
+}
+
 function show(text: string, kind: ToastKind = '', options: ToastOptions = {}): Dismiss {
   const { action, timeout, id, description } = options
+  if (kind === 'success' || kind === 'error') dismissShownErrors()
   const shown = designToast({
     title: text,
     variant: kind || 'default',
@@ -36,7 +44,9 @@ function show(text: string, kind: ToastKind = '', options: ToastOptions = {}): D
     ...(timeout !== undefined ? { duration: timeout } : {}),
     ...(action ? { action: { label: action.label, onClick: () => action.onClick() } } : {}),
   })
+  if (kind === 'error') shownErrors.add(shown)
   return () => {
+    shownErrors.delete(shown)
     designToast.dismiss(shown)
   }
 }

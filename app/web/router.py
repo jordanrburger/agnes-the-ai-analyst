@@ -69,7 +69,6 @@ from app.instance_config import (
     get_store_moderation_enabled,
     get_studio_enabled,
     get_theme_css_overrides,
-    get_ui_layout,
     get_workspace_dir_name,
     get_workspace_launcher_word,
 )
@@ -531,6 +530,35 @@ def _personal_agent_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def _agent_conversations_nav_enabled(user: dict | None) -> bool:
+    from app.chat.agent_conversations import conversations_enabled
+    from app.instance_config import get_agent_profiles_enabled
+    from src.repositories import use_pg
+
+    if not isinstance(user, dict) or not (get_agent_profiles_enabled() and use_pg()):
+        return False
+    try:
+        return conversations_enabled()
+    except Exception:
+        logger.warning("agent conversations visibility could not be resolved", exc_info=True)
+        return False
+
+
+def _personal_agent_conversation_agent_id(user: dict | None) -> str | None:
+    from src.repositories import personal_agents_repo
+
+    if not _agent_conversations_nav_enabled(user) or not _personal_agent_nav_enabled(user):
+        return None
+    try:
+        binding = personal_agents_repo().get(str(user["id"]))
+    except Exception:
+        logger.warning("personal agent conversation target could not be resolved", exc_info=True)
+        return None
+    if binding is None or binding.get("state") != "active":
+        return None
+    return str(binding["agent_id"])
+
+
 def _artifacts_nav_enabled() -> bool:
     """Whether the "Artifacts" rail entry should render (plan Task 11).
 
@@ -907,7 +935,7 @@ templates.env.globals["admin_nav_tabs"] = resolve_section_tabs
 # navigation blanked out, so the parity comparison was between two different
 # chromes. Strips the prefix for the nav only — the URL the browser shows is
 # untouched.
-from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path, is_legacy_mirror_path
+from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path
 
 templates.env.globals["chrome_path"] = canonical_chrome_path
 
@@ -992,11 +1020,7 @@ _RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
     # (memory_domain_detail.html).
     "memory_domain": ("/library?section=memory_domain", "All memory"),
     "recipe": ("/library?section=recipe", "All recipes"),
-    # Same reasoning as memory_domain: /apps 302s into the Library under
-    # rail. Apps USED to live in the Files band and this pointed there; they
-    # have had their own band since, so back now opens the band the reader
-    # actually came from.
-    "data_app": ("/library?section=data_app", "All apps"),
+    "data_app": ("/apps", "All apps"),
     "plugin": ("/library?section=plugin", "All plugins"),
     "skill": ("/library?section=skill", "All skills"),
     # "All agents" pointed at the templates band — the one link most likely
@@ -3403,8 +3427,15 @@ async def agents_page(
         daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
         wallet_spending=_wallet_spending(user["id"]),
         voice_state=_voice_page_state(),
+        report_actions_enabled=_report_actions_enabled(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _report_actions_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("report_actions"))
 
 
 def _voice_enabled() -> bool:
@@ -4718,9 +4749,7 @@ async def memory_domain_detail(
     domain = memory_domains_repo().get_by_slug(slug)
     if not domain:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
-    if not (
-        is_user_admin(user["id"], conn) or can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn)
-    ):
+    if not can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn):
         raise HTTPException(status_code=403, detail=f"not_shared:memory domain:{domain['name']}")
 
     source_hint = request.query_params.get("source", "direct")
@@ -4967,6 +4996,8 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # switch is off.
         "can_artifacts": _artifacts_nav_enabled(),
         "can_personal_agent": _personal_agent_nav_enabled(user),
+        "can_agent_conversations": _agent_conversations_nav_enabled(user),
+        "personal_agent_conversation_agent_id": _personal_agent_conversation_agent_id(user),
         "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
@@ -5051,6 +5082,13 @@ _STATE_BADGE_CLASS = {
 }
 
 
+def _size_current(serialized: dict) -> dict:
+    from src.data_apps import sizes
+
+    name = serialized.get("size") or sizes.DEFAULT_SIZE
+    return {"name": name, "label": sizes.label_for(name, serialized.get("resources"))}
+
+
 def _state_badge_class(state: str) -> str:
     return _STATE_BADGE_CLASS.get(state, "")
 
@@ -5081,51 +5119,6 @@ async def data_apps_list_page(
     from src.repositories import data_apps_repo, users_repo
 
     enabled = feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False)
-    # Rail: the apps inventory lives in the Library's Artifacts band now —
-    # data apps sit among the caller's artifacts (spec 2026-08-12, revised:
-    # rows keep type_key=data_app for the Type facet, but Files is their
-    # home). Redirect ONLY when the Library will actually show the caller an
-    # app row (the same grant-scoped visibility the Library band applies —
-    # owner or granted, no admin god-mode): a caller with nothing visible
-    # would land on a Library whose band never rendered, with nothing
-    # explaining where the inventory went, so they keep this page's
-    # explicit empty state instead (Devin review on this PR). Feature off →
-    # same reasoning, page renders its explanatory note. 302, not 308
-    # (layout/visibility flips must not be cached).
-    if enabled and get_ui_layout() == "rail" and not is_legacy_mirror_path(request.url.path):
-        from app.resource_types import ResourceType
-
-        # Same grant-scoped visibility as the Library band (owner or explicit
-        # grant, no admin god-mode) — the redirect must predict exactly what
-        # the band will render, or an admin with nothing of their own would
-        # bounce onto a Library with no app rows. The grant set is fetched
-        # ONCE, exactly as the band fetches it (`_granted_ids` in
-        # `library_page`) — a per-row `has_explicit_grant` call here was one
-        # grant lookup per registered app on every /apps hit (Devin review
-        # on PR #1278).
-        try:
-            _app_grants = set(
-                resource_grants_repo().list_resource_ids_for_user(user["id"], ResourceType.DATA_APP.value)
-            )
-        except Exception as e:
-            logger.warning("/apps: could not resolve data-app grants: %s", e)
-            _app_grants = set()
-        _visible_any = any(
-            r.get("state") != "linked_hidden" and (r["owner_user_id"] == user["id"] or r["slug"] in _app_grants)
-            # `limit=100000`, matching the Library band. The repo's default
-            # cap is 1000 and it is applied in SQL BEFORE the ownership/grant
-            # filter, so on a large instance an owner's older app drops out of
-            # this predicate while the band would still list it — the redirect
-            # would strand exactly the person it exists to forward.
-            for r in data_apps_repo().list(include_drafts=False, limit=100000)
-        )
-        if _visible_any:
-            # ``data_app`` is its own band (see `_SECTION_LABELS`); apps only
-            # lived in Files before that split. Pointing here at Files sent an
-            # Apps caller to a section that is not theirs — invisible while
-            # the page named nothing, and wrong the moment it names the entry.
-            return RedirectResponse(url="/library?section=data_app", status_code=302)
-
     cfg = get_data_apps_config()
     apps: list[dict] = []
     if enabled:
@@ -5197,9 +5190,23 @@ async def data_app_detail_page(
     can_share = can_manage
 
     owner = users_repo().get_by_id(row["owner_user_id"])
-    serialized = _serialize(row)
+    from app.api.data_apps import _IDLE_TIMEOUT_MAX, _IDLE_TIMEOUT_MIN, _effective_config
+    from src.data_apps import runtime_settings, sizes
+    from src.data_apps.files import FileLimits
+
+    serialized = _serialize(row, include_env=can_manage)
     serialized["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
     serialized["badge_class"] = _state_badge_class(row["state"])
+    env_vars = runtime_settings.stored_env(row.get("env")) if can_manage else {}
+    serialized["env"] = None
+
+    delete_path = f"/api/data-apps/{slug}"
+    if row.get("is_draft") and row.get("parent_app_id"):
+        parent = data_apps_repo().get(row["parent_app_id"])
+        if parent:
+            delete_path = f"/api/data-apps/{parent['slug']}/drafts/{slug}"
+
+    file_limits = FileLimits.from_config(_effective_config())
 
     return templates.TemplateResponse(
         request,
@@ -5207,6 +5214,18 @@ async def data_app_detail_page(
         {
             **_chrome_ctx(request, user),
             "app": serialized,
+            "env_vars": env_vars,
+            "delete_path": delete_path,
+            "idle_timeout_min": _IDLE_TIMEOUT_MIN,
+            "idle_timeout_max": _IDLE_TIMEOUT_MAX,
+            "file_limits": {
+                "max_file_bytes": file_limits.max_file_bytes,
+                "max_files_per_app": file_limits.max_files_per_app,
+                "max_total_bytes_per_app": file_limits.max_total_bytes_per_app,
+            },
+            "sleep_modes": list(runtime_settings.SLEEP_MODES),
+            "size_options": sizes.catalogue(),
+            "size_current": _size_current(serialized),
             "is_owner": is_owner,
             "is_admin": is_admin,
             "can_manage": can_manage,
@@ -10254,8 +10273,9 @@ def _chat_artifact_reader_origin() -> str:
         return ""
     if not cfg.get("enabled"):
         return ""
-    host = str(cfg.get("host") or "").strip().lower().rstrip(".")
-    return f"https://{host}" if host else ""
+    from app.instance_config import artifacts_origin
+
+    return artifacts_origin(str(cfg.get("host") or ""))
 
 
 def _web_journey_metrics_enabled() -> bool:
@@ -11915,7 +11935,7 @@ def artifacts_handoff(
 
     from app.artifacts.reader_auth import HANDOFF_CODE_TTL_SECONDS, reader_level
     from app.coordination.factory import coordination
-    from app.instance_config import artifacts_config
+    from app.instance_config import artifacts_config, artifacts_origin
     from src.artifacts.secrets import handoff_key, new_handoff_code
 
     config = artifacts_config()
@@ -12003,7 +12023,7 @@ def artifacts_handoff(
         _json.dumps(ticket_payload),
         ttl_s=HANDOFF_CODE_TTL_SECONDS,
     )
-    return RedirectResponse(url=f"https://{host}/_handoff?c={quote(code, safe='')}", status_code=302)
+    return RedirectResponse(url=f"{artifacts_origin(host)}/_handoff?c={quote(code, safe='')}", status_code=302)
 
 
 # ---------------------------------------------------------------------------

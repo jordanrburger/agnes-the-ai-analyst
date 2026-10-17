@@ -1,0 +1,2 @@
+### Internal
+- Ten hosted-data-app routes (files, secrets, deployment listing and approval) called their repository factory directly on the request event loop instead of inside a threadpool, which could stall every other request in the process under load. Declared the ones with no other `await` as plain `def` (FastAPI already runs those in a threadpool) and moved the rest into `run_in_threadpool`; no behavior change.

@@ -12,7 +12,7 @@ export interface KindTileProps {
 
 const RADIUS = { 20: 6, 24: 7, 28: 8, 32: 9, 40: 10, 44: 11 } as const
 
-const TONE: Partial<Record<KindTileProps['kind'], string>> = { table: 'data' }
+const TONE: Partial<Record<KindTileProps['kind'], string>> = { table: 'data', app: 'library' }
 
 /** A kind's glyph on its soft tint — the way a resource row announces what it is.
     Decorative: the row's own text carries the meaning. */

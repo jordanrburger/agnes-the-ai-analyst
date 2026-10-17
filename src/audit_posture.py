@@ -444,6 +444,8 @@ POSTURE: dict[str, str] = {
     "DELETE /api/v1/sessions/{session_id}": "agent.session.delete",
     "POST /api/v1/agents/{slug}/sessions": "agent.session.create",
     "POST /api/v1/sessions/{session_id}/cancel": "agent.session.cancel",
+    "POST /api/v1/agents/{agent_id}/conversation": "agent.conversation.ensure",
+    "POST /api/v1/agents/{agent_id}/conversation/read": "exempt:noise",
     "POST /api/v1/sessions/{session_id}/messages": "agent.session.message",
     "POST /api/v1/sessions/{session_id}/approvals/{request_id}": "agent.session.approval",
     "POST /api/v1/sessions/{session_id}/questions/{request_id}": "agent.session.question",
@@ -580,7 +582,10 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/{slug}/git-credential": "data_app.git_credential",
     "POST /api/data-apps/{slug}/preview-grant": "data_app.preview_grant",
     "POST /api/data-apps/{slug}/stop": "data_app.stop",
+    "PUT /api/data-apps/{slug}/collaborators": "data_app.collaborator_add",
     "PUT /api/data-apps/{slug}/secrets": "data_app.secrets_update",
+    "PUT /api/data-apps/{slug}/secrets/{name}": "data_app.secret_set",
+    "DELETE /api/data-apps/{slug}/secrets/{name}": "data_app.secret_unset",
     # -- app.api.data_apps_tables (app-owned tables, task C) --------------------
     # `POST /api/data-apps/compact-tables` (task G): nightly (or manually
     # triggered) compaction sweep over EVERY declared app-owned table across
@@ -591,6 +596,14 @@ POSTURE: dict[str, str] = {
     "DELETE /api/data-apps/{slug}/tables/{table}": "data_app.table_delete",
     "POST /api/data-apps/{slug}/tables/{table}/rows": "data_app.table_rows_append",
     "PUT /api/data-apps/{slug}/tables/{table}": "data_app.table_declare",
+    "PUT /api/data-apps/{slug}/files/{path:path}": "data_app.file_put",
+    "DELETE /api/data-apps/{slug}/files/{path:path}": "data_app.file_delete",
+    "POST /api/data-apps/{slug}/deployments/{deployment_id}/rollback": "data_app.rollback",
+    "POST /api/data-apps/{slug}/deployments/{deployment_id}/approve": "data_app.deployment_approve",
+    "PATCH /api/data-apps/{slug}/deployments/{deployment_id}": "data_app.deployment_note",
+    "POST /api/data-apps/{slug}/deployments/{deployment_id}/unapprove": "data_app.deployment_unapprove",
+    "PUT /api/admin/data-app-files-secrets/{name}": "data_app_files.secret.set",
+    "DELETE /api/admin/data-app-files-secrets/{name}": "data_app_files.secret.clear",
     # -- app.api.data_apps_git -------------------------------------------------
     # Same fetch-vs-push shape as app.marketplace_server.git_router above,
     # applied to one app's own repo instead of the aggregated marketplace.
@@ -1043,6 +1056,7 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/access-requests/{request_id}/decision": "artifact.access_request.decide",
     "POST /api/artifacts/{artifact_id}/actions/{action_id}/prepare": "artifact.action.prepare",
     "POST /api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": "artifact.action.confirm",
+    "POST /api/artifacts/{artifact_id}/action-runs/{run_id}/approval": "artifact.action.approval",
     "POST /api/artifacts/{artifact_id}/decisions": "artifact.decision.create",
     "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.update",
     "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.delete",
@@ -1537,6 +1551,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents/{slug}/triggers/{trigger_id}/deliveries": "exempt:self",
     # -- app.api.agent_sessions --
     "GET /api/v1/sessions/{session_id}": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/conversation": "exempt:self",
+    "GET /api/v1/agent-conversations": "exempt:self",
     "GET /api/v1/sessions/{session_id}/artifacts": "exempt:self",
     "GET /api/v1/sessions/{session_id}/artifacts/{artifact_id}": "agent.session.artifact_download",
     # -- app.api.agent_webhooks --
@@ -1547,6 +1563,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents/{agent_id}/reach": "exempt:self",
     "GET /api/v1/agents/{agent_id}/memories": "exempt:self",
     "GET /api/v1/agents/{agent_id}/tool-approvals": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/action-tools": "exempt:self",
     # The owner's (or an admin's governance) read of one agent's execution
     # profile — configuration of the same class as GET /api/v1/agents/{agent_id}.
     "GET /api/v1/agents/{agent_id}/execution-profile": "exempt:self",
@@ -1671,12 +1688,19 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps": "exempt:ui_support",
     "GET /api/data-apps/{slug}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/logs": "data_app.logs_read",
+    "GET /api/data-apps/{slug}/usage": "data_app.usage_read",
+    "GET /api/data-apps/{slug}/collaborators": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/secrets": "data_app.secrets_list",
     "GET /api/data-apps/{slug}/readiness": "exempt:health",
     # -- app.api.data_apps_tables (app-owned tables, task C) --
     # Declaration + running stats (row/size/part counts) only — no row
     # content ever comes back from either GET.
     "GET /api/data-apps/{slug}/tables": "exempt:ui_support",
     "GET /api/data-apps/{slug}/tables/{table}": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/files": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/deployments": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/deployments/{deployment_id}": "data_app.deployment_read",
+    "GET /api/admin/data-app-files-secrets": "data_app_files.secret.read",
     # -- app.api.data_apps_git --
     "GET /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
     # -- app.api.data_apps_proxy --
@@ -2406,6 +2430,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/data/{name}/runs/{run_key}": "artifact.read",
     "GET /_pub/p/{share_id}/data/jobs/{job_id}": "exempt:noise",
     "GET /_pub/p/{share_id}/numbers": "artifact.read",
+    "GET /_pub/p/{share_id}/actions/{action_id}": "exempt:noise",
     # The design-system gallery and its machine endpoints are brand
     # presentation, public on the host by design (spec §12).
     "GET /_pub/ds": "exempt:noise",
@@ -2450,6 +2475,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts-access": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
     "GET /artifacts/content-systems": "exempt:ui_support",
+    "GET /artifacts/{artifact_id}/actions/{action_id}": "exempt:ui_support",
     "GET /artifacts/content-systems/{ref:path}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
@@ -3019,6 +3045,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_delete_draft": "data_app.draft_delete",
     "data_app_git_credential": "data_app.git_credential",
     "data_app_logs": "data_app.logs_read",
+    "data_app_usage": "data_app.usage_read",
     "data_app_set_description": "data_app.set_description",
     # Catalogue an externally hosted app as a grantable linked row (#2345) —
     # the same REST route as `data_app_create`, different domain effect and so
@@ -3045,6 +3072,24 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_table_declare": "data_app.table_declare",
     "data_app_table_append": "data_app.table_rows_append",
     "data_app_table_delete": "data_app.table_delete",
+    "data_app_deployments_list": "exempt:ui_support",
+    "data_app_deployment_get": "data_app.deployment_read",
+    "data_app_deployment_rollback": "data_app.rollback",
+    "data_app_deployment_approve": "data_app.deployment_approve",
+    "data_app_deployment_note": "data_app.deployment_note",
+    "data_app_deployment_unapprove": "data_app.deployment_unapprove",
+    "data_app_file_put": "data_app.file_put",
+    "data_app_files_list": "exempt:ui_support",
+    "data_app_file_delete": "data_app.file_delete",
+    "data_app_set_settings": "data_app.settings_update",
+    "data_app_collaborators": "exempt:ui_support",
+    "data_app_collaborator_add": "data_app.collaborator_add",
+    "data_app_collaborator_remove": "data_app.collaborator_remove",
+    "data_app_secrets_list": "data_app.secrets_list",
+    "data_app_secret_unset": "data_app.secret_unset",
+    "data_app_readiness": "exempt:health",
+    "data_app_stop": "data_app.stop",
+    "data_app_delete": "data_app.delete",
     # Placeholder call (empty `url`) makes no server request at all; the
     # live-URL call is the one that mints the preview grant -- named primary.
     "agnes_data_app_preview": "data_app.preview_grant",

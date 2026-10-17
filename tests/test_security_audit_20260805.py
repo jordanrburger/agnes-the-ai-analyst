@@ -514,6 +514,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "ingest image-loss disclosure text (src/ingest/convert.py's _disclose_image_placeholders) — a markdown section heading quoted for a human-readable message, never a SQL identifier",
     ),
     (
+        r"src/data_apps/files\.py:\d+:\s*return f\'\"\{sha256\}\"\'",
+        "data-app files: the ETag value built from a file's content hash (RFC 7232 quoting), not a SQL identifier — see etag_for",
+    ),
+    (
         r'^scripts/c4\.py:\d+:.*[\[(]"\{(?:label|mermaid_text\([^)]*\))\}"[\])]',
         "C4 model tool: a Mermaid node or subgraph label, already escaped by mermaid_text, not a SQL identifier",
     ),

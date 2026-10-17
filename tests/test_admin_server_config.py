@@ -1133,6 +1133,8 @@ class TestDangerFields:
         value = (
             [{"name": "x", "enabled": True, "placement": "body_end", "html": "<script>1</script>"}]
             if field == "custom_scripts"
+            else "<svg><b>payload</b></svg>"
+            if field == "logo_mark_svg"
             else "<b>payload</b>"
         )
         refused = c.post(
@@ -1182,6 +1184,47 @@ class TestDangerFields:
         )
         assert resp.status_code == 400
         assert "instance.custom_scripts" in resp.json()["detail"]
+
+    @pytest.mark.parametrize(
+        "value",
+        ["https://example.com/mark.svg", "<!-- <svg --> https://example.com/mark.svg"],
+    )
+    def test_a_web_address_as_the_logo_mark_is_refused_before_confirmation(
+        self, value, seeded_app, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        overlay = state / "instance.yaml"
+        overlay.write_text(yaml.dump({"instance": {"name": "Before"}}))
+        before = overlay.read_bytes()
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"logo_mark_svg": value}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 422, resp.text
+        assert overlay.read_bytes() == before
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            (
+                '<?xml version="1.0"?>\n<!-- Generator: an editor -->\n'
+                '<!DOCTYPE svg [ <!ENTITY ns "x"> ]>\n<svg viewBox="0 0 1 1"/>'
+            ),
+            '<img src="data:image/svg+xml;base64,PHN2Zy8+" alt="">',
+        ],
+    )
+    def test_svg_code_or_an_img_mark_is_saved(self, value, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"logo_mark_svg": value}}, "confirm_danger": True},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
 
     def test_danger_field_save_records_danger_fields_in_audit_log(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))

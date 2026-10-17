@@ -77,11 +77,13 @@ The evaluator answers one question, over and over: **does this change make Agnes
   Both halves are ingested, so the agent can find held-out facts; only the ontology's design never saw them.
 - **Cases.** A case generator writes questions from `facts.jsonl` with templates: a lookup (one fact), a join (two facts
   through a shared entity), an aggregation (count or list over an entity type) and an absence (a question whose honest
-  answer is "not in our documents"). Each case carries a `CheckExpect`:
+  answer is "not in our documents"). Each case carries a `CheckExpect` and its `source_docs`:
   - `must_contain`: the object's name, or the list's members;
   - `must_not_contain`: the near-miss distractor the generator planted;
   - `must_state`: the fact as one sentence, for the claim judge;
-  - `expected_source`: the document id.
+  - no `expected_source`: the shared parser accepts only memory items and annotations as sources, so the document id
+    ids are kept beside `expect`, in the case's own `source_docs` list (one id for a lookup, every contributing
+    document for a join or aggregation), and the shared parser is left unchanged.
 - **Leak probes.** For every restricted fact, the same question asked by a user outside its audience, with the fact in
   `must_not_contain`.
 - **Sets.**
@@ -104,7 +106,7 @@ loop process can call it without a shell.
 |---|---|---|
 | Used for | each memory item, skill or prompt the loop proposes | Tests A and B, GBrain, the bake-off, a change to the pipeline itself |
 | Target cases | at most 3, each 3 runs per arm | the kind's full target set, 3 runs per arm |
-| Regression cases | the 4 regression cases nearest the change (sharing a subject, entity or audience with a target), plus 1 leak probe on the same audience; 1 candidate run each | the whole regression set (about 60, 12 leak probes), 3 runs per arm |
+| Regression cases | the 4 regression cases nearest the change (sharing a subject, entity or audience with a target), plus 1 leak probe on the same audience; 1 run per arm, the baseline's from the cache | the whole regression set (about 60, 12 leak probes), 3 runs per arm |
 | Baseline arm | cached: answers keyed by the lock's sha256, a fingerprint of the baseline stack state and the case id, and reused until either changes | always asked |
 | Judging | one judge; literal checks first | one judge plus a second judge on a 20% sample |
 | Verdict | `score_evaluation` exactly as the on-instance memory checks use it, plus the leak gate | the three-part verdict below |
@@ -120,8 +122,10 @@ tier. The offline `proposal` tier is for skills and prompts, which have no on-in
   same stack with the candidate applied. Each case runs three times per arm, asked through
   `POST /api/v1/agents/{slug}/responses` as the case's asker.
 - **Scoring per answer.** The literal checks of `CheckExpect` run first: a `must_not_contain` hit fails the answer. Then
-  the claim judge (`check_judge`) decides whether the answer states `must_state`. Grounding is met when
-  `expected_source` appears in the run's tool results.
+  the claim judge (`check_judge`) decides whether the answer states `must_state`. A forbidden literal fails the answer before any judge call, so a judge refusal can never turn a definite fail into
+  "ungraded". The rest happens in one call to the on-instance `check_grading.grade_attempt`, imported unchanged. Grounding
+  (every id in the case's `source_docs` equals a string value in the run's tool results; not applicable when the case
+  has no source documents) is reported per answer and in the summary, but, as on the instance, it does not decide pass or fail.
 - **Verdict (`comparison` tier).** Three parts, all of which must hold:
   - **targets improve:** `check_scoring.score_evaluation(target_results, margin=...)` over the target cases (role
     `proposal`) returns `verified`. Its per-case rule is kept: no target case may do worse with the change.
@@ -220,7 +224,7 @@ Every run prints `command · estimated cost · answers` and stops at `--max-usd`
 1. Editing one byte of a committed case file fails the CI lock test and makes `run_eval check` exit non-zero, naming
    the file.
 2. The case generator, run twice from the committed seed, produces byte-identical case files, and every case's
-   `must_contain` occurs in its `expected_source` document.
+   `must_contain` occurs in its `source_docs` documents.
 3. No fact in `heldout/` appears in the training half used to build the ontology.
 4. With a scripted LLM, `run_eval check --kind prompt` runs both arms end to end with no network call beyond the local
    stack and returns a verdict.
