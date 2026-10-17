@@ -1004,7 +1004,7 @@ function _resyncOpenSessionMeta() {
   // new-chat prompt the early restore fell back to (Devin Review on #3066).
   if (_sessionHasTurns) _syncComposerForRun(meta);
   if (meta.title && _sessionHasTurns) setThreadTitle(meta.title);
-  _syncThreadMoreVisibility();
+  if (typeof _syncThreadMoreVisibility === "function") _syncThreadMoreVisibility();
 }
 
 // Promise that resolves on the first ``ready`` / ``runner_ready`` frame from
@@ -1917,7 +1917,7 @@ function setThreadTitle(title) {
     node.textContent = title;
     header.hidden = false;
     _ensureThreadMoreMenu(header);
-    _syncThreadMoreVisibility();
+    if (typeof _syncThreadMoreVisibility === "function") _syncThreadMoreVisibility();
   } else {
     header.hidden = true;
     if (_openTopicClosed) _paintTopicBanner(false);
@@ -7367,7 +7367,7 @@ function _currentTopicMeta() {
 
 function _paintTopicBanner(closed) {
   _openTopicClosed = closed;
-  _syncThreadMoreVisibility();
+  if (typeof _syncThreadMoreVisibility === "function") _syncThreadMoreVisibility();
   const banner = $("chat-topic-banner");
   if (banner) banner.hidden = !closed;
   const ta = $("chat-input");
