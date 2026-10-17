@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { AgentPanel, AgentPanelApi } from '../../features/agent-panel/api'
 import { agentSchedulesApi } from '../../features/agent-schedules/api'
+import { standingApi } from '../../features/personal-agent/standing'
 import { ApiError } from '../../api/errors'
 import { AgentPanelIsland } from './AgentPanelIsland'
 import { CLOSE, CONTEXT, OPEN, SHOWN } from './events'
@@ -41,6 +42,7 @@ function setup(get: AgentPanelApi['get']) {
         api={{
           panel: { get },
           schedules: agentSchedulesApi(createApiClient('', 'http://localhost')),
+          standing: standingApi(createApiClient('', 'http://localhost')),
         }}
       />
     </QueryClientProvider>,
@@ -52,6 +54,18 @@ const open = (agentId = 'a1') =>
   act(() => {
     document.dispatchEvent(new CustomEvent(OPEN, { detail: { agentId } }))
   })
+
+const OUTDATED = {
+  id: 'i1',
+  text: 'Answer in Czech',
+  revision_id: 'r1',
+  source: 'web',
+  shared: true,
+  shared_outdated: true,
+  created_at: '2026-10-01T09:00:00Z',
+  updated_at: '2026-10-02T09:00:00Z',
+}
+let instructionList: unknown
 
 const calls: { method: string; path: string; body: unknown }[] = []
 const MORNING = {
@@ -99,6 +113,8 @@ beforeEach(() => {
         attention_total: 0,
         lapsed_connections: [],
       })
+    if (url.pathname.endsWith('/standing-instructions')) return json(instructionList)
+    if (url.pathname.includes('/sharing')) return json({ ...OUTDATED, shared_outdated: false })
     if (req.method === 'PATCH') return json({ ...MORNING, enabled: false })
     if (req.method === 'POST') return json({ run_id: null }, 202)
     return json({ detail: 'unhandled' }, 500)
@@ -218,5 +234,50 @@ describe('AgentPanelIsland', () => {
     await screen.findByText('Shared by Dana Novak')
     expect(screen.queryByRole('radio', { name: 'Schedules' })).toBeNull()
     expect(calls.some((c) => c.path === '/api/v1/agent-schedules')).toBe(false)
+  })
+
+  it('lets the owner share an outdated instruction again', async () => {
+    instructionList = {
+      source: 'server',
+      data: [OUTDATED],
+      shared_with_you: [],
+      limits: { max_count: 20, max_chars: 4000, count: 1, chars: 15 },
+      is_agent_owner: true,
+    }
+    setup(vi.fn().mockResolvedValue({ ...base, tabs: ['about', 'instructions'] }))
+    open()
+    await userEvent.click(await screen.findByRole('radio', { name: 'Instructions' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Share again' }))
+    await vi.waitFor(() =>
+      expect(calls.map((c) => `${c.method} ${c.path}`)).toContain(
+        'PUT /api/v1/agents/a1/standing-instructions/i1/sharing',
+      ),
+    )
+  })
+
+  it('shows a recipient the shared wording and no sharing control', async () => {
+    instructionList = {
+      source: 'server',
+      data: [{ ...OUTDATED, shared: false, shared_outdated: false }],
+      shared_with_you: [{ id: 'o1', text: 'Always cite the source table' }],
+      limits: { max_count: 20, max_chars: 4000, count: 1, chars: 15 },
+      is_agent_owner: false,
+    }
+    setup(
+      vi.fn().mockResolvedValue({
+        ...base,
+        relation: 'recipient',
+        can_manage: false,
+        builder_path: null,
+        channels: [],
+        other_channel_count: 0,
+        tabs: ['about', 'instructions'],
+      }),
+    )
+    open()
+    await userEvent.click(await screen.findByRole('radio', { name: 'Instructions' }))
+    await screen.findByText('Always cite the source table')
+    expect(screen.queryByRole('button', { name: 'Share' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Share again' })).toBeNull()
   })
 })

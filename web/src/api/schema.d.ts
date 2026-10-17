@@ -33579,7 +33579,7 @@ export interface components {
             /** Slug */
             slug: string;
             /** Tabs */
-            tabs: ("about" | "schedules")[];
+            tabs: ("about" | "schedules" | "instructions")[];
         };
         /** AgentPostBody */
         AgentPostBody: {

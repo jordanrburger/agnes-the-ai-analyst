@@ -3,6 +3,7 @@ import type { AgentPanel, PanelTab } from './api'
 export const TAB_LABEL: Record<PanelTab, string> = {
   about: 'About',
   schedules: 'Schedules',
+  instructions: 'Instructions',
 }
 
 export function relationLine(panel: AgentPanel): string {

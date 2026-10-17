@@ -130,12 +130,23 @@ function AddInstruction({
   )
 }
 
+function sharingNote(item: StandingInstruction): string | null {
+  if (!item.shared) return null
+  return item.shared_outdated
+    ? 'Shared in its earlier wording. Share again to update it.'
+    : 'Shared with everyone who uses this agent.'
+}
+
 export function StandingInstructions({
   api,
   agentId,
+  inPanel = false,
+  canShare = false,
 }: {
   api: StandingApi
   agentId: string | null
+  inPanel?: boolean
+  canShare?: boolean
 }) {
   const queryClient = useQueryClient()
   const key = standingKeys(agentId ?? '')
@@ -192,6 +203,18 @@ export function StandingInstructions({
       setEditFailure({ message: standingFailure(e), superseded: code === 'revision_superseded' })
     },
   })
+  const share = useMutation({
+    mutationFn: ({ id, on }: { id: string; on: boolean }) =>
+      on ? api.share(agentId ?? '', id) : api.unshare(agentId ?? '', id),
+    onSuccess: (_r, { on }) => {
+      toast.success(on ? 'Instruction shared.' : 'Instruction no longer shared.')
+      return refresh()
+    },
+    onError: (e) => {
+      fail(e)
+      return refresh()
+    },
+  })
   const remove = useMutation({
     mutationFn: (id: string) => api.remove(agentId ?? '', id),
     onSuccess: (removed) => {
@@ -225,16 +248,41 @@ export function StandingInstructions({
   if (list.isPending) return <StateView state="loading" message="Loading your instructions…" />
 
   const { data: items, limits } = list.data
-  const busy = edit.isPending || remove.isPending || undo.isPending
+  const busy = edit.isPending || remove.isPending || undo.isPending || share.isPending
+  const mayShare = inPanel && canShare && list.data.is_agent_owner
+  const shareActions = (item: StandingInstruction) => {
+    if (!mayShare) return []
+    const current = item.shared && !item.shared_outdated
+    return [
+      {
+        label: current ? 'Stop sharing' : item.shared ? 'Share again' : 'Share',
+        disabled: busy,
+        onClick: () => share.mutate({ id: item.id, on: !current }),
+      },
+      ...(item.shared && item.shared_outdated
+        ? [
+            {
+              label: 'Stop sharing',
+              disabled: busy,
+              onClick: () => share.mutate({ id: item.id, on: false }),
+            },
+          ]
+        : []),
+    ]
+  }
   const facts: Fact[] = items.map((item, index) => ({
     label: `Instruction ${index + 1}`,
     key: item.id,
     value: (
       <>
-        <span>{item.text}</span>{' '}
+        <span>{item.text}</span>
+        {inPanel && sharingNote(item) ? (
+          <span className="tw:block tw:text-sm tw:text-muted-foreground">{sharingNote(item)}</span>
+        ) : null}{' '}
         <RowActions
           actions={[
             { label: 'Edit', disabled: busy, onClick: () => openEdit(item) },
+            ...shareActions(item),
             { label: 'Remove', disabled: busy, onClick: () => remove.mutate(item.id) },
           ]}
         />
@@ -245,10 +293,26 @@ export function StandingInstructions({
 
   return (
     <>
-      <p>
-        What your agent does for you every time. Say it in a chat, for example “from now on answer
-        in Czech”, or add it here. Only you can see them.
-      </p>
+      {inPanel ? (
+        <p>
+          What this agent does for you every time. Say it in a chat, for example “from now on answer
+          in Czech”, or add it here. These instructions are not used in team channels.
+        </p>
+      ) : (
+        <p>
+          What your agent does for you every time. Say it in a chat, for example “from now on answer
+          in Czech”, or add it here. Only you can see them.
+        </p>
+      )}
+      {inPanel && list.data.shared_with_you.length > 0 ? (
+        <FactList
+          facts={list.data.shared_with_you.map((shared, index) => ({
+            label: `Shared with you ${index + 1}`,
+            key: shared.id,
+            value: shared.text,
+          }))}
+        />
+      ) : null}
       <AddInstruction adding={add.isPending} onAdd={(text) => add.mutateAsync(text)} />
       {facts.length === 0 ? (
         <p>No standing instructions yet.</p>

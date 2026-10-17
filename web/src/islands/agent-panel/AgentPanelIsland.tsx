@@ -7,9 +7,11 @@ import {
   type AgentPanelApi,
   type PanelTab,
 } from '../../features/agent-panel/api'
+import { InstructionsTab } from '../../features/agent-panel/InstructionsTab'
 import { SchedulesTab } from '../../features/agent-panel/SchedulesTab'
 import { TAB_LABEL } from '../../features/agent-panel/model'
 import type { AgentSchedulesApi } from '../../features/agent-schedules/api'
+import type { StandingApi } from '../../features/personal-agent/standing'
 import { AboutTab } from './AboutTab'
 import {
   CLOSE,
@@ -28,6 +30,7 @@ const FALLBACK_TABS: PanelTab[] = ['about']
 export interface PanelApis {
   panel: AgentPanelApi
   schedules: AgentSchedulesApi
+  standing: StandingApi
 }
 
 export function AgentPanelIsland({ mount, api }: { mount: HTMLElement; api: PanelApis }) {
@@ -118,7 +121,7 @@ function PanelBody({
         items: tabs.map((t) => ({ value: t, label: TAB_LABEL[t] })),
       }}
     >
-      <Body query={query} tab={tab ?? 'about'} schedules={api.schedules} />
+      <Body query={query} tab={tab ?? 'about'} schedules={api.schedules} standing={api.standing} />
     </SidePanel>
   )
   return docked ? <div className="agent-panel-frame">{panel}</div> : panel
@@ -128,10 +131,12 @@ function Body({
   query,
   tab,
   schedules,
+  standing,
 }: {
   query: { data?: AgentPanel; isPending: boolean; error: Error | null }
   tab: PanelTab
   schedules: AgentSchedulesApi
+  standing: StandingApi
 }) {
   if (query.isPending) return <StateView state="loading" message="Loading the agent…" />
   if (query.error || !query.data) {
@@ -146,5 +151,6 @@ function Body({
     )
   }
   if (tab === 'schedules') return <SchedulesTab api={schedules} agentId={query.data.agent_id} />
+  if (tab === 'instructions') return <InstructionsTab api={standing} panel={query.data} />
   return <AboutTab panel={query.data} />
 }
