@@ -25900,6 +25900,98 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/standing-instruction-revisions/{revision_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Standing Instruction
+         * @description Undo one change to the caller's standing instructions: an addition is removed, an edit is reverted, a removal is restored. `409 undo_superseded` when a later change exists and `409 already_undone` when it was undone before.
+         */
+        post: operations["undo_standing_instruction_api_v1_agents__agent_id__standing_instruction_revisions__revision_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/standing-instructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Standing Instructions
+         * @description The caller's own standing instructions for this agent, with the limits they live under and, when the caller is not the agent's owner, the ones the owner shared with everyone who uses it. Another person's instructions are never listed.
+         */
+        get: operations["list_standing_instructions_api_v1_agents__agent_id__standing_instructions_get"];
+        put?: never;
+        /**
+         * Add Standing Instruction
+         * @description Add a standing instruction for the caller on this agent, in the caller's own words. `409 too_many_instructions` and `409 instructions_too_long` when the limits are reached.
+         */
+        post: operations["add_standing_instruction_api_v1_agents__agent_id__standing_instructions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Standing Instruction
+         * @description Remove one of the caller's standing instructions. The answer names the revision to undo the removal with.
+         */
+        delete: operations["remove_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Edit Standing Instruction
+         * @description Replace the text of one of the caller's standing instructions; the earlier text stays in its history. `404 instruction_not_found` for an instruction that is not the caller's.
+         */
+        patch: operations["edit_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}/sharing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Share Standing Instruction
+         * @description Share the agent owner's own instruction, in its current wording, with everyone who uses the agent. A later edit is not shared until it is shared again. `403 only_the_agent_owner_shares` for anyone else.
+         */
+        put: operations["share_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__sharing_put"];
+        post?: never;
+        /**
+         * Unshare Standing Instruction
+         * @description Stop sharing one of the agent owner's instructions.
+         */
+        delete: operations["unshare_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__sharing_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/threads": {
         parameters: {
             query?: never;
@@ -26972,6 +27064,26 @@ export interface paths {
          *     about to drop (Devin review round 2).
          */
         post: operations["answer_session_question_api_v1_sessions__session_id__questions__request_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/standing-instruction-captures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Capture Standing Instruction
+         * @description Have the server record the standing instruction the person just gave in the turn the agent is answering. The server reads only the person's own message of that turn, never text the agent supplies, and stores the person's words as written. Works only inside a live chat the person is typing in themselves; schedules, triggers, Run now, delegation, API runs, shared chats and artifact companions are refused with `403 capture_not_allowed_here`. `message_id`, when given, must be that message.
+         */
+        post: operations["capture_standing_instruction_api_v1_standing_instruction_captures_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -36317,6 +36429,28 @@ export interface components {
             /** Cancelled */
             cancelled: boolean;
         };
+        /** CaptureBody */
+        CaptureBody: {
+            /** Message Id */
+            message_id?: string | null;
+        };
+        /** CaptureChangeOut */
+        CaptureChangeOut: {
+            /** Action */
+            action: string;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Instruction Id */
+            instruction_id?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Revision Id */
+            revision_id?: string | null;
+            /** Status */
+            status: string;
+            /** Text */
+            text?: string | null;
+        };
         /** CaptureHealthOut */
         CaptureHealthOut: {
             /** Abandoned */
@@ -36331,6 +36465,13 @@ export interface components {
             refs: number;
             /** Stored */
             stored: number;
+        };
+        /** CaptureOut */
+        CaptureOut: {
+            /** Changes */
+            changes: components["schemas"]["CaptureChangeOut"][];
+            /** Status */
+            status: string;
         };
         /** CatalogParentPackage */
         CatalogParentPackage: {
@@ -43576,6 +43717,11 @@ export interface components {
             /** Warning */
             warning?: string | null;
         };
+        /** InstructionBody */
+        InstructionBody: {
+            /** Text */
+            text: string;
+        };
         /**
          * InstructionEditor
          * @description A person or group who can change the agent's behaviour by editing its instruction artifact.
@@ -43587,6 +43733,47 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
+        };
+        /** InstructionListOut */
+        InstructionListOut: {
+            /** Data */
+            data: components["schemas"]["InstructionOut"][];
+            /** Is Agent Owner */
+            is_agent_owner: boolean;
+            limits: components["schemas"]["LimitsOut"];
+            /** Shared With You */
+            shared_with_you: components["schemas"]["SharedWithYouOut"][];
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+        };
+        /** InstructionOut */
+        InstructionOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Revision Id */
+            revision_id: string;
+            /** Shared */
+            shared: boolean;
+            /** Shared Outdated */
+            shared_outdated: boolean;
+            /** Source */
+            source: string;
+            /** Text */
+            text: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** IntrospectedTool */
         IntrospectedTool: {
@@ -44477,6 +44664,17 @@ export interface components {
             kind: string;
             /** Label */
             label: string;
+        };
+        /** LimitsOut */
+        LimitsOut: {
+            /** Chars */
+            chars: number;
+            /** Count */
+            count: number;
+            /** Max Chars */
+            max_chars: number;
+            /** Max Count */
+            max_count: number;
         };
         /** LinkedProjectionSummary */
         LinkedProjectionSummary: {
@@ -50172,6 +50370,15 @@ export interface components {
             /** Scope */
             scope?: string | null;
         };
+        /** RemovedOut */
+        RemovedOut: {
+            /** Instruction Id */
+            instruction_id: string;
+            /** Revision Id */
+            revision_id: string;
+            /** Text */
+            text: string;
+        };
         /** RenameSessionBody */
         RenameSessionBody: {
             /** Title */
@@ -53339,6 +53546,13 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** SharedWithYouOut */
+        SharedWithYouOut: {
+            /** Id */
+            id: string;
+            /** Text */
+            text: string;
+        };
         /** SharingBody */
         SharingBody: {
             /** Sharing */
@@ -55951,6 +56165,18 @@ export interface components {
             up: number;
             /** Visitors */
             visitors: number;
+        };
+        /** UndoOut */
+        UndoOut: {
+            /** Instruction Id */
+            instruction_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "removed";
+            /** Text */
+            text?: string | null;
         };
         /** UnfreezeBody */
         UnfreezeBody: {
@@ -109802,6 +110028,348 @@ export interface operations {
             };
         };
     };
+    undo_standing_instruction_api_v1_agents__agent_id__standing_instruction_revisions__revision_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                revision_id: string;
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndoOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_standing_instructions_api_v1_agents__agent_id__standing_instructions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstructionListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_standing_instruction_api_v1_agents__agent_id__standing_instructions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstructionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstructionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                instruction_id: string;
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                instruction_id: string;
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstructionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstructionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    share_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__sharing_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                instruction_id: string;
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstructionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unshare_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__sharing_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                instruction_id: string;
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstructionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_agent_threads_api_v1_agents__agent_id__threads_get: {
         parameters: {
             query?: {
@@ -112228,6 +112796,55 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    capture_standing_instruction_api_v1_standing_instruction_captures_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaptureBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureOut"];
                 };
             };
             /** @description Not authenticated */

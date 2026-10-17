@@ -127,6 +127,7 @@ from src.sharepoint_access.turn_marks import TurnMarksUnavailable
 from src.source_access import session_audience
 from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import inherited_origin
+from src.standing_instructions import capture as standing_capture
 
 if TYPE_CHECKING:  # import cost only where it is free
     from app.chat.artifact_harvest import HarvestSummary
@@ -899,6 +900,7 @@ class LiveSession:
     pending_approvals: dict = field(default_factory=dict)
     prompt_free_approvals: set = field(default_factory=set)
     artifact_states_told: dict = field(default_factory=dict)
+    standing_instructions_version: str | None = None
     artifact_ids_seen: list = field(default_factory=list)
     #: Question cards (AskUserQuestion round-trip) raised but not yet
     #: answered, keyed by request_id. Same lifecycle rules as
@@ -2098,6 +2100,7 @@ class ChatManager:
         error the turn itself reported.
         """
         turn_id = turn_id if turn_id is not None else _executing_turn_id(live)
+        self._end_standing_capture(live.chat_id, turn_id)
         # Taken off the session BEFORE the span bookkeeping, which returns
         # early when there is no span to end: a run whose span never opened
         # (a tracer that raised) still has to be closed. Nothing else will
@@ -2154,6 +2157,16 @@ class ChatManager:
         except Exception:
             logger.debug("turn close failed for %s (non-fatal)", live.chat_id, exc_info=True)
         self._close_agent_run(live, run, frame, usage, cost, reason=reason)
+
+    @staticmethod
+    def _end_standing_capture(chat_id: str, turn_id: str | None) -> None:
+        try:
+            from src.standing_instructions import settings as standing_settings
+
+            if turn_id and standing_settings.enabled():
+                standing_capture.end_context(chat_id, turn_id)
+        except Exception:
+            logger.debug("standing instruction capture context not ended for %s", chat_id, exc_info=True)
 
     def _close_agent_run(
         self,
@@ -4338,6 +4351,7 @@ class ChatManager:
                 except Exception:
                     logger.exception("preview skill materialization failed for session=%s", chat_id)
 
+        standing_version: str | None = None
         # V1c Task 3: materialize this agent's active memories into the
         # workdir BEFORE spawn — the same host-dir-then-uploaded seam
         # build_profile's persona took above. session_dir is a host path;
@@ -4352,6 +4366,9 @@ class ChatManager:
                     agent_profile.memory_reader_ids(session),
                     shared_only=agent_profile.memory_audience_is_public(session),
                 )
+                from src.standing_instructions import delivery as standing_delivery
+
+                standing_version = await asyncio.to_thread(standing_delivery.materialize, session, session_dir)
             # A companion materializes NO notebook (B1): not the pinned
             # agent's — it contributes instructions only — and not the
             # reader's default agent's either, which would otherwise ride
@@ -4408,6 +4425,7 @@ class ChatManager:
             # conversation isn't misread by session_counts_toward_cap as
             # "never turned" — see _last_turn_marker's docstring.
             live.turn_id = self._last_turn_marker(chat_id)
+            live.standing_instructions_version = standing_version
             await turn_record.on_spawn(live, session, materialized=True)
             await self._durable.adopt(live)
             self._live[chat_id] = live
@@ -7715,6 +7733,10 @@ class ChatManager:
         await self._refresh_native_exec_profile(live)
         await self._refuse_cancelled_delivery(live, turn_id)
         artifact_states = await self._artifact_states(live)
+        original_text = text
+        standing_session: Any = None
+        standing_version: str | None = None
+        standing_note = ""
         queued_turn_id: str | None = None
         new_turn_id: str | None = None
         opened_own_turn = False
@@ -7768,6 +7790,11 @@ class ChatManager:
                 # The turn id rides the frame so a turn-targeted cancel can
                 # name a turn the runner has queued rather than started.
                 wire_text = await self._text_with_voice_handoff(live, text)
+                standing_session, standing_version, standing_note = await self._standing_instructions_turn(
+                    live, turn_id=new_turn_id, message_id=message_id, sender_email=sender_email
+                )
+                if standing_note:
+                    wire_text = f"{standing_note}\n{wire_text}"
                 payload = json.dumps({"type": "user_msg", "text": wire_text, "turn_id": live.turn_id}) + "\n"
                 # Queued BEFORE the write, still under the lock (so the queue
                 # order is the stdin order): `drain()` can yield under write
@@ -7790,6 +7817,8 @@ class ChatManager:
                 write_started = True
                 stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+                if standing_version is not None:
+                    live.standing_instructions_version = standing_version
                 live.artifact_states_told.update(states_to_tell)
                 await self._durable.mark_delivered(live, queued_turn_id)
                 if posts_consumed_upto is not None:
@@ -7839,6 +7868,8 @@ class ChatManager:
                 publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
             if queued_turn_id is not None:
                 await self._durable.settle_failed_delivery(live, queued_turn_id, write_started)
+            if standing_session is not None:
+                await asyncio.to_thread(standing_capture.end_context, live.chat_id, new_turn_id)
             was_still_deferred = new_turn_id is not None and new_turn_id in live.deferred_turn_opens
             if new_turn_id is not None:
                 live.deferred_turn_opens.pop(new_turn_id, None)
@@ -7852,6 +7883,8 @@ class ChatManager:
                 live.turn_error_kind = "delivery_failed"
                 self._close_turn(live, {"type": "done"}, turn_id=new_turn_id)
             raise
+        if standing_session is not None:
+            await self._apply_standing_command(live, standing_session, new_turn_id, message_id, original_text)
         live.turn_buffer.clear()
         live.live_activity = None
         live.unpaired_approvals.clear()
@@ -8261,6 +8294,52 @@ class ChatManager:
         return artifact_state_notes.note_for(changes) + text, {
             artifact_id: state for artifact_id, _title, state in changes
         }
+
+    async def _standing_instructions_turn(
+        self, live: LiveSession, *, turn_id: str | None, message_id: str | None, sender_email: str | None
+    ) -> tuple[Any, str | None, str]:
+        from src.standing_instructions import resolver as standing_resolver
+        from src.standing_instructions import settings as standing_settings
+
+        if not standing_settings.enabled():
+            return None, None, ""
+        try:
+            session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
+        except Exception:
+            logger.warning("standing instructions could not be prepared for %s", live.chat_id, exc_info=True)
+            return None, None, ""
+        if session is None or not getattr(session, "agent_id", None):
+            return None, None, ""
+        try:
+            await asyncio.to_thread(
+                standing_capture.mint_context,
+                session,
+                turn_id=turn_id,
+                message_id=message_id,
+                sender_email=sender_email,
+            )
+            snapshot = await asyncio.to_thread(standing_resolver.for_session, session)
+        except Exception:
+            logger.warning("standing instructions could not be prepared for %s", live.chat_id, exc_info=True)
+            return session, None, ""
+        if snapshot is None or snapshot.version == live.standing_instructions_version:
+            return session, None, ""
+        told = live.standing_instructions_version
+        speak = snapshot.text is not None or told not in (None, "empty")
+        return session, snapshot.version, standing_resolver.turn_note(snapshot) if speak else ""
+
+    async def _apply_standing_command(
+        self, live: LiveSession, session: Any, turn_id: str | None, message_id: str | None, text: str
+    ) -> None:
+        try:
+            changes = await asyncio.to_thread(
+                standing_capture.apply_command, session, turn_id=turn_id, message_id=message_id, text=text
+            )
+            event = standing_capture.inline_event(turn_id, changes)
+            if event is not None:
+                await self._broadcast(live, event)
+        except Exception:
+            logger.warning("standing instruction command failed for %s", live.chat_id, exc_info=True)
 
     async def _with_agent_posts_note(self, live: LiveSession, text: str) -> tuple[str, tuple[datetime, str] | None]:
         from app.chat.agent_conversations import AGENT_POST_MAX_CHARS, AGENT_POSTS_HEADER, is_agent_thread
