@@ -9568,7 +9568,11 @@ A team keeps one conversation space with one shared agent. Behind the `chat_chan
 
 `GET /api/v1/chat-channels` — `{source: "server", data: [channel]}` for the channels the caller belongs to; `include_archived` adds archived ones.
 
-`GET /api/v1/chat-channels/{channel_id}` — one channel with its live `status`: `open`; `blocked` (a member no longer reaches part of the scope: the agent is paused for everyone and that member cannot read); `sealed` (a row-level policy or per-document access was added to a scope item: history is hidden from every member until the previous rule is restored); `agent_unavailable` (the agent was deleted, its owner is inactive or it stopped being allowed in channels); `archived`. Owners and managers also get `problems` (who lost what) and `sealed_items`; members get the status only.
+`GET /api/v1/chat-channels/rail` — `{source: "server", data: [{agent_id, agent_name, channels: [{id, name, unread, blocked, sealed}]}]}`: the caller's channels grouped by the agent they share, for the navigation rail. `unread` counts the messages after the caller's read position in the open threads the caller can read right now, and is `0` while the channel is sealed or the caller lost part of its data; `blocked` means the agent is paused for everyone and `sealed` that the history is hidden. A channel the caller left or was removed from never appears. A new member's read position starts at each thread's last message, closed threads included, and a rejoin starts over.
+
+`GET /api/v1/chat-channels/agent-options` — `{source, data: [{id, slug, name, description}]}`: the agents the caller may seat in a new channel (owned or shared with them, available, and allowed in channels by their owner). `GET /api/v1/chat-channels/agent-options/{agent_ref}/scope` — `{source, data_packages: [{id, name, table_count}], tables: [{id, name}], collections: [{id, name}]}`: what the caller may declare as the scope of a channel with that agent, limited to data both the caller and the agent reach and free of row-level policies and per-document access; a package is listed only when every table in it qualifies.
+
+`GET /api/v1/chat-channels/{channel_id}` — one channel with its live `status`: `open`; `blocked` (a member no longer reaches part of the scope: the agent is paused for everyone and that member cannot read); `sealed` (a row-level policy or per-document access was added to a scope item: history is hidden from every member until the previous rule is restored); `agent_unavailable` (the agent was deleted, its owner is inactive or it stopped being allowed in channels); `archived`. Owners and managers also get `problems` (who lost what) and `sealed_items`; members get the status only. `viewer_user_id` names the caller, and `can_ask_agent` says whether the caller may @mention the agent right now, with the reason in `ask_agent_refusal` when not.
 
 `PATCH /api/v1/chat-channels/{channel_id}` — `{name?, description?, archived?}` (owners and managers). `archived: true` is final: the channel becomes read-only and its running turn is cancelled; `archived: false` is `422 unarchive_not_supported`.
 
@@ -9580,21 +9584,28 @@ A team keeps one conversation space with one shared agent. Behind the `chat_chan
 
 `GET /api/v1/chat-channels/{channel_id}/scope` — the concrete tables and collections with the declared item each came from.
 
-`GET /api/v1/chat-channels/{channel_id}/threads`, `POST` — `{title}` → `201` (any member); `409 thread_limit_reached` at `chat_channels.max_open_threads`. `GET /api/v1/chat-channel-threads/{thread_id}` returns the thread with its running turn, if any; `PATCH` — `{title?, closed?}` renames, closes or reopens it (`409 turn_running` while the agent is answering).
+`GET /api/v1/chat-channels/{channel_id}/threads`, `POST` — `{title}` → `201` (any member); `409 thread_limit_reached` at `chat_channels.max_open_threads`. `GET /api/v1/chat-channel-threads/{thread_id}` returns the thread with its running turn, if any, and the caller's `read_seq` and `unread`; `PATCH` — `{title?, closed?}` renames, closes or reopens it (`409 turn_running` while the agent is answering).
 
-`GET /api/v1/chat-channel-threads/{thread_id}/messages` — `?after_seq=&limit=` (1 to 200) → `{source, data, has_more, next_after_seq}`. A member reads a thread only while they reach every scope item and the channel is not sealed (`409 channel_scope_not_shared`, `409 channel_sealed`); this is checked on every read. Messages are `person`, `agent` (the agent's answers) or `system` (typed notes `turn_failed:<code>`, `turn_cancelled:<code>`, `answer_withheld:<code>` that carry no content).
+`GET /api/v1/chat-channel-threads/{thread_id}/messages` — `?after_seq=&limit=` (1 to 200) → `{source, data, has_more, next_after_seq, last_seq, read_seq, thread_closed, turn}`; `turn` is the content-free state of the turn running in the thread (id, status, who started it), which is what a client polling with `after_seq` uses to show that the agent is working. A member reads a thread only while they reach every scope item and the channel is not sealed (`409 channel_scope_not_shared`, `409 channel_sealed`); this is checked on every read. Messages are `person`, `agent` (the agent's answers) or `system` (typed notes `turn_failed:<code>`, `turn_cancelled:<code>`, `answer_withheld:<code>` that carry no content).
+
+`GET /api/v1/chat-channel-threads/{thread_id}/state` — `{source, last_seq, read_seq, thread_closed, turn}`: the content-free state of a thread for a client that polls, with `turn` the running turn's `{id, kind, status, actor_user_id}` or `null`. It checks the switch, the person credential and the caller's live membership on every call (`404 thread_not_found` for anyone who is not a member), and answers whether the caller may read the channel's data right now from a per-person cache of at most one minute (`409 channel_scope_not_shared`, `409 channel_sealed`), so a client reads `messages` only when `last_seq`, `turn` or `thread_closed` moved; `messages` always checks live.
 
 `POST /api/v1/chat-channel-threads/{thread_id}/messages` — `{text, mention_agent?}` → `201 {message, turn}`. A message mentioning the channel's agent (`@<agent-slug>` in the text, or `mention_agent`) starts one turn when the poster is a member who may run the agent. There is no queue and nothing is streamed: the answer is stored as a later `agent` message once it is finished and has been checked against the current members. The message is stored whatever happens to the turn; refusals carry it as `detail.message`: `409 channel_thread_busy`, `403 mention_requires_agent_access`, `403 agent_not_allowed_in_channels`, `409 channel_scope_not_shared`, `409 channel_sealed`, `409 channel_agent_unavailable`, `429 concurrency_cap`, `503 chat_disabled` (a process without agent runtime). `422 message_too_long` at `chat_channels.message_max_chars`; `409 thread_closed`.
 
+`POST /api/v1/chat-channel-threads/{thread_id}/read` — `{seq}` → `{thread_id, read_seq, last_seq, unread}`. Records that the caller read the thread up to message `seq`; only a member who can read the thread may, the mark never moves backwards (an older `seq` leaves it where it is) and a `seq` beyond the thread's last message is `422 read_beyond_thread`. Posting a message moves the author's mark to it.
+
 `GET /api/v1/chat-channel-turns/{turn_id}` — `{id, thread_id, channel_id, kind, status, actor_user_id, refusal_code, created_at, ended_at}` with `status` `running`, `done`, `failed`, `cancelled` or `refused`; never any content. `POST /api/v1/chat-channel-turns/{turn_id}/stop` stops a running turn (its actor, owners and managers); nothing it produced is published.
 
-`PUT /api/v1/agents/{agent_slug}/allow-in-channels` — `{allowed}` (the agent's owner). Allowing permits use in shared context and on members' budgets; withdrawing cancels the agent's running channel turns at once and pauses every channel it sits in. `GET` on the same path returns `{agent_id, allowed, channel_count}`.
+`PUT /api/v1/agents/{agent_slug}/allow-in-channels` — `{allowed}` (the agent's owner). Allowing permits use in shared context and on members' budgets; withdrawing cancels the agent's running channel turns at once and pauses every channel it sits in. `GET` on the same path returns `{agent_id, allowed, channel_count, channels}`: `channel_count` is every open channel the agent sits in and `channels` (`[{id, name}]`) only those the owner currently belongs to.
 
 Admin: `GET /api/admin/chat-channels` lists every channel without content, `POST /api/admin/chat-channels/{channel_id}/archive` archives one and `DELETE /api/admin/chat-channels/{channel_id}` erases one (admins).
 
 Covered by the path list:
 
 - /api/v1/chat-channels
+- /api/v1/chat-channels/rail
+- /api/v1/chat-channels/agent-options
+- /api/v1/chat-channels/agent-options/{agent_ref}/scope
 - /api/v1/chat-channels/{channel_id}
 - /api/v1/chat-channels/{channel_id}/members
 - /api/v1/chat-channels/{channel_id}/members/{member_user_id}
@@ -9602,6 +9613,8 @@ Covered by the path list:
 - /api/v1/chat-channels/{channel_id}/threads
 - /api/v1/chat-channel-threads/{thread_id}
 - /api/v1/chat-channel-threads/{thread_id}/messages
+- /api/v1/chat-channel-threads/{thread_id}/state
+- /api/v1/chat-channel-threads/{thread_id}/read
 - /api/v1/chat-channel-turns/{turn_id}
 - /api/v1/chat-channel-turns/{turn_id}/stop
 - /api/v1/agents/{agent_slug}/allow-in-channels

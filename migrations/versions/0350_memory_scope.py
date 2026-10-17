@@ -1,7 +1,7 @@
 """memory scope: revisions carry a scope, groups by id, items index their current scope
 
-Revision ID: 0349_memory_scope
-Revises: 0348_memory_signals_agent
+Revision ID: 0350_memory_scope
+Revises: 0349_chat_channel_read_marks
 Create Date: 2026-10-16
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0349_memory_scope"
-down_revision: str | Sequence[str] | None = "0348_memory_signals_agent"
+revision: str = "0350_memory_scope"
+down_revision: str | Sequence[str] | None = "0349_chat_channel_read_marks"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

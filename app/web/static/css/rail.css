@@ -4415,6 +4415,54 @@ html[data-ui-layout="rail"] .rail-topics-note {
     list-style: none;
 }
 
+html[data-ui-layout="rail"] .rail-channels-group {
+    display: block;
+    list-style: none;
+}
+
+html[data-ui-layout="rail"] .rail-channel-list {
+    margin: 0 0 4px;
+    padding: 0 0 0 14px;
+    list-style: none;
+}
+
+html[data-ui-layout="rail"] .rail-channels-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px var(--rail-row-pad-x) 2px 8px;
+    list-style: none;
+    font-size: 12px;
+    color: var(--ds-text-muted);
+}
+
+html[data-ui-layout="rail"] .rail-channels-new {
+    font-size: 12px;
+    color: var(--ds-text-muted);
+    text-decoration: none;
+    border-radius: 6px;
+    padding: 1px 6px;
+}
+
+html[data-ui-layout="rail"] .rail-channels-new:hover {
+    color: var(--ds-text-primary);
+    background: var(--ds-state-pressed);
+}
+
+html[data-ui-layout="rail"] .rail-channel-state {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: var(--ds-text-muted);
+}
+
+html[data-ui-layout="rail"] .rail-agent-channel-only {
+    display: flex;
+    align-items: center;
+    padding: 6px var(--rail-row-pad-x) 6px 12px;
+    list-style: none;
+    color: var(--ds-text-secondary);
+}
+
 html[data-ui-layout="rail"] .rail-agent-unread-dot {
     flex: 0 0 auto;
     width: 8px;

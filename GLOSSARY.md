@@ -956,7 +956,7 @@ The data a Chat Channel's agent may use, declared once when the channel is creat
 _Avoid_: Channel grant, channel access, channel permissions
 
 **Channel Thread**:
-One lasting conversation inside a Chat Channel for one matter, with a title and its own history, open until its matter is done and reopenable. Every member reads every thread, people talk to each other freely in it, and the agent answers only when it is @mentioned.
+One lasting conversation inside a Chat Channel for one matter, with a title and its own history, open until its matter is done and reopenable. Every member reads every thread, people talk to each other freely in it, and the agent answers only when it is @mentioned. Each member has their own read position in it, and it counts as unread for them only while they can open it.
 _Avoid_: Topic (an Agent Topic is private to one person), room, post, session (a session is one chat's runtime)
 
 **Thread Footprint**:

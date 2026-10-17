@@ -160,6 +160,10 @@
     let inFlight = null;
 
     const topicsOn = agentsSection.dataset.topics === "1";
+    const channelsOn = agentsSection.dataset.channels === "1";
+    let channelRows = [];
+    let activeChannelId = null;
+    let channelOpenHandler = null;
     const expandedAgents = new Set();
     const closedOpen = new Set();
     const closedCache = new Map();
@@ -381,6 +385,115 @@
       return group;
     }
 
+    function channelHref(channel) {
+      return `/chat?channel=${encodeURIComponent(channel.id)}`;
+    }
+
+    function channelLabel(channel) {
+      if (channel.sealed) return `${channel.name}, history hidden`;
+      const parts = [channel.name];
+      if (channel.blocked) parts.push("agent paused");
+      if (channel.unread > 0) parts.push("unread messages");
+      return parts.join(", ");
+    }
+
+    function makeChannelRow(group, channel) {
+      const li = document.createElement("li");
+      li.dataset.channelId = channel.id;
+      li.classList.add("rail-channel-row");
+      if (channel.unread > 0) li.classList.add("is-unread");
+      if (channel.id === activeChannelId) li.classList.add("is-active");
+
+      const link = document.createElement("a");
+      link.className = "cloud-chat-list-link";
+      link.href = channelHref(channel);
+      link.title = channelLabel(channel);
+      link.setAttribute("aria-label", channelLabel(channel));
+      if (channel.id === activeChannelId) link.setAttribute("aria-current", "page");
+
+      const label = document.createElement("span");
+      label.className = "cloud-chat-list-label";
+      label.textContent = channel.name;
+      link.appendChild(label);
+
+      if (channel.sealed || channel.blocked) {
+        const state = document.createElement("span");
+        state.className = "rail-channel-state";
+        state.textContent = channel.sealed ? "hidden" : "paused";
+        link.appendChild(state);
+      }
+      if (channel.unread > 0) {
+        const dot = document.createElement("span");
+        dot.className = "rail-agent-unread-dot";
+        dot.setAttribute("aria-hidden", "true");
+        link.appendChild(dot);
+      }
+
+      link.addEventListener("click", (event) => {
+        if (!channelOpenHandler || event.defaultPrevented) return;
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        channelOpenHandler(channel.id);
+      });
+      li.appendChild(link);
+      return li;
+    }
+
+    function makeChannelsGroup(entry) {
+      const group = document.createElement("li");
+      group.className = "rail-channels-group";
+      group.dataset.agentId = entry.agentId;
+      const ul = document.createElement("ul");
+      ul.className = "cloud-chat-list rail-channel-list";
+      ul.setAttribute("role", "list");
+      ul.setAttribute("aria-label", `${entry.agentName} channels`);
+
+      const head = document.createElement("li");
+      head.className = "rail-channels-head";
+      const title = document.createElement("span");
+      title.className = "rail-channels-title";
+      title.textContent = "Channels";
+      head.appendChild(title);
+      if (entry.row) {
+        const add = document.createElement("a");
+        add.className = "rail-channels-new";
+        add.href = `/channels/new?agent=${encodeURIComponent(entry.agentId)}`;
+        add.textContent = "New";
+        add.setAttribute("aria-label", `New channel with ${entry.agentName}`);
+        head.appendChild(add);
+      }
+      ul.appendChild(head);
+      for (const channel of entry.channels) ul.appendChild(makeChannelRow(entry, channel));
+      group.appendChild(ul);
+      return group;
+    }
+
+    function makeChannelOnlyRow(entry) {
+      const li = document.createElement("li");
+      li.dataset.agentId = entry.agentId;
+      li.classList.add("rail-agent-channel-only");
+      const label = document.createElement("span");
+      label.className = "cloud-chat-list-label rail-agent-channel-only-label";
+      label.textContent = entry.agentName;
+      label.title = entry.agentName;
+      li.appendChild(label);
+      return li;
+    }
+
+    function displayEntries() {
+      const entries = rows.map((row) => ({
+        row,
+        agentId: row.agent_id,
+        agentName: row.agent_name,
+        channels: (channelRows.find((g) => g.agent_id === row.agent_id) || { channels: [] }).channels,
+      }));
+      for (const group of channelRows) {
+        if (rows.some((row) => row.agent_id === group.agent_id)) continue;
+        entries.push({ row: null, agentId: group.agent_id, agentName: group.agent_name, channels: group.channels });
+      }
+      return entries;
+    }
+
     function makeRow(row) {
       const li = document.createElement("li");
       li.dataset.id = row.session_id;
@@ -590,24 +703,59 @@
         newTopicFocusAgent = focused.dataset.agentId;
       }
       agentsList.innerHTML = "";
-      for (const row of rows) {
-        agentsList.appendChild(makeRow(row));
-        if (topicsOn && expandedAgents.has(row.agent_id)) agentsList.appendChild(makeTopicsGroup(row));
+      const entries = displayEntries();
+      for (const entry of entries) {
+        if (entry.row) {
+          agentsList.appendChild(makeRow(entry.row));
+          if (topicsOn && expandedAgents.has(entry.row.agent_id)) agentsList.appendChild(makeTopicsGroup(entry.row));
+        } else {
+          agentsList.appendChild(makeChannelOnlyRow(entry));
+        }
+        if (entry.channels.length > 0) agentsList.appendChild(makeChannelsGroup(entry));
       }
-      agentsSection.hidden = rows.length === 0;
+      agentsSection.hidden = entries.length === 0;
       if (window.railChatSections) window.railChatSections.sync();
-      document.dispatchEvent(new CustomEvent("agnes:agent-conversations-updated", { detail: { rows } }));
+      document.dispatchEvent(new CustomEvent("agnes:agent-conversations-updated", { detail: { rows, channels: channelRows } }));
+    }
+
+    async function loadChannels() {
+      if (!channelsOn) return;
+      try {
+        const r = await fetch("/api/v1/chat-channels/rail", {
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+        });
+        if (!r.ok) {
+          channelRows = [];
+          return;
+        }
+        const body = await r.json();
+        channelRows = body && Array.isArray(body.data) ? body.data : [];
+      } catch (_) {
+        return;
+      }
+    }
+
+    async function reloadChannels() {
+      await loadChannels();
+      render();
     }
 
     async function reload() {
       if (inFlight) return inFlight;
       inFlight = (async () => {
         try {
-          const r = await fetch("/api/v1/agent-conversations", {
-            credentials: "same-origin",
-            headers: { Accept: "application/json" },
-          });
-          if (!r.ok) return rows;
+          const [r] = await Promise.all([
+            fetch("/api/v1/agent-conversations", {
+              credentials: "same-origin",
+              headers: { Accept: "application/json" },
+            }),
+            loadChannels(),
+          ]);
+          if (!r.ok) {
+            render();
+            return rows;
+          }
           const body = await r.json();
           rows = Array.isArray(body) ? body : [];
           if (topicsOn) {
@@ -700,8 +848,26 @@
       if (closedOpen.has(agentId)) loadClosed(agentId).then(render);
     }
 
+    function markActiveChannel(channelId) {
+      activeChannelId = channelId || null;
+      for (const li of agentsList.querySelectorAll("li[data-channel-id]")) {
+        const active = li.dataset.channelId === activeChannelId;
+        li.classList.toggle("is-active", active);
+        const link = li.querySelector(".cloud-chat-list-link");
+        if (!link) continue;
+        if (active) link.setAttribute("aria-current", "page");
+        else link.removeAttribute("aria-current");
+      }
+    }
+
     window.railAgents = {
       reload,
+      reloadChannels,
+      markActiveChannel,
+      onOpenChannel(handler) {
+        channelOpenHandler = typeof handler === "function" ? handler : null;
+      },
+      channelsEnabled: channelsOn,
       markRead,
       markActive,
       markThreadRead,
