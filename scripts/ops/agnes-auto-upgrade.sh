@@ -254,7 +254,8 @@ _image_repo() {
 }
 
 _normalize_image_ref() {
-    local ref="$1"
+    local ref="${1#docker.io/}"
+    ref="${ref#library/}"
     case "$ref" in
         *@*) printf '%s@%s' "$(_image_repo "$ref")" "${ref##*@}" ;;
         *)
@@ -279,16 +280,23 @@ _local_image_id() {
     esac
 }
 
+_env_snapshot_values() {
+    sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?($1)[[:space:]]*=[[:space:]]*//p" \
+      | sed -E -e 's/[[:space:]]+$//' -e 's/^"(.*)"$/\1/' -e "s/^'(.*)'\$/\1/"
+}
+
 remove_superseded_images() {
     local env_snapshot in_use keep_ids protected ref id repo line img_ref img_id
     local -a configured_refs gc_refs
     env_snapshot="$(cat /opt/agnes/.env 2>/dev/null)" || return 0
     mapfile -t configured_refs < <(
         printf '%s\n' "$IMAGE"
-        sed -n -E 's/^[A-Z0-9_]+_IMAGE=//p' <<< "$env_snapshot" \
-          | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
+        _env_snapshot_values '[A-Z0-9_]+_IMAGE' <<< "$env_snapshot"
     )
-    gc_refs=( "$IMAGE" "$(_env_get KAI_AGENT_IMAGE)" "$(_env_get DISPATCHER_IMAGE)" )
+    mapfile -t gc_refs < <(
+        printf '%s\n' "$IMAGE"
+        _env_snapshot_values 'KAI_AGENT_IMAGE|DISPATCHER_IMAGE' <<< "$env_snapshot"
+    )
     in_use="$(docker ps -a -q | xargs -r docker inspect -f '{{.Image}}')" || return 0
     keep_ids=""
     protected=""
