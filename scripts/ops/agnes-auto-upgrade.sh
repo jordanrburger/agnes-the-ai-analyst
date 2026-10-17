@@ -336,6 +336,7 @@ remove_superseded_images() {
             img_id="${line##* }"
             case "$img_ref" in *"<none>"*) continue ;; esac
             grep -qxF "$img_ref" <<< "$protected" && continue
+            grep -qF "$img_ref" <<< "$env_snapshot" && continue
             grep -qxF "$img_id" <<< "$in_use" && continue
             grep -qxF "$img_id" <<< "$keep_ids" && continue
             [ "$(docker image inspect -f '{{len .RepoTags}}' "$img_id" 2>/dev/null)" = 1 ] || continue
