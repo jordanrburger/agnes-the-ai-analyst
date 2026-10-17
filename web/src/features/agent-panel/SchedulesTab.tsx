@@ -16,6 +16,7 @@ import { followRun, runOutcomeMessage } from '../agent-schedules/runs'
 import type { ScheduleRow } from '../agent-schedules/types'
 
 const SCHEDULES_KEY = ['agent-schedules'] as const
+const REFRESH_MS = 60_000
 const FOLLOW = { firstDelayMs: 2000, delayMs: 3000, maxTries: 200 }
 
 function nextRunWords(s: ScheduleRow) {
@@ -90,7 +91,15 @@ function ScheduleItem({
   )
 }
 
-export function SchedulesTab({ api, agentId }: { api: AgentSchedulesApi; agentId: string }) {
+export function SchedulesTab({
+  api,
+  agentId,
+  active = true,
+}: {
+  api: AgentSchedulesApi
+  agentId: string
+  active?: boolean
+}) {
   const queryClient = useQueryClient()
   const [switching, setSwitching] = useState<readonly string[]>([])
   const [running, setRunning] = useState<readonly string[]>([])
@@ -102,7 +111,12 @@ export function SchedulesTab({ api, agentId }: { api: AgentSchedulesApi; agentId
     }
   }, [])
 
-  const query = useQuery({ queryKey: SCHEDULES_KEY, queryFn: api.list })
+  const query = useQuery({
+    queryKey: SCHEDULES_KEY,
+    queryFn: api.list,
+    refetchInterval: active ? REFRESH_MS : false,
+    refetchOnWindowFocus: active,
+  })
   const invalidate = () => queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
 
   const toggle = useMutation({
