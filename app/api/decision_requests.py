@@ -164,7 +164,10 @@ def _outs(caller: service.Caller, rows: list[dict[str, Any]]) -> list[DecisionRe
                 unowned=unowned[row["domain_id"]],
                 can_decide=service.can_decide(caller, row) and row["pending_decision_id"] is None,
                 can_confirm=caller.person_credential and mine and row["status"] == DRAFT,
-                can_withdraw=caller.person_credential and row["status"] == OPEN and (mine or caller.admin),
+                can_withdraw=caller.person_credential
+                and row["status"] == OPEN
+                and row["pending_decision_id"] is None
+                and (mine or caller.admin),
             )
         )
     return out
