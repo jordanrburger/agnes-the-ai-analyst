@@ -58,6 +58,14 @@ from src.models.artifacts import (
 )
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
+from src.models.chat_channels import (
+    ChatChannel,
+    ChatChannelMember,
+    ChatChannelMessage,
+    ChatChannelScopeItem,
+    ChatChannelThread,
+    ChatChannelTurn,
+)
 from src.models.chat_broker_tickets import ChatBrokerTicket
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
@@ -168,6 +176,7 @@ from src.models.personal_agent import (
     PersonalAgentSpend,
 )
 from src.models.process_restart import ProcessRestartRequest
+from src.models.standing_instructions import StandingInstruction, StandingInstructionRevision
 from src.models.rbac import (
     ResourceGrant,
     User,
@@ -310,6 +319,12 @@ __all__ = [
     "ChatSession",
     "ChatOwner",
     "ChatTurn",
+    "ChatChannel",
+    "ChatChannelMember",
+    "ChatChannelMessage",
+    "ChatChannelScopeItem",
+    "ChatChannelThread",
+    "ChatChannelTurn",
     "ChatUpload",
     "ChatUploadConversion",
     "Claim",
@@ -417,6 +432,8 @@ __all__ = [
     "PersonalAgentNotice",
     "PersonalAgentOutbox",
     "PersonalAgentRule",
+    "StandingInstruction",
+    "StandingInstructionRevision",
     "PersonalAgentSpend",
     "PersonalAccessToken",
     "ProcessRestartRequest",

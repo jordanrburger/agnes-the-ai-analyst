@@ -944,9 +944,13 @@ and `/api/admin/telemetry/identities`.
   memory proposals`. Its [Loop health](/admin/improvement/health) tab shows
   whether each memory job runs, what memory costs, and what became of the
   memory signals session analysis found in conversations: the ones
-  stored, the ones dropped with the reason (for example a quote that is not
-  the person's own words), and the ones waiting for a retry or given up after
-  repeated failures (`agnes admin memory pipeline`). Memory domains are shared with groups on
+  stored as signals or as open knowledge questions, the ones dropped with the
+  reason (for example a quote that is not the person's own words), the ones
+  waiting for a retry or given up after repeated failures, and those captured
+  before each one's outcome was recorded, which together add up to the number
+  found. It also lists the open memory proposals whose conversation evidence no stored
+  signal backs any more; review them before you set the memory approval policy
+  to `auto` (`agnes admin memory pipeline`). Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).

@@ -478,7 +478,9 @@ def _identity_for_audit(user) -> tuple:
 
     if isinstance(user, PRINCIPAL_TYPES):
         return (
-            getattr(user, "viewer_user_id", None) or getattr(user, "owner_user_id", None),
+            getattr(user, "viewer_user_id", None)
+            or getattr(user, "owner_user_id", None)
+            or getattr(user, "actor_user_id", None),
             getattr(user, "viewer_email", None) or getattr(user, "owner_email", None),
         )
     return user.get("id"), user.get("email")
@@ -2359,6 +2361,10 @@ def run_catalog_query(
     dependency would have yielded.
     """
     _assert_sql_within_length_cap(sql)
+    from app.auth.session_principal import ChannelPrincipal
+
+    if isinstance(user, ChannelPrincipal) and find_internal_refs(sql):
+        raise HTTPException(status_code=403, detail="channel_internal_tables_not_available")
     _t0 = time.monotonic()
     allowed = get_accessible_tables(user, conn)
     try:

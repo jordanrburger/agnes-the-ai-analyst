@@ -15,7 +15,7 @@ from src.observability.llm_context import llm_context
 from src.session_analysis.record import ConversationRecord
 from src.session_analysis.signals import USER_EVIDENCE_KINDS, KnowledgeSignalRef
 
-MAX_SIGNAL_RESPONSE_TOKENS = 600
+MAX_SIGNAL_RESPONSE_TOKENS = 2400
 
 MAX_STATEMENT_CHARS = 600
 

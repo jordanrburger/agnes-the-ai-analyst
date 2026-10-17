@@ -230,6 +230,7 @@ __all__ = [
     "memory_checks_repo",
     "memory_open_questions_repo",
     "company_decisions_repo",
+    "company_decision_usage_repo",
     "sp_content_dependencies_repo",
     "sp_origin_repo",
     "sharepoint_acl_repo",
@@ -253,6 +254,7 @@ __all__ = [
     "llm_calls_repo",
     "chat_message_feedback_repo",
     "agent_conversation_repo",
+    "chat_channel_repo",
     "web_journeys_repo",
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
@@ -291,10 +293,12 @@ __all__ = [
     "personal_agent_batches_repo",
     "personal_agent_spend_repo",
     "personal_agent_rules_repo",
+    "standing_instructions_repo",
     "personal_agent_digests_repo",
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "report_action_runs_repo",
+    "report_action_dispatches_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
     "client_sessions_repo",
@@ -886,6 +890,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_conversation": {
         PG: ("src.repositories.agent_conversations_pg", "AgentConversationPgRepository"),
     },
+    "chat_channel": {
+        PG: ("src.repositories.chat_channels_pg", "ChatChannelsPgRepository"),
+    },
     # Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY,
     # same reasoning as llm_calls above. The ingest route's PG gate
     # (app/api/web_telemetry.py) raises the typed 501 before ever resolving
@@ -929,6 +936,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "company_decisions": {
         PG: ("src.repositories.company_decisions_pg", "CompanyDecisionsPgRepository"),
+    },
+    "company_decision_usage": {
+        PG: ("src.repositories.company_decision_usage_pg", "CompanyDecisionUsagePgRepository"),
     },
     "sp_content_dependencies": {
         PG: ("src.repositories.sp_content_dependencies_pg", "SpContentDependenciesPgRepository"),
@@ -1124,6 +1134,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "personal_agent_rules": {
         PG: ("src.repositories.personal_agent_rules_pg", "PersonalAgentRulesPgRepository"),
     },
+    "standing_instructions": {
+        PG: ("src.repositories.standing_instructions_pg", "StandingInstructionsPgRepository"),
+    },
     "personal_agent_digests": {
         PG: ("src.repositories.personal_agent_digests_pg", "PersonalAgentDigestsPgRepository"),
     },
@@ -1132,6 +1145,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "report_action_runs": {
         PG: ("src.repositories.report_action_runs_pg", "ReportActionRunsPgRepository"),
+    },
+    "report_action_dispatches": {
+        PG: ("src.repositories.report_action_dispatches_pg", "ReportActionDispatchesPgRepository"),
     },
     # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
     # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
@@ -1787,6 +1803,10 @@ def company_decisions_repo() -> Any:
     return _build("company_decisions")
 
 
+def company_decision_usage_repo() -> Any:
+    return _build("company_decision_usage")
+
+
 def sp_content_dependencies_repo() -> Any:
     return _build("sp_content_dependencies")
 
@@ -1877,6 +1897,10 @@ def chat_message_feedback_repo() -> Any:
 
 def agent_conversation_repo() -> Any:
     return _build("agent_conversation")
+
+
+def chat_channel_repo() -> Any:
+    return _build("chat_channel")
 
 
 # Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY, same
@@ -2053,6 +2077,10 @@ def personal_agent_rules_repo() -> Any:
     return _build("personal_agent_rules")
 
 
+def standing_instructions_repo() -> Any:
+    return _build("standing_instructions")
+
+
 def personal_agent_digests_repo() -> Any:
     return _build("personal_agent_digests")
 
@@ -2073,6 +2101,10 @@ def artifact_decisions_repo() -> Any:
 
 def report_action_runs_repo() -> Any:
     return _build("report_action_runs")
+
+
+def report_action_dispatches_repo() -> Any:
+    return _build("report_action_dispatches")
 
 
 # Session facets (0122_session_facets) — POSTGRES-ONLY. Raises

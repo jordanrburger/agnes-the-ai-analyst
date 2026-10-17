@@ -52,6 +52,7 @@ from app.auth.dependencies import (
 )
 from app.auth.provider_registry import provider_allowed
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
+from app.chat.agent_conversations import conversations_enabled
 from app.instance_config import (
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
@@ -372,6 +373,14 @@ def _session_transcript_exists(params: Mapping[str, str], user: dict[str, Any]) 
     return True
 
 
+def _artifact_action_exists(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(params["artifact_id"])
+    return artifact is not None and effective_level(user, artifact) is not None
+
+
 def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_packages_repo
 
@@ -670,6 +679,9 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied
     ),
     "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
+    "artifact_action": EntityLookup(
+        exists=lambda value, user: False, not_found="artifact_not_found", exists_params=_artifact_action_exists
+    ),
     "session_transcript": EntityLookup(
         exists=lambda value, user: False, not_found="session_not_found", exists_params=_session_transcript_exists
     ),
@@ -1163,9 +1175,19 @@ def build_bootstrap(
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
     if route.guard == "artifacts":
         bootstrap["artifacts"] = _artifact_settings()
+    if route.path == "/me/personal-agent" and conversations_enabled():
+        bootstrap["agent_conversations"] = True
+    if route.path == "/me/personal-agent" and _standing_instructions_enabled():
+        bootstrap["standing_instructions"] = True
     if route.guard == "password_change" and uid is not None:
         bootstrap["password"] = {"has_password": _has_password(str(uid))}
     return bootstrap
+
+
+def _standing_instructions_enabled() -> bool:
+    from src.standing_instructions import settings
+
+    return settings.enabled()
 
 
 def _has_password(user_id: str) -> bool:

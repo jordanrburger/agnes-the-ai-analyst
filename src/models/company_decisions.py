@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, String, Text, text
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, PrimaryKeyConstraint, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -66,4 +66,28 @@ class CompanyDecision(Base):
             unique=True,
             postgresql_where=text("supersedes_id IS NOT NULL AND status <> 'rejected'"),
         ),
+    )
+
+
+class CompanyDecisionUsage(Base):
+    __tablename__ = "company_decision_usage"
+
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    thread_id: Mapped[str] = mapped_column(String, nullable=False)
+    decision_id: Mapped[str] = mapped_column(
+        String, ForeignKey("company_decisions.id", ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    user_id: Mapped[str] = mapped_column(String, nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint("source", "thread_id", "decision_id", "kind", "user_id", name="pk_company_decision_usage"),
+        CheckConstraint("kind IN ('delivered', 'retrieved')", name="ck_company_decision_usage_kind"),
+        Index("idx_company_decision_usage_decision_seen", "decision_id", "last_seen_at"),
     )

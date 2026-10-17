@@ -21,6 +21,7 @@ from src.corporate_memory.signal_pass import (
     missing_knowledge_draft,
 )
 from src.corporate_memory.withdrawal import finish_superseded, reconcile_superseded
+from src.db_transient import is_transient_db_error
 from src.repositories import memory_signals_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import Facets
@@ -260,12 +261,24 @@ def capture_signals(
             rows=[draft.to_row(record, model=extractor_model(extractor) or model) for draft in organisation],
             knowledge_signals=outcomes,
         )
-    except Exception:
+    except Exception as exc:
         logger.exception("memory-signals: could not store the signals of %s/%s", record.source, record.thread_id)
-        return _record_incomplete(repo, record, refs, prompt_version, skipped=0, failed=max(len(refs), 1))
+        return _record_incomplete(
+            repo, record, refs, prompt_version, skipped=0, failed=max(len(refs), 1), transient=_transient(exc)
+        )
     if stored and owner is not None:
         _store_personal(repo, record, personal, owner, prompt_version, extractor_model(extractor) or model)
     return CaptureStatus.STORED if stored else CaptureStatus.STALE
+
+
+def _transient(exc: BaseException | None) -> bool:
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        if is_transient_db_error(exc):
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 def _store_personal(
@@ -301,6 +314,7 @@ def _record_incomplete(
     *,
     skipped: int,
     failed: int,
+    transient: bool = False,
 ) -> CaptureStatus:
     status = repo.record_incomplete(
         source=record.source,
@@ -309,15 +323,16 @@ def _record_incomplete(
         prompt_version=prompt_version,
         knowledge_signals=[ref.to_dict() for ref in refs if ref.kind != PERSONAL_KIND],
         max_attempts=MAX_CAPTURE_ATTEMPTS,
-        count_attempt=failed > 0,
+        count_attempt=failed > 0 and not transient,
     )
     logger.warning(
-        "memory-signals: degraded run for %s/%s (%d skipped, %d failed); keeping the previously stored set, "
+        "memory-signals: degraded run for %s/%s (%d skipped, %d failed%s); keeping the previously stored set, "
         "capture is %s",
         record.source,
         record.thread_id,
         skipped,
         failed,
+        ", transient, no attempt counted" if transient else "",
         status or "superseded",
     )
     return CaptureStatus.STALE if status is None else CaptureStatus(status)

@@ -708,3 +708,32 @@ def test_a_re_read_keeps_a_lesson_on_its_own_kind_when_a_source_gap_shares_its_w
     after = proposals.get(proposal["id"])
     assert [e["signal_kind"] for e in after["evidence"]] == ["user_taught"]
     assert after["support_distinct_users"] == 1
+
+
+def test_open_proposals_whose_evidence_lost_its_signal_are_listed_for_review(store):
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    proposals, _items = store
+    _read([_signal_row(0, "fiscal year", FISCAL)], version=SIGNALS_PROMPT_VERSION)
+    backed = proposals.create(
+        action="create",
+        subject="fiscal",
+        payload=_payload(FISCAL),
+        evidence=[_signal_evidence("  our FISCAL year   starts in July. ")],
+    )
+    unbacked = proposals.create(
+        action="create", subject="bench", payload=_payload(BENCH), evidence=[_signal_evidence(BENCH)]
+    )
+    _approve(proposals, action="create", statement=BENCH_V4, evidence=[_signal_evidence(BENCH_V4)])
+    proposals.create(
+        action="create",
+        subject="churn source",
+        payload=_payload("Churn lives in the old CRM."),
+        target_kind="source_gap",
+        evidence=[_signal_evidence("Churn lives in the old CRM.", kind="source_gap")],
+    )
+
+    found = proposals.unbacked_evidence(limit=10)
+
+    assert found == {"count": 1, "proposals": [{"id": unbacked["id"], "subject": "bench", "status": "drafted"}]}
+    assert backed["id"] not in {row["id"] for row in found["proposals"]}

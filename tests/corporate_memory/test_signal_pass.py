@@ -130,6 +130,30 @@ def test_a_user_lesson_quoted_from_an_assistant_turn_is_dropped():
     assert run_signal_pass(_record(), ref, 0, Fake(payload)) is None
 
 
+ECHOED_CORRECTION = (
+    Message("user", "what counts as an active customer?"),
+    Message("assistant", "Any account that logged in during the last 30 days."),
+    Message("user", "No, active means an account with a paid order in the last 90 days."),
+    Message("assistant", "Got it: active customers are accounts that placed a paid order within the past 90 days."),
+)
+
+
+@pytest.mark.parametrize(
+    ("quote", "kept"),
+    [
+        pytest.param("active means an account with a paid order in the last 90 days", True, id="user_words"),
+        pytest.param("accounts that placed a paid order within the past 90 days", False, id="assistant_echo"),
+    ],
+)
+def test_a_correction_echoed_by_the_assistant_must_be_quoted_from_the_user(quote, kept):
+    ref = KnowledgeSignalRef("user_corrected", "definition of active customer", (2,))
+    payload = dict(
+        GOOD, statement="Active customers are accounts with a paid order in the last 90 days.", evidence_quote=quote
+    )
+    draft = run_signal_pass(_record(ECHOED_CORRECTION), ref, 0, Fake(payload))
+    assert (draft is not None) is kept
+
+
 def test_a_source_gap_may_quote_the_assistant():
     ref = KnowledgeSignalRef("source_gap", "how bench is recorded", (1,))
     payload = dict(GOOD, evidence_quote="counted everyone with zero billable hours")

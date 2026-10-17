@@ -474,9 +474,35 @@ def report_missed(body: MissedCreate, user: dict = Depends(_person)) -> dict:
     return {"event_id": row["event_id"], "reported_at": row["created_at"], "already_reported": not row["created"]}
 
 
+def _listed_standing_instructions(user_id: str) -> list[dict]:
+    from src.repositories import personal_agents_repo
+    from src.standing_instructions import service
+
+    binding = personal_agents_repo().get(user_id)
+    if binding is None:
+        return []
+    agent_id = str(binding["agent_id"])
+    return [
+        {
+            "id": item["id"],
+            "version": 1,
+            "text": item["text"],
+            "source_message_id": None,
+            "created_at": item["created_at"],
+            "state": "active",
+            "action": "set",
+            "replaces_id": None,
+        }
+        for item in service.list_for(agent_id, user_id)
+    ]
+
+
 def _listed_rules(user_id: str) -> list[dict]:
     from src.repositories import personal_agent_rules_repo
+    from src.standing_instructions import settings as standing_settings
 
+    if standing_settings.enabled():
+        return [_rule_out(row) for row in _listed_standing_instructions(user_id)]
     repo = personal_agent_rules_repo()
     return [_rule_out(row) for row in [*repo.live(user_id), *repo.proposed(user_id)]]
 
