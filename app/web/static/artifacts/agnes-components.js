@@ -849,11 +849,13 @@
   var RESULT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
   function actionHref(el) {
-    var share = window.Agnes && window.Agnes.share;
+    var path = window.location.pathname.match(/^\/p\/([^/]+)(?:\/v\/(\d{1,9}))?(?:\/|$)/);
+    var share = (window.Agnes && window.Agnes.share) || (path ? decodeURIComponent(path[1]) : "");
     var id = attr(el, "action");
     if (!share || !ACTION_ID.test(id)) { return ""; }
     var href = "/p/" + encodeURIComponent(share) + "/actions/" + id;
     var pairs = [];
+    if (path && path[2]) { pairs.push("v=" + path[2]); }
     csv(attr(el, "results")).forEach(function (part) {
       var cut = part.indexOf("=");
       var alias = cut > 0 ? part.slice(0, cut).trim() : "";

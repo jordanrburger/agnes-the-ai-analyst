@@ -136,6 +136,15 @@ class ReportActionDispatchesPgRepository:
             write=True,
         )
 
+    def note_undelivered_denial(self, session_id: str, approval_id: str) -> dict[str, Any] | None:
+        return self._one(
+            "UPDATE report_action_dispatches SET retired_reason = 'denial_undelivered', updated_at = :now "
+            "WHERE session_id = :s AND approval_id = :a AND state = 'retired' AND retired_reason = 'denied' "
+            "RETURNING *",
+            {"s": session_id, "a": approval_id, "now": _now()},
+            write=True,
+        )
+
     def retire_open_for_session(self, session_id: str, reason: str) -> int:
         return self._count(
             "UPDATE report_action_dispatches SET state = 'retired', retired_reason = :why, updated_at = :now "

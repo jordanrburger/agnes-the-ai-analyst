@@ -373,9 +373,11 @@ def _session_transcript_exists(params: Mapping[str, str], user: dict[str, Any]) 
 
 
 def _artifact_action_exists(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    from app.artifacts.access import effective_level
     from src.repositories import artifacts_repo
 
-    return artifacts_repo().get(params["artifact_id"]) is not None
+    artifact = artifacts_repo().get(params["artifact_id"])
+    return artifact is not None and effective_level(user, artifact) is not None
 
 
 def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:

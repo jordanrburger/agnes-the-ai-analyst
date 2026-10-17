@@ -3621,6 +3621,9 @@ def open_action(request: Request, action_id: str, ctx: ReaderContext = _READ) ->
         for key, value in request.query_params.multi_items()
         if re.fullmatch(r"r\.[A-Za-z_][A-Za-z0-9_]{0,31}", key) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value)
     ][:16]
+    served = request.query_params.get("v", "")
+    if re.fullmatch(r"\d{1,9}", served):
+        results.append(("v", served))
     if results:
         target += "?" + "&".join(f"{quote(key, safe='.')}={quote(value, safe='')}" for key, value in results)
     response = RedirectResponse(target, status_code=303)

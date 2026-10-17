@@ -376,6 +376,8 @@ async def answer(
     delivered, outcome = await _deliver(manager, session_id, approval_id, decision, reader["email"])
     if decision == "allow" and not delivered:
         await asyncio.to_thread(_repo().retire, session_id, approval_id, "delivery_failed")
+    if decision == "deny" and not delivered:
+        await asyncio.to_thread(_repo().note_undelivered_denial, session_id, approval_id)
     final = await asyncio.to_thread(_repo().get_by_approval, session_id, approval_id)
     return {
         "approval_id": approval_id,

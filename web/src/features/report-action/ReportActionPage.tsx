@@ -113,6 +113,18 @@ function ApprovalCard({
     : false
   if (approval.state !== 'pending') {
     const denied = approval.state === 'retired' && approval.retired_reason === 'denied'
+    const undelivered =
+      approval.retired_reason === 'delivery_failed' ||
+      approval.retired_reason === 'denial_undelivered'
+    if (undelivered) {
+      return (
+        <Note tone="warn" heading="Your decision was not delivered">
+          <p className="tw:m-0">
+            The agent could not receive your answer, so it was not acted on. Nothing was changed.
+          </p>
+        </Note>
+      )
+    }
     const decided = denied || approval.state === 'authorized' || approval.state === 'consumed'
     if (!decided) {
       return (
@@ -205,18 +217,25 @@ export function useReportActionPage({
   artifactId,
   actionId,
   runParam,
+  reportVersion,
   results,
 }: {
   api: ApiClient
   artifactId: string
   actionId: string
   runParam?: string
+  reportVersion?: number
   results: Record<string, string>
 }): DetailPageProps<ActionEntity> {
   const client = reportActionApi(api)
   const queryClient = useQueryClient()
   const router = useRouter()
   const [runId, setRunId] = useState<string | undefined>(runParam)
+  const [seenParam, setSeenParam] = useState<string | undefined>(runParam)
+  if (runParam !== seenParam) {
+    setSeenParam(runParam)
+    setRunId(runParam)
+  }
 
   const adopt = (id: string) => {
     setRunId(id)
@@ -267,9 +286,11 @@ export function useReportActionPage({
           error: list.error ?? runQuery.error ?? new ApiError('No such action', 404),
         }
 
+  const stale = reportVersion != null && headVersion != null && reportVersion !== headVersion
+
   const prepare = useMutation({
     mutationFn: (target: ActionEntity) =>
-      client.prepare(artifactId, actionId, target.version, results),
+      client.prepare(artifactId, actionId, reportVersion ?? target.version, results),
     onSuccess: (out) => {
       queryClient.setQueryData(reportActionKeys.run(artifactId, out.run.id), out.run)
       adopt(out.run.id)
@@ -295,6 +316,7 @@ export function useReportActionPage({
     <Button
       type="button"
       disabled={
+        stale ||
         !target.declared ||
         !target.action.runnable ||
         !target.action.template_current ||
@@ -434,7 +456,7 @@ export function useReportActionPage({
               <Button
                 type="button"
                 variant="secondary"
-                disabled={prepare.isPending || !target.declared}
+                disabled={prepare.isPending || !target.declared || stale}
                 onClick={() => prepare.mutate(target)}
               >
                 Prepare again
@@ -483,7 +505,15 @@ export function useReportActionPage({
       status: run ? { label: STATUS_TEXT[run.status] ?? run.status } : undefined,
     }),
     notes: () =>
-      runQuery.isError ? (
+      stale ? (
+        <Note
+          tone="warn"
+          action={{ label: 'Open the latest report', href: `/artifacts/${artifactId}` }}
+        >
+          The report changed: this action was opened from version {reportVersion}, and the report is
+          now at version {headVersion}. Open the latest report and use the action there.
+        </Note>
+      ) : runQuery.isError ? (
         <Note tone="danger">{errorText(runQuery.error)}</Note>
       ) : prepare.isError && prepare.error instanceof ApiError && prepare.error.status === 409 ? (
         <Note tone="warn">{prepare.error.message}</Note>
