@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import type { ReactNode } from 'react'
 import {
   CollapsibleList,
   FactList,
@@ -28,6 +29,7 @@ export function agentHeader(
   status: AgentStatus,
   busy: boolean,
   onTogglePause: () => void,
+  conversationAgentId: string | null = null,
 ): DetailHeader {
   const userPaused = status.pause_reason === 'user'
   const canToggle = status.provisioned && (status.pause_reason === null || userPaused)
@@ -35,6 +37,15 @@ export function agentHeader(
     eyebrow: 'Your account',
     title: 'Your artifact agent',
     subtitle: 'Watches the artifacts you follow and tells you only about changes that matter.',
+    primaryAction: conversationAgentId ? (
+      <Button
+        onClick={() =>
+          window.location.assign(`/chat?agent=${encodeURIComponent(conversationAgentId)}`)
+        }
+      >
+        Open conversation
+      </Button>
+    ) : undefined,
     secondaryAction: canToggle ? (
       <Button variant="secondary" disabled={busy} onClick={onTogglePause}>
         {userPaused ? 'Resume agent' : 'Pause agent'}
@@ -353,6 +364,7 @@ export function agentSections({
   onReport,
   onConfirmRule,
   onRejectRule,
+  standing,
 }: {
   status: AgentStatus
   settings: AgentSettings | undefined
@@ -365,6 +377,7 @@ export function agentSections({
   onReport: (eventId: string) => void
   onConfirmRule: (ruleId: string) => void
   onRejectRule: (ruleId: string) => void
+  standing?: ReactNode
 }): DetailSection[] {
   const sections: DetailSection[] = [
     { id: 'status', title: 'Status', body: <FactList facts={statusFacts(status)} /> },
@@ -387,11 +400,13 @@ export function agentSections({
     })
   }
   sections.push(
-    {
-      id: 'rules',
-      title: 'Rules',
-      body: rulesBody(status.rules, deciding, onConfirmRule, onRejectRule),
-    },
+    standing === undefined
+      ? {
+          id: 'rules',
+          title: 'Rules',
+          body: rulesBody(status.rules, deciding, onConfirmRule, onRejectRule),
+        }
+      : { id: 'standing-instructions', title: 'Standing instructions', body: standing },
     { id: 'wakes', title: 'Latest wakes', body: wakesBody(status) },
     { id: 'digests', title: 'Daily digests', body: digestsBody(digests, reporting, onReport) },
   )

@@ -70,6 +70,9 @@ def _row_to_session(row) -> ChatSession:
         thread_read_seq=int(row.get("thread_read_seq") or 0),
         thread_segment_started_at=row.get("thread_segment_started_at"),
         thread_segment_token_base=int(row.get("thread_segment_token_base") or 0),
+        thread_closed_at=row.get("thread_closed_at"),
+        thread_created_by=row.get("thread_created_by"),
+        channel_thread_id=row.get("channel_thread_id"),
     )
 
 
@@ -207,6 +210,7 @@ class ChatSessionPgRepository:
         after: tuple | None = None,
         limit: int | None = None,
         include_profiled: bool = False,
+        hide_agent_threads: tuple[str, ...] = (),
     ) -> list[ChatSession]:
         """See ``app.chat.persistence.ChatRepository.list_sessions`` — same
         contract, same ordering, same keyset semantics (one page of work per
@@ -227,6 +231,9 @@ class ChatSessionPgRepository:
             # nowhere else and stays in the rail (Devin Review, #2736).
             sql += " AND (profile IS NULL OR profile_subject_id IS NULL OR profile <> ALL(:resumable))"
             params["resumable"] = list(RESUMABLE_PROFILES)
+        if hide_agent_threads:
+            sql += " AND (agent_thread IS NULL OR agent_thread <> ALL(:hidden_threads))"
+            params["hidden_threads"] = list(hide_agent_threads)
         if archived_only:
             sql += " AND archived = TRUE"
         elif not include_archived:
@@ -432,7 +439,7 @@ class ChatSessionPgRepository:
             conn.execute(
                 sa.text(
                     "UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL "
-                    "WHERE id = :id AND agent_thread IS DISTINCT FROM 'main'"
+                    "WHERE id = :id AND agent_thread IS NULL"
                 ),
                 {"id": chat_id},
             )
@@ -520,7 +527,7 @@ class ChatSessionPgRepository:
         non-cascading tables are only reached once the row is known to be
         going.
         """
-        sql = "DELETE FROM chat_sessions WHERE id = :id AND agent_thread IS DISTINCT FROM 'main'"
+        sql = "DELETE FROM chat_sessions WHERE id = :id AND agent_thread IS NULL"
         if require_archived:
             sql += " AND archived = TRUE"
         with self._engine.begin() as conn:
@@ -711,7 +718,7 @@ class ChatSessionPgRepository:
             "UPDATE chat_sessions s SET archived = TRUE "
             "WHERE s.user_email = :user_email "
             "  AND s.archived = FALSE "
-            "  AND s.agent_thread IS DISTINCT FROM 'main' "
+            "  AND s.agent_thread IS NULL "
             "  AND NOT EXISTS ("
             "    SELECT 1 FROM chat_messages m WHERE m.session_id = s.id)"
         )
@@ -743,6 +750,13 @@ class ChatSessionPgRepository:
             conn.execute(
                 sa.text(
                     "DELETE FROM chat_message_feedback WHERE session_id IN "
+                    "(SELECT id FROM chat_sessions WHERE user_email = :ue)"
+                ),
+                {"ue": user_email},
+            )
+            conn.execute(
+                sa.text(
+                    "DELETE FROM agent_thread_post_receipts WHERE session_id IN "
                     "(SELECT id FROM chat_sessions WHERE user_email = :ue)"
                 ),
                 {"ue": user_email},
@@ -861,6 +875,7 @@ class ChatSessionPgRepository:
                         # starve an older analyst session out of every
                         # sweep). Devin Review, #2736.
                         "AND profile IS NULL "
+                        "AND channel_thread_id IS NULL "
                         "AND lower(user_email) <> ALL(:system_emails) "
                         "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email "
                         "AND u.kind = :system_kind) "
@@ -935,6 +950,7 @@ class ChatSessionPgRepository:
             # still someone configuring an agent rather than a conversation
             # about their data, and it was being extracted and billed as one.
             "profile IS NULL",
+            "channel_thread_id IS NULL",
             "private_since IS NULL",
             "lower(user_email) <> ALL(:system_emails)",
             "NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email AND u.kind = :system_kind)",

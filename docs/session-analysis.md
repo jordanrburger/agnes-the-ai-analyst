@@ -460,6 +460,30 @@ repository factory), and a fabricated total would be worse than none.
 `estimated_usd` only appears when you supply `?conversations=N` yourself —
 you multiply your own known count by the reported rate.
 
+**One call per conversation depends on the response cap.** The Claude 5
+models think before they answer, and thinking tokens count against
+`max_tokens`. With the cap at 1200, 14–38% of conversations on
+agnes.keboola.dev ran out mid-thought (2026-10-15, Sonnet 5). The
+Anthropic/Vertex extractor retries a truncated response with the same
+prompt at 2× and then 4× the cap, so those conversations paid for their
+input two or three times: 1.15–1.41 calls per conversation where one was
+expected. Measured over successful replies, output ran p50 609–1004, p90
+1344–1700, p99 2222–2584 and max 4425 tokens, thinking included.
+`MAX_RESPONSE_TOKENS` in `src/session_analysis/extract.py` is therefore
+4800, which covers the longest observed reply in one call. The cap is a
+ceiling, not a charge: only the tokens produced are billed. The backfill
+estimate prices output at 2000 tokens, above the measured p90 — not at the
+cap, which would quote every conversation at its worst case.
+
+A truncated attempt is recorded in `llm_calls` as `status="error"`,
+`error_type="LLMTruncatedError"`, `stop_reason="max_tokens"`, so retries
+show up as errors in `/admin/telemetry` instead of hiding among successful
+calls. The memory signal pass (`MAX_SIGNAL_RESPONSE_TOKENS` in
+`src/corporate_memory/signal_pass.py`) truncated 3 of 29 calls at its old
+600 cap in the same jobs; it now allows 2400. To check the rate on an instance, list a session-facets job's
+calls (`GET /api/admin/telemetry/llm-calls?job_id=<id>`) and count the
+rows per `subject_id`.
+
 ## Where the data lands
 
 `session_facets` is a Postgres-only table (Alembic migration `0122`,
@@ -1160,6 +1184,53 @@ from every centroid keeps its own topic assignment; its distance is stored
 and surfaced on the drill-through view, because a conversation far from
 every centroid is information about the run, not a defect in the
 conversation that needs hiding.
+
+### Conversation taxonomy: durable Topics
+
+Each run's clusters are per-run. Above them sits a durable taxonomy of three
+levels, **Conversation Theme → Conversation Category → Conversation Topic**,
+stored in `session_taxonomy_nodes` (one row per node, kept across runs) with
+every change appended to `session_taxonomy_events`. Design:
+[`superpowers/specs/2026-10-14-session-analysis-v2-taxonomy-design.md`](superpowers/specs/2026-10-14-session-analysis-v2-taxonomy-design.md) §1.
+
+After every fit, and inside the same transaction that makes the run active,
+each cluster except the miscellaneous bucket is linked to a Topic node. A
+fit that finishes after a newer run is recorded as superseded and never
+touches the taxonomy. The link lives on the run's topic row:
+`session_topics.node_id`, `match_kind` and `match_cosine`.
+
+- **Warm refit.** A cluster that kept a previous topic id keeps that topic's
+  node (`match_kind = warm`).
+- **Every other cluster** is matched to an active or dormant Topic by
+  Hungarian assignment on centroid cosine, accepted at
+  `session_analysis.taxonomy.match_threshold` (default 0.95,
+  `match_kind = matched`). In bge-small space neighbouring clusters already
+  sit at 0.88–0.91, so a lower threshold cannot tell a match from a
+  neighbour. A matched node takes the cluster's centroid, and a dormant one
+  is `reactivated`.
+- **An unmatched cluster** becomes a new active Topic (`match_kind = new`,
+  event `created`). It is named provisionally after its medoid's
+  `task_label`, with `named_at` left empty for the naming pass. On a cold
+  refit, a cluster whose best node went to a closer cluster also records a
+  `split` event naming that node.
+- **An unmatched node** goes `dormant`, since it has no cluster in the
+  active run. When its best cluster went to another node, the event is
+  `merged` and names the survivor. `absent_cold_refits` counts consecutive
+  cold refits without a match and resets on one. At
+  `session_analysis.taxonomy.retire_after_cold_refits` (default 2) the node
+  is `retired`: it is never matched again, and its history stays readable.
+  Splits and retirements happen only on cold refits.
+
+The first fit after the taxonomy exists has no nodes, so every cluster
+becomes a new Topic. Categories and Themes have their columns but are not
+filled yet. No LLM call is made at this stage.
+
+`session_conversation_paths` is a view with one row per analysed
+conversation. It joins the active run's assignment to its cluster, Topic,
+Category and Theme. `placement` is `placed`, `unplaced` (no Topic: the
+miscellaneous bucket, not yet assigned, or a retired Topic) or `probe`
+(never clustered). A Topic merged into another resolves to the survivor.
+`session_taxonomy_repo().placement_counts()` returns the three counts.
 
 ### Availability
 

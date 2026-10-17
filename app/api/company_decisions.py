@@ -7,11 +7,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.auth.dependencies import get_current_user, require_person_credential
-from src.audit_helpers import client_kind_from_user, log_safe
+from app.auth.session_binding import request_chat_session_id
+from src.audit_helpers import client_kind_from_user, identity_for_audit, log_safe
 from src.company_decisions import service
+from src.company_decisions.delivery import bundle_for
 from src.company_decisions.errors import DecisionError
 from src.company_decisions.rights import holds_person_credential, owned_domain_ids, owns
+from src.company_decisions.usage import record_delivered, record_retrieved
+from src.memory_rules import WRITER_PULL
 from src.repositories import memory_domains_repo
+from src.repositories.company_decision_usage_pg import SOURCE_ANALYST, SOURCE_API, SOURCE_CHAT
 from src.repositories.company_decisions_pg import ACTIVE
 
 
@@ -125,6 +130,24 @@ class CompanyDecisionOut(BaseModel):
     can_confirm: bool
 
 
+class CompanyDecisionBundleEntry(BaseModel):
+    id: str
+    title: str
+    statement: str
+    domain_id: str | None
+    domain: str | None
+    decided_by_name: str
+    decided_at: str
+    review_overdue: bool
+
+
+class CompanyDecisionBundleOut(BaseModel):
+    decisions: list[CompanyDecisionBundleEntry]
+    index: list[CompanyDecisionRef]
+    unlisted: int
+    budget_tokens: int
+
+
 class DecisionDomainOut(BaseModel):
     id: str
     name: str
@@ -198,6 +221,13 @@ def _parties(row: dict[str, Any]) -> dict[str, Any]:
     return {"recorded_by": row["recorded_by"], "decided_by_user_id": row["decided_by_user_id"]}
 
 
+def _record_retrieval(request: Request, user: Any, decision_id: str) -> None:
+    user_id, _email = identity_for_audit(user)
+    chat_session_id = request_chat_session_id(request, user)
+    source, thread_id = (SOURCE_CHAT, chat_session_id) if chat_session_id else (SOURCE_API, "")
+    record_retrieved([decision_id], user_id=user_id, source=source, thread_id=thread_id)
+
+
 @router.get("", response_model=CompanyDecisionListOut)
 def list_decisions(
     request: Request,
@@ -234,6 +264,26 @@ def list_decisions(
     )
 
 
+@router.get("/bundle", response_model=CompanyDecisionBundleOut)
+def get_decision_bundle(user: Any = Depends(get_current_user)) -> CompanyDecisionBundleOut:
+    """The active company decisions delivered to the caller's agents: full entries within the token budget, then an index.
+
+    What `agnes pull` writes to `.claude/rules/km_decisions.md`. Empty while the Postgres app-state backend is not in use.
+    """
+    bundle = bundle_for(user, writer=WRITER_PULL)
+    user_id, _email = identity_for_audit(user)
+    record_delivered(bundle.ids(), user_id=user_id, source=SOURCE_ANALYST)
+    log_safe(
+        user_id=user_id,
+        action="decision.bundle_download",
+        resource="decision:bundle",
+        params={"count_full": len(bundle.decisions), "count_index": len(bundle.index), "unlisted": bundle.unlisted},
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
+    return CompanyDecisionBundleOut(**bundle.payload())
+
+
 @router.get("/{decision_id}", response_model=CompanyDecisionOut)
 def get_decision(decision_id: str, request: Request, user: Any = Depends(get_current_user)) -> CompanyDecisionOut:
     """Read one company decision. A decision you cannot see answers 404.
@@ -242,6 +292,7 @@ def get_decision(decision_id: str, request: Request, user: Any = Depends(get_cur
     """
     person_credential = _person_credential(request, user)
     row = _run(service.get_decision, user, decision_id, person_credential=person_credential)
+    _record_retrieval(request, user, row["id"])
     return _out(row, _managed(user, person_credential), user, person_credential=person_credential)
 
 

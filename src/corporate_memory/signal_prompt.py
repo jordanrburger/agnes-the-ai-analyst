@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from src.corporate_memory.excerpt import neutralise_delimiters
-from src.session_analysis.signals import KnowledgeSignalRef
+from src.session_analysis.signals import USER_EVIDENCE_KINDS, KnowledgeSignalRef
 
 AUDIENCE_HINTS = ("org-wide", "team", "personal")
 
@@ -19,7 +19,10 @@ For a source_gap, say what the written-down source gets wrong or leaves out, and
 Name business entities, tables, metrics and systems. Never name a person, an email address, a ticket or a customer contact.
 Return an empty statement when the excerpt holds no knowledge about the organization: when the assistant only repeated what a semantic model, glossary, skill or its instructions already say; when it is about which tables are available or what the user may access; when it reports what a document collection, knowledge base or fact graph holds, lacks or gets wrong, or how an app, tool or outside service behaved when the assistant used it (a rule the user states about how the organization's own data arrives or is processed is knowledge); when it is the assistant's own unconfirmed assumption or guess; when it is a one-off detail of this task or deal; or when it is a formatting preference."""
 
-OUTPUT_CONTRACT = """evidence_quote: the shortest span, copied character for character from the excerpt, that supports the statement. Do not copy the [tN] marker.
+USER_EVIDENCE_KIND_NAMES = " and ".join(sorted(USER_EVIDENCE_KINDS))
+
+OUTPUT_CONTRACT = f"""evidence_quote: the shortest span, copied character for character from the excerpt, that supports the statement. Do not copy the [tN] marker or the role name.
+For {USER_EVIDENCE_KIND_NAMES}, the evidence is what the user said: copy the quote from a turn marked user:, in the user's own words. Never copy it from an assistant turn, even when the assistant repeats, rewords or confirms what the user said.
 audience_hint: org-wide when anyone in the organization would need it, team when it concerns the work of one team, group or project, personal when it is about this user only.
 entities: the tables, metrics, systems and business terms the statement names.
 Respond with valid JSON matching the provided schema and nothing else."""

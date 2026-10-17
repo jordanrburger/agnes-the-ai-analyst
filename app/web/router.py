@@ -530,6 +530,47 @@ def _personal_agent_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def _agent_conversations_nav_enabled(user: dict | None) -> bool:
+    from app.chat.agent_conversations import conversations_enabled
+    from app.instance_config import get_agent_profiles_enabled
+    from src.repositories import use_pg
+
+    if not isinstance(user, dict) or not (get_agent_profiles_enabled() and use_pg()):
+        return False
+    try:
+        return conversations_enabled()
+    except Exception:
+        logger.warning("agent conversations visibility could not be resolved", exc_info=True)
+        return False
+
+
+def _agent_topics_nav_enabled(user: dict | None) -> bool:
+    from app.chat.agent_conversations import topics_enabled
+
+    if not _agent_conversations_nav_enabled(user):
+        return False
+    try:
+        return topics_enabled()
+    except Exception:
+        logger.warning("agent topics visibility could not be resolved", exc_info=True)
+        return False
+
+
+def _personal_agent_conversation_agent_id(user: dict | None) -> str | None:
+    from src.repositories import personal_agents_repo
+
+    if not _agent_conversations_nav_enabled(user) or not _personal_agent_nav_enabled(user):
+        return None
+    try:
+        binding = personal_agents_repo().get(str(user["id"]))
+    except Exception:
+        logger.warning("personal agent conversation target could not be resolved", exc_info=True)
+        return None
+    if binding is None or binding.get("state") != "active":
+        return None
+    return str(binding["agent_id"])
+
+
 def _artifacts_nav_enabled() -> bool:
     """Whether the "Artifacts" rail entry should render (plan Task 11).
 
@@ -3399,8 +3440,15 @@ async def agents_page(
         wallet_spending=_wallet_spending(user["id"]),
         voice_state=_voice_page_state(),
         report_actions_enabled=_report_actions_enabled(),
+        standing_instructions_enabled=_standing_instructions_enabled(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _standing_instructions_enabled() -> bool:
+    from src.standing_instructions import settings
+
+    return settings.enabled()
 
 
 def _report_actions_enabled() -> bool:
@@ -4720,9 +4768,7 @@ async def memory_domain_detail(
     domain = memory_domains_repo().get_by_slug(slug)
     if not domain:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
-    if not (
-        is_user_admin(user["id"], conn) or can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn)
-    ):
+    if not can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn):
         raise HTTPException(status_code=403, detail=f"not_shared:memory domain:{domain['name']}")
 
     source_hint = request.query_params.get("source", "direct")
@@ -4969,6 +5015,9 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # switch is off.
         "can_artifacts": _artifacts_nav_enabled(),
         "can_personal_agent": _personal_agent_nav_enabled(user),
+        "can_agent_conversations": _agent_conversations_nav_enabled(user),
+        "can_agent_topics": _agent_topics_nav_enabled(user),
+        "personal_agent_conversation_agent_id": _personal_agent_conversation_agent_id(user),
         "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a

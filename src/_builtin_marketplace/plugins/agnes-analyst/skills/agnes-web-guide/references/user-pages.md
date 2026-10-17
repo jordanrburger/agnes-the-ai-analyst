@@ -128,6 +128,15 @@ user sees there, and when to send them.
   Editor turned chat on for that artifact. *Select: Text* stages a
   highlighted passage as a chip that rides along with the next question;
   `?v=N` asks about an older version (a new conversation per version).
+- `/artifacts/{id}/actions/{action_id}` — the action page of a report that
+  declares actions, opened from the report's own action button in a new tab
+  (only when the instance switch for report actions is on). It shows the agent
+  and the tools it may call, then the frozen task and numbers after *Prepare*;
+  *Confirm and run* starts the agent, and the page follows the run, shows the one
+  change the agent asks to make with every detail and takes *Allow* or *Deny*.
+  The finished run (and its link) is reopened from the inbox notice at
+  `?run=<run id>`. A report opened at an older version gets a "report changed"
+  notice with a link to the latest.
 - `/me/artifact-watches` — the artifacts the user watches and the delivery
   channels (their URL or their agent) change digests go to: test, pause or
   remove a channel, add a new one, and stop watching an artifact.

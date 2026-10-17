@@ -561,6 +561,11 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
     row = ticket_repo().resolve(token)
     if row is None:
         raise HTTPException(status_code=401, detail="invalid_or_expired_ticket")
+    from app.chat import channel_turns
+
+    refusal = channel_turns.gate_broker_ticket(row)
+    if refusal is not None:
+        raise HTTPException(status_code=401, detail=refusal)
     return row
 
 
@@ -636,6 +641,13 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
     session = chat_session_repo().get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
+    if getattr(session, "channel_thread_id", None):
+        from app.chat import channel_turns
+
+        seat_token = channel_turns.mint_seat_identity_jwt(session_id)
+        if seat_token is None:
+            raise HTTPException(status_code=401, detail="channel_turn_not_running")
+        return seat_token
     if getattr(session, "is_co_session", False):
         return mint_co_session_jwt(session_id)
     agent_id = getattr(session, "agent_id", None)
@@ -855,6 +867,11 @@ def _agent_and_caller_for_ticket(
         # None`). Return before the user lookup so an agent-less session
         # costs exactly what it did before this feature existed.
         return None, None
+    if getattr(session, "channel_thread_id", None):
+        from app.chat import channel_turns
+
+        actor = channel_turns.running_turn_actor(session_id)
+        return agent_row, (actor["id"] if actor else None)
     caller = users_repo().get_by_email(session.user_email)
     caller_user_id = caller["id"] if caller else None
     return agent_row, caller_user_id
