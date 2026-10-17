@@ -72,6 +72,13 @@ docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-co
     --profile tls up -d
 ```
 
+Plain `docker compose up` builds the image from this checkout. The
+production overlay (`docker-compose.prod.yml`) pulls the published image from
+`ghcr.io/keboola/agnes-the-ai-analyst` instead; that package is being made
+private, so run `docker login ghcr.io` with a GitHub account that can read it
+(a token with `read:packages`) first, or point `AGNES_IMAGE_REPO` at your own
+mirror.
+
 See [DEPLOYMENT.md](DEPLOYMENT.md) for full server setup instructions.
 
 Running the kai-agent chat engine beside the stack? Put
