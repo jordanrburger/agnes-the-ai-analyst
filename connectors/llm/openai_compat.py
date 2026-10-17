@@ -21,6 +21,7 @@ from .exceptions import (
     LLMRateLimitError,
     LLMRefusalError,
     LLMTimeoutError,
+    LLMTruncatedError,
     LLMUnsupportedError,
     LLMUpstreamError,
 )
@@ -416,6 +417,10 @@ class OpenAICompatExtractor:
                 else:
                     response = client.chat.completions.create(**kwargs)
                 _trace.set_output_from_openai(response)
+                if response.choices[0].finish_reason == "length":
+                    raise LLMTruncatedError(
+                        f"Response truncated (max_tokens) for schema {schema_name} at {self._safe_url}"
+                    )
         except openai.AuthenticationError as e:
             raise LLMAuthError(f"OpenAI-compat authentication failed at {self._safe_url} (check API key)") from e
         except openai.InternalServerError as e:
@@ -441,10 +446,6 @@ class OpenAICompatExtractor:
             raise LLMFormatError(f"Bad request at {self._safe_url} ({type(e).__name__})") from e
 
         choice = response.choices[0]
-
-        # Check for truncation - raise and let outer retry loop handle it
-        if choice.finish_reason == "length":
-            raise LLMFormatError(f"Response truncated (max_tokens) for schema {schema_name} at {self._safe_url}")
 
         # Check for refusal
         content = choice.message.content
