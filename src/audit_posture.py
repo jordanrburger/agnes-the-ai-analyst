@@ -446,6 +446,10 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/sessions/{session_id}/cancel": "agent.session.cancel",
     "POST /api/v1/agents/{agent_id}/conversation": "agent.conversation.ensure",
     "POST /api/v1/agents/{agent_id}/conversation/read": "exempt:noise",
+    "POST /api/v1/agents/{agent_id}/topics": "agent.topic.create",
+    "PATCH /api/v1/agent-threads/{session_id}": "agent.topic.update",
+    "POST /api/v1/agent-threads/{session_id}/read": "exempt:noise",
+    "POST /api/v1/agent-posts": "agent.thread.post",
     "POST /api/v1/sessions/{session_id}/messages": "agent.session.message",
     "POST /api/v1/sessions/{session_id}/approvals/{request_id}": "agent.session.approval",
     "POST /api/v1/sessions/{session_id}/questions/{request_id}": "agent.session.question",
@@ -1552,6 +1556,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.agent_sessions --
     "GET /api/v1/sessions/{session_id}": "exempt:self",
     "GET /api/v1/agents/{agent_id}/conversation": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/threads": "exempt:self",
     "GET /api/v1/agent-conversations": "exempt:self",
     "GET /api/v1/sessions/{session_id}/artifacts": "exempt:self",
     "GET /api/v1/sessions/{session_id}/artifacts/{artifact_id}": "agent.session.artifact_download",
