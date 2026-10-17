@@ -1,10 +1,9 @@
-name: Daily release cut
+name: Release cut
 
 # E1 (docs/RELEASING.md § Release-cut is a dedicated cut PR): feature PRs no
 # longer carry a release-cut — they only ever add bullets under
-# `## [Unreleased]`. This workflow is the daily cut: once a day (or on
-# manual dispatch, e.g. for an emergency hotfix or a milestone bump), it
-# computes the next version, rewrites CHANGELOG.md + pyproject.toml (+
+# `## [Unreleased]`. This workflow is the cut: dispatched with the `version`
+# to cut, it rewrites CHANGELOG.md + pyproject.toml (+
 # server.json when present), and opens a PR labeled `release-cut` for a
 # human to review and merge — it never merges or tags anything itself.
 #
@@ -23,18 +22,12 @@ name: Daily release cut
 # docs/RELEASING.md § What is automatic, and the one step that is not.
 
 on:
-  schedule:
-    - cron: '0 5 * * *' # 05:00 UTC daily — a quiet hour, clear of release-digest.yml (04:00) and the Sunday-only prune-dev-tags.yml
   workflow_dispatch:
     inputs:
-      bump:
-        description: 'Version segment to bump. minor = daily batch (default). patch = emergency hotfix. major = milestone (human-decided).'
-        type: choice
-        options:
-          - minor
-          - patch
-          - major
-        default: minor
+      version:
+        description: 'The version to cut, YYYY.W.P: ISO year and week of today in Europe/Prague, then the cut number in that week from 0 (e.g. 2026.42.0)'
+        type: string
+        required: true
 
 permissions:
   contents: write # push the release-cut branch
@@ -43,7 +36,7 @@ permissions:
 
 concurrency:
   group: daily-cut
-  cancel-in-progress: false # queue rather than race a manual dispatch against the cron
+  cancel-in-progress: false
 
 jobs:
   cut:
@@ -99,7 +92,7 @@ jobs:
           for N in $STALE; do
             echo "Retiring #$N: open longer than ${STALE_AFTER_DAYS} days, re-cutting on current main."
             gh pr close "$N" --repo "$GITHUB_REPOSITORY" --comment \
-              "Retired by the daily cut after more than ${STALE_AFTER_DAYS} days open: its fold is stale against current \`main\`. A fresh cut follows in this run, and nothing is lost — every fragment this one carried is still in \`changelog.d/\` and rides the new one."
+              "Retired by the release cut after more than ${STALE_AFTER_DAYS} days open: its fold is stale against current \`main\`. A fresh cut follows in this run, and nothing is lost — every fragment this one carried is still in \`changelog.d/\` and rides the new one."
           done
 
           # Whatever is still open after the sweep is fresh and keeps the lock.
@@ -110,10 +103,10 @@ jobs:
         if: steps.existing.outputs.count == '0'
         id: plan
         env:
-          BUMP: ${{ github.event.inputs.bump || 'minor' }}
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          python3 scripts/release_cut.py --bump "$BUMP" --json | tee /tmp/plan.json
+          python3 scripts/release_cut.py --version "$VERSION" --json | tee /tmp/plan.json
           echo "noop=$(jq -r .noop /tmp/plan.json)" >> "$GITHUB_OUTPUT"
           echo "version=$(jq -r .version /tmp/plan.json)" >> "$GITHUB_OUTPUT"
 
@@ -145,7 +138,7 @@ jobs:
 
           # Idempotent: the label may already exist from a previous run.
           gh label create release-cut --color 0e8a16 \
-            --description "Daily version bump + CHANGELOG rename — approved by release-cut-approve.yml; a human queues it" \
+            --description "Version bump + CHANGELOG rename — approved by release-cut-approve.yml; a human queues it" \
             2>/dev/null || true
 
           # GitHub caps a PR body at 65,536 characters. The 0.93.0 cut carried
@@ -162,7 +155,7 @@ jobs:
           BULLET_COUNT=$(jq -r '.bullets | length' /tmp/plan.json)
 
           {
-            echo "Automated daily batch cut. Ships every \`changelog.d/\` fragment and \`[Unreleased]\` bullet merged since the last cut (**${BULLET_COUNT}** bullet(s) in this batch):"
+            echo "Automated release cut. Ships every \`changelog.d/\` fragment and \`[Unreleased]\` bullet merged since the last cut (**${BULLET_COUNT}** bullet(s) in this batch):"
             echo
             jq -r '.bullets[]' /tmp/plan.json | awk -v LIMIT=55000 '
               function flush() {

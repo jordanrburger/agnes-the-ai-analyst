@@ -19,7 +19,7 @@ behaviors, breaking changes, security fixes.
 - Create `changelog.d/<slug>.md` (any unique name; the branch slug works) with
   `### <Group>` headings and bullets — the format is `changelog.d/README.md`.
   Never write the bullet under `## [Unreleased]` in `CHANGELOG.md`: that
-  section is assembled by the daily cut, and `tests/test_changelog_integrity.py`
+  section is assembled by the release cut, and `tests/test_changelog_integrity.py`
   rejects an inline bullet. One file per PR is what makes two PRs unable to
   conflict on the changelog (#2295: 34 of 37 conflicts across two long runs).
 - The cut folds every fragment into `[Unreleased]` in filename order, renames
@@ -44,9 +44,13 @@ logic.
 **Feature PRs never bump `pyproject.toml`, rename `## [Unreleased]`, edit
 `CHANGELOG.md`, or touch `server.json`'s version field. They only ever add a
 `changelog.d/` fragment** (see the Changelog discipline section above).
-The version bump + CHANGELOG rename is cut once a day by
-`.github/workflows/daily-cut.yml`, which opens a PR labeled `release-cut` for
-a human to review and merge. It never merges or tags anything itself. The cut
+The version bump + CHANGELOG rename is cut on demand by
+`.github/workflows/daily-cut.yml`, dispatched with the release's calendar
+version (§ The version: `YYYY.W.P`); it has no schedule. It opens a PR labeled
+`release-cut` for a human to review and merge, and never merges or tags
+anything itself. Starting a release and taking it to the instances is the
+`agnes-release` skill in keboola/agnes-fleet: it dispatches this workflow with
+the version, waits for the tag and its image, and rolls the release out. The cut
 rewrites `uv.lock`'s own version line in place, exactly as it does
 `pyproject.toml`'s — the image installs from the lock behind CI's blocking
 `lock-check`, and a cut PR that skipped this would fail its own checks. It
@@ -61,8 +65,7 @@ race to merge. Two PRs racing for the same version number produced a
 duplicated `## [X.Y.Z]` heading once merged (see § CHANGELOG merge hazards
 below, kept for the rare manual-cut case), a recurring failure mode across
 15–25 hand-cut releases/day. Centralizing the cut removes the race at the
-root: there is exactly one writer of the version number and the rename, once
-a day.
+root: there is exactly one writer of the version number and the rename.
 
 **One cut at a time, but never forever.** `daily-cut.yml` skips while any open
 PR carries the `release-cut` label, because two open cuts would fight over the
@@ -72,7 +75,7 @@ and `main` requires an approving review — so an unnoticed cut waits for a
 human click indefinitely and every following cut waits behind it (#2330 sat
 nine days with 137 fragments stacked up). A cut PR is disposable and
 regenerable, so one open longer than **three days** is now closed by the next
-scheduled run, which then cuts fresh on current `main`. Nothing is lost: the
+run, which then cuts fresh on current `main`. Nothing is lost: the
 fragments it carried are still in `changelog.d/` and ride the replacement.
 
 ### The build stamps its own version — the cut is not in that path
@@ -155,7 +158,7 @@ the merge queue:
 
 | Step | Who |
 |---|---|
-| Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, 05:00 UTC |
+| Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, dispatched with the version (by the fleet's `agnes-release` skill) |
 | Approve it against the commit verified, and start its parked CI run | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
 | Queue it | **a person** — `gh pr merge <N> --merge` once its checks are green and the approval names the current head |
 | Merge it | the merge queue, once the required checks pass on `main` + the cut |
@@ -285,19 +288,24 @@ bridge approve as that person, which then failed on that person's own PRs with
 "Can not approve your own pull request" — and because the failure was fatal,
 every PR after it in that run went unprocessed too.
 
-### The three version segments
+### The version: `YYYY.W.P`
 
-- **Minor (`X.Y+1.0`) — the daily batch.** `daily-cut.yml`'s default and its
-  scheduled (cron) run always use this. Every fragment accumulated under
-  `changelog.d/` since the last cut ships together.
-- **Patch (`X.Y.Z+1`) — emergency hotfix only.** Dispatch `daily-cut.yml`
-  manually with `bump: patch` (`gh workflow run daily-cut.yml -f bump=patch`)
-  to ship immediately, outside the daily cadence. It still ships *every*
-  pending fragment — if unrelated in-flight work has
-  already merged, prefer waiting for the next scheduled minor cut instead.
-- **Major (`X+1.0.0`) — milestone, human decision.** Dispatch with `bump:
-  major` only when the team has actually decided this cut is a milestone
-  boundary; never automatic.
+Agnes is versioned by the calendar. `YYYY.W` is the ISO year and week of the
+cut's date in Europe/Prague, without a leading zero; `P` counts the cuts in
+that week from 0. The first cut of week 42 of 2026 is `2026.42.0`, any further
+cut that week `2026.42.1`, `2026.42.2`. There is no minor, patch or major
+bump: a fix is simply the next cut. The version keeps three numeric parts, so
+everything that reads `X.Y.Z` (the CHANGELOG headings, `pyproject.toml`,
+`server.json`, `tag-release.yml`) still parses it, and `2026.42.0` sorts above
+`1.6.0`.
+
+The cut is dispatched with the exact version
+(`gh workflow run daily-cut.yml -f version=2026.42.0`; the fleet's
+`agnes-release` skill computes it from the cut date and the `v*` tags already
+in that week). `scripts/release_cut.py` refuses a version that is not
+`YYYY.W.P`, whose year and week are not today's in Europe/Prague, or that is
+not above the current `pyproject.toml` version. Every pending fragment ships
+in the cut.
 
 ### Landing PRs through the merge queue
 
@@ -361,7 +369,7 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
 - **The cut PR rides the same queue.** Queue it after the feature PRs you
   want in that version have landed. A fragment merged after the cut PR opened
   is a new file under `changelog.d/` and does not collide with the cut branch;
-  it rides the next day's cut. A cut PR that *does* conflict with `main` (one
+  it rides the next cut. A cut PR that *does* conflict with `main` (one
   cut before fragments existed, or a hand-edited `CHANGELOG.md`) is closed and
   `daily-cut.yml` re-dispatched — never hand-resolved, since a hand-resolved
   cut is exactly the collision class the cut PR exists to prevent.
@@ -421,7 +429,7 @@ same pure logic `daily-cut.yml` calls — run it directly when you need a cut
 from an environment that can push branches but can't dispatch a workflow:
 
 ```bash
-python3 scripts/release_cut.py --bump patch   # or --bump minor / --bump major
+python3 scripts/release_cut.py --version 2026.42.0   # this week's next YYYY.W.P
 git checkout -b release-cut/v<version>
 git add CHANGELOG.md pyproject.toml server.json
 git add -A changelog.d   # the cut deleted the shipped fragments — stage the deletions
@@ -477,14 +485,13 @@ That's it for a feature PR — no version bump, no tag, no Release. The cut
 (and everything after it) is a separate PR; see § Release-cut is a dedicated
 cut PR above.
 
-### Picking the version segment for a cut
+### Picking the version for a cut
 
-See § The three version segments above: minor is the default for the daily
-batch, patch is emergency-hotfix-only, major is a human milestone decision.
+See § The version: `YYYY.W.P` above: this week's year and week, and `P` one
+above the highest `vYYYY.W.*` tag of the week (0 when there is none).
 `scripts/release_cut.py` reads the CURRENT version straight out of
-`pyproject.toml` and bumps from there — since only the cut PR itself ever
-writes that field, there is no drift to reconcile and no need to cross-check
-`git tag -l` before naming (the old failure mode this used to guard against).
+`pyproject.toml` and refuses one that is not above it — since only the cut PR
+itself ever writes that field, there is no drift to reconcile.
 
 ### Authoring expectations on the PR
 
@@ -630,7 +637,7 @@ re-run click, not a second push.
   conflict by hand (see § Landing PRs through the merge queue above).
   Closing the PR leaves its `release-cut/vX.Y.Z` branch behind on the
   remote; there is nothing to clean up first — the branch is workflow-owned,
-  and the re-dispatch force-pushes over it when it computes the same version.
+  and the re-dispatch force-pushes over it when it is given the same version.
 - **Wrong version number tagged?** `git tag -d vX.Y.Z && git push --delete
   origin vX.Y.Z` then re-tag against the right SHA. Update the GitHub Release if
   you already created it.
@@ -1040,7 +1047,7 @@ the Keep-a-Changelog order.
 - Refactors, test additions, dependency bumps with no behavior change.
 ```
 
-The daily cut PR (`.github/workflows/daily-cut.yml`) folds every
+The cut PR (`.github/workflows/daily-cut.yml`) folds every
 `changelog.d/` fragment into `## [Unreleased]`, renames it to
 `## [X.Y.Z] - YYYY-MM-DD`, deletes the fragments, and adds a fresh empty
 `## [Unreleased]` on top — never a feature PR. CI publishes the matching

@@ -15,7 +15,9 @@ import os
 import re
 import shutil
 import subprocess
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -113,6 +115,8 @@ class TestTheLockCannotFallBehind:
                 "--pyproject",
                 str(tmp_path / "pyproject.toml"),
                 "--no-server-json",
+                "--version",
+                "{}.{}.0".format(*datetime.now(ZoneInfo("Europe/Prague")).date().isocalendar()[:2]),
                 "--date",
                 "2026-01-01",
             ]
