@@ -40,3 +40,12 @@ def materialize(session: Any, session_dir: Path) -> str | None:
             getattr(session, "id", ""),
         )
         return None
+
+
+def withdraw(session_dir: Path) -> None:
+    try:
+        claude_dir = Path(session_dir) / ".claude"
+        if claude_dir.is_dir() and not claude_dir.is_symlink():
+            (claude_dir / "rules" / resolver.RULES_FILENAME).unlink(missing_ok=True)
+    except OSError:
+        logger.warning("standing instructions file could not be withdrawn from %s", session_dir, exc_info=True)

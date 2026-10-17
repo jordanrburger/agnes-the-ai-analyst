@@ -8302,7 +8302,15 @@ class ChatManager:
         from src.standing_instructions import settings as standing_settings
 
         if not standing_settings.enabled():
-            return None, None, ""
+            told = live.standing_instructions_version
+            if told in (None, "empty"):
+                return None, None, ""
+            session_dir = getattr(live, "session_dir", None)
+            if session_dir is not None:
+                from src.standing_instructions import delivery as standing_delivery
+
+                await asyncio.to_thread(standing_delivery.withdraw, session_dir)
+            return None, "empty", standing_resolver.WITHDRAWN_NOTE
         try:
             session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
         except Exception:

@@ -96,8 +96,34 @@ def session_surface(session: Any) -> str:
     return str(getattr(surface, "value", surface) or "")
 
 
+PUBLIC_ORIGINS = frozenset({"slack_thread", "slack_routed", "unknown_slack_thread", "shared", "foreign_driver"})
+MAX_DELEGATION_HOPS = 5
+
+
+def _is_public_session(session: Any) -> bool:
+    from src.source_access.session_origin import effective_origin
+
+    return (
+        bool(getattr(session, "is_co_session", False))
+        or session_surface(session) == "slack_thread"
+        or effective_origin(session) in PUBLIC_ORIGINS
+    )
+
+
 def is_private_audience(session: Any) -> bool:
-    return not getattr(session, "is_co_session", False) and session_surface(session) != "slack_thread"
+    from src.repositories import chat_session_repo
+
+    current = session
+    for _ in range(MAX_DELEGATION_HOPS + 1):
+        if _is_public_session(current):
+            return False
+        parent_id = getattr(current, "delegated_from", None)
+        if not parent_id:
+            return True
+        current = chat_session_repo().get_session(str(parent_id))
+        if current is None:
+            return False
+    return False
 
 
 def is_human_session(session: Any) -> bool:
@@ -149,12 +175,15 @@ def for_session(session: Any) -> Snapshot | None:
         return None
 
 
+WITHDRAWN_NOTE = (
+    "[The person has no standing instructions for you any more. Ignore every standing-instructions "
+    "list you were given earlier.]\n\n"
+)
+
+
 def turn_note(snapshot: Snapshot) -> str:
     if snapshot.text is None:
-        return (
-            "[The person has no standing instructions for you any more. Ignore every standing-instructions "
-            "list you were given earlier.]\n\n"
-        )
+        return WITHDRAWN_NOTE
     return (
         "[The person's standing instructions changed. This list replaces every earlier standing-instructions "
         "list in your rules and in this conversation.]\n" + snapshot.text + "\n"

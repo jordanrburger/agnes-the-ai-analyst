@@ -135,7 +135,7 @@ def edit(
         span_start=span[0] if span else None,
         span_end=span[1] if span else None,
     )
-    return {**item_view(row), "action": "update"}
+    return {**item_view(row), "action": "update", "changed": row["revision_id"] is not None}
 
 
 def remove(

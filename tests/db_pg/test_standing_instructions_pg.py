@@ -610,3 +610,85 @@ def test_the_capture_route_serves_only_the_live_session_credential_of_that_perso
 
     intruder = _auth(_session_credential("other1", OTHER, session.id))
     assert world.client.post(url, json={}, headers=intruder).status_code == 403
+
+
+def test_a_delegation_from_a_public_thread_never_carries_the_callers_private_instructions(world):
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+    from src.standing_instructions import resolver, service
+
+    service.add(world.agent_id, "grantee1", "Reply in haiku", source="web")
+    sessions = chat_session_repo()
+    thread = sessions.create_session(user_email=GRANTEE, surface=Surface.SLACK_THREAD, agent_id=world.agent_id)
+    solo = sessions.create_session(user_email=GRANTEE, surface=Surface.WEB, agent_id=world.agent_id)
+    from_thread = sessions.create_session(
+        user_email=GRANTEE, surface=Surface.API, agent_id=world.agent_id, delegated_from=thread.id, delegation_depth=1
+    )
+    from_solo = sessions.create_session(
+        user_email=GRANTEE, surface=Surface.API, agent_id=world.agent_id, delegated_from=solo.id, delegation_depth=1
+    )
+    orphan = sessions.create_session(
+        user_email=GRANTEE, surface=Surface.API, agent_id=world.agent_id, delegated_from="chat_gone", delegation_depth=1
+    )
+
+    assert resolver.for_session(from_thread).personal == ()
+    assert resolver.for_session(orphan).personal == ()
+    assert resolver.for_session(from_solo).personal == ("Reply in haiku",)
+
+
+def test_an_edit_that_changes_nothing_is_not_reported_with_an_undo_token(world):
+    from src.standing_instructions import capture, service
+
+    message = "Odpovídej vždy česky."
+    session, turn_id, message_id = _human_turn(world, text=message)
+    capture.mint_context(session, turn_id=turn_id, message_id=message_id, sender_email=GRANTEE)
+    context, _ = capture.load_context(session.id, "grantee1")
+    existing = service.add(world.agent_id, "grantee1", "Odpovídej vždy česky", source="web")
+
+    same = service.edit(world.agent_id, "grantee1", existing["id"], "Odpovídej vždy česky", source="web")
+    assert same["changed"] is False
+
+    result = capture._apply_one(
+        context, "update", existing["id"], message, "Odpovídej vždy česky", {existing["id"]}
+    )
+    assert result["status"] == "unchanged" and "revision_id" not in result
+    assert capture.events_by_message(session.id) == {}
+
+
+def test_undoing_an_edit_obeys_the_limits_like_an_addition(world, limits):
+    from src.standing_instructions import service
+
+    item = service.add(world.agent_id, "grantee1", "x" * 50, source="web")
+    edited = service.edit(world.agent_id, "grantee1", item["id"], "short", source="web")
+    limits["max_chars"] = 40
+
+    with pytest.raises(service.InstructionRefused) as refused:
+        service.undo(world.agent_id, "grantee1", edited["revision_id"])
+    assert refused.value.code == "instructions_too_long"
+    assert [row["text"] for row in service.list_for(world.agent_id, "grantee1")] == ["short"]
+
+    limits["max_chars"] = 100
+    assert service.undo(world.agent_id, "grantee1", edited["revision_id"])["text"] == "x" * 50
+
+
+def test_turning_the_switch_off_mid_chat_withdraws_what_was_delivered(world, tmp_path, monkeypatch):
+    from app import switches
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+    from src.standing_instructions import delivery, resolver, service
+
+    service.add(world.agent_id, "grantee1", "Always answer in Czech", source="web")
+    session = chat_session_repo().create_session(user_email=GRANTEE, surface=Surface.WEB, agent_id=world.agent_id)
+    manager = SimpleNamespace(_repo=chat_session_repo())
+    live = SimpleNamespace(
+        chat_id=session.id, standing_instructions_version=delivery.materialize(session, tmp_path), session_dir=tmp_path
+    )
+    rules_file = tmp_path / ".claude" / "rules" / resolver.RULES_FILENAME
+    assert rules_file.exists()
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "standing_instructions" else real(name))
+    note = _next_turn(manager, live, GRANTEE)
+    assert "no standing instructions for you any more" in note
+    assert not rules_file.exists()
+    assert _next_turn(manager, live, GRANTEE) == ""

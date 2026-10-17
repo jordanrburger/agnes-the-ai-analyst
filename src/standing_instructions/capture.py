@@ -312,7 +312,7 @@ def _apply_one(
             result = service.edit(
                 context.agent_id, context.person_user_id, instruction_id, text, source="chat", **source
             )
-            if result.get("revision_id") is None:
+            if not result["changed"]:
                 return {"status": "unchanged", "action": action, "instruction_id": instruction_id, "text": text}
         else:
             result = service.remove(context.agent_id, context.person_user_id, instruction_id, source="chat", **source)

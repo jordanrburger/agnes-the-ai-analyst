@@ -349,6 +349,14 @@ class StandingInstructionsPgRepository:
                     {"id": instruction["id"]},
                 )
             else:
+                active = self._active_in(conn, agent_id, person_user_id)
+                restored = conn.execute(
+                    sa.text("SELECT text FROM standing_instruction_revisions WHERE id = :id"), {"id": previous}
+                ).scalar_one()
+                total = sum(len(item["text"] or "") for item in active) - len(instruction["text"] or "") + len(restored)
+                self._check_limits(
+                    active, new_total=total, new_count=len(active), max_count=max_count, max_chars=max_chars
+                )
                 conn.execute(
                     sa.text(
                         "UPDATE standing_instructions SET current_revision_id = :prev, "
