@@ -67,6 +67,8 @@ NOW = datetime(2026, 10, 16, 12, 0, tzinfo=UTC)
 JOB = "Run tests/remote on qa-baseline"
 BASELINE = {
     "id": 7,
+    "path": ".github/workflows/rc-baseline.yml",
+    "head_repository": {"full_name": "o/r"},
     "head_branch": "main",
     "event": "workflow_dispatch",
     "status": "completed",
@@ -78,7 +80,15 @@ JOBS = [{"name": JOB, "conclusion": "success"}]
 
 def _unusable(run=BASELINE, jobs=JOBS):
     return runs.unusable_reason(
-        run, jobs, branch="main", event="workflow_dispatch", job=JOB, max_age=timedelta(hours=24), now=NOW
+        run,
+        jobs,
+        repo="o/r",
+        workflow="rc-baseline.yml",
+        branch="main",
+        event="workflow_dispatch",
+        job=JOB,
+        max_age=timedelta(hours=24),
+        now=NOW,
     )
 
 
@@ -89,6 +99,8 @@ def test_a_fresh_main_dispatch_whose_job_passed_is_a_baseline():
 @pytest.mark.parametrize(
     ("run", "jobs", "fragment"),
     [
+        ({**BASELINE, "path": ".github/workflows/other.yml"}, JOBS, "not of 'rc-baseline.yml'"),
+        ({**BASELINE, "head_repository": {"full_name": "fork/r"}}, JOBS, "outside o/r"),
         ({**BASELINE, "head_branch": "feature/x"}, JOBS, "not 'main'"),
         ({**BASELINE, "event": "push"}, JOBS, "not 'workflow_dispatch'"),
         ({**BASELINE, "conclusion": "failure"}, JOBS, "did not complete successfully"),
@@ -100,6 +112,21 @@ def test_a_fresh_main_dispatch_whose_job_passed_is_a_baseline():
 )
 def test_a_run_that_is_not_a_trustworthy_baseline_is_refused(run, jobs, fragment):
     assert fragment in _unusable(run, jobs)
+
+
+@pytest.mark.parametrize(
+    ("status", "on_branch"), [("ahead", True), ("identical", True), ("behind", False), ("diverged", False)]
+)
+def test_a_commit_counts_as_on_the_branch_only_when_the_branch_contains_it(status, on_branch):
+    seen = []
+
+    def opener(request, timeout_s):
+        seen.append(urlsplit(request.full_url).path)
+        return FakeResponse(json.dumps({"status": status}).encode())
+
+    github = runs.GitHub("https://api.github.com", "t", 1, opener)
+    assert github.is_on_branch("o/r", "abc123", "main") is on_branch
+    assert seen == ["/repos/o/r/compare/abc123...main"]
 
 
 def test_github_client_maps_http_errors_without_the_token():

@@ -17,6 +17,7 @@ from typing import Any
 EXIT_OK = 0
 EXIT_ERROR = 2
 PER_PAGE = 100
+ON_BRANCH_STATUSES = ("ahead", "identical")
 
 
 class RunsError(Exception):
@@ -89,6 +90,10 @@ class GitHub:
     def run_jobs(self, repo: str, run_id: int) -> list[dict[str, Any]]:
         return self._pages(f"/repos/{repo}/actions/runs/{run_id}/jobs", "jobs", {})
 
+    def is_on_branch(self, repo: str, sha: str, branch: str) -> bool:
+        path = f"/repos/{repo}/compare/{urllib.parse.quote(sha)}...{urllib.parse.quote(branch)}"
+        return self.get(path).get("status") in ON_BRANCH_STATUSES
+
     def latest_artifact(self, repo: str, name: str) -> dict[str, Any] | None:
         artifacts = self._pages(f"/repos/{repo}/actions/artifacts", "artifacts", {"name": name})
         live = [artifact for artifact in artifacts if not artifact.get("expired")]
@@ -100,12 +105,18 @@ def unusable_reason(
     run: dict[str, Any],
     jobs: Sequence[dict[str, Any]],
     *,
+    repo: str,
+    workflow: str,
     branch: str,
     event: str,
     job: str,
     max_age: timedelta,
     now: datetime,
 ) -> str | None:
+    if run.get("path") != f".github/workflows/{workflow}":
+        return f"run {run.get('id')} is a run of {run.get('path')!r}, not of {workflow!r}"
+    if (run.get("head_repository") or {}).get("full_name") != repo:
+        return f"run {run.get('id')} ran on code from outside {repo}"
     if run.get("head_branch") != branch:
         return f"run {run.get('id')} ran on {run.get('head_branch')!r}, not {branch!r}"
     if run.get("event") != event:
@@ -148,12 +159,16 @@ def _cmd_latest(args: argparse.Namespace) -> int:
         reason = unusable_reason(
             run,
             github.run_jobs(args.repo, int(run["id"])),
+            repo=args.repo,
+            workflow=args.workflow,
             branch=args.branch,
             event=args.event,
             job=args.job,
             max_age=timedelta(hours=args.max_age_hours),
             now=datetime.now(UTC),
         )
+        if reason is None and not github.is_on_branch(args.repo, str(run.get("head_sha") or ""), args.branch):
+            reason = f"run {run['id']} tested {run.get('head_sha')!r}, which is not on {args.branch}"
     if run is None or reason is not None:
         print(f"::warning::runs: {reason}")
         _write_output({"found": "false", "run_id": "", "run_url": ""})
