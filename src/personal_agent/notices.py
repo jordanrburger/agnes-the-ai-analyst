@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
@@ -149,15 +150,16 @@ def _fallback_into_conversation(
 ) -> str:
     from app.notifications import inbox_envelope, publish_notification
     from src.artifacts.share_notify import send_user_chat
+    from src.personal_agent.delivery import neutralize_foreign_links, own_hosts
 
     user_id = str(row["user_id"])
     envelope = inbox_envelope(payload)
     if envelope is None:
         raise ValueError("fallback notice rejected by the inbox")
-    body = envelope["body"] or envelope["title"]
-    content = (
-        f"[{envelope['title']}]({envelope['url']})\n\n{body}" if envelope["url"] else f"{envelope['title']}\n\n{body}"
-    )
+    title = re.sub(r"([\\\[\]`*_<>])", r"\\\1", envelope["title"])
+    body = neutralize_foreign_links(envelope["body"] or envelope["title"], own_hosts())
+    url = envelope["url"] and envelope["url"].replace("(", "%28").replace(")", "%29")
+    content = f"[{title}]({url})\n\n{body}" if url else f"{title}\n\n{body}"
     with repo.engine.begin() as conn:
         if not repo.claim_on(conn, str(row["id"]), "fallback"):
             return "claimed"

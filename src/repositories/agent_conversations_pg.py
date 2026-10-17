@@ -134,8 +134,7 @@ class AgentConversationPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE chat_sessions SET thread_segment_started_at = NULL "
-                    "WHERE id = :id AND agent_thread = 'main'"
+                    "UPDATE chat_sessions SET thread_segment_started_at = NULL WHERE id = :id AND agent_thread = 'main'"
                 ),
                 {"id": session_id},
             )
@@ -247,26 +246,28 @@ class AgentConversationPgRepository:
                 conn.execute(
                     sa.text(
                         f"SELECT {_MESSAGE_COLUMNS} FROM chat_messages m WHERE m.session_id = :id "
-                        "AND starts_with(m.client_msg_id, :prefix) AND m.created_at > COALESCE("
-                        "(SELECT thread_posts_consumed_at FROM chat_sessions WHERE id = :id), '-infinity'::timestamptz) "
-                        "ORDER BY m.created_at DESC, m.id DESC LIMIT :limit"
+                        "AND starts_with(m.client_msg_id, :prefix) AND (m.created_at, m.id) > ("
+                        "SELECT COALESCE(thread_posts_consumed_at, '-infinity'::timestamptz), "
+                        "COALESCE(thread_posts_consumed_id, '') FROM chat_sessions WHERE id = :id) "
+                        "ORDER BY m.created_at ASC, m.id ASC LIMIT :limit"
                     ),
                     {"id": session_id, "prefix": POST_KEY_PREFIX, "limit": int(limit)},
                 )
                 .mappings()
                 .all()
             )
-        return [_to_message(r) for r in reversed(rows)]
+        return [_to_message(r) for r in rows]
 
-    def consume_agent_posts(self, session_id: str, upto: datetime) -> None:
+    def consume_agent_posts(self, session_id: str, upto_at: datetime, upto_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE chat_sessions SET thread_posts_consumed_at = "
-                    "GREATEST(COALESCE(thread_posts_consumed_at, :upto), :upto) "
-                    "WHERE id = :id AND agent_thread = 'main'"
+                    "UPDATE chat_sessions SET thread_posts_consumed_at = :at, thread_posts_consumed_id = :mid "
+                    "WHERE id = :id AND agent_thread = 'main' AND "
+                    "(:at, :mid) > (COALESCE(thread_posts_consumed_at, '-infinity'::timestamptz), "
+                    "COALESCE(thread_posts_consumed_id, ''))"
                 ),
-                {"id": session_id, "upto": upto},
+                {"id": session_id, "at": upto_at, "mid": upto_id},
             )
 
     def note_away_reply(self, session_id: str) -> None:

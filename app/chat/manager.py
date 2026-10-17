@@ -5652,7 +5652,11 @@ class ChatManager:
         already-answered one (Devin review on #1030).
         """
         assert live.handle is not None
-        msgs = self._repo.list_recent_messages(live.chat_id, limit=1)
+        msgs = [
+            m
+            for m in self._repo.list_recent_messages(live.chat_id, limit=50)
+            if not str(getattr(m, "client_msg_id", None) or "").startswith("personal_agent")
+        ][:1]
         if not msgs or msgs[0].role != "user":
             return
         last = msgs[0]
@@ -8246,7 +8250,7 @@ class ChatManager:
             artifact_id: state for artifact_id, _title, state in changes
         }
 
-    async def _with_agent_posts_note(self, live: LiveSession, text: str) -> tuple[str, datetime | None]:
+    async def _with_agent_posts_note(self, live: LiveSession, text: str) -> tuple[str, tuple[datetime, str] | None]:
         from app.chat.agent_conversations import AGENT_POST_MAX_CHARS, AGENT_POSTS_HEADER, is_main_conversation
         from src.repositories import agent_conversation_repo
 
@@ -8261,13 +8265,13 @@ class ChatManager:
         if not posts:
             return text, None
         lines = "\n".join(f"- {post.content[:AGENT_POST_MAX_CHARS]}" for post in posts)
-        return f"{AGENT_POSTS_HEADER}\n{lines}\n\n{text}", max(post.created_at for post in posts)
+        return f"{AGENT_POSTS_HEADER}\n{lines}\n\n{text}", (posts[-1].created_at, posts[-1].id)
 
-    async def _consume_agent_posts(self, chat_id: str, upto: datetime) -> None:
+    async def _consume_agent_posts(self, chat_id: str, upto: tuple[datetime, str]) -> None:
         from src.repositories import agent_conversation_repo
 
         try:
-            await asyncio.to_thread(agent_conversation_repo().consume_agent_posts, chat_id, upto)
+            await asyncio.to_thread(agent_conversation_repo().consume_agent_posts, chat_id, *upto)
         except Exception:
             logger.warning("agent post cursor could not advance for %s", chat_id, exc_info=True)
 

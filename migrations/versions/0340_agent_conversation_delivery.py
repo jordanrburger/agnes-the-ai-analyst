@@ -16,6 +16,7 @@ def upgrade() -> None:
         "chat_sessions",
         sa.Column("thread_posts_consumed_at", sa.DateTime(timezone=True), nullable=True),
     )
+    op.add_column("chat_sessions", sa.Column("thread_posts_consumed_id", sa.String(), nullable=True))
     op.add_column("personal_agent_outbox", sa.Column("target_session_id", sa.String(), nullable=True))
     op.add_column("personal_agent_outbox", sa.Column("target_client_msg_id", sa.String(), nullable=True))
 
@@ -23,4 +24,5 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_column("personal_agent_outbox", "target_client_msg_id")
     op.drop_column("personal_agent_outbox", "target_session_id")
+    op.drop_column("chat_sessions", "thread_posts_consumed_id")
     op.drop_column("chat_sessions", "thread_posts_consumed_at")
