@@ -12,6 +12,8 @@ from sqlalchemy.engine import Connection
 from app.instance_config import get_memory_config
 from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
+from src.corporate_memory.personal_capture import content_hash, personal_owner, route_personal
+from src.corporate_memory.personal_signal_pass import run_personal_signal_pass
 from src.corporate_memory.signal_pass import (
     MemorySignalDraft,
     SignalDrop,
@@ -24,7 +26,7 @@ from src.repositories import memory_signals_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import Facets
 from src.session_analysis.llm_model import extractor_model
-from src.session_analysis.record import SIGNALS_PROMPT_VERSION, ConversationRecord
+from src.session_analysis.record import PERSONAL_SIGNALS_PROMPT_VERSION, SIGNALS_PROMPT_VERSION, ConversationRecord
 from src.session_analysis.signals import (
     EXCERPTABLE_KINDS,
     PERSONAL_KIND,
@@ -38,6 +40,8 @@ MIN_SIGNAL_CALL_SECONDS = 5.0
 MAX_CAPTURE_ATTEMPTS = 3
 
 UNCAPTURED_GRACE = timedelta(minutes=30)
+
+FACET_VERSIONS = (SIGNALS_PROMPT_VERSION, PERSONAL_SIGNALS_PROMPT_VERSION)
 
 
 class CaptureStatus(StrEnum):
@@ -62,6 +66,7 @@ def _drafts(
     refs: Sequence[KnowledgeSignalRef],
     extractor: StructuredExtractor,
     deadline: float | None,
+    owner: str | None,
 ) -> tuple[list[MemorySignalDraft], list[dict[str, Any]], int, int]:
     drafts: list[MemorySignalDraft] = []
     outcomes: list[dict[str, Any]] = []
@@ -69,6 +74,27 @@ def _drafts(
     failed = 0
     for ordinal, ref in enumerate(refs):
         if ref.kind == PERSONAL_KIND:
+            if owner is None:
+                continue
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining < MIN_SIGNAL_CALL_SECONDS:
+                logger.info("personal-capture: budget spent before %s/%s#%d", record.source, record.thread_id, ordinal)
+                continue
+            try:
+                draft = run_personal_signal_pass(
+                    record, ref, ordinal, extractor, owner_user_id=owner, timeout_s=remaining
+                )
+            except Exception:
+                logger.warning(
+                    "personal-capture: personal pass failed for %s/%s#%d; the proposal is dropped",
+                    record.source,
+                    record.thread_id,
+                    ordinal,
+                    exc_info=True,
+                )
+                continue
+            if draft is not None:
+                drafts.append(draft)
             continue
         if ref.kind not in EXCERPTABLE_KINDS:
             drafts.append(missing_knowledge_draft(ref, ordinal))
@@ -116,6 +142,14 @@ def _drafts(
         drafts.append(outcome)
         outcomes.append(_outcome(ref, OUTCOME_STORED))
     return drafts, outcomes, skipped, failed
+
+
+def _personal_owner_or_none(record: ConversationRecord, arrived_at: datetime | None) -> str | None:
+    try:
+        return personal_owner(record, arrived_at=arrived_at)
+    except Exception:
+        logger.exception("personal-capture: owner lookup failed for %s/%s", record.source, record.thread_id)
+        return None
 
 
 def _repo(repo_factory: Callable[[], Any] | None) -> Any:
@@ -204,15 +238,19 @@ def capture_signals(
     *,
     prompt_version: int,
     model: str,
+    arrived_at: datetime | None = None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
 ) -> CaptureStatus:
     repo = _repo(repo_factory)
     if repo is None:
         return CaptureStatus.OFF
-    drafts, outcomes, skipped, failed = _drafts(record, refs, extractor, deadline)
+    owner = _personal_owner_or_none(record, arrived_at)
+    drafts, outcomes, skipped, failed = _drafts(record, refs, extractor, deadline, owner)
     if skipped or failed:
         return _record_incomplete(repo, record, refs, prompt_version, skipped=skipped, failed=failed)
+    organisation = [draft for draft in drafts if draft.owner_user_id is None]
+    personal = [draft for draft in drafts if draft.owner_user_id is not None]
     try:
         stored = store_signals(
             repo,
@@ -220,7 +258,7 @@ def capture_signals(
             thread_id=record.thread_id,
             conversation_end=record.conversation_end,
             prompt_version=prompt_version,
-            rows=[draft.to_row(record, model=extractor_model(extractor) or model) for draft in drafts],
+            rows=[draft.to_row(record, model=extractor_model(extractor) or model) for draft in organisation],
             knowledge_signals=outcomes,
         )
     except Exception as exc:
@@ -228,6 +266,8 @@ def capture_signals(
         return _record_incomplete(
             repo, record, refs, prompt_version, skipped=0, failed=max(len(refs), 1), transient=_transient(exc)
         )
+    if stored and owner is not None:
+        _store_personal(repo, record, personal, owner, prompt_version, extractor_model(extractor) or model)
     return CaptureStatus.STORED if stored else CaptureStatus.STALE
 
 
@@ -239,6 +279,31 @@ def _transient(exc: BaseException | None) -> bool:
         seen.add(id(exc))
         exc = exc.__cause__ or exc.__context__
     return False
+
+
+def _store_personal(
+    repo: Any,
+    record: ConversationRecord,
+    personal: list[MemorySignalDraft],
+    owner: str,
+    prompt_version: int,
+    model: str,
+) -> None:
+    try:
+        if personal:
+            repo.record_personal_signals(
+                source=record.source,
+                thread_id=record.thread_id,
+                conversation_end=record.conversation_end,
+                prompt_version=prompt_version,
+                rows=[
+                    {**draft.to_row(record, model=model), "content_hash": content_hash(draft.statement)}
+                    for draft in personal
+                ],
+            )
+        logger.info("personal-capture: %s %s", owner, route_personal(owner))
+    except Exception:
+        logger.exception("personal-capture: storing or routing failed for %s/%s", record.source, record.thread_id)
 
 
 def _record_incomplete(
@@ -278,17 +343,19 @@ def capture_memory_signals(
     extractor: StructuredExtractor,
     *,
     model: str,
+    arrived_at: datetime | None = None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
 ) -> CaptureStatus:
-    if facets.prompt_version != SIGNALS_PROMPT_VERSION:
+    if facets.prompt_version not in FACET_VERSIONS:
         return CaptureStatus.OFF
     return capture_signals(
         facets.record,
         facets.knowledge_signals,
         extractor,
-        prompt_version=facets.prompt_version,
+        prompt_version=SIGNALS_PROMPT_VERSION,
         model=model,
+        arrived_at=arrived_at,
         deadline=deadline,
         repo_factory=repo_factory,
     )
@@ -310,6 +377,7 @@ def pending_captures(
             for row in repo.uncaptured_facets(
                 source=source,
                 prompt_version=SIGNALS_PROMPT_VERSION,
+                facet_versions=FACET_VERSIONS,
                 limit=len(thread_ids),
                 thread_ids=list(thread_ids),
             )
@@ -332,6 +400,7 @@ def due_captures(
         uncaptured = repo.uncaptured_facets(
             source=source,
             prompt_version=SIGNALS_PROMPT_VERSION,
+            facet_versions=FACET_VERSIONS,
             limit=limit,
             older_than=UNCAPTURED_GRACE,
         )
@@ -377,6 +446,7 @@ def retry_capture(
     extractor: StructuredExtractor,
     *,
     model: str,
+    arrived_at: datetime | None = None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
 ) -> CaptureStatus:
@@ -386,6 +456,7 @@ def retry_capture(
         extractor,
         prompt_version=SIGNALS_PROMPT_VERSION,
         model=model,
+        arrived_at=arrived_at,
         deadline=deadline,
         repo_factory=repo_factory,
     )

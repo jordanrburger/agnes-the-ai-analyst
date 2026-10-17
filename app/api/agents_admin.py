@@ -62,6 +62,7 @@ from src.repositories import (
     agents_repo,
     audit_repo,
     mcp_sources_repo,
+    memory_signals_repo,
     resource_grants_repo,
     use_pg,
     users_repo,
@@ -1932,6 +1933,24 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
     return out
 
 
+def _record_personal_decline(agent_id: str, note: dict) -> None:
+    from src.corporate_memory.personal_capture import content_hash
+
+    agent = agents_repo().get_by_id(agent_id)
+    if not agent or not agent.get("is_default"):
+        return
+    try:
+        signals = memory_signals_repo()
+        signals.record_personal_decline(
+            owner_user_id=str(agent["owner_user_id"]), content_hash=content_hash(str(note.get("content") or ""))
+        )
+        signals.delete_personal_for_note(str(note.get("id") or ""))
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("agent memory: personal decline not recorded for %s", agent_id)
+
+
 def _load_agent_memory(agent_id: str, memory_id: str) -> dict[str, Any]:
     row = agent_memories_repo().get(memory_id)
     if row is None or row["agent_id"] != agent_id:
@@ -2080,6 +2099,7 @@ async def update_agent_memory(
             audit_params["content_length"] = len(payload.content)
     else:
         repo.archive(memory_id)
+        _record_personal_decline(agent_id, target)
     _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)
 
     updated = repo.get(memory_id)
@@ -2095,7 +2115,8 @@ async def delete_agent_memory(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _load_agent(agent_id, user, conn, require_owner=True)
-    _load_agent_memory(agent_id, memory_id)
+    note = _load_agent_memory(agent_id, memory_id)
 
     agent_memories_repo().delete(memory_id)
+    _record_personal_decline(agent_id, note)
     _audit(user["id"], "agent.memory.delete", memory_id, {"agent_id": agent_id})

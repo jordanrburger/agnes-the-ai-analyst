@@ -188,7 +188,7 @@ def _local_caller(authorization: str) -> tuple[dict[str, Any] | None, str | None
         "user_id": user_id,
         "session_id": None,
         "session": None,
-        "agent": _default_agent_of(user_id),
+        "agent": default_agent_of(user_id),
         "user": user,
         "local": True,
     }
@@ -306,7 +306,7 @@ def remember_from_chat(
     }
 
 
-def _default_agent_of(user_id: str) -> dict[str, Any] | None:
+def default_agent_of(user_id: str) -> dict[str, Any] | None:
     from src.repositories import agents_repo
 
     for agent in agents_repo().list_for_user(user_id):
@@ -330,7 +330,7 @@ def composer_state(user_id: str) -> dict[str, Any]:
     if not chat_user_memory_available():
         return off
     try:
-        agent = _default_agent_of(user_id)
+        agent = default_agent_of(user_id)
         if agent is None:
             return {"on": True, "notes": 0}
         if (agent.get("memory_write_mode") or "propose") == "off":
