@@ -982,6 +982,31 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A running agent posted a message into a person's conversation, possibly opening a topic.",
     ),
+    "standing_instruction.add": AuditEvent(
+        "standing_instruction.add", "mutation", "A person added a standing instruction for an agent."
+    ),
+    "standing_instruction.update": AuditEvent(
+        "standing_instruction.update", "mutation", "A person changed the wording of one of their standing instructions."
+    ),
+    "standing_instruction.remove": AuditEvent(
+        "standing_instruction.remove", "mutation", "A person removed one of their standing instructions."
+    ),
+    "standing_instruction.undo": AuditEvent(
+        "standing_instruction.undo", "mutation", "A person undid the latest change to one of their standing instructions."
+    ),
+    "standing_instruction.share": AuditEvent(
+        "standing_instruction.share",
+        "mutation",
+        "An agent's owner shared one of their own standing instructions with everyone who uses the agent.",
+    ),
+    "standing_instruction.unshare": AuditEvent(
+        "standing_instruction.unshare", "mutation", "An agent's owner stopped sharing one of their standing instructions."
+    ),
+    "standing_instruction.capture": AuditEvent(
+        "standing_instruction.capture",
+        "mutation",
+        "The server recorded standing instructions from a person's own message in a chat with an agent.",
+    ),
     "agent.session.approval": AuditEvent(
         "agent.session.approval", "mutation", "An approval card on an agent-API session was answered."
     ),

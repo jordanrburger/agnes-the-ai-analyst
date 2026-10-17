@@ -1174,6 +1174,7 @@ def _workspace_source() -> tuple[Path, bool]:
 _WORKSPACE_PROMPT_ARCNAME = "CLAUDE.md"
 #: Where an agent's active memories land — kept for a profiled session too.
 _AGENT_MEMORY_ARCNAME = f"{RULES_SUBDIR}/agent_memory.md"
+_STANDING_INSTRUCTIONS_ARCNAME = f"{RULES_SUBDIR}/standing_instructions.md"
 
 
 def _editor_prompt_overrides_a_git_template() -> bool:
@@ -1360,6 +1361,15 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
     except Exception:
         logger.warning("kai workspace: agent overlay unavailable, shipping without it", exc_info=True)
         return {}
+
+
+def _standing_instruction_members(session: Any) -> dict[str, bytes]:
+    from src.standing_instructions import resolver
+
+    snapshot = resolver.for_session(session)
+    if snapshot is None or snapshot.text is None:
+        return {}
+    return {_STANDING_INSTRUCTIONS_ARCNAME: snapshot.text.encode("utf-8")}
 
 
 def _profile_workspace_members(session: Any, owner: dict[str, Any] | None = None) -> dict[str, bytes]:
@@ -2167,7 +2177,10 @@ def _build_workspace_archive_once(
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
     paths.pop(_AGENT_MEMORY_ARCNAME, None)
+    paths.pop(_STANDING_INSTRUCTIONS_ARCNAME, None)
     synthesized.update(_memory_rule_members(session, conn, owner))
+    if not companion and not profile_members:
+        synthesized.update(_standing_instruction_members(session))
     paths.pop(_data_overview_arcname(), None)
     paths = _paths_without_replaced_semantic(paths, overview_members)
     synthesized.update(overview_members)

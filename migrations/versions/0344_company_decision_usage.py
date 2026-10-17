@@ -1,7 +1,7 @@
 """company decision usage: which decisions were delivered or retrieved for which user and thread
 
-Revision ID: 0342_company_decision_usage
-Revises: 0341_agent_topics
+Revision ID: 0344_company_decision_usage
+Revises: 0343_standing_instr_lineage
 Create Date: 2026-10-16
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0342_company_decision_usage"
-down_revision: str | Sequence[str] | None = "0341_agent_topics"
+revision: str = "0344_company_decision_usage"
+down_revision: str | Sequence[str] | None = "0343_standing_instr_lineage"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -53,7 +53,7 @@
 ### Task 1: Usage table and repository
 
 **Files:**
-- Create: `migrations/versions/0342_company_decision_usage.py`. Take the next free number at build time, then run `scripts/dev/renumber_migration.py --base origin/main` before pushing.
+- Create: `migrations/versions/0344_company_decision_usage.py`. Take the next free number at build time, then run `scripts/dev/renumber_migration.py --base origin/main` before pushing.
 - Create: `src/repositories/company_decision_usage_pg.py`
 - Modify: `src/models/company_decisions.py` (add the table model), `src/repositories/__init__.py` (`_REGISTRY` PG-only key `company_decision_usage` plus a `company_decision_usage_repo()` factory), `src/session_purge.py` (delete decision usage beside `memory_item_usage` at both call sites)
 - Create: `src/company_decisions/usage.py`

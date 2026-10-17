@@ -2898,6 +2898,20 @@ def _message_row(
     }
 
 
+def _standing_instruction_events(rows: list[Any]) -> dict[str, list[dict]]:
+    if not rows:
+        return {}
+    try:
+        from src.standing_instructions import capture, settings
+
+        if not settings.enabled():
+            return {}
+        return capture.events_by_message(str(rows[0].session_id))
+    except Exception:
+        logger.warning("standing instruction events could not be read", exc_info=True)
+        return {}
+
+
 def _message_rows(
     rows: list[Any],
     user: dict,
@@ -2948,6 +2962,7 @@ def _message_rows(
     out: list[dict] = []
     prior_uses: list[Any] = list(seed_artifact_uses or [])
     user_text: str | None = None
+    instruction_events = _standing_instruction_events(rows)
     for m in rows:
         out.append(
             _message_row(
@@ -2963,6 +2978,8 @@ def _message_rows(
                 record_resolver,
             )
         )
+        if m.role == "user" and m.id in instruction_events:
+            out[-1]["standing_instruction_events"] = instruction_events[m.id]
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
         if m.role == "user":
             user_text = m.content

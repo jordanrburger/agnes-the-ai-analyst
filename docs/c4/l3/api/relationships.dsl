@@ -225,6 +225,10 @@ apiAgentsApi -> wkMemoryCapture "Stores explicit-capture memory signals from rem
 apiAgentsApi -> wkMemoryCapture "Queues a direct-only corporate-memory-improve run" "job queue"
 
 apiBuilders -> wkLlmClient "Builder turn on the configured provider" "in-process"
+apiStandingInstructions -> wkLlmClient "Reads the person's own message with a small model to find the instruction" "in-process"
+apiStandingInstructions -> appState "standing_instructions and their revisions" "SQL"
+apiStandingInstructions -> coordination "Capture context of the executing turn" "Redis"
+apiStandingInstructions -> apiLlmObservability "One record per extraction call" "in-process"
 apiBuilders -> apiAgentsApi "Applies an agent patch through the agent validators" "in-process"
 apiBuilders -> apiStackApi "Clamps proposed example questions to the package API's limits" "in-process"
 apiBuilders -> apiCatalog "Reads a candidate table's RBAC-checked columns for the semantic-model builder" "in-process"
