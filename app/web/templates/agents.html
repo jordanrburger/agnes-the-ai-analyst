@@ -1234,13 +1234,6 @@
      attributed to it. Render the reason in place of a control that cannot
      work. Shared with a foreign group's control in `headActionsHtml`. */
   function trailingControlHtml(a) {
-    // Destructive actions live one click behind a "⋮" everywhere else in the
-    // product (the chat list, the Activity table); the card was the exception,
-    // with Delete sitting beside Chat as a peer. The slot is filled with the
-    // shared row menu after the list renders (`wireCardMenus`). Only an agent
-    // you may delete gets one: the seeded default (`default_agent_undeletable`)
-    // and an agent shared with you have no menu rather than a menu of nothing
-    // — the meta line under the name already says why.
     var card = cardOf(a);
     if (isRecipient(a)) {
       return '<span class="ag-card-side"><span class="ag-card-menu" data-ag-menu="' + esc(a.id) + '" data-ag-menu-name="' + esc(agentName(a)) + '"></span></span>';
