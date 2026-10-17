@@ -153,12 +153,21 @@ def _audit(owner: str, agent_id: str, resource: str, params: dict) -> None:
     )
 
 
+def _speaker_erased(row: dict) -> bool:
+    speaker = row.get("user_id")
+    return bool(speaker) and users_repo().get_by_id(str(speaker)) is None
+
+
 def _route_batch(signals, pending, agent, cfg, counts) -> bool:
     from app.api.agent_memory import MemoryWriteRefused, write_memory
 
     owner = str(agent["owner_user_id"])
     for row in pending:
         statement = str(row.get("statement") or "")
+        if _speaker_erased(row):
+            counts["refused"] += 1
+            signals.mark_agent_routed(row["id"], note_id=None)
+            continue
         if _known(statement, agent):
             counts["duplicate"] += 1
             signals.mark_agent_routed(row["id"], note_id=None)

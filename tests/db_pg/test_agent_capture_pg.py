@@ -171,7 +171,7 @@ def test_an_agents_lessons_wait_in_its_notebook_shared_and_never_name_the_caller
 
 def test_erasing_a_caller_or_deleting_the_agent_removes_what_their_lessons_left(world):
     from src.corporate_memory.agent_capture import erase_lessons_of_agent, route_agent
-    from src.repositories import agent_memories_repo
+    from src.repositories import agent_memories_repo, users_repo
     from src.session_purge import purge_user
 
     named = world["named"]
@@ -179,6 +179,12 @@ def test_erasing_a_caller_or_deleting_the_agent_removes_what_their_lessons_left(
     route_agent(named["id"])
     assert len(agent_memories_repo().list_for_agent(named["id"], status="pending")) == 1
     purge_user("caller", "caller@example.com", ["chat-from-caller"])
+    assert agent_memories_repo().list_for_agent(named["id"], status="pending") == []
+    assert _agent_rows() == []
+
+    users_repo().delete("caller")
+    _store(named["id"], "chat-from-caller", "Bookings count signed orders only.")
+    assert route_agent(named["id"])["written"] == 0
     assert agent_memories_repo().list_for_agent(named["id"], status="pending") == []
     assert _agent_rows() == []
 
