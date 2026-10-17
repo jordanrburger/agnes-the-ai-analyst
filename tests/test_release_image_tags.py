@@ -290,5 +290,9 @@ def test_a_version_tag_run_is_smoke_tested_never_cancelled_and_never_rolls_back(
     assert jobs["smoke-test"]["if"] == "github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')"
     assert jobs["rollback-on-smoke-fail"]["if"].endswith("&& github.ref == 'refs/heads/main'")
     assert jobs["e2e-bind-mount"]["if"] == "github.ref == 'refs/heads/main'"
-    mirror = next(s for s in jobs["build-and-push"]["steps"] if s.get("id") == "armirror")
+    steps = jobs["build-and-push"]["steps"]
+    mirror = next(s for s in steps if s.get("id") == "armirror")
     assert mirror["if"] == "${{ !startsWith(github.ref, 'refs/tags/v') }}"
+    ids = [s.get("id") for s in steps]
+    assert steps[ids.index("immutable")]["if"] == "${{ startsWith(github.ref, 'refs/tags/v') }}"
+    assert ids.index("immutable") < ids.index("push")

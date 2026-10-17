@@ -296,6 +296,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Refuse to replace an existing version image
+        id: immutable
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.versioned_tag }}
+        run: |
+          set -uo pipefail
+          if answer=$(docker manifest inspect "$IMAGE" 2>&1); then
+            echo "::error::$IMAGE already exists; a version image is never replaced, so cut the next version instead"
+            exit 1
+          fi
+          if ! grep -qi 'manifest unknown\|not found' <<< "$answer"; then
+            echo "::error::could not tell whether $IMAGE exists: ${answer//[$'\r\n']/ }"
+            exit 1
+          fi
+          echo "$IMAGE does not exist yet"
+
       - name: Resolve AR mirror config
         id: armirror
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}

@@ -87,9 +87,8 @@ python3 scripts/release_cut.py --version 2026.42.0 --dry-run --json   # inspect 
 python3 scripts/release_cut.py --version 2026.42.0                    # write the cut
 ```
 
-Nothing pending (no fragment, empty `[Unreleased]`) is a no-op (nothing
-written, exit 0) — safe to run
-speculatively.
+With a version that passes the checks, nothing pending (no fragment, empty
+`[Unreleased]`) is a no-op (nothing written, exit 0).
 
 ### Reviewing a PR for this rule
 

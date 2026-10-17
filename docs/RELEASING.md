@@ -411,9 +411,9 @@ gh workflow run tag-release.yml -f tag=vX.Y.Z \
 A re-run for a Release that is already published dispatches no image build,
 so when only the image is missing (`build-image` failed, or no `release.yml`
 run on the tag started) the repair is `gh workflow run release.yml --ref vX.Y.Z`
-instead; check that its `smoke-test` passed. A rebuild gets a new digest under
-the same `vX.Y.Z` build tag, so a fleet release cut from the earlier image has
-to be cut again and the RC suites re-run after `rc-qa` runs the new one.
+instead; check that its `smoke-test` passed. A version image is never
+replaced: `release.yml` refuses a tag whose `:vX.Y.Z` already exists, so the
+`vX.Y.Z` build tag names one image, and a broken one is fixed by the next cut.
 
 (Name the cut's merge commit. `target` defaults to `main`'s current HEAD,
 which is wrong whenever anything merged after the cut, including a PR the
@@ -449,8 +449,8 @@ gh pr create --label release-cut --title "release: <version>" --body "..."
 
 `--dry-run --json` prints the computed plan (next version, the bullets it
 would ship) without writing anything — use it to sanity-check before
-committing. Nothing pending (no fragment, empty `[Unreleased]`) is a no-op
-(exit 0, nothing written), so running it speculatively is always safe.
+committing. With a version that passes the checks, nothing pending (no
+fragment, empty `[Unreleased]`) is a no-op (exit 0, nothing written).
 
 ## Release workflow — concrete recipe
 
@@ -770,9 +770,10 @@ an image.
   names. `tag-release.yml` dispatches it when it creates or publishes the tag,
   never for a release that was already published, and only when the tag's own
   `release.yml` has this path (an older tag would run its old workflow and
-  publish a dev image, so it gets a warning and no build). A rebuild by hand,
-  `gh workflow run release.yml --ref vX.Y.Z`, replaces the image under the
-  same tag. Runs on a version tag queue instead of cancelling each other. The image carries
+  publish a dev image, so it gets a warning and no build). The run refuses a
+  tag whose `:vX.Y.Z` already exists, so the image is never replaced;
+  `gh workflow run release.yml --ref vX.Y.Z` only builds a missing one. Runs
+  on a version tag queue instead of cancelling each other. The image carries
   `AGNES_BUILD_TAG=vX.Y.Z`, `AGNES_COMMIT_SHA=<that commit>` and
   `AGNES_VERSION=X.Y.Z+<year>.<month>.<run id>`, and the run refuses a tag
   whose `pyproject.toml` version differs. It claims no CalVer tag, moves no

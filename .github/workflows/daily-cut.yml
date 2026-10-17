@@ -182,7 +182,7 @@ jobs:
             echo "gh workflow run tag-release.yml -f tag=v${VERSION} -f target=\$(gh pr view <this PR> --json mergeCommit --jq .mergeCommit.oid)"
             echo '```'
             echo
-            echo "If the Release was published but its \`build-image\` job failed (or no \`release.yml\` run on \`v${VERSION}\` started), re-running \`tag-release.yml\` builds nothing — start the image build itself: \`gh workflow run release.yml --ref v${VERSION}\`."
+            echo "If the Release was published but its \`build-image\` job failed (or no \`release.yml\` run on \`v${VERSION}\` started), re-running \`tag-release.yml\` builds nothing — start the image build itself: \`gh workflow run release.yml --ref v${VERSION}\`, and check that its \`smoke-test\` passed."
           } > /tmp/pr-body.md
 
           PR_URL=$(gh pr create --repo "${{ github.repository }}" \

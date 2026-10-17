@@ -602,10 +602,6 @@ def plan_release_cut(
     ``fragments`` (``{filename: text}``, see :func:`read_fragments`) are
     folded into ``[Unreleased]`` first; the plan lists them in
     ``fragment_paths`` so the caller deletes exactly the files it shipped.
-
-    Idempotent by construction: nothing pending (no ``[Unreleased]`` bullet,
-    no fragment) always returns ``noop=True`` — there is nothing to ship, so
-    re-running the cut on a quiet day is a safe no-op.
     """
     assert_no_duplicate_headings(changelog_text)
     previous_version = read_pyproject_version(pyproject_text)
