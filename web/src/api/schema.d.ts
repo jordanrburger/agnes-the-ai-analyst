@@ -2552,6 +2552,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/chat-channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin List Channels
+         * @description Every channel on the instance (admins), without any of its content.
+         */
+        get: operations["admin_list_channels_api_admin_chat_channels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/chat-channels/{channel_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Admin Delete Channel
+         * @description Erase a channel for good (admins): threads, messages, the agent's seats, turns and scope.
+         */
+        delete: operations["admin_delete_channel_api_admin_chat_channels__channel_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/chat-channels/{channel_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Admin Archive Channel
+         * @description Archive a channel (admins): it becomes read-only and its running turn is cancelled.
+         */
+        post: operations["admin_archive_channel_api_admin_chat_channels__channel_id__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/config-surface": {
         parameters: {
             query?: never;
@@ -26001,6 +26061,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_slug}/allow-in-channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Allow In Channels
+         * @description Whether the agent's owner allows it to take part in Chat Channels, and in how many open channels it sits.
+         */
+        get: operations["get_allow_in_channels_api_v1_agents__agent_slug__allow_in_channels_get"];
+        /**
+         * Put Allow In Channels
+         * @description Allow or stop allowing the agent in Chat Channels (the agent's owner). Allowing permits use in shared context and on members' budgets; withdrawing it cancels the agent's running channel turns at once and pauses every channel it sits in.
+         */
+        put: operations["put_allow_in_channels_api_v1_agents__agent_slug__allow_in_channels_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{slug}/delegate": {
         parameters: {
             query?: never;
@@ -26527,6 +26611,238 @@ export interface paths {
         post?: never;
         /** Delete Webhook */
         delete: operations["delete_webhook_api_v1_agents__slug__webhooks__webhook_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat-channel-threads/{thread_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Thread
+         * @description One thread with its running turn, if any (a contentless working state: the answer appears as a message once it is finished and checked).
+         */
+        get: operations["get_thread_api_v1_chat_channel_threads__thread_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Thread
+         * @description Rename, close or reopen a thread (any member). `409 turn_running` while the agent is answering in it, `409 thread_limit_reached` when reopening would pass the open-thread limit.
+         */
+        patch: operations["update_thread_api_v1_chat_channel_threads__thread_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/chat-channel-threads/{thread_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Messages
+         * @description One page of the thread's messages in order, after `after_seq`. The agent's answers are the messages whose `author_kind` is `agent`; `system` messages are typed notes (`turn_failed:<code>`, `answer_withheld:<code>`) that carry no content. `limit` is 1 to 200.
+         */
+        get: operations["list_messages_api_v1_chat_channel_threads__thread_id__messages_get"];
+        put?: never;
+        /**
+         * Post Message
+         * @description Post a message as the caller. A message that @mentions the channel's agent (`@<agent-slug>`, or `mention_agent`) starts one agent turn when the caller may run the agent; the answer appears as a later message of the thread once it is finished and has been checked against the current members. The message is stored whatever happens to the turn: `409 channel_thread_busy` while the agent is answering, `403 mention_requires_agent_access` for a member who may not run the agent, `409 channel_scope_not_shared` / `channel_sealed` while the channel is blocked or sealed, `429 concurrency_cap`, `503 chat_disabled` on a process that cannot run agents. Each refusal carries the stored `message`.
+         */
+        post: operations["post_message_api_v1_chat_channel_threads__thread_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat-channel-turns/{turn_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Turn
+         * @description One agent turn: its status (`running`, `done`, `failed`, `cancelled`, `refused`), who started it and, when it did not finish, the typed reason. Never any content.
+         */
+        get: operations["get_turn_api_v1_chat_channel_turns__turn_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat-channel-turns/{turn_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Turn
+         * @description Stop a running turn (the person who started it, owners and managers). Nothing it produced is published.
+         */
+        post: operations["stop_turn_api_v1_chat_channel_turns__turn_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat-channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Channels
+         * @description The channels the caller is a member of, newest first. Archived channels only with `include_archived`.
+         */
+        get: operations["list_channels_api_v1_chat_channels_get"];
+        put?: never;
+        /**
+         * Create Channel
+         * @description Create a channel with one shared agent and a fixed data scope. The caller becomes its owner. The agent must be runnable by the caller and its owner must allow channels (`403 agent_not_allowed_in_channels`). The scope (data packages, tables, collections) is expanded once into concrete items; every item must be reachable by the caller and the agent, and none may carry a row-level policy or per-document access (`422 scope_item_restricted`).
+         */
+        post: operations["create_channel_api_v1_chat_channels_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat-channels/{channel_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Channel
+         * @description One channel the caller belongs to with its live status: `open`, `blocked` (a member lost part of the data, the agent is paused), `sealed` (a row-level policy or per-document access was added to a scope item, history is hidden), `agent_unavailable` or `archived`. Owners and managers also see who and which item; members see the status only.
+         */
+        get: operations["get_channel_api_v1_chat_channels__channel_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Channel
+         * @description Erase a channel for good: threads, messages, the agent's seats, turns and scope (owners only).
+         */
+        delete: operations["delete_channel_api_v1_chat_channels__channel_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Channel
+         * @description Rename a channel, change its description or archive it (owners and managers). Archiving is final: the channel becomes read-only and its running turn is cancelled.
+         */
+        patch: operations["update_channel_api_v1_chat_channels__channel_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/chat-channels/{channel_id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Members
+         * @description The channel's current members with their roles.
+         */
+        get: operations["list_members_api_v1_chat_channels__channel_id__members_get"];
+        put?: never;
+        /**
+         * Add Member
+         * @description Add one person by email (owners and managers; only owners add owners). The person must exist, be active, hold chat access and reach every item of the channel's scope now: `422 member_lacks_scope` names the missing items, `422 member_lacks_chat` and `422 user_not_found` say why not. `409 member_limit_reached` at the configured maximum.
+         */
+        post: operations["add_member_api_v1_chat_channels__channel_id__members_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat-channels/{channel_id}/members/{member_user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Member
+         * @description Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. `409 last_owner` when the last owner would go.
+         */
+        delete: operations["remove_member_api_v1_chat_channels__channel_id__members__member_user_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Set Member Role
+         * @description Change a member's role (owners only). `409 last_owner` when it would leave the channel without an owner.
+         */
+        patch: operations["set_member_role_api_v1_chat_channels__channel_id__members__member_user_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/chat-channels/{channel_id}/scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Scope
+         * @description The channel's fixed concrete scope: the tables and collections its agent may use, with the item each came from.
+         */
+        get: operations["get_scope_api_v1_chat_channels__channel_id__scope_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat-channels/{channel_id}/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Threads
+         * @description The channel's threads, most recently active first. Closed threads only with `include_closed`.
+         */
+        get: operations["list_threads_api_v1_chat_channels__channel_id__threads_get"];
+        put?: never;
+        /**
+         * Create Thread
+         * @description Open a thread in the channel (any member). `409 thread_limit_reached` at the configured number of open threads.
+         */
+        post: operations["create_thread_api_v1_chat_channels__channel_id__threads_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -36880,6 +37196,346 @@ export interface components {
             error: ("chain_mismatch" | "not_configured" | "chain_unavailable") | null;
             /** Observed At */
             observed_at: string | null;
+        };
+        /** ChatChannelAddMemberBody */
+        ChatChannelAddMemberBody: {
+            /** Email */
+            email: string;
+            /**
+             * Role
+             * @default member
+             * @enum {string}
+             */
+            role: "owner" | "manager" | "member";
+        };
+        /** ChatChannelAdminListOut */
+        ChatChannelAdminListOut: {
+            /** Data */
+            data: components["schemas"]["ChatChannelAdminOut"][];
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+        };
+        /** ChatChannelAdminOut */
+        ChatChannelAdminOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Archived At */
+            archived_at?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By User Id */
+            created_by_user_id: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Sealed Reason */
+            sealed_reason?: string | null;
+        };
+        /** ChatChannelAllowAgentBody */
+        ChatChannelAllowAgentBody: {
+            /** Allowed */
+            allowed: boolean;
+        };
+        /** ChatChannelAllowAgentOut */
+        ChatChannelAllowAgentOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Allowed */
+            allowed: boolean;
+            /** Channel Count */
+            channel_count: number;
+        };
+        /** ChatChannelCreateBody */
+        ChatChannelCreateBody: {
+            /** Agent */
+            agent: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Name */
+            name: string;
+            /** Scope */
+            scope: components["schemas"]["ChatChannelScopeItemIn"][];
+        };
+        /** ChatChannelCreateThreadBody */
+        ChatChannelCreateThreadBody: {
+            /** Title */
+            title: string;
+        };
+        /** ChatChannelDeletedOut */
+        ChatChannelDeletedOut: {
+            /**
+             * Deleted
+             * @default true
+             */
+            deleted: boolean;
+            /** Id */
+            id: string;
+        };
+        /** ChatChannelListOut */
+        ChatChannelListOut: {
+            /** Data */
+            data: components["schemas"]["ChatChannelOut"][];
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+        };
+        /** ChatChannelMemberListOut */
+        ChatChannelMemberListOut: {
+            /** Data */
+            data: components["schemas"]["ChatChannelMemberOut"][];
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+        };
+        /** ChatChannelMemberOut */
+        ChatChannelMemberOut: {
+            /** Email */
+            email?: string | null;
+            /**
+             * Joined At
+             * Format: date-time
+             */
+            joined_at: string;
+            /** Name */
+            name?: string | null;
+            /** Role */
+            role: string;
+            /** User Id */
+            user_id: string;
+        };
+        /** ChatChannelMemberRoleBody */
+        ChatChannelMemberRoleBody: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "owner" | "manager" | "member";
+        };
+        /** ChatChannelMessageListOut */
+        ChatChannelMessageListOut: {
+            /** Data */
+            data: components["schemas"]["ChatChannelMessageOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next After Seq */
+            next_after_seq?: number | null;
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+        };
+        /** ChatChannelMessageOut */
+        ChatChannelMessageOut: {
+            /** Author Kind */
+            author_kind: string;
+            /** Author Name */
+            author_name?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Body */
+            body: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Mentions Agent */
+            mentions_agent: boolean;
+            /** Seq */
+            seq: number;
+            /** Thread Id */
+            thread_id: string;
+            /** Turn Id */
+            turn_id?: string | null;
+        };
+        /** ChatChannelOut */
+        ChatChannelOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Agent Slug */
+            agent_slug?: string | null;
+            /** Archived At */
+            archived_at?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By User Id */
+            created_by_user_id: string;
+            /** Description */
+            description: string;
+            /** Id */
+            id: string;
+            /** Member Count */
+            member_count?: number | null;
+            /** Name */
+            name: string;
+            /** Problems */
+            problems?: components["schemas"]["ChatChannelProblemOut"][] | null;
+            /** Role */
+            role?: string | null;
+            /** Sealed Items */
+            sealed_items?: string[] | null;
+            /** Status */
+            status?: string | null;
+        };
+        /** ChatChannelPostMessageBody */
+        ChatChannelPostMessageBody: {
+            /**
+             * Mention Agent
+             * @default false
+             */
+            mention_agent: boolean;
+            /** Text */
+            text: string;
+        };
+        /** ChatChannelPostedMessageOut */
+        ChatChannelPostedMessageOut: {
+            message: components["schemas"]["ChatChannelMessageOut"];
+            turn?: components["schemas"]["ChatChannelTurnOut"] | null;
+        };
+        /** ChatChannelProblemOut */
+        ChatChannelProblemOut: {
+            /** Email */
+            email?: string | null;
+            /** Items */
+            items?: string[];
+            /** Reason */
+            reason: string;
+            /** User Id */
+            user_id: string;
+        };
+        /** ChatChannelScopeItemIn */
+        ChatChannelScopeItemIn: {
+            /** Id */
+            id: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "data_package" | "table" | "collection";
+        };
+        /** ChatChannelScopeItemOut */
+        ChatChannelScopeItemOut: {
+            /** Declared Resource Id */
+            declared_resource_id: string;
+            /** Declared Resource Type */
+            declared_resource_type: string;
+            /** Policy State */
+            policy_state: string;
+            /** Resource Id */
+            resource_id: string;
+            /** Resource Type */
+            resource_type: string;
+        };
+        /** ChatChannelScopeOut */
+        ChatChannelScopeOut: {
+            /** Data */
+            data: components["schemas"]["ChatChannelScopeItemOut"][];
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+        };
+        /** ChatChannelThreadListOut */
+        ChatChannelThreadListOut: {
+            /** Data */
+            data: components["schemas"]["ChatChannelThreadOut"][];
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+        };
+        /** ChatChannelThreadOut */
+        ChatChannelThreadOut: {
+            /** Channel Id */
+            channel_id: string;
+            /** Closed At */
+            closed_at?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Last Message At */
+            last_message_at?: string | null;
+            /** Message Count */
+            message_count: number;
+            /** Started By User Id */
+            started_by_user_id: string;
+            /** Title */
+            title: string;
+            turn?: components["schemas"]["ChatChannelTurnOut"] | null;
+        };
+        /** ChatChannelTurnOut */
+        ChatChannelTurnOut: {
+            /** Actor User Id */
+            actor_user_id: string;
+            /** Channel Id */
+            channel_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Ended At */
+            ended_at?: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Refusal Code */
+            refusal_code?: string | null;
+            /** Status */
+            status: string;
+            /** Thread Id */
+            thread_id: string;
+        };
+        /** ChatChannelUpdateBody */
+        ChatChannelUpdateBody: {
+            /** Archived */
+            archived?: boolean | null;
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name?: string | null;
+        };
+        /** ChatChannelUpdateThreadBody */
+        ChatChannelUpdateThreadBody: {
+            /** Closed */
+            closed?: boolean | null;
+            /** Title */
+            title?: string | null;
         };
         /** ChatCounts */
         ChatCounts: {
@@ -62086,6 +62742,148 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_list_channels_api_admin_chat_channels_get: {
+        parameters: {
+            query?: {
+                include_archived?: boolean;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelAdminListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_delete_channel_api_admin_chat_channels__channel_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelDeletedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_archive_channel_api_admin_chat_channels__channel_id__archive_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelAdminOut"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -110159,6 +110957,104 @@ export interface operations {
             };
         };
     };
+    get_allow_in_channels_api_v1_agents__agent_slug__allow_in_channels_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelAllowAgentOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_allow_in_channels_api_v1_agents__agent_slug__allow_in_channels_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatChannelAllowAgentBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelAllowAgentOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delegate_to_agent_api_v1_agents__slug__delegate_post: {
         parameters: {
             query?: never;
@@ -111413,6 +112309,885 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_thread_api_v1_chat_channel_threads__thread_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelThreadOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_thread_api_v1_chat_channel_threads__thread_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatChannelUpdateThreadBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelThreadOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_messages_api_v1_chat_channel_threads__thread_id__messages_get: {
+        parameters: {
+            query?: {
+                after_seq?: number;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelMessageListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_message_api_v1_chat_channel_threads__thread_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatChannelPostMessageBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelPostedMessageOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_turn_api_v1_chat_channel_turns__turn_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelTurnOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_turn_api_v1_chat_channel_turns__turn_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelTurnOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_channels_api_v1_chat_channels_get: {
+        parameters: {
+            query?: {
+                include_archived?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_channel_api_v1_chat_channels_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatChannelCreateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_channel_api_v1_chat_channels__channel_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_channel_api_v1_chat_channels__channel_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelDeletedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_channel_api_v1_chat_channels__channel_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatChannelUpdateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_members_api_v1_chat_channels__channel_id__members_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelMemberListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_member_api_v1_chat_channels__channel_id__members_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatChannelAddMemberBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelMemberOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_member_api_v1_chat_channels__channel_id__members__member_user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+                member_user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelDeletedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_member_role_api_v1_chat_channels__channel_id__members__member_user_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+                member_user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatChannelMemberRoleBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelMemberOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_scope_api_v1_chat_channels__channel_id__scope_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelScopeOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_threads_api_v1_chat_channels__channel_id__threads_get: {
+        parameters: {
+            query?: {
+                include_closed?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelThreadListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_thread_api_v1_chat_channels__channel_id__threads_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatChannelCreateThreadBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelThreadOut"];
+                };
             };
             /** @description Not authenticated */
             401: {

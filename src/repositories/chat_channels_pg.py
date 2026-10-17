@@ -7,6 +7,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.repositories.sp_origin_pg import SpOriginPgRepository
+
 CHANNEL_SEAT_EMAIL_PREFIX = "channel:"
 ROLE_OWNER = "owner"
 ROLE_MANAGER = "manager"
@@ -502,14 +504,7 @@ class ChatChannelsPgRepository:
                     ).all()
                 }
                 restricted = {
-                    r[0]
-                    for r in conn.execute(
-                        sa.text(
-                            "SELECT DISTINCT corpus_id FROM corpus_files "
-                            "WHERE corpus_id = ANY(:ids) AND sp_origin = 'sharepoint'"
-                        ),
-                        {"ids": collections},
-                    ).all()
+                    row["id"] for row in SpOriginPgRepository(self._engine).sharepoint_collections(collections)
                 }
                 for rid in collections:
                     if rid not in existing:

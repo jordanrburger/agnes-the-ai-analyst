@@ -60,16 +60,16 @@ admin_router = APIRouter(
 )
 
 
-class ScopeItemIn(BaseModel):
+class ChatChannelScopeItemIn(BaseModel):
     type: Literal["data_package", "table", "collection"]
     id: str = Field(min_length=1, max_length=400)
 
 
-class CreateChannelBody(BaseModel):
+class ChatChannelCreateBody(BaseModel):
     name: str = Field(min_length=1, max_length=400)
     description: str = Field(default="", max_length=channel_config.DESCRIPTION_MAX_CHARS)
     agent: str = Field(min_length=1, max_length=200)
-    scope: list[ScopeItemIn] = Field(min_length=1, max_length=200)
+    scope: list[ChatChannelScopeItemIn] = Field(min_length=1, max_length=200)
 
     @field_validator("name")
     @classmethod
@@ -80,7 +80,7 @@ class CreateChannelBody(BaseModel):
         return name
 
 
-class UpdateChannelBody(BaseModel):
+class ChatChannelUpdateBody(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=400)
     description: str | None = Field(default=None, max_length=channel_config.DESCRIPTION_MAX_CHARS)
     archived: bool | None = None
@@ -96,16 +96,16 @@ class UpdateChannelBody(BaseModel):
         return name
 
 
-class AddMemberBody(BaseModel):
+class ChatChannelAddMemberBody(BaseModel):
     email: str = Field(min_length=3, max_length=320)
     role: Literal["owner", "manager", "member"] = "member"
 
 
-class MemberRoleBody(BaseModel):
+class ChatChannelMemberRoleBody(BaseModel):
     role: Literal["owner", "manager", "member"]
 
 
-class CreateThreadBody(BaseModel):
+class ChatChannelCreateThreadBody(BaseModel):
     title: str = Field(min_length=1, max_length=400)
 
     @field_validator("title")
@@ -117,7 +117,7 @@ class CreateThreadBody(BaseModel):
         return title
 
 
-class UpdateThreadBody(BaseModel):
+class ChatChannelUpdateThreadBody(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=400)
     closed: bool | None = None
 
@@ -132,23 +132,23 @@ class UpdateThreadBody(BaseModel):
         return title
 
 
-class PostMessageBody(BaseModel):
+class ChatChannelPostMessageBody(BaseModel):
     text: str = Field(min_length=1)
     mention_agent: bool = False
 
 
-class AllowInChannelsBody(BaseModel):
+class ChatChannelAllowAgentBody(BaseModel):
     allowed: bool
 
 
-class ProblemOut(BaseModel):
+class ChatChannelProblemOut(BaseModel):
     user_id: str
     email: str | None = None
     reason: str
     items: list[str] = Field(default_factory=list)
 
 
-class ChannelOut(BaseModel):
+class ChatChannelOut(BaseModel):
     id: str
     name: str
     description: str
@@ -161,16 +161,16 @@ class ChannelOut(BaseModel):
     role: str | None = None
     status: str | None = None
     member_count: int | None = None
-    problems: list[ProblemOut] | None = None
+    problems: list[ChatChannelProblemOut] | None = None
     sealed_items: list[str] | None = None
 
 
-class ChannelListOut(BaseModel):
+class ChatChannelListOut(BaseModel):
     source: Literal["server"] = "server"
-    data: list[ChannelOut]
+    data: list[ChatChannelOut]
 
 
-class MemberOut(BaseModel):
+class ChatChannelMemberOut(BaseModel):
     user_id: str
     email: str | None = None
     name: str | None = None
@@ -178,12 +178,12 @@ class MemberOut(BaseModel):
     joined_at: datetime
 
 
-class MemberListOut(BaseModel):
+class ChatChannelMemberListOut(BaseModel):
     source: Literal["server"] = "server"
-    data: list[MemberOut]
+    data: list[ChatChannelMemberOut]
 
 
-class ScopeItemOut(BaseModel):
+class ChatChannelScopeItemOut(BaseModel):
     resource_type: str
     resource_id: str
     declared_resource_type: str
@@ -191,12 +191,12 @@ class ScopeItemOut(BaseModel):
     policy_state: str
 
 
-class ScopeOut(BaseModel):
+class ChatChannelScopeOut(BaseModel):
     source: Literal["server"] = "server"
-    data: list[ScopeItemOut]
+    data: list[ChatChannelScopeItemOut]
 
 
-class TurnOut(BaseModel):
+class ChatChannelTurnOut(BaseModel):
     id: str
     thread_id: str
     channel_id: str
@@ -208,7 +208,7 @@ class TurnOut(BaseModel):
     ended_at: datetime | None = None
 
 
-class ThreadOut(BaseModel):
+class ChatChannelThreadOut(BaseModel):
     id: str
     channel_id: str
     title: str
@@ -217,15 +217,15 @@ class ThreadOut(BaseModel):
     created_at: datetime
     last_message_at: datetime | None = None
     closed_at: datetime | None = None
-    turn: TurnOut | None = None
+    turn: ChatChannelTurnOut | None = None
 
 
-class ThreadListOut(BaseModel):
+class ChatChannelThreadListOut(BaseModel):
     source: Literal["server"] = "server"
-    data: list[ThreadOut]
+    data: list[ChatChannelThreadOut]
 
 
-class MessageOut(BaseModel):
+class ChatChannelMessageOut(BaseModel):
     id: str
     thread_id: str
     seq: int
@@ -238,25 +238,25 @@ class MessageOut(BaseModel):
     created_at: datetime
 
 
-class MessageListOut(BaseModel):
+class ChatChannelMessageListOut(BaseModel):
     source: Literal["server"] = "server"
-    data: list[MessageOut]
+    data: list[ChatChannelMessageOut]
     has_more: bool
     next_after_seq: int | None = None
 
 
-class PostedMessageOut(BaseModel):
-    message: MessageOut
-    turn: TurnOut | None = None
+class ChatChannelPostedMessageOut(BaseModel):
+    message: ChatChannelMessageOut
+    turn: ChatChannelTurnOut | None = None
 
 
-class AllowInChannelsOut(BaseModel):
+class ChatChannelAllowAgentOut(BaseModel):
     agent_id: str
     allowed: bool
     channel_count: int
 
 
-class AdminChannelOut(BaseModel):
+class ChatChannelAdminOut(BaseModel):
     id: str
     name: str
     agent_id: str
@@ -266,12 +266,12 @@ class AdminChannelOut(BaseModel):
     sealed_reason: str | None = None
 
 
-class AdminChannelListOut(BaseModel):
+class ChatChannelAdminListOut(BaseModel):
     source: Literal["server"] = "server"
-    data: list[AdminChannelOut]
+    data: list[ChatChannelAdminOut]
 
 
-class DeletedOut(BaseModel):
+class ChatChannelDeletedOut(BaseModel):
     id: str
     deleted: bool = True
 
@@ -418,7 +418,7 @@ def _lookup_user(email: str) -> dict | None:
     return users.get_by_email(email) or users.get_by_email_ci(email)
 
 
-@router.get("/chat-channels", response_model=ChannelListOut)
+@router.get("/chat-channels", response_model=ChatChannelListOut)
 def list_channels(include_archived: bool = False, user: dict = Depends(_person)) -> dict:
     """The channels the caller is a member of, newest first. Archived channels only with `include_archived`."""
     repo = chat_channel_repo()
@@ -430,8 +430,8 @@ def list_channels(include_archived: bool = False, user: dict = Depends(_person))
     return {"source": "server", "data": data}
 
 
-@router.post("/chat-channels", response_model=ChannelOut, status_code=201)
-def create_channel(body: CreateChannelBody, user: dict = Depends(_person)) -> dict:
+@router.post("/chat-channels", response_model=ChatChannelOut, status_code=201)
+def create_channel(body: ChatChannelCreateBody, user: dict = Depends(_person)) -> dict:
     """Create a channel with one shared agent and a fixed data scope. The caller becomes its owner. The agent must be runnable by the caller and its owner must allow channels (`403 agent_not_allowed_in_channels`). The scope (data packages, tables, collections) is expanded once into concrete items; every item must be reachable by the caller and the agent, and none may carry a row-level policy or per-document access (`422 scope_item_restricted`)."""
     from src.agent_scope_intersection import resolve_agent_authority
 
@@ -470,7 +470,7 @@ def create_channel(body: CreateChannelBody, user: dict = Depends(_person)) -> di
     return _channel_view(channel, role=pg.ROLE_OWNER)
 
 
-@router.get("/chat-channels/{channel_id}", response_model=ChannelOut)
+@router.get("/chat-channels/{channel_id}", response_model=ChatChannelOut)
 def get_channel(channel_id: str, user: dict = Depends(_person)) -> dict:
     """One channel the caller belongs to with its live status: `open`, `blocked` (a member lost part of the data, the agent is paused), `sealed` (a row-level policy or per-document access was added to a scope item, history is hidden), `agent_unavailable` or `archived`. Owners and managers also see who and which item; members see the status only."""
     channel, member, items = _channel_ctx(channel_id, user, require_readable=False)
@@ -492,8 +492,8 @@ def get_channel(channel_id: str, user: dict = Depends(_person)) -> dict:
     return _channel_view(channel, role=member["role"], **extra)
 
 
-@router.patch("/chat-channels/{channel_id}", response_model=ChannelOut)
-def update_channel(channel_id: str, body: UpdateChannelBody, user: dict = Depends(_person)) -> dict:
+@router.patch("/chat-channels/{channel_id}", response_model=ChatChannelOut)
+def update_channel(channel_id: str, body: ChatChannelUpdateBody, user: dict = Depends(_person)) -> dict:
     """Rename a channel, change its description or archive it (owners and managers). Archiving is final: the channel becomes read-only and its running turn is cancelled."""
     channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
     _require_role(member, pg.ROLE_OWNER, pg.ROLE_MANAGER)
@@ -515,7 +515,7 @@ def update_channel(channel_id: str, body: UpdateChannelBody, user: dict = Depend
     return _channel_view(channel, role=member["role"])
 
 
-@router.delete("/chat-channels/{channel_id}", response_model=DeletedOut)
+@router.delete("/chat-channels/{channel_id}", response_model=ChatChannelDeletedOut)
 def delete_channel(channel_id: str, user: dict = Depends(_person)) -> dict:
     """Erase a channel for good: threads, messages, the agent's seats, turns and scope (owners only)."""
     _channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
@@ -534,7 +534,7 @@ def _erase_channel(channel_id: str) -> None:
     )
 
 
-@router.get("/chat-channels/{channel_id}/members", response_model=MemberListOut)
+@router.get("/chat-channels/{channel_id}/members", response_model=ChatChannelMemberListOut)
 def list_members(channel_id: str, user: dict = Depends(_person)) -> dict:
     """The channel's current members with their roles."""
     _channel_ctx(channel_id, user, require_readable=False)
@@ -555,8 +555,8 @@ def list_members(channel_id: str, user: dict = Depends(_person)) -> dict:
     return {"source": "server", "data": data}
 
 
-@router.post("/chat-channels/{channel_id}/members", response_model=MemberOut, status_code=201)
-def add_member(channel_id: str, body: AddMemberBody, user: dict = Depends(_person)) -> dict:
+@router.post("/chat-channels/{channel_id}/members", response_model=ChatChannelMemberOut, status_code=201)
+def add_member(channel_id: str, body: ChatChannelAddMemberBody, user: dict = Depends(_person)) -> dict:
     """Add one person by email (owners and managers; only owners add owners). The person must exist, be active, hold chat access and reach every item of the channel's scope now: `422 member_lacks_scope` names the missing items, `422 member_lacks_chat` and `422 user_not_found` say why not. `409 member_limit_reached` at the configured maximum."""
     channel, member, items = _channel_ctx(channel_id, user, require_readable=False)
     _require_role(member, pg.ROLE_OWNER, pg.ROLE_MANAGER)
@@ -601,8 +601,8 @@ def add_member(channel_id: str, body: AddMemberBody, user: dict = Depends(_perso
     }
 
 
-@router.patch("/chat-channels/{channel_id}/members/{member_user_id}", response_model=MemberOut)
-def set_member_role(channel_id: str, member_user_id: str, body: MemberRoleBody, user: dict = Depends(_person)) -> dict:
+@router.patch("/chat-channels/{channel_id}/members/{member_user_id}", response_model=ChatChannelMemberOut)
+def set_member_role(channel_id: str, member_user_id: str, body: ChatChannelMemberRoleBody, user: dict = Depends(_person)) -> dict:
     """Change a member's role (owners only). `409 last_owner` when it would leave the channel without an owner."""
     _channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
     _require_role(member, pg.ROLE_OWNER)
@@ -628,7 +628,7 @@ def set_member_role(channel_id: str, member_user_id: str, body: MemberRoleBody, 
     }
 
 
-@router.delete("/chat-channels/{channel_id}/members/{member_user_id}", response_model=DeletedOut)
+@router.delete("/chat-channels/{channel_id}/members/{member_user_id}", response_model=ChatChannelDeletedOut)
 def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_person)) -> dict:
     """Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. `409 last_owner` when the last owner would go."""
     _channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
@@ -654,7 +654,7 @@ def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_pe
     return {"id": member_user_id, "deleted": True}
 
 
-@router.get("/chat-channels/{channel_id}/scope", response_model=ScopeOut)
+@router.get("/chat-channels/{channel_id}/scope", response_model=ChatChannelScopeOut)
 def get_scope(channel_id: str, user: dict = Depends(_person)) -> dict:
     """The channel's fixed concrete scope: the tables and collections its agent may use, with the item each came from."""
     channel, member, items = _channel_ctx(channel_id, user, require_readable=False)
@@ -678,7 +678,7 @@ def get_scope(channel_id: str, user: dict = Depends(_person)) -> dict:
     }
 
 
-@router.get("/chat-channels/{channel_id}/threads", response_model=ThreadListOut)
+@router.get("/chat-channels/{channel_id}/threads", response_model=ChatChannelThreadListOut)
 def list_threads(channel_id: str, include_closed: bool = False, user: dict = Depends(_person)) -> dict:
     """The channel's threads, most recently active first. Closed threads only with `include_closed`."""
     _channel_ctx(channel_id, user, require_readable=True)
@@ -690,8 +690,8 @@ def list_threads(channel_id: str, include_closed: bool = False, user: dict = Dep
     return {"source": "server", "data": data}
 
 
-@router.post("/chat-channels/{channel_id}/threads", response_model=ThreadOut, status_code=201)
-def create_thread(channel_id: str, body: CreateThreadBody, user: dict = Depends(_person)) -> dict:
+@router.post("/chat-channels/{channel_id}/threads", response_model=ChatChannelThreadOut, status_code=201)
+def create_thread(channel_id: str, body: ChatChannelCreateThreadBody, user: dict = Depends(_person)) -> dict:
     """Open a thread in the channel (any member). `409 thread_limit_reached` at the configured number of open threads."""
     _channel_ctx(channel_id, user, require_readable=True)
     try:
@@ -709,15 +709,15 @@ def create_thread(channel_id: str, body: CreateThreadBody, user: dict = Depends(
     return _thread_view(thread)
 
 
-@router.get("/chat-channel-threads/{thread_id}", response_model=ThreadOut)
+@router.get("/chat-channel-threads/{thread_id}", response_model=ChatChannelThreadOut)
 def get_thread(thread_id: str, user: dict = Depends(_person)) -> dict:
     """One thread with its running turn, if any (a contentless working state: the answer appears as a message once it is finished and checked)."""
     thread, _channel, _member, _items = _thread_ctx(thread_id, user)
     return _thread_view(thread, chat_channel_repo().running_turn_for_thread(thread_id))
 
 
-@router.patch("/chat-channel-threads/{thread_id}", response_model=ThreadOut)
-def update_thread(thread_id: str, body: UpdateThreadBody, user: dict = Depends(_person)) -> dict:
+@router.patch("/chat-channel-threads/{thread_id}", response_model=ChatChannelThreadOut)
+def update_thread(thread_id: str, body: ChatChannelUpdateThreadBody, user: dict = Depends(_person)) -> dict:
     """Rename, close or reopen a thread (any member). `409 turn_running` while the agent is answering in it, `409 thread_limit_reached` when reopening would pass the open-thread limit."""
     thread, _channel, _member, _items = _thread_ctx(thread_id, user)
     if body.title is None and body.closed is None:
@@ -745,7 +745,7 @@ def update_thread(thread_id: str, body: UpdateThreadBody, user: dict = Depends(_
     return _thread_view(updated, chat_channel_repo().running_turn_for_thread(thread_id))
 
 
-@router.get("/chat-channel-threads/{thread_id}/messages", response_model=MessageListOut)
+@router.get("/chat-channel-threads/{thread_id}/messages", response_model=ChatChannelMessageListOut)
 def list_messages(thread_id: str, after_seq: int = 0, limit: int = 100, user: dict = Depends(_person)) -> dict:
     """One page of the thread's messages in order, after `after_seq`. The agent's answers are the messages whose `author_kind` is `agent`; `system` messages are typed notes (`turn_failed:<code>`, `answer_withheld:<code>`) that carry no content. `limit` is 1 to 200."""
     check_limit(limit, channel_config.MAX_PAGE_SIZE)
@@ -773,89 +773,86 @@ def _mentions(text: str, slug: str | None) -> bool:
     return re.search(rf"(?<![\w@.]){re.escape('@' + slug)}(?![\w-])", text, re.IGNORECASE) is not None
 
 
-@router.post("/chat-channel-threads/{thread_id}/messages", response_model=PostedMessageOut, status_code=201)
-async def post_message(thread_id: str, body: PostMessageBody, user: dict = Depends(_person)) -> dict:
+def _store_message(thread_id: str, user: dict, text: str, mention_flag: bool) -> tuple[dict, dict, bool]:
+    _thread, channel, _member, _items = _thread_ctx(thread_id, user)
+    agent = agents_repo().get_by_id(channel["agent_id"]) or {}
+    mentions = mention_flag or _mentions(text, agent.get("slug"))
+
+    def precheck(_channel: dict, _thread_row: dict, members: list[dict]) -> None:
+        if all(m["user_id"] != user["id"] for m in members):
+            raise _error(404, "channel_not_found")
+
+    try:
+        stored = chat_channel_repo().post_message(
+            thread_id, author_user_id=user["id"], body=text, mentions_agent=mentions, precheck=precheck
+        )
+    except pg.ThreadClosed as exc:
+        raise _error(409, "thread_closed") from exc
+    except pg.ChannelArchived as exc:
+        raise _error(409, "channel_archived") from exc
+    names = {user["id"]: user.get("name") or (user.get("email") or "").split("@", 1)[0]}
+    _audit(
+        user,
+        "chat_channel.message_post",
+        f"chat_channel:{channel['id']}",
+        {"thread_id": thread_id, "message_id": stored["id"], "chars": len(text), "mention": mentions},
+    )
+    return channel, _message_view(stored, names), mentions
+
+
+def _admit_mention(manager: Any, thread_id: str, user: dict, channel: dict, message: dict) -> dict:
+    repo = chat_channel_repo()
+
+    def refuse(status: int, code: str, **extra: Any) -> HTTPException:
+        return _error(status, code, message=_jsonable(message), **extra)
+
+    cap = _actor_cap_refusal(manager, user)
+    if cap is not None:
+        raise refuse(429, "concurrency_cap", **cap)
+
+    def validate(ch: dict, _thread_row: dict, members: list[dict]):
+        return rules.turn_conditions(ch, members, user["id"], repo.list_scope_items(ch["id"]))
+
+    try:
+        turn = repo.admit_turn(
+            thread_id,
+            actor_user_id=user["id"],
+            message_id=message["id"],
+            kind="mention",
+            lease_seconds=channel_config.turn_lease_seconds(),
+            validate=validate,
+        )
+    except pg.ThreadBusy as exc:
+        raise refuse(409, "channel_thread_busy", turn_id=exc.turn["id"]) from exc
+    except pg.AdmissionRefused as exc:
+        _audit(user, "chat_channel.turn_refused", f"chat_channel:{channel['id']}", {"thread_id": thread_id, "code": exc.code})
+        raise refuse(ADMISSION_STATUS.get(exc.code, 409), exc.code, **exc.detail) from exc
+    _audit(
+        user,
+        "chat_channel.turn_start",
+        f"chat_channel:{channel['id']}",
+        {"thread_id": thread_id, "turn_id": turn["id"], "agent_id": channel["agent_id"]},
+    )
+    return turn
+
+
+@router.post("/chat-channel-threads/{thread_id}/messages", response_model=ChatChannelPostedMessageOut, status_code=201)
+async def post_message(thread_id: str, body: ChatChannelPostMessageBody, user: dict = Depends(_person)) -> dict:
     """Post a message as the caller. A message that @mentions the channel's agent (`@<agent-slug>`, or `mention_agent`) starts one agent turn when the caller may run the agent; the answer appears as a later message of the thread once it is finished and has been checked against the current members. The message is stored whatever happens to the turn: `409 channel_thread_busy` while the agent is answering, `403 mention_requires_agent_access` for a member who may not run the agent, `409 channel_scope_not_shared` / `channel_sealed` while the channel is blocked or sealed, `429 concurrency_cap`, `503 chat_disabled` on a process that cannot run agents. Each refusal carries the stored `message`."""
     text = body.text.strip()
     if not text:
         raise _error(422, "message_empty")
     if len(text) > channel_config.message_max_chars():
         raise _error(422, "message_too_long", limit=channel_config.message_max_chars())
-    thread, channel, _member, items = await asyncio.to_thread(_thread_ctx, thread_id, user)
-    agent = await asyncio.to_thread(agents_repo().get_by_id, channel["agent_id"])
-    mentions = body.mention_agent or _mentions(text, (agent or {}).get("slug"))
-    repo = chat_channel_repo()
-
-    def _store() -> dict:
-        def precheck(_channel: dict, _thread: dict, members: list[dict]) -> None:
-            if all(m["user_id"] != user["id"] for m in members):
-                raise _error(404, "channel_not_found")
-
-        try:
-            return repo.post_message(
-                thread_id, author_user_id=user["id"], body=text, mentions_agent=mentions, precheck=precheck
-            )
-        except pg.ThreadClosed as exc:
-            raise _error(409, "thread_closed") from exc
-        except pg.ChannelArchived as exc:
-            raise _error(409, "channel_archived") from exc
-
-    stored = await asyncio.to_thread(_store)
-    names = {user["id"]: user.get("name") or (user.get("email") or "").split("@", 1)[0]}
-    message = _message_view(stored, names)
-    await asyncio.to_thread(
-        _audit,
-        user,
-        "chat_channel.message_post",
-        f"chat_channel:{channel['id']}",
-        {"thread_id": thread_id, "message_id": stored["id"], "chars": len(text), "mention": mentions},
-    )
+    channel, message, mentions = await asyncio.to_thread(_store_message, thread_id, user, text, body.mention_agent)
     if not mentions:
         return {"message": message, "turn": None}
-
-    def _refuse(status: int, code: str, **extra: Any) -> HTTPException:
-        return _error(status, code, message=_jsonable(message), **extra)
-
     manager = get_current_chat_manager()
     if manager is None:
-        raise _refuse(503, "chat_disabled")
-    cap = await asyncio.to_thread(_actor_cap_refusal, manager, user)
-    if cap is not None:
-        raise _refuse(429, "concurrency_cap", **cap)
-
-    def _validate(ch: dict, _th: dict, members: list[dict]):
-        return rules.turn_conditions(ch, members, user["id"], repo.list_scope_items(ch["id"]))
-
-    try:
-        turn = await asyncio.to_thread(
-            repo.admit_turn,
-            thread_id,
-            actor_user_id=user["id"],
-            message_id=stored["id"],
-            kind="mention",
-            lease_seconds=channel_config.turn_lease_seconds(),
-            validate=_validate,
-        )
-    except pg.ThreadBusy as exc:
-        raise _refuse(409, "channel_thread_busy", turn_id=exc.turn["id"]) from exc
-    except pg.AdmissionRefused as exc:
-        await asyncio.to_thread(
-            _audit,
-            user,
-            "chat_channel.turn_refused",
-            f"chat_channel:{channel['id']}",
-            {"thread_id": thread_id, "code": exc.code},
-        )
-        raise _refuse(ADMISSION_STATUS.get(exc.code, 409), exc.code, **exc.detail) from exc
-    await asyncio.to_thread(
-        _audit,
-        user,
-        "chat_channel.turn_start",
-        f"chat_channel:{channel['id']}",
-        {"thread_id": thread_id, "turn_id": turn["id"], "agent_id": channel["agent_id"]},
-    )
+        raise _error(503, "chat_disabled", message=_jsonable(message))
+    turn = await asyncio.to_thread(_admit_mention, manager, thread_id, user, channel, message)
     channel_turns.start_turn_task(manager, turn["id"])
-    return {"message": message, "turn": _turn_view(turn)}
+    return {"message": message, "turn": _turn_dict(turn)}
 
 
 def _jsonable(message: dict) -> dict:
@@ -872,7 +869,7 @@ def _actor_cap_refusal(manager: Any, user: dict) -> dict | None:
     return None
 
 
-@router.get("/chat-channel-turns/{turn_id}", response_model=TurnOut)
+@router.get("/chat-channel-turns/{turn_id}", response_model=ChatChannelTurnOut)
 def get_turn(turn_id: str, user: dict = Depends(_person)) -> dict:
     """One agent turn: its status (`running`, `done`, `failed`, `cancelled`, `refused`), who started it and, when it did not finish, the typed reason. Never any content."""
     turn = chat_channel_repo().get_turn(turn_id)
@@ -887,7 +884,7 @@ def get_turn(turn_id: str, user: dict = Depends(_person)) -> dict:
     return _turn_dict(turn)
 
 
-@router.post("/chat-channel-turns/{turn_id}/stop", response_model=TurnOut)
+@router.post("/chat-channel-turns/{turn_id}/stop", response_model=ChatChannelTurnOut)
 def stop_turn(turn_id: str, user: dict = Depends(_person)) -> dict:
     """Stop a running turn (the person who started it, owners and managers). Nothing it produced is published."""
     repo = chat_channel_repo()
@@ -911,7 +908,7 @@ def stop_turn(turn_id: str, user: dict = Depends(_person)) -> dict:
     return _turn_dict(refreshed)
 
 
-@agent_router.get("/agents/{agent_slug}/allow-in-channels", response_model=AllowInChannelsOut)
+@agent_router.get("/agents/{agent_slug}/allow-in-channels", response_model=ChatChannelAllowAgentOut)
 def get_allow_in_channels(agent_slug: str, user: dict = Depends(_person)) -> dict:
     """Whether the agent's owner allows it to take part in Chat Channels, and in how many open channels it sits."""
     agent = _owned_agent(agent_slug, user)
@@ -923,8 +920,8 @@ def get_allow_in_channels(agent_slug: str, user: dict = Depends(_person)) -> dic
     }
 
 
-@agent_router.put("/agents/{agent_slug}/allow-in-channels", response_model=AllowInChannelsOut)
-def put_allow_in_channels(agent_slug: str, body: AllowInChannelsBody, user: dict = Depends(_person)) -> dict:
+@agent_router.put("/agents/{agent_slug}/allow-in-channels", response_model=ChatChannelAllowAgentOut)
+def put_allow_in_channels(agent_slug: str, body: ChatChannelAllowAgentBody, user: dict = Depends(_person)) -> dict:
     """Allow or stop allowing the agent in Chat Channels (the agent's owner). Allowing permits use in shared context and on members' budgets; withdrawing it cancels the agent's running channel turns at once and pauses every channel it sits in."""
     agent = _owned_agent(agent_slug, user)
     repo = chat_channel_repo()
@@ -955,7 +952,7 @@ def _owned_agent(agent_slug: str, user: dict) -> dict:
     return agent
 
 
-@admin_router.get("/chat-channels", response_model=AdminChannelListOut)
+@admin_router.get("/chat-channels", response_model=ChatChannelAdminListOut)
 def admin_list_channels(include_archived: bool = True, limit: int = 200, _admin: dict = Depends(require_admin)) -> dict:
     """Every channel on the instance (admins), without any of its content."""
     check_limit(limit, 1000)
@@ -977,7 +974,7 @@ def admin_list_channels(include_archived: bool = True, limit: int = 200, _admin:
     }
 
 
-@admin_router.post("/chat-channels/{channel_id}/archive", response_model=AdminChannelOut)
+@admin_router.post("/chat-channels/{channel_id}/archive", response_model=ChatChannelAdminOut)
 def admin_archive_channel(channel_id: str, admin: dict = Depends(require_admin)) -> dict:
     """Archive a channel (admins): it becomes read-only and its running turn is cancelled."""
     try:
@@ -997,7 +994,7 @@ def admin_archive_channel(channel_id: str, admin: dict = Depends(require_admin))
     }
 
 
-@admin_router.delete("/chat-channels/{channel_id}", response_model=DeletedOut)
+@admin_router.delete("/chat-channels/{channel_id}", response_model=ChatChannelDeletedOut)
 def admin_delete_channel(channel_id: str, admin: dict = Depends(require_admin)) -> dict:
     """Erase a channel for good (admins): threads, messages, the agent's seats, turns and scope."""
     if chat_channel_repo().get_channel(channel_id) is None:
