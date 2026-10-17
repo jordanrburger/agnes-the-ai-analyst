@@ -388,6 +388,7 @@ _PUBLIC_API_PATHS = frozenset(
         # Mirrors app/main.py's own _PUBLIC_API_PATHS.
         "/api/v1/triggers/{trigger_id}/fire",
         "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
+        "/api/issue-screenshot-links/{issue_id}/{expires}/{signature}",
     }
 )
 

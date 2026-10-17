@@ -48,7 +48,12 @@ from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
 from app.file_response import DisconnectAwareFileResponse
 from app.services.admin_queue_notify import refreshes_admin_queue
-from app.services.issue_file_links import LINK_PATH_PREFIX, links_available, size_in_mb
+from app.services.issue_file_links import (
+    LINK_PATH_PREFIX,
+    SCREENSHOT_LINK_PATH_PREFIX,
+    links_available,
+    size_in_mb,
+)
 from app.utils import get_data_dir
 from src import url_safety
 from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES, WIRE_UPLOAD_MAX_BYTES
@@ -1450,6 +1455,57 @@ def download_linked_upload(issue_id: str, upload_id: str, expires: str, signatur
     )
     return _serve_stored_file(
         directory, upload_id, filename=upload["filename"], media_type=upload["media_type"], download_only=True
+    )
+
+
+@router.get(
+    SCREENSHOT_LINK_PATH_PREFIX + "/{issue_id}/{expires}/{signature}",
+    response_class=DisconnectAwareFileResponse,
+    responses={200: {"content": {"image/png": {}}}},
+)
+def view_linked_screenshot(issue_id: str, expires: str, signature: str) -> FileResponse:
+    """Show a report's screenshot through the signed link its chat mirror carried.
+
+    **No login, on purpose.** The operator mirror posts each report to a team
+    chat channel, and the people reading it are not the report's owner and
+    mostly not admins, so the login-gated screenshot route answers them with a
+    wall. The link is what lets them see the picture with one click. The trade
+    is that whoever holds a copied URL can see the screenshot until the link
+    expires, 30 days after the report was mirrored. These guards bound that:
+
+    * the path carries an HMAC-SHA256 signature over this report and the expiry,
+      under a key derived only for these links from the server's signing
+      secret (a different key from the support file links), compared in
+      constant time and checked BEFORE anything is read from the database;
+    * a bad signature, an expired link, a deleted report and a missing file all
+      answer the same 404, so the route is no oracle for which ids exist;
+    * only the stored PNG is ever served, as ``image/png`` with ``nosniff``, a
+      sandboxing CSP and ``Cache-Control: private, no-store``;
+    * no session is read or written, and every view is audit-logged.
+    """
+    from app.services.issue_file_links import verify_screenshot
+
+    if not ATTACHMENT_ID_RE.match(issue_id) or not verify_screenshot(issue_id, expires, signature):
+        raise _err(*_LINK_NOT_FOUND)
+    row = _issues_repo().get(issue_id)
+    if not row or row.get("id") != issue_id or not row.get("screenshot_path"):
+        raise _err(*_LINK_NOT_FOUND)
+    path = _screenshot_dir(issue_id) / "screenshot.png"
+    if not path.is_file():
+        raise _err(*_LINK_NOT_FOUND)
+
+    from src.audit_helpers import log_safe
+
+    log_safe(user_id=None, action="issue.screenshot_link_view", resource=issue_id)
+    return DisconnectAwareFileResponse(
+        path,
+        media_type="image/png",
+        headers={
+            "Content-Disposition": 'inline; filename="screenshot.png"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
     )
 
 

@@ -2797,6 +2797,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A reporter's file was downloaded through the signed link its comment carried to support",
     ),
+    "issue.screenshot_link_view": AuditEvent(
+        "issue.screenshot_link_view",
+        "read",
+        "A report's screenshot was viewed through the signed link its chat mirror carried",
+    ),
     # -- 2026-09-08 LLM observability design §3.6 — the effective content-export
     # policy is written once at startup so the decision is in the trail.
     # Written by src/observability/content_policy.py with no actor: nobody

@@ -3205,6 +3205,12 @@ _EXEMPT: dict[str, str] = {
         "reporter already reads the same file through GET "
         "/api/issues/{issue_id}/uploads/{upload_id}"
     ),
+    "/api/issue-screenshot-links/{issue_id}/{expires}/{signature}": (
+        "signed, login-free view of a report's screenshot, followed from the operator "
+        "chat mirror by channel readers. The URL is minted only by the mirror; no "
+        "analyst CLI/MCP analogue, since a signed-in reporter or admin already reads "
+        "the same image through GET /api/issues/{issue_id}/screenshot"
+    ),
     "/api/support/changes": (
         "inbound receiver for the configured external support tracker — the tracker "
         "pushes a status/category/comment snapshot back onto issue_reports. "

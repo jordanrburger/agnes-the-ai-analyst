@@ -19010,6 +19010,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issue-screenshot-links/{issue_id}/{expires}/{signature}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * View Linked Screenshot
+         * @description Show a report's screenshot through the signed link its chat mirror carried.
+         *
+         *     **No login, on purpose.** The operator mirror posts each report to a team
+         *     chat channel, and the people reading it are not the report's owner and
+         *     mostly not admins, so the login-gated screenshot route answers them with a
+         *     wall. The link is what lets them see the picture with one click. The trade
+         *     is that whoever holds a copied URL can see the screenshot until the link
+         *     expires, 30 days after the report was mirrored. These guards bound that:
+         *
+         *     * the path carries an HMAC-SHA256 signature over this report and the expiry,
+         *       under a key derived only for these links from the server's signing
+         *       secret (a different key from the support file links), compared in
+         *       constant time and checked BEFORE anything is read from the database;
+         *     * a bad signature, an expired link, a deleted report and a missing file all
+         *       answer the same 404, so the route is no oracle for which ids exist;
+         *     * only the stored PNG is ever served, as ``image/png`` with ``nosniff``, a
+         *       sandboxing CSP and ``Cache-Control: private, no-store``;
+         *     * no session is read or written, and every view is audit-logged.
+         */
+        get: operations["view_linked_screenshot_api_issue_screenshot_links__issue_id___expires___signature__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issues": {
         parameters: {
             query?: never;
@@ -94668,6 +94705,39 @@ export interface operations {
                 };
                 content: {
                     "application/octet-stream": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    view_linked_screenshot_api_issue_screenshot_links__issue_id___expires___signature__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+                expires: string;
+                signature: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
                 };
             };
             /** @description Validation Error */
