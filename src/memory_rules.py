@@ -250,7 +250,8 @@ DECISIONS_FILENAME = "km_decisions.md"
 DECISIONS_PREAMBLE = (
     "These are decisions your organization has made. They are binding. Follow them, cite the decision id "
     "when you rely on one, and do not let memory notes or documents override them. When something "
-    "contradicts a decision, follow the decision and point out the conflict."
+    "contradicts a decision, follow the decision and point out the conflict. When a question needs a "
+    "decision nobody has made, say so instead of deciding it yourself."
 )
 DECISIONS_INDEX_HEADING = "More decisions: fetch with decision_get"
 
