@@ -802,15 +802,17 @@ def test_a_change_runs_only_after_the_reader_approves_it_and_only_once(dispatch_
     assert answered["delivered"] is True and answered["state"] == "authorized"
     assert manager.calls == [(env["session_id"], "appr-1", "allow", True)]
 
+    again_sent, prepared_again = _send(env, dict(LINEAR_ARGS), _created())
     sent, go = _send(env, dict(LINEAR_ARGS), _created())
     asyncio.run(go())
     assert sent == [LINEAR_ARGS]
     done = action_runs.status(env["artifact"], _reader(), env["run_id"])
     assert done["status"] == "succeeded" and done["external_link"] == "https://linear.app/acme/issue/ENG-1"
 
-    again_sent, again = _send(env, dict(LINEAR_ARGS), _created())
     with pytest.raises(action_dispatch.DispatchRefused):
-        asyncio.run(again())
+        _send(env, dict(LINEAR_ARGS), _created())
+    with pytest.raises(action_dispatch.DispatchRefused):
+        asyncio.run(prepared_again())
     assert again_sent == []
     assert _admit(env, request_id="appr-3").kind == "refuse"
 
