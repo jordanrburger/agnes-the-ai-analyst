@@ -526,7 +526,7 @@ Every app-state repository, one module per table family: identity and grants, th
   - ← `apiAudit` Audit log — audit_log rows [in-process]
   - ← `apiGrants` Grant resolution — resource_grants, groups and memberships [in-process]
   - ← `apiRepoFactory` Repositories factory — Constructs the class registered for the active backend [in-process]
-  - ← `apiDecisions` Company decisions API — company_decisions, resource_grants, memory_domains, users [in-process]
+  - ← `apiDecisions` Company decisions API — company_decisions, company_decision_usage, resource_grants, memory_domains, users [in-process]
   - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, memory items, metrics and glossary [in-process]
 
 ##### App-state schema models — `apiAppStateSchema`
@@ -832,12 +832,15 @@ Corporate memory: memory domains, memory signals, the proposal review queue and 
 
 *Component · FastAPI*
 
-/api/decisions: the decision log of binding company decisions. Recording, confirming, superseding and retiring need a person credential and decision rights (a decision_domain grant); a decision recorded for someone else stays pending until they confirm it. Reads follow corporate memory's domain audience.
+/api/decisions: the decision log of binding company decisions. Recording, confirming, superseding and retiring need a person credential and decision rights (a decision_domain grant); a decision recorded for someone else stays pending until they confirm it. Reads follow corporate memory's domain audience. GET /api/decisions/bundle serves the active decisions within a token budget (full entries, then an index) for agent rules files, and the delivery and retrieval of each decision is counted in company_decision_usage.
 
 - Uses:
-  - → `apiRepositories` App-state repositories — company_decisions, resource_grants, memory_domains, users [in-process]
+  - → `apiRepositories` App-state repositories — company_decisions, company_decision_usage, resource_grants, memory_domains, users [in-process]
   - → `apiNotify` Notifications and operator mirrors — Confirmation requests, rejections and retirements [in-process]
 - Used by:
+  - ← `apiKnowledgeSearch` Knowledge search — Active decisions in the caller's audience as binding results [in-process]
+  - ← `gwWorkspace` Workspace and profile staging — Active company decisions as .claude/rules/km_decisions.md [in-process]
+  - ← `cliPull` Pull and distribution sync — Decisions bundle, written to .claude/rules/km_decisions.md [HTTPS]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — /api/decisions [HTTPS]
 
 ##### Collections and fact graph API — `apiCollectionsApi`
@@ -898,6 +901,7 @@ Hybrid retrieval over the caller's granted Collection chunks (lexical overlap pl
 
 - Uses:
   - → `apiRepositories` App-state repositories — Candidate chunks, memory items, metrics and glossary [in-process]
+  - → `apiDecisions` Company decisions API — Active decisions in the caller's audience as binding results [in-process]
   - → `appState` App state — BM25 indexes on the DuckDB backend [DuckDB]
   - → `apiSharepointAccess` SharePoint read scope — Scopes chunk search and digest reads [in-process]
 - Used by:
@@ -1880,6 +1884,7 @@ Seeds each user's workspace from the initial workspace template and builds per-s
   - → `apiWorkspaceTemplates` Workspace templates and prompts — Renders the workspace CLAUDE.md; reads the initial workspace template [in-process]
   - → `apiMarketplaceServer` Aggregated marketplace server — Packages the caller's filtered marketplace for the sandbox [in-process]
   - → `apiKnowledgeApi` Corporate memory and knowledge API — Corporate memory as .claude/rules/km\_\*.md [in-process]
+  - → `apiDecisions` Company decisions API — Active company decisions as .claude/rules/km_decisions.md [in-process]
   - → `appState` App state — Agent rows for the spawn-time profile and scope [SQL]
 - Used by:
   - ← `gwChatManager` ChatManager — Prepares the session workdir before spawn [in-process]
@@ -3072,6 +3077,7 @@ agnes pull: reads the RBAC-filtered manifest, downloads only parquet whose md5 c
 - Uses:
   - → `apiManifest` Distribution and sync API — GET /api/sync/manifest and /api/data/{table}; pull confirmation [HTTPS]
   - → `apiKnowledgeApi` Corporate memory and knowledge API — Memory bundle, knowledge digests and knowledge packages [HTTPS]
+  - → `apiDecisions` Company decisions API — Decisions bundle, written to .claude/rules/km_decisions.md [HTTPS]
   - → `apiSemanticApi` Semantic layer API — Semantic-model bundle [HTTPS]
   - → `objectStore` Object store — Downloads a table from its signed URL, md5-verified [HTTPS]
   - → `localAnalytics` Local analytics — Stores parquet and rebuilds local views [DuckDB]

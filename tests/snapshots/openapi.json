@@ -19801,6 +19801,102 @@
         "title": "CommentStatusUpdate",
         "type": "object"
       },
+      "CompanyDecisionBundleEntry": {
+        "properties": {
+          "decided_at": {
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decided_by_name": {
+            "title": "Decided By Name",
+            "type": "string"
+          },
+          "domain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
+          },
+          "domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "review_overdue": {
+            "title": "Review Overdue",
+            "type": "boolean"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "statement",
+          "domain_id",
+          "domain",
+          "decided_by_name",
+          "decided_at",
+          "review_overdue"
+        ],
+        "title": "CompanyDecisionBundleEntry",
+        "type": "object"
+      },
+      "CompanyDecisionBundleOut": {
+        "properties": {
+          "budget_tokens": {
+            "title": "Budget Tokens",
+            "type": "integer"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyDecisionBundleEntry"
+            },
+            "title": "Decisions",
+            "type": "array"
+          },
+          "index": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyDecisionRef"
+            },
+            "title": "Index",
+            "type": "array"
+          },
+          "unlisted": {
+            "title": "Unlisted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decisions",
+          "index",
+          "unlisted",
+          "budget_tokens"
+        ],
+        "title": "CompanyDecisionBundleOut",
+        "type": "object"
+      },
       "CompanyDecisionIn": {
         "properties": {
           "decided_at": {
@@ -133029,6 +133125,62 @@
         ]
       }
     },
+    "/api/decisions/bundle": {
+      "get": {
+        "description": "The active company decisions delivered to the caller's agents: full entries within the token budget, then an index.\n\nWhat `agnes pull` writes to `.claude/rules/km_decisions.md`. Empty while the Postgres app-state backend is not in use.",
+        "operationId": "get_decision_bundle_api_decisions_bundle_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyDecisionBundleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Decision Bundle",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
     "/api/decisions/{decision_id}": {
       "get": {
         "description": "Read one company decision. A decision you cannot see answers 404.\n\nAn agent or connector credential sees active decisions only, whatever its person could see.",
@@ -136852,7 +137004,7 @@
     },
     "/api/knowledge/search": {
       "get": {
-        "description": "One query across documents, the knowledge base, and the table catalog.\n\nResults are typed (``chunk | knowledge | table | metric | glossary | plugin``); table hits carry a\npivot hint (query via SQL) instead of rows. Everything is filtered to the\ncaller's grants, fail-closed per source.\n\n``retrieval`` (``hybrid | lexical_only``) labels the chunk engine's mode:\n``lexical_only`` means the embeddings extra is absent and document chunks\nwere ranked without semantic scoring (#898). Knowledge and table hits are\nlexical by design and unaffected.\n\nAn empty result carries ``searched_collections``, ``searched_tables`` and a\n``hint``, for the same reason ``/api/collections/search`` does: a bare\n``[]`` cannot be told apart from \"you may see nothing\", and an agent handed\nthat ambiguity picks the scarier reading and reports an access problem the\ncaller does not have. This is the *combined* leg, so the counts are what\nmake the difference checkable \u2014 an all-empty fan-out is a grant question,\nanything reachable is a wording one. The glossary is excluded from that\njudgement on purpose: it has no RBAC, so it runs for everyone and its\npresence would make every caller look like they had access.\n\nThe chunk leg is bounded the same way ``/api/collections/search`` is\n(``min(knowledge.retrieval.max_candidate_chunks, collections.\nsearch_max_chunks)``; a hit bound surfaces as the additive\n``candidates_capped: true``), but a failure or an over-broad query\nthere (#2151) degrades that ONE leg to empty rather than failing this\ncombined endpoint outright: the response then carries ``degraded:\n{\"chunk\": \"search_unavailable\"}`` and a ``degraded_note``, while\nknowledge/table/metric/glossary hits still answer normally.",
+        "description": "One query across documents, the knowledge base, and the table catalog.\n\nResults are typed (``chunk | knowledge | decision | table | metric | glossary | plugin``); a ``decision`` hit is a\nbinding company decision, and the full record is read with ``GET /api/decisions/{id}``. Table hits carry a\npivot hint (query via SQL) instead of rows. Everything is filtered to the\ncaller's grants, fail-closed per source.\n\n``retrieval`` (``hybrid | lexical_only``) labels the chunk engine's mode:\n``lexical_only`` means the embeddings extra is absent and document chunks\nwere ranked without semantic scoring (#898). Knowledge and table hits are\nlexical by design and unaffected.\n\nAn empty result carries ``searched_collections``, ``searched_tables`` and a\n``hint``, for the same reason ``/api/collections/search`` does: a bare\n``[]`` cannot be told apart from \"you may see nothing\", and an agent handed\nthat ambiguity picks the scarier reading and reports an access problem the\ncaller does not have. This is the *combined* leg, so the counts are what\nmake the difference checkable \u2014 an all-empty fan-out is a grant question,\nanything reachable is a wording one. The glossary is excluded from that\njudgement on purpose: it has no RBAC, so it runs for everyone and its\npresence would make every caller look like they had access.\n\nThe chunk leg is bounded the same way ``/api/collections/search`` is\n(``min(knowledge.retrieval.max_candidate_chunks, collections.\nsearch_max_chunks)``; a hit bound surfaces as the additive\n``candidates_capped: true``), but a failure or an over-broad query\nthere (#2151) degrades that ONE leg to empty rather than failing this\ncombined endpoint outright: the response then carries ``degraded:\n{\"chunk\": \"search_unavailable\"}`` and a ``degraded_note``, while\nknowledge/table/metric/glossary hits still answer normally.",
         "operationId": "knowledge_search_api_knowledge_search_get",
         "parameters": [
           {

@@ -2319,6 +2319,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets people with decision rights record binding company decisions that every agent follows.",
         "control": "toggle",
     },
+    "company_decisions.bundle_token_budget": {
+        "label": "Decisions file size",
+        "area": "knowledge",
+        "group": "Company decisions",
+        "tier": "advanced",
+        "unit": "tokens",
+        "help": "How much of an agent's rules the active decisions may take. Decisions that "
+        "don't fit in full are listed by title, then counted. Between 500 and 50000.",
+    },
     "semantic_layer.annotations_enabled": {
         "label": "Turn on semantic annotations",
         "area": "knowledge",
@@ -3441,6 +3450,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.agent_run_cancel", "values": [True]},
     ),
     (("corporate_memory_v2.min_distinct_users",), {"key": "corporate_memory_v2.approval_policy", "values": ["auto"]}),
+    (("company_decisions.bundle_token_budget",), {"key": "company_decisions.enabled", "values": [True]}),
     (
         ("data_source.snowflake.private_key_env", "data_source.snowflake.private_key_passphrase_env"),
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},

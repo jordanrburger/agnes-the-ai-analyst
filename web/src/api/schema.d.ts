@@ -18043,6 +18043,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/decisions/bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Decision Bundle
+         * @description The active company decisions delivered to the caller's agents: full entries within the token budget, then an index.
+         *
+         *     What `agnes pull` writes to `.claude/rules/km_decisions.md`. Empty while the Postgres app-state backend is not in use.
+         */
+        get: operations["get_decision_bundle_api_decisions_bundle_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/decisions/{decision_id}": {
         parameters: {
             query?: never;
@@ -19604,7 +19626,8 @@ export interface paths {
          * Knowledge Search
          * @description One query across documents, the knowledge base, and the table catalog.
          *
-         *     Results are typed (``chunk | knowledge | table | metric | glossary | plugin``); table hits carry a
+         *     Results are typed (``chunk | knowledge | decision | table | metric | glossary | plugin``); a ``decision`` hit is a
+         *     binding company decision, and the full record is read with ``GET /api/decisions/{id}``. Table hits carry a
          *     pivot hint (query via SQL) instead of rows. Everything is filtered to the
          *     caller's grants, fail-closed per source.
          *
@@ -37650,6 +37673,36 @@ export interface components {
              * @enum {string}
              */
             status: "open" | "addressed" | "dismissed";
+        };
+        /** CompanyDecisionBundleEntry */
+        CompanyDecisionBundleEntry: {
+            /** Decided At */
+            decided_at: string;
+            /** Decided By Name */
+            decided_by_name: string;
+            /** Domain */
+            domain: string | null;
+            /** Domain Id */
+            domain_id: string | null;
+            /** Id */
+            id: string;
+            /** Review Overdue */
+            review_overdue: boolean;
+            /** Statement */
+            statement: string;
+            /** Title */
+            title: string;
+        };
+        /** CompanyDecisionBundleOut */
+        CompanyDecisionBundleOut: {
+            /** Budget Tokens */
+            budget_tokens: number;
+            /** Decisions */
+            decisions: components["schemas"]["CompanyDecisionBundleEntry"][];
+            /** Index */
+            index: components["schemas"]["CompanyDecisionRef"][];
+            /** Unlisted */
+            unlisted: number;
         };
         /** CompanyDecisionIn */
         CompanyDecisionIn: {
@@ -93372,6 +93425,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompanyDecisionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_decision_bundle_api_decisions_bundle_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDecisionBundleOut"];
                 };
             };
             /** @description Not authenticated */

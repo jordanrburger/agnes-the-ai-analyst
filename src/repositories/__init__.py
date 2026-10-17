@@ -230,6 +230,7 @@ __all__ = [
     "memory_checks_repo",
     "memory_open_questions_repo",
     "company_decisions_repo",
+    "company_decision_usage_repo",
     "sp_content_dependencies_repo",
     "sp_origin_repo",
     "sharepoint_acl_repo",
@@ -931,6 +932,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "company_decisions": {
         PG: ("src.repositories.company_decisions_pg", "CompanyDecisionsPgRepository"),
+    },
+    "company_decision_usage": {
+        PG: ("src.repositories.company_decision_usage_pg", "CompanyDecisionUsagePgRepository"),
     },
     "sp_content_dependencies": {
         PG: ("src.repositories.sp_content_dependencies_pg", "SpContentDependenciesPgRepository"),
@@ -1793,6 +1797,10 @@ def memory_open_questions_repo() -> Any:
 
 def company_decisions_repo() -> Any:
     return _build("company_decisions")
+
+
+def company_decision_usage_repo() -> Any:
+    return _build("company_decision_usage")
 
 
 def sp_content_dependencies_repo() -> Any:

@@ -4948,6 +4948,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("company_decisions", "enabled", False),
             "hint": "Turn on the company decision log. Postgres-only.",
         },
+        "bundle_token_budget": {
+            "kind": "int",
+            "default": 4000,
+            "hint": (
+                "Largest size, in tokens (about four characters each), of the decisions file delivered "
+                "to an agent. Between 500 and 50000. Decisions that do not fit are listed by title, then "
+                "counted. Applies to the next sync or chat session, no restart."
+            ),
+        },
     },
     "corporate_memory_v2": {
         "enabled": {
