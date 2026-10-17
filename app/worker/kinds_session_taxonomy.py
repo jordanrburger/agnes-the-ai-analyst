@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import (
@@ -53,6 +53,12 @@ from src.session_analysis.naming import (
 logger = logging.getLogger(__name__)
 
 NAME_KIND = "session-taxonomy-name"
+FOLLOW_UP_DELAY = timedelta(hours=1)
+MAX_FOLLOW_UPS = 24
+
+
+class RunSuperseded(Exception):
+    pass
 
 
 def enqueue_naming(run_id: str) -> None:
@@ -62,6 +68,31 @@ def enqueue_naming(run_id: str) -> None:
         jobs_repo().enqueue(NAME_KIND, {"run_id": run_id}, idempotency_key=f"{NAME_KIND}:{run_id}")
     except Exception as exc:  # noqa: BLE001
         logger.warning("session-taxonomy: could not enqueue naming for run %s: %s", run_id, exc)
+
+
+def _follow_up(run_id: str, payload: dict[str, Any], reason: str) -> bool:
+    from src.repositories import jobs_repo
+
+    attempt = int(payload.get("attempt") or 0) + 1
+    if attempt > MAX_FOLLOW_UPS:
+        logger.warning("session-taxonomy: run %s still has %s after %d follow-ups", run_id, reason, MAX_FOLLOW_UPS)
+        return False
+    try:
+        jobs_repo().enqueue(
+            NAME_KIND,
+            {"run_id": run_id, "attempt": attempt},
+            run_after=datetime.now(UTC) + FOLLOW_UP_DELAY,
+            idempotency_key=f"{NAME_KIND}:{run_id}:{attempt}",
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("session-taxonomy: could not schedule a follow-up for run %s: %s", run_id, exc)
+        return False
+    return True
+
+
+def _apply(taxonomy: Any, **changes: Any) -> None:
+    if not taxonomy.apply_naming(**changes):
+        raise RunSuperseded(changes["run_id"])
 
 
 def _skip(reason: str) -> dict[str, Any]:
@@ -139,13 +170,14 @@ def _name_topic(
         max_tokens=NAMING_MAX_TOKENS,
         subject=topic["node_id"],
     )
-    proposal = parse_naming(payload)
+    proposal = parse_naming(payload, drifted=drifted)
     if proposal is None or proposal.keep_name or not name_collides(proposal.name, taken):
         return proposal
     namer.bump("collisions")
     if namer.can_call():
         retry = parse_naming(
-            namer.call(
+            drifted=drifted,
+            payload=namer.call(
                 prompt=naming_prompt(samples, view, current=current, taken_names=taken),
                 schema=schema,
                 system=NAMING_SYSTEM,
@@ -259,7 +291,8 @@ def _name_warm(namer: _Namer, taxonomy: Any, topics: Any, run_id: str, queue: li
             if "unshown_id" in placement.flags:
                 namer.bump("unshown_id")
             view = _extend_view(view, theme=new_theme, category=new_category)
-        taxonomy.apply_naming(
+        _apply(
+            taxonomy,
             run_id=run_id,
             now=datetime.now(UTC),
             new_nodes=new_nodes,
@@ -391,7 +424,7 @@ def _apply_induction(
             namer.bump("unassigned")
         updates.append((topic["node_id"], {"parent_id": category_ids[assigned]}))
         events.append(_moved(topic, category_ids[assigned], flags))
-    taxonomy.apply_naming(run_id=run_id, now=now, new_nodes=new_nodes, updates=updates, events=events)
+    _apply(taxonomy, run_id=run_id, now=now, new_nodes=new_nodes, updates=updates, events=events)
     namer.bump("new_themes", len(theme_ids))
     namer.bump("new_categories", len(category_ids))
     namer.bump("placed", len(updates))
@@ -414,7 +447,8 @@ def _cold_start(namer: _Namer, taxonomy: Any, topics: Any, run_id: str, queue: l
         if proposal is None:
             continue
         values, events = _naming_update(topic, proposal)
-        taxonomy.apply_naming(
+        _apply(
+            taxonomy,
             run_id=run_id, now=datetime.now(UTC), new_nodes=[], updates=[(topic["node_id"], values)], events=events
         )
         namer.bump("named")
@@ -429,6 +463,8 @@ def _cold_start(namer: _Namer, taxonomy: Any, topics: Any, run_id: str, queue: l
     induction, by_ref = _induce_all(namer, run_id, named)
     if induction.categories:
         _apply_induction(namer, taxonomy, run_id, induction, by_ref)
+    else:
+        namer.bump("grouping_incomplete")
 
 
 def _backfill_share(run: dict[str, Any]) -> float:
@@ -459,6 +495,7 @@ def run_name(payload: dict[str, Any], *, extractor_factory: Any = build_naming_e
             "reason": "embedding backfill still draining",
             "run_id": run["id"],
             "pending_share": round(share, 4),
+            "follow_up": _follow_up(run["id"], payload, "an embedding backfill"),
         }
     queue = taxonomy.naming_queue(run["id"], rename_check_below=policy.rename_check_below)
     view = taxonomy.taxonomy_view(run["id"])
@@ -469,11 +506,17 @@ def run_name(payload: dict[str, Any], *, extractor_factory: Any = build_naming_e
         return {"status": "ok", "run_id": run["id"], "calls": 0, "deferred": len(queue)}
     extractor = extractor_factory(policy)
     namer = _Namer(extractor, policy)
-    if cold:
-        _cold_start(namer, taxonomy, topics, run["id"], queue)
-    else:
-        _name_warm(namer, taxonomy, topics, run["id"], queue)
-    return {
+    try:
+        if cold:
+            _cold_start(namer, taxonomy, topics, run["id"], queue)
+        else:
+            _name_warm(namer, taxonomy, topics, run["id"], queue)
+    except RunSuperseded:
+        return _skip(f"run {run['id']} was superseded while it was being named; the newer run is named by its own job")
+    unfinished = [k for k in ("deferred", "grouping_incomplete") if namer.counts.get(k)] + (
+        ["failed"] if namer.failed else []
+    )
+    result = {
         "status": "ok",
         "run_id": run["id"],
         "mode": "cold_start" if cold else "incremental",
@@ -482,6 +525,9 @@ def run_name(payload: dict[str, Any], *, extractor_factory: Any = build_naming_e
         "failed": namer.failed,
         **namer.counts,
     }
+    if unfinished:
+        result["follow_up"] = _follow_up(run["id"], payload, "unfinished naming (" + ", ".join(unfinished) + ")")
+    return result
 
 
 __all__ = ["NAME_KIND", "enqueue_naming", "run_name"]

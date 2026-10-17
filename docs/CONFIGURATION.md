@@ -501,7 +501,7 @@ full reference.
 | Conversation taxonomy match policy | `session_analysis.taxonomy.match_threshold` | `0.95` | `get_session_analysis_taxonomy_policy()` |
 | Conversation taxonomy naming policy | `session_analysis.taxonomy.max_naming_calls_per_run` | `200` | `get_session_analysis_taxonomy_config()` |
 
-Applies whenever clustering runs; no LLM calls. `match_threshold` (default
+Matching runs whenever clustering runs and makes no LLM call. `match_threshold` (default
 `0.95`, clamped `0.5`-`1.0`) is the lowest centroid cosine at which a new
 cluster keeps an existing Conversation Topic; `retire_after_cold_refits`
 (default `2`, clamped `1`-`100`) is how many consecutive cold refits a Topic
@@ -510,7 +510,9 @@ may go unmatched before it is retired. Both are editable in
 [`session-analysis.md`](session-analysis.md#conversation-taxonomy-durable-topics)
 for the full reference.
 
-The naming pass reads the rest of the section on every run: `model` (blank
+The naming pass, which does make LLM calls (one per new or drifted Conversation Topic, plus the
+grouping calls of a first fit, recorded in `llm_calls` as `purpose="session_taxonomy"`), reads the
+rest of the section on every run: `model` (blank
 uses `session_analysis.model`, then the `ai:` block's model);
 `rename_check_below` (default `0.92`, clamped `0.5`-`1.0`), the cosine below
 which a named Conversation Topic is asked whether its name still fits;

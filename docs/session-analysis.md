@@ -1275,7 +1275,16 @@ places them under Conversation Categories and Conversation Themes. Design:
   (default 10%) of analysed conversations lack a current embedding, the job
   returns `held` and names nothing; the previous names stay.
 - **Bounded.** At most `max_naming_calls_per_run` (default 200) calls per
-  run, regenerations included. Topics over the cap wait for the next run.
+  run, regenerations included. `0` turns naming off.
+- **Finishes later.** When a run is held, hits the call cap, has a failed
+  call, or its first grouping produces no Category, the job schedules a
+  follow-up for the same run an hour later (keyed
+  `session-taxonomy-name:<run id>:<attempt>`, at most 24), so the work does
+  not wait for the next fit. A follow-up for a run that is no longer active
+  does nothing.
+- **Never writes into a newer run.** Each write locks the run's row and
+  checks that it is still active, and updates only Topics the run last
+  matched. A fit that becomes active mid-job stops the job.
 - **Recorded.** A name change writes a `renamed` event, a placement a
   `moved` event, and a new Category or Theme a `created` event, all on
   `session_taxonomy_events`.

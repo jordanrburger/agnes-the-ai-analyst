@@ -84,7 +84,9 @@ def test_generic_or_duplicate_topic_names_collide():
 def test_a_reply_without_a_name_is_not_a_proposal():
     assert parse_naming({"description": "no name"}) is None
     assert parse_naming("not json") is None
-    assert parse_naming({"name": "Keep it", "keep_name": True}) == NamingProposal("Keep it", "", None, keep_name=True)
+    keep = {"name": "Keep it", "keep_name": True}
+    assert parse_naming(keep, drifted=True) == NamingProposal("Keep it", "", None, keep_name=True)
+    assert parse_naming(keep).keep_name is False
 
 
 def test_induction_assigns_each_topic_once_and_reports_the_ones_it_missed():

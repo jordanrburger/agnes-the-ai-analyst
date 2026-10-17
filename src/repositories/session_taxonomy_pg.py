@@ -239,9 +239,13 @@ class SessionTaxonomyPgRepository:
         new_nodes: list[dict[str, Any]],
         updates: list[tuple[str, dict[str, Any]]],
         events: list[dict[str, Any]],
-    ) -> None:
+    ) -> bool:
         n = SessionTaxonomyNode
+        r = SessionTopicRun
         with self._engine.begin() as conn:
+            status = conn.execute(select(r.status).where(r.id == run_id).with_for_update(read=True)).scalar()
+            if status != "active":
+                return False
             if new_nodes:
                 conn.execute(
                     pg_insert(n.__table__),
@@ -261,7 +265,7 @@ class SessionTaxonomyPgRepository:
             for node_id, values in updates:
                 conn.execute(
                     update(n.__table__)
-                    .where(n.id == node_id, n.name_pinned.is_(False))
+                    .where(n.id == node_id, n.name_pinned.is_(False), n.last_run_id == run_id)
                     .values(updated_at=now, **values)
                 )
             if events:
@@ -272,3 +276,4 @@ class SessionTaxonomyPgRepository:
                         for event in events
                     ],
                 )
+        return True

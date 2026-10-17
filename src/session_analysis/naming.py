@@ -428,7 +428,7 @@ def _category_ref(value: Any) -> CategoryRef | None:
     return CategoryRef(id=ident) if ident else None
 
 
-def parse_naming(payload: Any) -> NamingProposal | None:
+def parse_naming(payload: Any, *, drifted: bool = False) -> NamingProposal | None:
     if not isinstance(payload, dict):
         return None
     name = _text(payload.get("name"), 80)
@@ -438,7 +438,7 @@ def parse_naming(payload: Any) -> NamingProposal | None:
         name=name,
         description=_text(payload.get("description"), 400),
         category=_category_ref(payload.get("category")),
-        keep_name=payload.get("keep_name") is True,
+        keep_name=drifted and payload.get("keep_name") is True,
     )
 
 

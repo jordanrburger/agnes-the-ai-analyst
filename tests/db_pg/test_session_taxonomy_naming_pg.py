@@ -188,8 +188,30 @@ def test_naming_waits_while_the_embedding_backfill_drains(world):
     llm = ScriptedLLM()
     result = run_name({"run_id": run_id}, extractor_factory=lambda policy: llm)
 
-    assert result["status"] == "held" and llm.calls == []
+    assert result["status"] == "held" and llm.calls == [] and result["follow_up"] is True
     assert all(t["named_at"] is None for t in _nodes("topic"))
+    from src.repositories import jobs_repo
+
+    (follow_up,) = jobs_repo().list(kind="session-taxonomy-name", limit=10)
+    assert follow_up["payload_json"] == {"run_id": run_id, "attempt": 1}
+
+
+def test_a_superseded_run_writes_nothing(world):
+    from src.repositories import session_taxonomy_repo, session_topics_repo
+
+    _seed(embedded=True)
+    topic = _nodes("topic")[0]
+    _seed(embedded=True, run_id="run-2")
+    assert session_topics_repo().active_run()["id"] == "run-2"
+    written = session_taxonomy_repo().apply_naming(
+        run_id="run-1",
+        now=NOW,
+        new_nodes=[],
+        updates=[(topic["id"], {"name": "Stale"})],
+        events=[],
+    )
+    assert written is False
+    assert all(t["name"] != "Stale" for t in _nodes("topic"))
 
 
 def test_the_call_cap_defers_the_rest_to_the_next_run(world):
