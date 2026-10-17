@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platforms
 from app.auth.access import _allowed_ids_for_user, can_access, is_unrestricted_admin, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.elevation import elevation_paused
 from app.instance_config import get_stack_auto_membership
 from app.resource_types import ResourceType
 from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
@@ -300,7 +301,6 @@ def view_data_package_detail(
 
 
 def domain_item_audience(user, conn=None):
-    from app.auth.elevation import elevation_paused
     from app.auth.session_principal import PRINCIPAL_TYPES
     from src.corporate_memory.delivery import audience_for
     from src.sharepoint_access.scope import read_scope_for_request
@@ -425,7 +425,7 @@ def memory_overview_payload(user: dict, conn) -> dict:
         d["id"]: {"items_count": counts.get(d["id"], 0), "slug": d["slug"]} for d in domains_repo.list(limit=10000)
     }
 
-    is_admin_view = is_user_admin(user["id"], conn)
+    is_admin_view = is_user_admin(user["id"], conn) and not elevation_paused(user["id"])
     auto_membership = get_stack_auto_membership()
     if is_admin_view and not auto_membership:
         browse_entries = resolver.browse_admin(user["id"], ResourceType.MEMORY_DOMAIN)
