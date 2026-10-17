@@ -9857,6 +9857,20 @@ class ChatManager:
         async with self._get_session_lock(chat_id):
             await self._kill_locked(chat_id, reason=reason, revoke_preview_tokens=revoke_preview_tokens)
 
+    def hosts_session(self, chat_id: str) -> bool:
+        return chat_id in self._live
+
+    async def release_idle_conversation(self, chat_id: str, *, reason: str) -> bool:
+        async with self._get_session_lock(chat_id):
+            session = await asyncio.to_thread(self._repo.get_session, chat_id)
+            if session is None or session.message_count > 0:
+                return False
+            live = self._live.get(chat_id)
+            if live is not None and (live.turn_in_flight or len(live.sinks) > 1):
+                return False
+            await self._kill_locked(chat_id, reason=reason)
+            return True
+
     async def _persist_interrupted_message(self, live: LiveSession, *, reason: str, content: str) -> bool:
         """Persist one assistant row for a turn that did not end normally:
         ``tool_calls=[{"interrupted": True, "reason": reason}]`` ahead of the

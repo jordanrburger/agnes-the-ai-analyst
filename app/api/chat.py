@@ -2164,10 +2164,21 @@ async def release_session_runtime(
     message starts a fresh sandbox. Idempotent; 404 for a conversation that is not the caller's.
     """
     _reject_restricted_principal(user, "release a conversation")
-    repo = _get_repo(request)
-    s = repo.get_session(chat_id)
+    s = await asyncio.to_thread(lambda: _get_repo(request).get_session(chat_id))
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    if s.message_count > 0:
+        raise HTTPException(409, detail={"code": "session_active"})
+    mgr = getattr(request.app.state, "chat_manager", None)
+    if mgr is not None and mgr.hosts_session(chat_id):
+        try:
+            released = await mgr.release_idle_conversation(chat_id, reason="user_release")
+        except Exception:
+            logger.exception("release of %s failed", chat_id)
+            raise _teardown_failed("kill_failed", operation="released") from None
+        if not released:
+            raise HTTPException(409, detail={"code": "session_active"})
+        return {"id": chat_id}
     torn_down, why = await _kill_quietly(request, chat_id, reason="user_release", confirm=True)
     if not torn_down:
         raise _teardown_failed(why, operation="released")
