@@ -1853,6 +1853,18 @@
       },
       "ActionDeclaration": {
         "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -1867,6 +1879,42 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "runnable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runnable"
+          },
+          "template_current": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Current"
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PolicyTool"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools"
           }
         },
         "required": [
@@ -1882,6 +1930,17 @@
           "action_id": {
             "title": "Action Id",
             "type": "string"
+          },
+          "action_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Label"
           },
           "agent": {
             "anyOf": [
@@ -4382,6 +4441,97 @@
           "rows"
         ],
         "title": "AdoptionUserTopToolsResponse",
+        "type": "object"
+      },
+      "AgentPostBody": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "new_topic_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Topic Title"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "AgentPostBody",
+        "type": "object"
+      },
+      "AgentPostOut": {
+        "properties": {
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "topic_created": {
+            "title": "Topic Created",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "message_id",
+          "seq",
+          "replayed",
+          "topic_created"
+        ],
+        "title": "AgentPostOut",
         "type": "object"
       },
       "AgentPromptBindingResponse": {
@@ -23250,6 +23400,21 @@
           "mode"
         ],
         "title": "CreateToolRequest",
+        "type": "object"
+      },
+      "CreateTopicBody": {
+        "properties": {
+          "title": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "CreateTopicBody",
         "type": "object"
       },
       "CreateTriggerRequest": {
@@ -52571,6 +52736,71 @@
         "title": "PolicyPreviewRequest",
         "type": "object"
       },
+      "PolicyRule": {
+        "properties": {
+          "argument": {
+            "title": "Argument",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "fixed",
+              "allowed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "values": {
+            "items": {},
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "argument",
+          "kind",
+          "values"
+        ],
+        "title": "PolicyRule",
+        "type": "object"
+      },
+      "PolicyTool": {
+        "properties": {
+          "constraints": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyRule"
+            },
+            "title": "Constraints",
+            "type": "array"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          },
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_id",
+          "tool",
+          "constraints"
+        ],
+        "title": "PolicyTool",
+        "type": "object"
+      },
       "PreferredLanguage": {
         "description": "The caller's preferred language: `cs`, `en`, or null when not set.",
         "properties": {
@@ -52622,6 +52852,19 @@
       },
       "PrepareBody": {
         "properties": {
+          "expected_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version number the reader's page was rendered from; a different head is refused with 409.",
+            "title": "Expected Version"
+          },
           "results": {
             "additionalProperties": {
               "type": "string"
@@ -54553,6 +54796,140 @@
           }
         },
         "title": "QuestionAnswerBody",
+        "type": "object"
+      },
+      "RailConversationOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "title": "Agent Name",
+            "type": "string"
+          },
+          "agent_post_seq": {
+            "title": "Agent Post Seq",
+            "type": "integer"
+          },
+          "agent_slug": {
+            "title": "Agent Slug",
+            "type": "string"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "is_personal_agent": {
+            "title": "Is Personal Agent",
+            "type": "boolean"
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message At"
+          },
+          "read_seq": {
+            "title": "Read Seq",
+            "type": "integer"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/RailTopicOut"
+            },
+            "title": "Topics",
+            "type": "array"
+          },
+          "unread": {
+            "title": "Unread",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "agent_id",
+          "agent_slug",
+          "agent_name",
+          "is_default",
+          "is_personal_agent",
+          "agent_post_seq",
+          "read_seq",
+          "unread"
+        ],
+        "title": "RailConversationOut",
+        "type": "object"
+      },
+      "RailTopicOut": {
+        "properties": {
+          "agent_post_seq": {
+            "title": "Agent Post Seq",
+            "type": "integer"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message At"
+          },
+          "read_seq": {
+            "title": "Read Seq",
+            "type": "integer"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unread": {
+            "title": "Unread",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "agent_post_seq",
+          "read_seq",
+          "unread"
+        ],
+        "title": "RailTopicOut",
         "type": "object"
       },
       "RateRequest": {
@@ -70674,6 +71051,144 @@
         "title": "TestResult",
         "type": "object"
       },
+      "ThreadListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ThreadOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "ThreadListOut",
+        "type": "object"
+      },
+      "ThreadOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_post_seq": {
+            "title": "Agent Post Seq",
+            "type": "integer"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message At"
+          },
+          "message_count": {
+            "title": "Message Count",
+            "type": "integer"
+          },
+          "read_seq": {
+            "title": "Read Seq",
+            "type": "integer"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unread": {
+            "title": "Unread",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "kind",
+          "agent_id",
+          "message_count",
+          "agent_post_seq",
+          "read_seq",
+          "unread"
+        ],
+        "title": "ThreadOut",
+        "type": "object"
+      },
       "TimelineEvent": {
         "properties": {
           "at": {
@@ -75309,6 +75824,36 @@
           }
         },
         "title": "UpdateTableRequest",
+        "type": "object"
+      },
+      "UpdateThreadBody": {
+        "properties": {
+          "closed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "UpdateThreadBody",
         "type": "object"
       },
       "UpdateToolRequest": {
@@ -118184,6 +118729,15 @@
         "parameters": [
           {
             "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
             "name": "run_id",
             "required": true,
             "schema": {
@@ -118247,6 +118801,15 @@
         "description": "Allow or deny the one change a running action asks to make. `delivered` says the decision reached the\nagent's session, not that the agent applied it: poll the run for `resolved` and the final status.",
         "operationId": "answer_action_approval_api_artifacts__artifact_id__action_runs__run_id__approval_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "path",
             "name": "run_id",
@@ -118324,6 +118887,15 @@
         "parameters": [
           {
             "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
             "name": "run_id",
             "required": true,
             "schema": {
@@ -118398,6 +118970,15 @@
         "operationId": "list_actions_api_artifacts__artifact_id__actions_get",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -118453,6 +119034,15 @@
         "description": "Resolve the action's inputs from your own server-held results and show the exact task; nothing runs yet.",
         "operationId": "prepare_action_api_artifacts__artifact_id__actions__action_id__prepare_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "path",
             "name": "action_id",
@@ -153854,6 +154444,132 @@
         ]
       }
     },
+    "/api/v1/agent-conversations": {
+      "get": {
+        "description": "The caller's main conversations, one per agent they can still run, with the unread marker. With agent topics on, each row also lists the agent's open topics and `unread` is true when the main conversation or any open topic has an unread post.",
+        "operationId": "list_agent_conversations_api_v1_agent_conversations_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RailConversationOut"
+                  },
+                  "title": "Response List Agent Conversations Api V1 Agent Conversations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Conversations",
+        "tags": [
+          "agent-conversations"
+        ]
+      }
+    },
+    "/api/v1/agent-posts": {
+      "post": {
+        "description": "Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering.",
+        "operationId": "create_agent_post_api_v1_agent_posts_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPostBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPostOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Agent Post",
+        "tags": [
+          "agent-topics"
+        ]
+      }
+    },
     "/api/v1/agent-runs/attention": {
       "get": {
         "description": "Unacknowledged questions, failures and needs_attention runs across every agent you own.\n\nThe one query behind the rail's attention badge. Scoped to\n`owner_user_id` \u2014 an agent shared TO you surfaces its runs on the\nagent's own page (above), but it is its owner who gets asked about them.",
@@ -154123,6 +154839,219 @@
         "summary": "List Owner Schedules",
         "tags": [
           "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/agent-threads/{session_id}": {
+      "get": {
+        "description": "One of the caller's own threads by id, main conversation or topic; `404 thread_not_found` for any thread that is not theirs.",
+        "operationId": "get_agent_thread_api_v1_agent_threads__session_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Thread",
+        "tags": [
+          "agent-topics"
+        ]
+      },
+      "patch": {
+        "description": "Rename a topic and/or close or reopen it; `409 turn_running` while a turn is running in it, `409 topic_limit_reached` when reopening would pass the open-topic limit, and `409 main_conversation` for the main conversation.",
+        "operationId": "update_agent_thread_api_v1_agent_threads__session_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateThreadBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Agent Thread",
+        "tags": [
+          "agent-topics"
+        ]
+      }
+    },
+    "/api/v1/agent-threads/{session_id}/read": {
+      "post": {
+        "description": "Record that the caller has read the agent's posts in this thread up to `seq`; only ever moves forward.",
+        "operationId": "mark_agent_thread_read_api_v1_agent_threads__session_id__read_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkReadBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Agent Thread Read",
+        "tags": [
+          "agent-topics"
         ]
       }
     },
@@ -155764,6 +156693,117 @@
         ]
       }
     },
+    "/api/v1/agents/{agent_id}/threads": {
+      "get": {
+        "description": "One page of the caller's main conversation and topics with this agent, the main conversation first, then by creation, newest first: `{data, has_more, next_cursor}`. Closed topics only with `include_closed`, or only closed ones with `closed_only`. `limit` is 1 to 200 (default 50); carry `next_cursor` back verbatim as `cursor`.",
+        "operationId": "list_agent_threads_api_v1_agents__agent_id__threads_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_closed",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Closed",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "closed_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Closed Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Threads",
+        "tags": [
+          "agent-topics"
+        ]
+      }
+    },
     "/api/v1/agents/{agent_id}/tokens": {
       "post": {
         "operationId": "create_agent_token_api_v1_agents__agent_id__tokens_post",
@@ -155969,6 +157009,81 @@
         "summary": "Put Tool Approvals",
         "tags": [
           "agent-tool-approvals"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/topics": {
+      "post": {
+        "description": "Open a topic with this agent: `409 topic_limit_reached` when the caller already has the configured number of open topics with it.",
+        "operationId": "create_agent_topic_api_v1_agents__agent_id__topics_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTopicBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Agent Topic",
+        "tags": [
+          "agent-topics"
         ]
       }
     },

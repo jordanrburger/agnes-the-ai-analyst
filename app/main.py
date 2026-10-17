@@ -677,6 +677,7 @@ from app.api.agent_runtime import router as agent_runtime_router
 from app.api.agent_schedules import router as agent_schedules_router
 from app.api.agent_sessions import router as agent_sessions_router
 from app.api.agent_tool_approvals import router as agent_tool_approvals_router
+from app.api.agent_topics import router as agent_topics_router
 from app.api.agent_triggers import public_router as agent_triggers_public_router
 from app.api.agent_triggers import router as agent_triggers_router
 from app.api.agent_voice import router as agent_voice_router
@@ -3744,6 +3745,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_runtime_router)
     app.include_router(agent_sessions_router)
     app.include_router(agent_conversations_router)
+    app.include_router(agent_topics_router)
     app.include_router(agent_delegation_router)
     app.include_router(agent_webhooks_router)
     app.include_router(agent_memory_router)

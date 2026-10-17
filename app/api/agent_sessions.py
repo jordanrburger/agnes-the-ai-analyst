@@ -99,8 +99,8 @@ from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.agent_conversations import (
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
-    is_main_conversation,
-    refuse_main_conversation,
+    is_agent_thread,
+    refuse_agent_thread,
 )
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.manager import (
@@ -484,7 +484,7 @@ def require_session_principal(
         agent = agents_repo().get_by_id(session.agent_id)
         if agent is None or agent.get("deleted_at") is not None:
             raise HTTPException(status_code=404, detail={"code": "session_not_found"})
-        if is_main_conversation(session):
+        if is_agent_thread(session):
             _require_main_conversation_audience(session, agent, user, pat_agent_id)
         elif pat_agent_id is not None:
             if pat_agent_id != agent["id"]:
@@ -931,7 +931,7 @@ async def post_session_message(
 
     sink = StreamingSink(supports_approvals=body.interactive)
     try:
-        if is_main_conversation(principal.session):
+        if is_agent_thread(principal.session):
             await manager.renew_conversation_segment(session_id)
         await manager.attach(session_id, sink)
     except SessionRuntimeUnavailable as exc:
@@ -985,6 +985,8 @@ async def post_session_message(
         reason = str(exc)
         if reason == "agent_access_revoked":
             raise HTTPException(status_code=404, detail={"code": "session_not_found"}) from exc
+        if reason == "topic_closed":
+            raise HTTPException(status_code=409, detail={"code": "topic_closed"}) from exc
         if reason in SENDER_LIMIT_REASONS:
             status = 422 if reason == "message_too_long" else 429
             raise HTTPException(status_code=status, detail={"code": reason}) from exc
@@ -1278,7 +1280,7 @@ async def delete_session(
     session_id: str,
     principal: SessionRuntimePrincipal = Depends(require_session_principal),
 ) -> None:
-    refuse_main_conversation(principal.session)
+    refuse_agent_thread(principal.session)
     manager = get_current_chat_manager()
     if manager is not None:
         await _harvest_before_kill(manager, session_id)

@@ -11,10 +11,12 @@ from app.auth.access import can_access, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
-from app.chat.agent_conversations import conversation_view, require_conversations_enabled
+from app.chat.agent_conversations import conversation_view, require_conversations_enabled, topics_enabled
 from app.chat.manager import get_current_chat_manager
 from app.resource_types import ResourceType
+from src.personal_agent.provisioning import is_personal_agent
 from src.repositories import agent_conversation_repo, agents_repo
+from src.source_access import session_audience
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
 
 router = APIRouter(
@@ -39,6 +41,30 @@ class ConversationOut(BaseModel):
     segment_started_at: datetime | None = None
 
 
+class RailTopicOut(BaseModel):
+    session_id: str
+    title: str | None = None
+    last_message_at: datetime | None = None
+    agent_post_seq: int
+    read_seq: int
+    unread: bool
+    created_by: str | None = None
+
+
+class RailConversationOut(BaseModel):
+    session_id: str
+    agent_id: str
+    agent_slug: str
+    agent_name: str
+    is_default: bool
+    is_personal_agent: bool
+    last_message_at: datetime | None = None
+    agent_post_seq: int
+    read_seq: int
+    unread: bool
+    topics: list[RailTopicOut] = Field(default_factory=list)
+
+
 class EnsuredConversationOut(ConversationOut):
     created: bool
 
@@ -59,6 +85,65 @@ def _conversation_agent(
     if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
     return user, agent
+
+
+def _conversation_caller(
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> dict:
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=403, detail={"code": "agent_runtime_requires_owner_credential"})
+    if agent_id_from_request(request) is not None:
+        raise HTTPException(status_code=403, detail={"code": "agent_pat_not_allowed"})
+    if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
+        raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
+    return user
+
+
+@router.get("/agent-conversations", response_model=list[RailConversationOut])
+def list_agent_conversations(user: dict = Depends(_conversation_caller)) -> list[dict]:
+    """The caller's main conversations, one per agent they can still run, with the unread marker. With agent topics on, each row also lists the agent's open topics and `unread` is true when the main conversation or any open topic has an unread post."""
+    agents = agents_repo()
+    repo = agent_conversation_repo()
+    topics_by_agent: dict[str, list[dict]] = {}
+    if topics_enabled():
+        for topic in repo.list_open_topics_for_user(user["email"]):
+            topics_by_agent.setdefault(topic.agent_id, []).append(
+                {
+                    "session_id": topic.id,
+                    "title": topic.title,
+                    "last_message_at": topic.last_message_at,
+                    "agent_post_seq": topic.thread_agent_post_seq,
+                    "read_seq": topic.thread_read_seq,
+                    "unread": topic.thread_agent_post_seq > topic.thread_read_seq,
+                    "created_by": topic.thread_created_by,
+                }
+            )
+    rows: list[dict] = []
+    for session, unread in repo.list_main_for_user(user["email"]):
+        if session_audience.hidden_under_view_as(session, user):
+            continue
+        agent = agents.get_runnable_by_slug(user["id"], session.agent_id) if session.agent_id else None
+        if agent is None or agent.get("deleted_at") is not None:
+            continue
+        topics = topics_by_agent.get(session.agent_id, [])
+        rows.append(
+            {
+                "session_id": session.id,
+                "agent_id": agent["id"],
+                "agent_slug": agent["slug"],
+                "agent_name": agent["name"],
+                "is_default": bool(agent.get("is_default")),
+                "is_personal_agent": is_personal_agent(agent["id"]),
+                "last_message_at": session.last_message_at,
+                "agent_post_seq": session.thread_agent_post_seq,
+                "read_seq": session.thread_read_seq,
+                "unread": unread or any(topic["unread"] for topic in topics),
+                "topics": topics,
+            }
+        )
+    return rows
 
 
 @router.get("/agents/{agent_id}/conversation", response_model=ConversationOut)

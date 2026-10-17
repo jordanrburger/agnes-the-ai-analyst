@@ -446,6 +446,10 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/sessions/{session_id}/cancel": "agent.session.cancel",
     "POST /api/v1/agents/{agent_id}/conversation": "agent.conversation.ensure",
     "POST /api/v1/agents/{agent_id}/conversation/read": "exempt:noise",
+    "POST /api/v1/agents/{agent_id}/topics": "agent.topic.create",
+    "PATCH /api/v1/agent-threads/{session_id}": "agent.topic.update",
+    "POST /api/v1/agent-threads/{session_id}/read": "exempt:noise",
+    "POST /api/v1/agent-posts": "agent.thread.post",
     "POST /api/v1/sessions/{session_id}/messages": "agent.session.message",
     "POST /api/v1/sessions/{session_id}/approvals/{request_id}": "agent.session.approval",
     "POST /api/v1/sessions/{session_id}/questions/{request_id}": "agent.session.question",
@@ -1552,6 +1556,9 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.agent_sessions --
     "GET /api/v1/sessions/{session_id}": "exempt:self",
     "GET /api/v1/agents/{agent_id}/conversation": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/threads": "exempt:self",
+    "GET /api/v1/agent-threads/{session_id}": "exempt:self",
+    "GET /api/v1/agent-conversations": "exempt:self",
     "GET /api/v1/sessions/{session_id}/artifacts": "exempt:self",
     "GET /api/v1/sessions/{session_id}/artifacts/{artifact_id}": "agent.session.artifact_download",
     # -- app.api.agent_webhooks --
@@ -2429,6 +2436,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/data/{name}/runs/{run_key}": "artifact.read",
     "GET /_pub/p/{share_id}/data/jobs/{job_id}": "exempt:noise",
     "GET /_pub/p/{share_id}/numbers": "artifact.read",
+    "GET /_pub/p/{share_id}/actions/{action_id}": "exempt:noise",
     # The design-system gallery and its machine endpoints are brand
     # presentation, public on the host by design (spec §12).
     "GET /_pub/ds": "exempt:noise",
@@ -2473,6 +2481,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts-access": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
     "GET /artifacts/content-systems": "exempt:ui_support",
+    "GET /artifacts/{artifact_id}/actions/{action_id}": "exempt:ui_support",
     "GET /artifacts/content-systems/{ref:path}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
@@ -2872,6 +2881,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "wallet_access_list": "wallet.access.read",
     "wallet_access_share": "wallet.access.share",
     "wallet_access_usage": "wallet.access.usage.read",
+    "post_to_conversation": "agent.thread.post",
     "apify_search_actors": "wallet.access.call",
     "apify_fetch_actor_details": "wallet.access.call",
     "apify_call_actor": "wallet.access.call",

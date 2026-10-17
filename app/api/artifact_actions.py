@@ -21,10 +21,27 @@ router = APIRouter(tags=["artifacts"], dependencies=[Depends(require_artifacts_e
 _require_read = require_artifact_level("read")
 
 
+class PolicyRule(BaseModel):
+    argument: str
+    kind: Literal["fixed", "allowed"]
+    values: list[Any]
+
+
+class PolicyTool(BaseModel):
+    tool_id: str
+    tool: str
+    source: str | None = None
+    constraints: list[PolicyRule]
+
+
 class ActionDeclaration(BaseModel):
     id: str
     label: str
     inputs: dict[str, str]
+    agent: dict[str, Any] | None = None
+    runnable: bool | None = None
+    template_current: bool | None = None
+    tools: list[PolicyTool] | None = None
 
 
 class ActionsList(BaseModel):
@@ -53,6 +70,7 @@ class ActionRun(BaseModel):
     prepared_expires_at: str | None = None
     payload_withheld: bool | None = None
     approval: dict[str, Any] | None = None
+    action_label: str | None = None
 
 
 class PrepareOut(BaseModel):
@@ -82,6 +100,11 @@ class ApprovalAnswerOut(BaseModel):
 
 
 class PrepareBody(BaseModel):
+    expected_version: int | None = Field(
+        default=None,
+        ge=1,
+        description="The version number the reader's page was rendered from; a different head is refused with 409.",
+    )
     results: dict[str, str] = Field(
         default_factory=dict,
         max_length=16,
@@ -119,15 +142,20 @@ def _gate() -> None:
 
 
 @router.get("/api/artifacts/{artifact_id}/actions", response_model=ActionsList)
-def list_actions(ctx: Any = Depends(_require_read)) -> dict:
+def list_actions(artifact_id: str, ctx: Any = Depends(_require_read)) -> dict:
     """The actions the artifact's head version declares: id, label and the input aliases each needs."""
-    _user, pub, _level = ctx
+    user, pub, _level = ctx
     _gate()
     from src.repositories import artifacts_repo
 
     number = pub.get("head_version")
     version = artifacts_repo().get_version(pub["id"], int(number)) if number else None
-    return {"version": number, "actions": actions.public_view((version or {}).get("actions"))}
+    view = actions.public_view((version or {}).get("actions"))
+    if version and isinstance(user, dict):
+        declared = {a["id"]: a for a in version.get("actions") or []}
+        for entry in view:
+            entry.update(action_runs.describe(version, declared[entry["id"]], user))
+    return {"version": number, "actions": view}
 
 
 @router.post(
@@ -137,6 +165,7 @@ def list_actions(ctx: Any = Depends(_require_read)) -> dict:
     response_model_exclude_unset=True,
 )
 def prepare_action(
+    artifact_id: str,
     action_id: str,
     body: PrepareBody,
     request: Request,
@@ -148,7 +177,7 @@ def prepare_action(
     reader = _person(user, request, what="Preparing a report action is")
     _gate()
     try:
-        out = action_runs.prepare(pub, reader, action_id, body.results, request)
+        out = action_runs.prepare(pub, reader, action_id, body.results, request, body.expected_version)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
@@ -167,6 +196,7 @@ def prepare_action(
     response_model_exclude_unset=True,
 )
 def confirm_action(
+    artifact_id: str,
     run_id: str,
     body: ConfirmBody,
     request: Request,
@@ -194,7 +224,7 @@ def confirm_action(
 @router.get(
     "/api/artifacts/{artifact_id}/action-runs/{run_id}", response_model=ActionRun, response_model_exclude_unset=True
 )
-def action_run_status(run_id: str, request: Request, ctx: Any = Depends(_require_read)) -> dict:
+def action_run_status(artifact_id: str, run_id: str, request: Request, ctx: Any = Depends(_require_read)) -> dict:
     """One action run: its status, external link and, for the reader who confirmed it, the frozen task."""
     user, pub, _level = ctx
     reader = _person(user, request)
@@ -218,6 +248,7 @@ def action_run_status(run_id: str, request: Request, ctx: Any = Depends(_require
     response_model=ApprovalAnswerOut,
 )
 async def answer_action_approval(
+    artifact_id: str,
     run_id: str,
     body: ApprovalAnswerBody,
     request: Request,

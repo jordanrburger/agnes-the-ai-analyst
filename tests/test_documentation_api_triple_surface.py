@@ -916,9 +916,25 @@ _AGENT_CONVERSATION_REASON = (
     "(ensure/read/mark-read). The CLI reaches the ensure route through "
     "`agnes chat <slug>`, which resumes the conversation and streams every "
     "turn over the session routes; the unread marker is a web-rail control "
-    "with no CLI verb. No MCP analogue by design: the conversation is a "
+    "with no CLI verb, and so is the rail listing of the caller's main conversations. No MCP analogue by design: the conversation is a "
     "person-to-agent surface whose turns are an open SSE stream, not a "
     "request/response tool call an MCP client can await"
+)
+_AGENT_TOPIC_REASON = (
+    "agent topics — a person's own topics with an agent (list/create/rename/"
+    "close/reopen/mark-read). The CLI reaches them through `agnes chat topics` "
+    "and `agnes chat topic new|rename|close|reopen`; the unread marker is a "
+    "web-rail control with no CLI verb. No MCP analogue by design: topics are "
+    "a person-to-agent surface next to the conversation, whose turns are an "
+    "open SSE stream"
+)
+_AGENT_POST_REASON = (
+    "the running agent's own posting tool (`post_to_conversation`) — a "
+    "sandbox-internal RPC reachable only by a live turn's own session-scoped "
+    "credential, never a durable credential an analyst holds at a terminal, "
+    "so it has no CLI verb; the same call is the `post_to_conversation` MCP "
+    "tool for session-bound callers (the embedded engine's sessions), and the "
+    "person and agent come from the session, never from the request"
 )
 _AGENT_SESSION_REASON = (
     "agent-as-API multi-turn sessions (agent-api V1b Task 4) — session "
@@ -2583,6 +2599,12 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/sessions": _AGENT_SESSION_REASON,
     "/api/v1/agents/{agent_id}/conversation": _AGENT_CONVERSATION_REASON,
     "/api/v1/agents/{agent_id}/conversation/read": _AGENT_CONVERSATION_REASON,
+    "/api/v1/agents/{agent_id}/threads": _AGENT_TOPIC_REASON,
+    "/api/v1/agents/{agent_id}/topics": _AGENT_TOPIC_REASON,
+    "/api/v1/agent-threads/{session_id}": _AGENT_TOPIC_REASON,
+    "/api/v1/agent-threads/{session_id}/read": _AGENT_TOPIC_REASON,
+    "/api/v1/agent-posts": _AGENT_POST_REASON,
+    "/api/v1/agent-conversations": _AGENT_CONVERSATION_REASON,
     "/api/v1/agents/{slug}/webhooks": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/webhooks/{webhook_id}": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/schedules": _AGENT_SCHEDULES_REASON,

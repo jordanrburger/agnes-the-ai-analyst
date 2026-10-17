@@ -149,6 +149,144 @@
   // cannot matter: chat.js guards the call.
   window.railChatSections = { sync: railSectionsSync };
 
+  const agentsSection = document.getElementById("rail-agents");
+  const agentsList = document.getElementById("agent-conversation-list");
+  if (agentsSection && agentsList) {
+    const REFRESH_MS = 60000;
+
+    let rows = [];
+    let activeSessionId = null;
+    let openHandler = null;
+    let inFlight = null;
+
+    function chatHref(row) {
+      return `/chat?agent=${encodeURIComponent(row.agent_id)}`;
+    }
+
+    function makeRow(row) {
+      const li = document.createElement("li");
+      li.dataset.id = row.session_id;
+      li.dataset.agentId = row.agent_id;
+      if (row.unread) li.classList.add("is-unread");
+      if (row.session_id === activeSessionId) li.classList.add("is-active");
+
+      const link = document.createElement("a");
+      link.className = "cloud-chat-list-link";
+      link.href = chatHref(row);
+      link.title = row.agent_name;
+      link.setAttribute("aria-label", row.unread ? `${row.agent_name}, unread messages` : row.agent_name);
+      if (row.session_id === activeSessionId) link.setAttribute("aria-current", "page");
+
+      const label = document.createElement("span");
+      label.className = "cloud-chat-list-label";
+      label.textContent = row.agent_name;
+      link.appendChild(label);
+
+      if (row.unread) {
+        const dot = document.createElement("span");
+        dot.className = "rail-agent-unread-dot";
+        dot.setAttribute("aria-hidden", "true");
+        link.appendChild(dot);
+      }
+
+      link.addEventListener("click", (event) => {
+        if (!openHandler || event.defaultPrevented) return;
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        openHandler(row);
+      });
+
+      li.appendChild(link);
+      return li;
+    }
+
+    function render() {
+      agentsList.innerHTML = "";
+      for (const row of rows) agentsList.appendChild(makeRow(row));
+      agentsSection.hidden = rows.length === 0;
+      if (window.railChatSections) window.railChatSections.sync();
+      document.dispatchEvent(new CustomEvent("agnes:agent-conversations-updated", { detail: { rows } }));
+    }
+
+    async function reload() {
+      if (inFlight) return inFlight;
+      inFlight = (async () => {
+        try {
+          const r = await fetch("/api/v1/agent-conversations", {
+            credentials: "same-origin",
+            headers: { Accept: "application/json" },
+          });
+          if (!r.ok) return rows;
+          const body = await r.json();
+          rows = Array.isArray(body) ? body : [];
+          render();
+        } catch (_) {
+          return rows;
+        } finally {
+          inFlight = null;
+        }
+        return rows;
+      })();
+      return inFlight;
+    }
+
+    async function markRead(agentId, seq) {
+      const row = rows.find((r) => r.agent_id === agentId);
+      if (row && Number(seq) <= row.read_seq) return;
+      try {
+        const r = await fetch(`/api/v1/agents/${encodeURIComponent(agentId)}/conversation/read`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ seq: Math.max(0, Number(seq) || 0) }),
+        });
+        if (!r.ok) return;
+        const view = await r.json();
+        const current = rows.find((x) => x.agent_id === agentId);
+        if (current) {
+          current.read_seq = view.read_seq;
+          current.agent_post_seq = view.agent_post_seq;
+          current.unread = !!view.unread;
+          render();
+        }
+      } catch (_) {}
+    }
+
+    function markActive(sessionId) {
+      activeSessionId = sessionId || null;
+      for (const li of agentsList.querySelectorAll("li[data-id]")) {
+        const active = li.dataset.id === activeSessionId;
+        li.classList.toggle("is-active", active);
+        const link = li.querySelector(".cloud-chat-list-link");
+        if (!link) continue;
+        if (active) link.setAttribute("aria-current", "page");
+        else link.removeAttribute("aria-current");
+      }
+    }
+
+    function rowForSession(sessionId) {
+      return rows.find((r) => r.session_id === sessionId) || null;
+    }
+
+    window.railAgents = {
+      reload,
+      markRead,
+      markActive,
+      rowForSession,
+      rows: () => rows,
+      onOpen(handler) {
+        openHandler = typeof handler === "function" ? handler : null;
+      },
+    };
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") reload();
+    });
+    window.setInterval(() => {
+      if (document.visibilityState === "visible") reload();
+    }, REFRESH_MS);
+  }
+
   const chatsToggle = document.getElementById("rail-chats-toggle");
   const chatsSection = document.getElementById("rail-chats");
   if (chatsToggle && chatsSection) {
@@ -178,6 +316,8 @@
   // Apply the persisted state before any rows arrive, so a collapsed section
   // never flashes open on load.
   railSectionsSync();
+
+  if (window.railAgents) window.railAgents.reload();
 
   if (document.body.classList.contains("chat-page-body")) return;
 
@@ -423,7 +563,7 @@
       // A retry that succeeds must clear a failed state left over from an
       // earlier attempt — otherwise a transient blip stays on screen forever.
       if (failedEl) failedEl.hidden = true;
-      render(Array.isArray(sessions) ? sessions : []);
+      render(Array.isArray(sessions) ? sessions.filter((s) => !(window.railAgents && s.agent_thread === "main")) : []);
     } catch (_) {
       // TCRD-207 (DES-153): the fetch did NOT complete — a distinct FAILED
       // state, never the EMPTY one. The conversations may well still be

@@ -36,6 +36,8 @@ agnes chat revenue-analyst --new
 Where agent conversations are not turned on, `agnes chat <agent>` opens a new
 session each time, as it always has.
 
+Where your administrator has also turned on topics, you can keep several topics with an agent next to the main conversation, see [Topics with an agent](/documentation/agent-topics).
+
 ## Long conversations
 
 A conversation can run for months. The sandbox the agent works in is renewed
@@ -44,3 +46,32 @@ the next message simply continues on a fresh one, with the recent messages
 restored. Your daily and monthly allowances are not reset by this, and the
 agent's notes about you carry over. Very old details may not be remembered
 exactly, so say again what matters.
+
+## In the web
+
+Your agents with a main conversation appear in an **Agents** section at the top of the conversation list in the navigation, above your chats. Each agent has one row. A bold name with a dot means the agent has written something you have not read yet; opening the row marks it read. On a narrow screen the same rows are at the top of the expanded navigation, and a dot on the menu control tells you something is unread while the navigation is closed. Main conversations are not listed among your chats.
+
+You can reach a conversation from:
+
+- the Agents section in the navigation;
+- the **Chat** button on an agent in [Agents](/agents), which opens your main conversation with that agent;
+- a link of the form `/chat?agent=<agent>`;
+- your artifact agent entry in the account menu, when you have one, which opens its conversation. Its settings stay at [Your artifact agent](/me/personal-agent), which also has an **Open conversation** button, and are linked from the conversation's menu as **Agent settings**.
+
+Open the conversation's menu in the header and choose **Open as a separate chat** to start a fresh chat with the same agent that is listed among your chats. When you open a long conversation you see its latest messages first; scroll up to load earlier ones.
+
+## Your artifact agent writes to you here
+
+If you use the personal artifact agent, what it has to tell you arrives as a
+message in your main conversation with it, instead of as an entry in your
+inbox. A message about a mention or a share, and the daily digest, are posted
+there, with a link to what it is about. Nothing is posted twice: for each
+mention or share you get either your agent's message or the standard
+notification, never both. Messages the agent marks important still reach you
+on Slack or Telegram when you have linked them, and the link in that message
+opens this conversation.
+
+The next time you write to the agent, it is shown what it posted since your
+last message, so you can answer a post without repeating it. When the agent
+finishes a reply while you are not looking at the conversation, the
+conversation counts as unread.

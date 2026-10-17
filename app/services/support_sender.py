@@ -98,6 +98,8 @@ _TIMEOUT_SECONDS = 30.0
 #: than one whose screenshot is missing.
 _SCREENSHOT_GIVE_UP_SECONDS = 900
 
+_IMMEDIATE_SEND_GRACE_SECONDS = 120
+
 #: Backoff after a transient failure. The first retry is quick because most
 #: transient failures are brief; the cap stops a permanently-unreachable
 #: tracker from being retried every tick for ever. Neither number is a
@@ -709,15 +711,6 @@ def _deliver_report(issue_id: str) -> bool:
     path's background task runs after its response and may be beaten to the
     row by a worker tick, and the worker's own queue read is a moment old by
     the time it gets here.
-
-    **These checks NARROW the race; they do not close it.** This is
-    check-then-act — two callers can both pass the read and both POST — and
-    what actually prevents a duplicate ticket is the receiving side keying
-    idempotency on the Agnes id, which answers the second call with a replay.
-    Closing it here would take a guarded claim (one ``UPDATE … WHERE
-    external_key IS NULL … RETURNING``, the way ``resolve()`` settles its own
-    race) and a column to claim into. Worth doing if far-side idempotency
-    ever weakens; not worth a migration while it holds.
 
     The ``cutover_at`` check is repeated here even though
     ``list_pending_reports`` already applies it. The write path does not go
