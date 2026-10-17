@@ -1853,6 +1853,18 @@
       },
       "ActionDeclaration": {
         "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -1867,6 +1879,42 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "runnable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runnable"
+          },
+          "template_current": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Current"
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PolicyTool"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools"
           }
         },
         "required": [
@@ -1883,6 +1931,17 @@
             "title": "Action Id",
             "type": "string"
           },
+          "action_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Label"
+          },
           "agent": {
             "anyOf": [
               {
@@ -1894,6 +1953,18 @@
               }
             ],
             "title": "Agent"
+          },
+          "approval": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval"
           },
           "artifact_id": {
             "title": "Artifact Id",
@@ -4372,6 +4443,97 @@
         "title": "AdoptionUserTopToolsResponse",
         "type": "object"
       },
+      "AgentPostBody": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "new_topic_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Topic Title"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "AgentPostBody",
+        "type": "object"
+      },
+      "AgentPostOut": {
+        "properties": {
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "topic_created": {
+            "title": "Topic Created",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "message_id",
+          "seq",
+          "replayed",
+          "topic_created"
+        ],
+        "title": "AgentPostOut",
+        "type": "object"
+      },
       "AgentPromptBindingResponse": {
         "properties": {
           "agent_id": {
@@ -6348,6 +6510,79 @@
           "mode"
         ],
         "title": "AppliedRequest",
+        "type": "object"
+      },
+      "ApprovalAnswerBody": {
+        "properties": {
+          "approval_id": {
+            "description": "The approval_id the run's pending approval shows.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "allow",
+              "deny"
+            ],
+            "title": "Decision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_id",
+          "decision"
+        ],
+        "title": "ApprovalAnswerBody",
+        "type": "object"
+      },
+      "ApprovalAnswerOut": {
+        "properties": {
+          "approval_id": {
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "allow",
+              "deny"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "delivered": {
+            "title": "Delivered",
+            "type": "boolean"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "resolved": {
+            "title": "Resolved",
+            "type": "boolean"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_id",
+          "decision",
+          "delivered",
+          "state",
+          "resolved"
+        ],
+        "title": "ApprovalAnswerOut",
         "type": "object"
       },
       "ApprovalBlock": {
@@ -15780,40 +16015,202 @@
         "title": "CancelResponse",
         "type": "object"
       },
+      "CaptureBody": {
+        "properties": {
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          }
+        },
+        "title": "CaptureBody",
+        "type": "object"
+      },
+      "CaptureChangeOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "instruction_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instruction Id"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          }
+        },
+        "required": [
+          "status",
+          "action"
+        ],
+        "title": "CaptureChangeOut",
+        "type": "object"
+      },
       "CaptureHealthOut": {
         "properties": {
           "abandoned": {
+            "description": "References on captures abandoned after repeated failures.",
             "title": "Abandoned",
+            "type": "integer"
+          },
+          "abandoned_conversations": {
+            "description": "Conversations whose capture was abandoned.",
+            "title": "Abandoned Conversations",
             "type": "integer"
           },
           "dropped": {
             "additionalProperties": {
               "type": "integer"
             },
+            "description": "References the signal pass dropped, by reason.",
             "title": "Dropped",
             "type": "object"
           },
           "pending": {
+            "description": "References on captures waiting for a retry.",
             "title": "Pending",
             "type": "integer"
           },
+          "pending_conversations": {
+            "description": "Conversations whose capture is waiting for a retry.",
+            "title": "Pending Conversations",
+            "type": "integer"
+          },
+          "questions": {
+            "description": "Missing-knowledge references stored as Open Knowledge Questions.",
+            "title": "Questions",
+            "type": "integer"
+          },
           "refs": {
+            "description": "Knowledge-signal references found in conversations; the sum of every bucket below.",
             "title": "Refs",
             "type": "integer"
           },
           "stored": {
+            "description": "References stored as memory signals.",
             "title": "Stored",
+            "type": "integer"
+          },
+          "untracked": {
+            "description": "References on captures stored before per-reference outcomes were recorded.",
+            "title": "Untracked",
             "type": "integer"
           }
         },
         "required": [
           "refs",
           "stored",
+          "questions",
           "dropped",
           "pending",
-          "abandoned"
+          "abandoned",
+          "untracked",
+          "pending_conversations",
+          "abandoned_conversations"
         ],
         "title": "CaptureHealthOut",
+        "type": "object"
+      },
+      "CaptureOut": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/CaptureChangeOut"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "changes"
+        ],
+        "title": "CaptureOut",
         "type": "object"
       },
       "CatalogParentPackage": {
@@ -17684,6 +18081,947 @@
         "title": "ChainObservation",
         "type": "object"
       },
+      "ChatChannelAddMemberBody": {
+        "properties": {
+          "email": {
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          },
+          "role": {
+            "default": "member",
+            "enum": [
+              "owner",
+              "manager",
+              "member"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "ChatChannelAddMemberBody",
+        "type": "object"
+      },
+      "ChatChannelAdminListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ChatChannelAdminOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ChatChannelAdminListOut",
+        "type": "object"
+      },
+      "ChatChannelAdminOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_user_id": {
+            "title": "Created By User Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sealed_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sealed Reason"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "agent_id",
+          "created_by_user_id",
+          "created_at"
+        ],
+        "title": "ChatChannelAdminOut",
+        "type": "object"
+      },
+      "ChatChannelAllowAgentBody": {
+        "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "allowed"
+        ],
+        "title": "ChatChannelAllowAgentBody",
+        "type": "object"
+      },
+      "ChatChannelAllowAgentOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "channel_count": {
+            "title": "Channel Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent_id",
+          "allowed",
+          "channel_count"
+        ],
+        "title": "ChatChannelAllowAgentOut",
+        "type": "object"
+      },
+      "ChatChannelCreateBody": {
+        "properties": {
+          "agent": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Agent",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "scope": {
+            "items": {
+              "$ref": "#/components/schemas/ChatChannelScopeItemIn"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Scope",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "agent",
+          "scope"
+        ],
+        "title": "ChatChannelCreateBody",
+        "type": "object"
+      },
+      "ChatChannelCreateThreadBody": {
+        "properties": {
+          "title": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "ChatChannelCreateThreadBody",
+        "type": "object"
+      },
+      "ChatChannelListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ChatChannelOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ChatChannelListOut",
+        "type": "object"
+      },
+      "ChatChannelMemberListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ChatChannelMemberOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ChatChannelMemberListOut",
+        "type": "object"
+      },
+      "ChatChannelMemberOut": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "joined_at": {
+            "format": "date-time",
+            "title": "Joined At",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "role",
+          "joined_at"
+        ],
+        "title": "ChatChannelMemberOut",
+        "type": "object"
+      },
+      "ChatChannelMemberRoleBody": {
+        "properties": {
+          "role": {
+            "enum": [
+              "owner",
+              "manager",
+              "member"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "ChatChannelMemberRoleBody",
+        "type": "object"
+      },
+      "ChatChannelMessageListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ChatChannelMessageOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_after_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After Seq"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "ChatChannelMessageListOut",
+        "type": "object"
+      },
+      "ChatChannelMessageOut": {
+        "properties": {
+          "author_kind": {
+            "title": "Author Kind",
+            "type": "string"
+          },
+          "author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Name"
+          },
+          "author_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author User Id"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mentions_agent": {
+            "title": "Mentions Agent",
+            "type": "boolean"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          }
+        },
+        "required": [
+          "id",
+          "thread_id",
+          "seq",
+          "author_kind",
+          "body",
+          "mentions_agent",
+          "created_at"
+        ],
+        "title": "ChatChannelMessageOut",
+        "type": "object"
+      },
+      "ChatChannelOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_user_id": {
+            "title": "Created By User Id",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "member_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Count"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "problems": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ChatChannelProblemOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problems"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "sealed_items": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sealed Items"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "agent_id",
+          "created_by_user_id",
+          "created_at"
+        ],
+        "title": "ChatChannelOut",
+        "type": "object"
+      },
+      "ChatChannelPostMessageBody": {
+        "properties": {
+          "mention_agent": {
+            "default": false,
+            "title": "Mention Agent",
+            "type": "boolean"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "ChatChannelPostMessageBody",
+        "type": "object"
+      },
+      "ChatChannelPostedMessageOut": {
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/ChatChannelMessageOut"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatChannelTurnOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "ChatChannelPostedMessageOut",
+        "type": "object"
+      },
+      "ChatChannelProblemOut": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "reason"
+        ],
+        "title": "ChatChannelProblemOut",
+        "type": "object"
+      },
+      "ChatChannelScopeItemIn": {
+        "properties": {
+          "id": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "data_package",
+              "table",
+              "collection"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "title": "ChatChannelScopeItemIn",
+        "type": "object"
+      },
+      "ChatChannelScopeItemOut": {
+        "properties": {
+          "declared_resource_id": {
+            "title": "Declared Resource Id",
+            "type": "string"
+          },
+          "declared_resource_type": {
+            "title": "Declared Resource Type",
+            "type": "string"
+          },
+          "policy_state": {
+            "title": "Policy State",
+            "type": "string"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "resource_type": {
+            "title": "Resource Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_type",
+          "resource_id",
+          "declared_resource_type",
+          "declared_resource_id",
+          "policy_state"
+        ],
+        "title": "ChatChannelScopeItemOut",
+        "type": "object"
+      },
+      "ChatChannelScopeOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ChatChannelScopeItemOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ChatChannelScopeOut",
+        "type": "object"
+      },
+      "ChatChannelThreadListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ChatChannelThreadOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ChatChannelThreadListOut",
+        "type": "object"
+      },
+      "ChatChannelThreadOut": {
+        "properties": {
+          "channel_id": {
+            "title": "Channel Id",
+            "type": "string"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message At"
+          },
+          "message_count": {
+            "title": "Message Count",
+            "type": "integer"
+          },
+          "started_by_user_id": {
+            "title": "Started By User Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatChannelTurnOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "channel_id",
+          "title",
+          "started_by_user_id",
+          "message_count",
+          "created_at"
+        ],
+        "title": "ChatChannelThreadOut",
+        "type": "object"
+      },
+      "ChatChannelTurnOut": {
+        "properties": {
+          "actor_user_id": {
+            "title": "Actor User Id",
+            "type": "string"
+          },
+          "channel_id": {
+            "title": "Channel Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "refusal_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal Code"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "thread_id",
+          "channel_id",
+          "kind",
+          "status",
+          "actor_user_id",
+          "created_at"
+        ],
+        "title": "ChatChannelTurnOut",
+        "type": "object"
+      },
+      "ChatChannelUpdateBody": {
+        "properties": {
+          "archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "ChatChannelUpdateBody",
+        "type": "object"
+      },
+      "ChatChannelUpdateThreadBody": {
+        "properties": {
+          "closed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "ChatChannelUpdateThreadBody",
+        "type": "object"
+      },
       "ChatCounts": {
         "properties": {
           "active": {
@@ -19402,6 +20740,102 @@
           "status"
         ],
         "title": "CommentStatusUpdate",
+        "type": "object"
+      },
+      "CompanyDecisionBundleEntry": {
+        "properties": {
+          "decided_at": {
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decided_by_name": {
+            "title": "Decided By Name",
+            "type": "string"
+          },
+          "domain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
+          },
+          "domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "review_overdue": {
+            "title": "Review Overdue",
+            "type": "boolean"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "statement",
+          "domain_id",
+          "domain",
+          "decided_by_name",
+          "decided_at",
+          "review_overdue"
+        ],
+        "title": "CompanyDecisionBundleEntry",
+        "type": "object"
+      },
+      "CompanyDecisionBundleOut": {
+        "properties": {
+          "budget_tokens": {
+            "title": "Budget Tokens",
+            "type": "integer"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyDecisionBundleEntry"
+            },
+            "title": "Decisions",
+            "type": "array"
+          },
+          "index": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyDecisionRef"
+            },
+            "title": "Index",
+            "type": "array"
+          },
+          "unlisted": {
+            "title": "Unlisted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decisions",
+          "index",
+          "unlisted",
+          "budget_tokens"
+        ],
+        "title": "CompanyDecisionBundleOut",
         "type": "object"
       },
       "CompanyDecisionIn": {
@@ -23165,6 +24599,21 @@
           "mode"
         ],
         "title": "CreateToolRequest",
+        "type": "object"
+      },
+      "CreateTopicBody": {
+        "properties": {
+          "title": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "CreateTopicBody",
         "type": "object"
       },
       "CreateTriggerRequest": {
@@ -37182,6 +38631,72 @@
         "title": "InstructionArtifactResponse",
         "type": "object"
       },
+      "InstructionBody": {
+        "properties": {
+          "text": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "InstructionBody",
+        "type": "object"
+      },
+      "InstructionEditBody": {
+        "properties": {
+          "expected_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The revision the edit was made against. `409 revision_superseded` when the instruction changed since.",
+            "title": "Expected Revision Id"
+          },
+          "source_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The message of that chat the instruction came from.",
+            "title": "Source Message Id"
+          },
+          "source_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chat the edit was made from, with `source_message_id`.",
+            "title": "Source Session Id"
+          },
+          "text": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "InstructionEditBody",
+        "type": "object"
+      },
       "InstructionEditor": {
         "description": "A person or group who can change the agent's behaviour by editing its instruction artifact.",
         "properties": {
@@ -37204,6 +38719,95 @@
           "name"
         ],
         "title": "InstructionEditor",
+        "type": "object"
+      },
+      "InstructionListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/InstructionOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "is_agent_owner": {
+            "title": "Is Agent Owner",
+            "type": "boolean"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/LimitsOut"
+          },
+          "shared_with_you": {
+            "items": {
+              "$ref": "#/components/schemas/SharedWithYouOut"
+            },
+            "title": "Shared With You",
+            "type": "array"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "shared_with_you",
+          "limits",
+          "is_agent_owner"
+        ],
+        "title": "InstructionListOut",
+        "type": "object"
+      },
+      "InstructionOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "shared": {
+            "title": "Shared",
+            "type": "boolean"
+          },
+          "shared_outdated": {
+            "title": "Shared Outdated",
+            "type": "boolean"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "revision_id",
+          "source",
+          "shared",
+          "shared_outdated",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "InstructionOut",
         "type": "object"
       },
       "IntrospectedTool": {
@@ -39602,6 +41206,34 @@
           "items"
         ],
         "title": "LibraryPreviewSection",
+        "type": "object"
+      },
+      "LimitsOut": {
+        "properties": {
+          "chars": {
+            "title": "Chars",
+            "type": "integer"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "max_chars": {
+            "title": "Max Chars",
+            "type": "integer"
+          },
+          "max_count": {
+            "title": "Max Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_count",
+          "max_chars",
+          "count",
+          "chars"
+        ],
+        "title": "LimitsOut",
         "type": "object"
       },
       "LinkedProjectionSummary": {
@@ -51843,6 +53475,9 @@
             },
             "title": "Stages",
             "type": "array"
+          },
+          "unbacked_evidence": {
+            "$ref": "#/components/schemas/UnbackedEvidenceOut"
           }
         },
         "required": [
@@ -51855,7 +53490,8 @@
           "judgement",
           "embeddings",
           "kai",
-          "captures"
+          "captures",
+          "unbacked_evidence"
         ],
         "title": "PipelineOut",
         "type": "object"
@@ -52563,6 +54199,71 @@
         "title": "PolicyPreviewRequest",
         "type": "object"
       },
+      "PolicyRule": {
+        "properties": {
+          "argument": {
+            "title": "Argument",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "fixed",
+              "allowed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "values": {
+            "items": {},
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "argument",
+          "kind",
+          "values"
+        ],
+        "title": "PolicyRule",
+        "type": "object"
+      },
+      "PolicyTool": {
+        "properties": {
+          "constraints": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyRule"
+            },
+            "title": "Constraints",
+            "type": "array"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          },
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_id",
+          "tool",
+          "constraints"
+        ],
+        "title": "PolicyTool",
+        "type": "object"
+      },
       "PreferredLanguage": {
         "description": "The caller's preferred language: `cs`, `en`, or null when not set.",
         "properties": {
@@ -52614,6 +54315,19 @@
       },
       "PrepareBody": {
         "properties": {
+          "expected_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version number the reader's page was rendered from; a different head is refused with 409.",
+            "title": "Expected Version"
+          },
           "results": {
             "additionalProperties": {
               "type": "string"
@@ -54547,6 +56261,140 @@
         "title": "QuestionAnswerBody",
         "type": "object"
       },
+      "RailConversationOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "title": "Agent Name",
+            "type": "string"
+          },
+          "agent_post_seq": {
+            "title": "Agent Post Seq",
+            "type": "integer"
+          },
+          "agent_slug": {
+            "title": "Agent Slug",
+            "type": "string"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "is_personal_agent": {
+            "title": "Is Personal Agent",
+            "type": "boolean"
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message At"
+          },
+          "read_seq": {
+            "title": "Read Seq",
+            "type": "integer"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/RailTopicOut"
+            },
+            "title": "Topics",
+            "type": "array"
+          },
+          "unread": {
+            "title": "Unread",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "agent_id",
+          "agent_slug",
+          "agent_name",
+          "is_default",
+          "is_personal_agent",
+          "agent_post_seq",
+          "read_seq",
+          "unread"
+        ],
+        "title": "RailConversationOut",
+        "type": "object"
+      },
+      "RailTopicOut": {
+        "properties": {
+          "agent_post_seq": {
+            "title": "Agent Post Seq",
+            "type": "integer"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message At"
+          },
+          "read_seq": {
+            "title": "Read Seq",
+            "type": "integer"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unread": {
+            "title": "Unread",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "agent_post_seq",
+          "read_seq",
+          "unread"
+        ],
+        "title": "RailTopicOut",
+        "type": "object"
+      },
       "RateRequest": {
         "properties": {
           "vote": {
@@ -56108,6 +57956,29 @@
           "content"
         ],
         "title": "RememberBody",
+        "type": "object"
+      },
+      "RemovedOut": {
+        "properties": {
+          "instruction_id": {
+            "title": "Instruction Id",
+            "type": "string"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instruction_id",
+          "revision_id",
+          "text"
+        ],
+        "title": "RemovedOut",
         "type": "object"
       },
       "RenameSessionBody": {
@@ -65861,6 +67732,24 @@
         "title": "ShareUserOut",
         "type": "object"
       },
+      "SharedWithYouOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "title": "SharedWithYouOut",
+        "type": "object"
+      },
       "SharingBody": {
         "properties": {
           "sharing": {
@@ -70672,6 +72561,144 @@
         "title": "TestResult",
         "type": "object"
       },
+      "ThreadListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ThreadOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "ThreadListOut",
+        "type": "object"
+      },
+      "ThreadOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_post_seq": {
+            "title": "Agent Post Seq",
+            "type": "integer"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message At"
+          },
+          "message_count": {
+            "title": "Message Count",
+            "type": "integer"
+          },
+          "read_seq": {
+            "title": "Read Seq",
+            "type": "integer"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unread": {
+            "title": "Unread",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "kind",
+          "agent_id",
+          "message_count",
+          "agent_post_seq",
+          "read_seq",
+          "unread"
+        ],
+        "title": "ThreadOut",
+        "type": "object"
+      },
       "TimelineEvent": {
         "properties": {
           "at": {
@@ -73803,6 +75830,85 @@
         "title": "UiPreviewSummary",
         "type": "object"
       },
+      "UnbackedEvidenceOut": {
+        "properties": {
+          "count": {
+            "description": "Open memory proposals with live signal evidence that no stored signal of its conversation backs.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "proposals": {
+            "description": "The oldest of those proposals, at most 100.",
+            "items": {
+              "$ref": "#/components/schemas/UnbackedProposalOut"
+            },
+            "title": "Proposals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "proposals"
+        ],
+        "title": "UnbackedEvidenceOut",
+        "type": "object"
+      },
+      "UnbackedProposalOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "subject",
+          "status"
+        ],
+        "title": "UnbackedProposalOut",
+        "type": "object"
+      },
+      "UndoOut": {
+        "properties": {
+          "instruction_id": {
+            "title": "Instruction Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "removed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "instruction_id",
+          "status"
+        ],
+        "title": "UndoOut",
+        "type": "object"
+      },
       "UnfreezeBody": {
         "properties": {
           "reason": {
@@ -75307,6 +77413,36 @@
           }
         },
         "title": "UpdateTableRequest",
+        "type": "object"
+      },
+      "UpdateThreadBody": {
+        "properties": {
+          "closed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "UpdateThreadBody",
         "type": "object"
       },
       "UpdateToolRequest": {
@@ -86545,6 +88681,205 @@
         "summary": "Assign Certified Query Owner",
         "tags": [
           "certified-queries"
+        ]
+      }
+    },
+    "/api/admin/chat-channels": {
+      "get": {
+        "description": "Every channel on the instance (admins), without any of its content.",
+        "operationId": "admin_list_channels_api_admin_chat_channels_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Archived",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelAdminListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin List Channels",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
+    "/api/admin/chat-channels/{channel_id}": {
+      "delete": {
+        "description": "Erase a channel for good (admins): threads, messages, the agent's seats, turns and scope.",
+        "operationId": "admin_delete_channel_api_admin_chat_channels__channel_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Delete Channel",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
+    "/api/admin/chat-channels/{channel_id}/archive": {
+      "post": {
+        "description": "Archive a channel (admins): it becomes read-only and its running turn is cancelled.",
+        "operationId": "admin_archive_channel_api_admin_chat_channels__channel_id__archive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelAdminOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Archive Channel",
+        "tags": [
+          "chat-channels"
         ]
       }
     },
@@ -118182,6 +120517,15 @@
         "parameters": [
           {
             "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
             "name": "run_id",
             "required": true,
             "schema": {
@@ -118240,11 +120584,104 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}/approval": {
+      "post": {
+        "description": "Allow or deny the one change a running action asks to make. `delivered` says the decision reached the\nagent's session, not that the agent applied it: poll the run for `resolved` and the final status.",
+        "operationId": "answer_action_approval_api_artifacts__artifact_id__action_runs__run_id__approval_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalAnswerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalAnswerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Action Approval",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": {
       "post": {
         "description": "Confirm a prepared action: reserves the run once and starts the pinned agent's session. A repeated confirm\nreturns the same run.",
         "operationId": "confirm_action_api_artifacts__artifact_id__action_runs__run_id__confirm_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "path",
             "name": "run_id",
@@ -118321,6 +120758,15 @@
         "operationId": "list_actions_api_artifacts__artifact_id__actions_get",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -118376,6 +120822,15 @@
         "description": "Resolve the action's inputs from your own server-held results and show the exact task; nothing runs yet.",
         "operationId": "prepare_action_api_artifacts__artifact_id__actions__action_id__prepare_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "path",
             "name": "action_id",
@@ -131893,6 +134348,62 @@
         ]
       }
     },
+    "/api/decisions/bundle": {
+      "get": {
+        "description": "The active company decisions delivered to the caller's agents: full entries within the token budget, then an index.\n\nWhat `agnes pull` writes to `.claude/rules/km_decisions.md`. Empty while the Postgres app-state backend is not in use.",
+        "operationId": "get_decision_bundle_api_decisions_bundle_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyDecisionBundleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Decision Bundle",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
     "/api/decisions/{decision_id}": {
       "get": {
         "description": "Read one company decision. A decision you cannot see answers 404.\n\nAn agent or connector credential sees active decisions only, whatever its person could see.",
@@ -135716,7 +138227,7 @@
     },
     "/api/knowledge/search": {
       "get": {
-        "description": "One query across documents, the knowledge base, and the table catalog.\n\nResults are typed (``chunk | knowledge | table | metric | glossary | plugin``); table hits carry a\npivot hint (query via SQL) instead of rows. Everything is filtered to the\ncaller's grants, fail-closed per source.\n\n``retrieval`` (``hybrid | lexical_only``) labels the chunk engine's mode:\n``lexical_only`` means the embeddings extra is absent and document chunks\nwere ranked without semantic scoring (#898). Knowledge and table hits are\nlexical by design and unaffected.\n\nAn empty result carries ``searched_collections``, ``searched_tables`` and a\n``hint``, for the same reason ``/api/collections/search`` does: a bare\n``[]`` cannot be told apart from \"you may see nothing\", and an agent handed\nthat ambiguity picks the scarier reading and reports an access problem the\ncaller does not have. This is the *combined* leg, so the counts are what\nmake the difference checkable \u2014 an all-empty fan-out is a grant question,\nanything reachable is a wording one. The glossary is excluded from that\njudgement on purpose: it has no RBAC, so it runs for everyone and its\npresence would make every caller look like they had access.\n\nThe chunk leg is bounded the same way ``/api/collections/search`` is\n(``min(knowledge.retrieval.max_candidate_chunks, collections.\nsearch_max_chunks)``; a hit bound surfaces as the additive\n``candidates_capped: true``), but a failure or an over-broad query\nthere (#2151) degrades that ONE leg to empty rather than failing this\ncombined endpoint outright: the response then carries ``degraded:\n{\"chunk\": \"search_unavailable\"}`` and a ``degraded_note``, while\nknowledge/table/metric/glossary hits still answer normally.",
+        "description": "One query across documents, the knowledge base, and the table catalog.\n\nResults are typed (``chunk | knowledge | decision | table | metric | glossary | plugin``); a ``decision`` hit is a\nbinding company decision, and the full record is read with ``GET /api/decisions/{id}``. Table hits carry a\npivot hint (query via SQL) instead of rows. Everything is filtered to the\ncaller's grants, fail-closed per source.\n\n``retrieval`` (``hybrid | lexical_only``) labels the chunk engine's mode:\n``lexical_only`` means the embeddings extra is absent and document chunks\nwere ranked without semantic scoring (#898). Knowledge and table hits are\nlexical by design and unaffected.\n\nAn empty result carries ``searched_collections``, ``searched_tables`` and a\n``hint``, for the same reason ``/api/collections/search`` does: a bare\n``[]`` cannot be told apart from \"you may see nothing\", and an agent handed\nthat ambiguity picks the scarier reading and reports an access problem the\ncaller does not have. This is the *combined* leg, so the counts are what\nmake the difference checkable \u2014 an all-empty fan-out is a grant question,\nanything reachable is a wording one. The glossary is excluded from that\njudgement on purpose: it has no RBAC, so it runs for everyone and its\npresence would make every caller look like they had access.\n\nThe chunk leg is bounded the same way ``/api/collections/search`` is\n(``min(knowledge.retrieval.max_candidate_chunks, collections.\nsearch_max_chunks)``; a hit bound surfaces as the additive\n``candidates_capped: true``), but a failure or an over-broad query\nthere (#2151) degrades that ONE leg to empty rather than failing this\ncombined endpoint outright: the response then carries ``degraded:\n{\"chunk\": \"search_unavailable\"}`` and a ``degraded_note``, while\nknowledge/table/metric/glossary hits still answer normally.",
         "operationId": "knowledge_search_api_knowledge_search_get",
         "parameters": [
           {
@@ -143599,7 +146110,7 @@
     },
     "/api/memory/pipeline": {
       "get": {
-        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored (with drop reasons, pending and abandoned captures), how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
+        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
         "operationId": "memory_pipeline_api_memory_pipeline_get",
         "parameters": [
           {
@@ -153777,6 +156288,132 @@
         ]
       }
     },
+    "/api/v1/agent-conversations": {
+      "get": {
+        "description": "The caller's main conversations, one per agent they can still run, with the unread marker. With agent topics on, each row also lists the agent's open topics and `unread` is true when the main conversation or any open topic has an unread post.",
+        "operationId": "list_agent_conversations_api_v1_agent_conversations_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RailConversationOut"
+                  },
+                  "title": "Response List Agent Conversations Api V1 Agent Conversations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Conversations",
+        "tags": [
+          "agent-conversations"
+        ]
+      }
+    },
+    "/api/v1/agent-posts": {
+      "post": {
+        "description": "Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering.",
+        "operationId": "create_agent_post_api_v1_agent_posts_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPostBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPostOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Agent Post",
+        "tags": [
+          "agent-topics"
+        ]
+      }
+    },
     "/api/v1/agent-runs/attention": {
       "get": {
         "description": "Unacknowledged questions, failures and needs_attention runs across every agent you own.\n\nThe one query behind the rail's attention badge. Scoped to\n`owner_user_id` \u2014 an agent shared TO you surfaces its runs on the\nagent's own page (above), but it is its owner who gets asked about them.",
@@ -154046,6 +156683,219 @@
         "summary": "List Owner Schedules",
         "tags": [
           "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/agent-threads/{session_id}": {
+      "get": {
+        "description": "One of the caller's own threads by id, main conversation or topic; `404 thread_not_found` for any thread that is not theirs.",
+        "operationId": "get_agent_thread_api_v1_agent_threads__session_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Thread",
+        "tags": [
+          "agent-topics"
+        ]
+      },
+      "patch": {
+        "description": "Rename a topic and/or close or reopen it; `409 turn_running` while a turn is running in it, `409 topic_limit_reached` when reopening would pass the open-topic limit, and `409 main_conversation` for the main conversation.",
+        "operationId": "update_agent_thread_api_v1_agent_threads__session_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateThreadBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Agent Thread",
+        "tags": [
+          "agent-topics"
+        ]
+      }
+    },
+    "/api/v1/agent-threads/{session_id}/read": {
+      "post": {
+        "description": "Record that the caller has read the agent's posts in this thread up to `seq`; only ever moves forward.",
+        "operationId": "mark_agent_thread_read_api_v1_agent_threads__session_id__read_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkReadBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Agent Thread Read",
+        "tags": [
+          "agent-topics"
         ]
       }
     },
@@ -155687,6 +158537,624 @@
         ]
       }
     },
+    "/api/v1/agents/{agent_id}/standing-instruction-revisions/{revision_id}/undo": {
+      "post": {
+        "description": "Undo one change to the caller's standing instructions: an addition is removed, an edit is reverted, a removal is restored. `409 undo_superseded` when a later change exists and `409 already_undone` when it was undone before.",
+        "operationId": "undo_standing_instruction_api_v1_agents__agent_id__standing_instruction_revisions__revision_id__undo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "title": "Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Standing Instruction",
+        "tags": [
+          "standing-instructions"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/standing-instructions": {
+      "get": {
+        "description": "The caller's own standing instructions for this agent, with the limits they live under and, when the caller is not the agent's owner, the ones the owner shared with everyone who uses it. Another person's instructions are never listed.",
+        "operationId": "list_standing_instructions_api_v1_agents__agent_id__standing_instructions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstructionListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Standing Instructions",
+        "tags": [
+          "standing-instructions"
+        ]
+      },
+      "post": {
+        "description": "Add a standing instruction for the caller on this agent, in the caller's own words. `409 too_many_instructions` and `409 instructions_too_long` when the limits are reached.",
+        "operationId": "add_standing_instruction_api_v1_agents__agent_id__standing_instructions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstructionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstructionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Standing Instruction",
+        "tags": [
+          "standing-instructions"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}": {
+      "delete": {
+        "description": "Remove one of the caller's standing instructions. The answer names the revision to undo the removal with.",
+        "operationId": "remove_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instruction_id",
+            "required": true,
+            "schema": {
+              "title": "Instruction Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemovedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Standing Instruction",
+        "tags": [
+          "standing-instructions"
+        ]
+      },
+      "patch": {
+        "description": "Replace the text of one of the caller's standing instructions; the earlier text stays in its history. `404 instruction_not_found` for an instruction that is not the caller's.",
+        "operationId": "edit_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instruction_id",
+            "required": true,
+            "schema": {
+              "title": "Instruction Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstructionEditBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstructionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Standing Instruction",
+        "tags": [
+          "standing-instructions"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}/sharing": {
+      "delete": {
+        "description": "Stop sharing one of the agent owner's instructions.",
+        "operationId": "unshare_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__sharing_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instruction_id",
+            "required": true,
+            "schema": {
+              "title": "Instruction Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unshare Standing Instruction",
+        "tags": [
+          "standing-instructions"
+        ]
+      },
+      "put": {
+        "description": "Share the agent owner's own instruction, in its current wording, with everyone who uses the agent. A later edit is not shared until it is shared again. `403 only_the_agent_owner_shares` for anyone else.",
+        "operationId": "share_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__sharing_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instruction_id",
+            "required": true,
+            "schema": {
+              "title": "Instruction Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstructionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Share Standing Instruction",
+        "tags": [
+          "standing-instructions"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/threads": {
+      "get": {
+        "description": "One page of the caller's main conversation and topics with this agent, the main conversation first, then by creation, newest first: `{data, has_more, next_cursor}`. Closed topics only with `include_closed`, or only closed ones with `closed_only`. `limit` is 1 to 200 (default 50); carry `next_cursor` back verbatim as `cursor`.",
+        "operationId": "list_agent_threads_api_v1_agents__agent_id__threads_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_closed",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Closed",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "closed_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Closed Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Threads",
+        "tags": [
+          "agent-topics"
+        ]
+      }
+    },
     "/api/v1/agents/{agent_id}/tokens": {
       "post": {
         "operationId": "create_agent_token_api_v1_agents__agent_id__tokens_post",
@@ -155895,6 +159363,81 @@
         ]
       }
     },
+    "/api/v1/agents/{agent_id}/topics": {
+      "post": {
+        "description": "Open a topic with this agent: `409 topic_limit_reached` when the caller already has the configured number of open topics with it.",
+        "operationId": "create_agent_topic_api_v1_agents__agent_id__topics_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTopicBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Agent Topic",
+        "tags": [
+          "agent-topics"
+        ]
+      }
+    },
     "/api/v1/agents/{agent_id}/voice-settings": {
       "get": {
         "description": "The agent's call settings and this month's call usage (owner or admin).",
@@ -156033,6 +159576,144 @@
         "summary": "Put Voice Settings",
         "tags": [
           "voice"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_slug}/allow-in-channels": {
+      "get": {
+        "description": "Whether the agent's owner allows it to take part in Chat Channels, and in how many open channels it sits.",
+        "operationId": "get_allow_in_channels_api_v1_agents__agent_slug__allow_in_channels_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_slug",
+            "required": true,
+            "schema": {
+              "title": "Agent Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelAllowAgentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Allow In Channels",
+        "tags": [
+          "chat-channels"
+        ]
+      },
+      "put": {
+        "description": "Allow or stop allowing the agent in Chat Channels (the agent's owner). Allowing permits use in shared context and on members' budgets; withdrawing it cancels the agent's running channel turns at once and pauses every channel it sits in.",
+        "operationId": "put_allow_in_channels_api_v1_agents__agent_slug__allow_in_channels_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_slug",
+            "required": true,
+            "schema": {
+              "title": "Agent Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatChannelAllowAgentBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelAllowAgentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Allow In Channels",
+        "tags": [
+          "chat-channels"
         ]
       }
     },
@@ -158016,6 +161697,1256 @@
         ]
       }
     },
+    "/api/v1/chat-channel-threads/{thread_id}": {
+      "get": {
+        "description": "One thread with its running turn, if any (a contentless working state: the answer appears as a message once it is finished and checked).",
+        "operationId": "get_thread_api_v1_chat_channel_threads__thread_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelThreadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Thread",
+        "tags": [
+          "chat-channels"
+        ]
+      },
+      "patch": {
+        "description": "Rename, close or reopen a thread (any member). `409 turn_running` while the agent is answering in it, `409 thread_limit_reached` when reopening would pass the open-thread limit.",
+        "operationId": "update_thread_api_v1_chat_channel_threads__thread_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatChannelUpdateThreadBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelThreadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Thread",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
+    "/api/v1/chat-channel-threads/{thread_id}/messages": {
+      "get": {
+        "description": "One page of the thread's messages in order, after `after_seq`. The agent's answers are the messages whose `author_kind` is `agent`; `system` messages are typed notes (`turn_failed:<code>`, `answer_withheld:<code>`) that carry no content. `limit` is 1 to 200.",
+        "operationId": "list_messages_api_v1_chat_channel_threads__thread_id__messages_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after_seq",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "After Seq",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelMessageListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Messages",
+        "tags": [
+          "chat-channels"
+        ]
+      },
+      "post": {
+        "description": "Post a message as the caller. A message that @mentions the channel's agent (`@<agent-slug>`, or `mention_agent`) starts one agent turn when the caller may run the agent; the answer appears as a later message of the thread once it is finished and has been checked against the current members. The message is stored whatever happens to the turn: `409 channel_thread_busy` while the agent is answering, `403 mention_requires_agent_access` for a member who may not run the agent, `409 channel_scope_not_shared` / `channel_sealed` while the channel is blocked or sealed, `429 concurrency_cap`, `503 chat_disabled` on a process that cannot run agents. Each refusal carries the stored `message`.",
+        "operationId": "post_message_api_v1_chat_channel_threads__thread_id__messages_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatChannelPostMessageBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelPostedMessageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Message",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
+    "/api/v1/chat-channel-turns/{turn_id}": {
+      "get": {
+        "description": "One agent turn: its status (`running`, `done`, `failed`, `cancelled`, `refused`), who started it and, when it did not finish, the typed reason. Never any content.",
+        "operationId": "get_turn_api_v1_chat_channel_turns__turn_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "title": "Turn Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelTurnOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Turn",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
+    "/api/v1/chat-channel-turns/{turn_id}/stop": {
+      "post": {
+        "description": "Stop a running turn (the person who started it, owners and managers). Nothing it produced is published.",
+        "operationId": "stop_turn_api_v1_chat_channel_turns__turn_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "title": "Turn Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelTurnOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Turn",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
+    "/api/v1/chat-channels": {
+      "get": {
+        "description": "The channels the caller is a member of, newest first. Archived channels only with `include_archived`.",
+        "operationId": "list_channels_api_v1_chat_channels_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Archived",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Channels",
+        "tags": [
+          "chat-channels"
+        ]
+      },
+      "post": {
+        "description": "Create a channel with one shared agent and a fixed data scope. The caller becomes its owner. The agent must be runnable by the caller and its owner must allow channels (`403 agent_not_allowed_in_channels`). The scope (data packages, tables, collections) is expanded once into concrete items; every item must be reachable by the caller and the agent, and none may carry a row-level policy or per-document access (`422 scope_item_restricted`).",
+        "operationId": "create_channel_api_v1_chat_channels_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatChannelCreateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Channel",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
+    "/api/v1/chat-channels/{channel_id}": {
+      "delete": {
+        "description": "Erase a channel for good: threads, messages, the agent's seats, turns and scope (owners only).",
+        "operationId": "delete_channel_api_v1_chat_channels__channel_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Channel",
+        "tags": [
+          "chat-channels"
+        ]
+      },
+      "get": {
+        "description": "One channel the caller belongs to with its live status: `open`, `blocked` (a member lost part of the data, the agent is paused), `sealed` (a row-level policy or per-document access was added to a scope item, history is hidden), `agent_unavailable` or `archived`. Owners and managers also see who and which item; members see the status only.",
+        "operationId": "get_channel_api_v1_chat_channels__channel_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Channel",
+        "tags": [
+          "chat-channels"
+        ]
+      },
+      "patch": {
+        "description": "Rename a channel, change its description or archive it (owners and managers). Archiving is final: the channel becomes read-only and its running turn is cancelled.",
+        "operationId": "update_channel_api_v1_chat_channels__channel_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatChannelUpdateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Channel",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
+    "/api/v1/chat-channels/{channel_id}/members": {
+      "get": {
+        "description": "The channel's current members with their roles.",
+        "operationId": "list_members_api_v1_chat_channels__channel_id__members_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelMemberListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Members",
+        "tags": [
+          "chat-channels"
+        ]
+      },
+      "post": {
+        "description": "Add one person by email (owners and managers; only owners add owners). The person must exist, be active, hold chat access and reach every item of the channel's scope now: `422 member_lacks_scope` names the missing items, `422 member_lacks_chat` and `422 user_not_found` say why not. `409 member_limit_reached` at the configured maximum.",
+        "operationId": "add_member_api_v1_chat_channels__channel_id__members_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatChannelAddMemberBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelMemberOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Member",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
+    "/api/v1/chat-channels/{channel_id}/members/{member_user_id}": {
+      "delete": {
+        "description": "Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. `409 last_owner` when the last owner would go.",
+        "operationId": "remove_member_api_v1_chat_channels__channel_id__members__member_user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "member_user_id",
+            "required": true,
+            "schema": {
+              "title": "Member User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Member",
+        "tags": [
+          "chat-channels"
+        ]
+      },
+      "patch": {
+        "description": "Change a member's role (owners only). `409 last_owner` when it would leave the channel without an owner.",
+        "operationId": "set_member_role_api_v1_chat_channels__channel_id__members__member_user_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "member_user_id",
+            "required": true,
+            "schema": {
+              "title": "Member User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatChannelMemberRoleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelMemberOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Member Role",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
+    "/api/v1/chat-channels/{channel_id}/scope": {
+      "get": {
+        "description": "The channel's fixed concrete scope: the tables and collections its agent may use, with the item each came from.",
+        "operationId": "get_scope_api_v1_chat_channels__channel_id__scope_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelScopeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Scope",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
+    "/api/v1/chat-channels/{channel_id}/threads": {
+      "get": {
+        "description": "The channel's threads, most recently active first. Closed threads only with `include_closed`.",
+        "operationId": "list_threads_api_v1_chat_channels__channel_id__threads_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_closed",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Closed",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelThreadListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Threads",
+        "tags": [
+          "chat-channels"
+        ]
+      },
+      "post": {
+        "description": "Open a thread in the channel (any member). `409 thread_limit_reached` at the configured number of open threads.",
+        "operationId": "create_thread_api_v1_chat_channels__channel_id__threads_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatChannelCreateThreadBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelThreadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Thread",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
     "/api/v1/files/shared/{token}": {
       "get": {
         "description": "Serve a file through a signed link from `POST /api/v1/sessions/{session_id}/files/link`.\n\nCarries no credential header by design: the link itself is the\ncredential. A wrong, tampered or other-typed token, a session that is no\nlonger the minting user's, and a path that no longer resolves all answer\nthe same uniform 404. The one exception is a token whose signature is\nvalid but whose lifetime has run out: it answers `410` with a short fixed\npage (HTML when the client accepts it, plain text otherwise) telling the\nreader to ask for a new link, and nothing else. Every response carries\n`Cache-Control: no-store`, `Referrer-Policy: no-referrer` and\n`X-Robots-Tag: noindex`. Read-only: nothing is mutated, so no CSRF token\napplies. Self-audited (`agent.session_file_shared_download`) as the\nminting user; the token never enters the audit row.",
@@ -159257,6 +164188,72 @@
         "summary": "Answer Session Question",
         "tags": [
           "agent-sessions"
+        ]
+      }
+    },
+    "/api/v1/standing-instruction-captures": {
+      "post": {
+        "description": "Have the server record the standing instruction the person just gave in the turn the agent is answering. The server reads only the person's own message of that turn, never text the agent supplies, and stores the person's words as written. Works only inside a live chat the person is typing in themselves; schedules, triggers, Run now, delegation, API runs, shared chats and artifact companions are refused with `403 capture_not_allowed_here`. `message_id`, when given, must be that message.",
+        "operationId": "capture_standing_instruction_api_v1_standing_instruction_captures_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capture Standing Instruction",
+        "tags": [
+          "standing-instructions"
         ]
       }
     },

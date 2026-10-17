@@ -983,6 +983,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     "wallet_access_list": "List Purchased Access I Can Use",
     "wallet_access_share": "Update Purchased Access Sharing",
     "wallet_access_usage": "Get Purchased Access Usage",
+    "post_to_conversation": "Report To A Person's Conversation",
+    "remember_standing_instruction": "Add A Standing Instruction To Remember",
     "apify_search_actors": "Search Apify Actors",
     "apify_fetch_actor_details": "Read Apify Actor Details",
     "apify_call_actor": "Run An Apify Actor",

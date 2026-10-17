@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -301,3 +302,27 @@ def test_a_probe_is_stored_without_an_llm_call():
     assert row["task_label"] == ""
     assert row["success_signal_source"] == "probe"
     assert row["prompt_version"] == SIGNALS_PROMPT_VERSION
+
+
+def test_a_reply_that_thinks_past_the_old_cap_is_one_call_not_three():
+    from unittest.mock import MagicMock, patch
+
+    from connectors.llm.anthropic_provider import AnthropicExtractor
+
+    longest_reply_seen_on_dev = 4425
+    reply = json.dumps({**_GOOD, "knowledge_signals": []})
+
+    def create(**kwargs):
+        block = MagicMock(text=reply if kwargs["max_tokens"] >= longest_reply_seen_on_dev else '{"task_')
+        return MagicMock(
+            content=[block],
+            stop_reason="end_turn" if kwargs["max_tokens"] >= longest_reply_seen_on_dev else "max_tokens",
+        )
+
+    with patch("connectors.llm.anthropic_provider.anthropic.Anthropic") as client_cls:
+        client_cls.return_value.messages.create.side_effect = create
+        extractor = AnthropicExtractor(api_key="sk-ant-test", model="claude-sonnet-5")
+        facets = extract_facets(_record(), extractor, model="claude-sonnet-5", knowledge_signals=True)
+
+    assert client_cls.return_value.messages.create.call_count == 1
+    assert facets.llm.task_category == "data-analysis"

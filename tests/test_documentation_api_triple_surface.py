@@ -916,9 +916,43 @@ _AGENT_CONVERSATION_REASON = (
     "(ensure/read/mark-read). The CLI reaches the ensure route through "
     "`agnes chat <slug>`, which resumes the conversation and streams every "
     "turn over the session routes; the unread marker is a web-rail control "
-    "with no CLI verb. No MCP analogue by design: the conversation is a "
+    "with no CLI verb, and so is the rail listing of the caller's main conversations. No MCP analogue by design: the conversation is a "
     "person-to-agent surface whose turns are an open SSE stream, not a "
     "request/response tool call an MCP client can await"
+)
+_AGENT_TOPIC_REASON = (
+    "agent topics — a person's own topics with an agent (list/create/rename/"
+    "close/reopen/mark-read). The CLI reaches them through `agnes chat topics` "
+    "and `agnes chat topic new|rename|close|reopen`; the unread marker is a "
+    "web-rail control with no CLI verb. No MCP analogue by design: topics are "
+    "a person-to-agent surface next to the conversation, whose turns are an "
+    "open SSE stream"
+)
+_CHAT_CHANNEL_REASON = (
+    "team channels (Chat Channels) — membership, threads, messages and the agent's turns, managed by "
+    "`agnes channel …` (and `agnes admin channel …` for the instance-wide list, archive and delete). "
+    "No MCP tool by design in this version: management is a person's act, and posting or reading as an "
+    "MCP client acting for its person is later work"
+)
+_AGENT_POST_REASON = (
+    "the running agent's own posting tool (`post_to_conversation`) — a "
+    "sandbox-internal RPC reachable only by a live turn's own session-scoped "
+    "credential, never a durable credential an analyst holds at a terminal, "
+    "so it has no CLI verb; the same call is the `post_to_conversation` MCP "
+    "tool for session-bound callers (the embedded engine's sessions), and the "
+    "person and agent come from the session, never from the request"
+)
+_STANDING_INSTRUCTION_REASON = (
+    "a person's own standing instructions for an agent (list/add/edit/remove/undo/share). The CLI reaches "
+    "them through `agnes agent instructions`. No MCP analogue by design: an agent tool that wrote them "
+    "outside the server-controlled capture of the person's own message would be the bypass the capture "
+    "gate exists to close, and the routes refuse every sandbox and agent credential"
+)
+_STANDING_INSTRUCTION_CAPTURE_REASON = (
+    "the running agent's trigger for recording the standing instruction a person just gave in the turn it is "
+    "answering (`remember_standing_instruction`) - a sandbox-internal RPC reachable only by a live turn's own "
+    "session-scoped credential, so it has no CLI verb; the server reads the person's own message, never text "
+    "the agent supplies"
 )
 _AGENT_SESSION_REASON = (
     "agent-as-API multi-turn sessions (agent-api V1b Task 4) — session "
@@ -1282,6 +1316,11 @@ _EXEMPT: dict[str, str] = {
         "confirming a prepared action starts an agent that may act on an external system on the reader's behalf; "
         "that must stay a human click on the trusted page and never something a token, CLI call or an agent's own "
         "tool call can do, so it has no CLI command or MCP tool by design"
+    ),
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}/approval": (
+        "allowing the one external change a running action asks to make is the initiating reader's own click on "
+        "the trusted page, bound to the exact call they were shown; a token, CLI call or an agent's own tool call "
+        "can never approve it, so it has no CLI command or MCP tool by design"
     ),
     "/api/me/memory/notes/{memory_id}": (
         "taking a note out of use is the person's own curation, reached by `agnes memory notes remove`; no MCP "
@@ -2578,6 +2617,31 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/sessions": _AGENT_SESSION_REASON,
     "/api/v1/agents/{agent_id}/conversation": _AGENT_CONVERSATION_REASON,
     "/api/v1/agents/{agent_id}/conversation/read": _AGENT_CONVERSATION_REASON,
+    "/api/v1/agents/{agent_id}/threads": _AGENT_TOPIC_REASON,
+    "/api/v1/agents/{agent_id}/topics": _AGENT_TOPIC_REASON,
+    "/api/v1/agent-threads/{session_id}": _AGENT_TOPIC_REASON,
+    "/api/v1/agent-threads/{session_id}/read": _AGENT_TOPIC_REASON,
+    "/api/v1/agent-posts": _AGENT_POST_REASON,
+    "/api/v1/chat-channels": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/{channel_id}": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/{channel_id}/members": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/{channel_id}/members/{member_user_id}": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/{channel_id}/scope": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/{channel_id}/threads": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channel-threads/{thread_id}": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channel-threads/{thread_id}/messages": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channel-turns/{turn_id}": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channel-turns/{turn_id}/stop": _CHAT_CHANNEL_REASON,
+    "/api/v1/agents/{agent_slug}/allow-in-channels": _CHAT_CHANNEL_REASON,
+    "/api/admin/chat-channels": _CHAT_CHANNEL_REASON,
+    "/api/admin/chat-channels/{channel_id}": _CHAT_CHANNEL_REASON,
+    "/api/admin/chat-channels/{channel_id}/archive": _CHAT_CHANNEL_REASON,
+    "/api/v1/agents/{agent_id}/standing-instructions": _STANDING_INSTRUCTION_REASON,
+    "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}": _STANDING_INSTRUCTION_REASON,
+    "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}/sharing": _STANDING_INSTRUCTION_REASON,
+    "/api/v1/agents/{agent_id}/standing-instruction-revisions/{revision_id}/undo": _STANDING_INSTRUCTION_REASON,
+    "/api/v1/standing-instruction-captures": _STANDING_INSTRUCTION_CAPTURE_REASON,
+    "/api/v1/agent-conversations": _AGENT_CONVERSATION_REASON,
     "/api/v1/agents/{slug}/webhooks": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/webhooks/{webhook_id}": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/schedules": _AGENT_SCHEDULES_REASON,
@@ -3557,6 +3621,12 @@ _EXEMPT: dict[str, str] = {
         "CLI/MCP analogue. Unlike its knowledge-packaging sibling (moved to "
         "_COHORT by TCRD-296 synthesis C.15), this one still runs synchronously "
         "and has not (yet) gained a CLI/MCP surface."
+    ),
+    "/api/decisions/bundle": (
+        "company decisions delivered to an analyst's agents, consumed by `agnes pull` "
+        "(written to .claude/rules/km_decisions.md, pruned when the feature is off); "
+        "no interactive CLI/MCP analogue, mirrors the /api/memory/bundle delivery channel — "
+        "an agent's live read path is `decisions_list`/`decision_get`"
     ),
     "/api/knowledge/digests/{digest_id}/content": (
         "K4 maintained digests (#799) — digest markdown consumed by `agnes pull` "

@@ -23,7 +23,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.instance_config import get_session_analysis_clustering_config
+from app.instance_config import get_session_analysis_clustering_config, get_session_analysis_taxonomy_policy
 from src.ingest.embeddings import (
     embed_texts,
     embedding_available,
@@ -588,6 +588,8 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
             n_conversations=len(vectors),
             mean_distance=mean_distance,
             completed_at=datetime.now(UTC),
+            match_policy=get_session_analysis_taxonomy_policy(),
+            seed_run_id=active["id"] if fit_mode == "warm" and active is not None else None,
         )
     except Exception as exc:
         # FIX 2 (Devin review, PR #2746): the domain state is written FIRST

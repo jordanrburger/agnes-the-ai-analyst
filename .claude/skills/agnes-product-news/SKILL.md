@@ -82,7 +82,7 @@ git diff --name-status "$BASE" origin/main -- changelog.d/
   `git log --diff-filter=A --format=%cs origin/main -- changelog.d/<file>`,
   `date_basis: main_merge`, its provenance `ref` = that commit sha
   (`git log --diff-filter=A --format=%h origin/main -- changelog.d/<file>`).
-- `changelog.d/` with status `D`: the daily cut folded the fragment into a
+- `changelog.d/` with status `D`: the release cut folded the fragment into a
   release. If an existing entry came from that fragment (`date_basis:
   main_merge`), **re-date it**: release date, `date_basis: release_date`,
   its provenance pointing at the CHANGELOG section. Never add a second entry.

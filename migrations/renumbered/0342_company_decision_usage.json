@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0342_standing_instructions",
+    "0343_standing_instr_lineage"
+  ],
+  "stamp": "0344_company_decision_usage"
+}

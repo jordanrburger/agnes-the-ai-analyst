@@ -51,6 +51,8 @@ STATUS_KV_PREFIX = "chat-status:"
 #: user has not touched in a week still paints correctly on first load;
 #: short enough that the coordination store does not accumulate forever.
 STATUS_KV_TTL_S = 7 * 24 * 3600
+EXEC_TURN_KV_PREFIX = "chat-exec-turn:"
+EXEC_TURN_KV_TTL_S = 6 * 3600
 
 #: The envelope type the WS forwards verbatim to the browser.
 STATUS_FRAME_TYPE = "session_status"
@@ -238,3 +240,21 @@ def read_session_status(chat_id: str) -> dict | None:
         logger.warning("session status snapshot for %s is not valid JSON", chat_id)
         return None
     return payload if isinstance(payload, dict) else None
+
+
+def publish_executing_turn(chat_id: str, turn_id: str | None) -> None:
+    key = f"{EXEC_TURN_KV_PREFIX}{chat_id}"
+    try:
+        if turn_id:
+            coordination().kv_set(key, turn_id, ttl_s=EXEC_TURN_KV_TTL_S)
+        else:
+            coordination().kv_delete(key)
+    except CoordinationUnavailable:
+        logger.warning("executing turn not published for %s: coordination backend unavailable", chat_id)
+
+
+def read_executing_turn(chat_id: str) -> str | None:
+    try:
+        return coordination().kv_get(f"{EXEC_TURN_KV_PREFIX}{chat_id}") or None
+    except CoordinationUnavailable:
+        return None
