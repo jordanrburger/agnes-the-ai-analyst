@@ -580,9 +580,30 @@ def agent_action_policy(
         [], "--allowed", help="TOOL_ID:ARG=V1,V2, the argument must be one of these values"
     ),
     clear: bool = typer.Option(False, "--clear", help="Remove the action policy"),
+    list_tools: bool = typer.Option(False, "--list-tools", help="List the MCP tools this agent can reach"),
+    as_json: bool = typer.Option(False, "--json", help="With --list-tools, print JSON"),
 ):
     """Show or set which MCP tools this agent may call in an action, and which argument values it may use."""
     row = _resolve_agent(slug)
+    if list_tools:
+        if clear or tool or fixed or allowed:
+            typer.echo("--list-tools cannot be combined with other options.", err=True)
+            raise typer.Exit(2)
+        resp = api_get(f"/api/v1/agents/{row['id']}/action-tools")
+        if resp.status_code != 200:
+            _fail(resp)
+        tools = resp.json().get("tools", [])
+        if as_json:
+            typer.echo(json.dumps(tools, indent=2))
+            return
+        for entry in tools:
+            flag = " (writes)" if entry.get("mutating") else ""
+            typer.echo(f"{entry['tool_id']}{flag}")
+            properties = (entry.get("input_schema") or {}).get("properties") or {}
+            for arg, spec in sorted(properties.items()):
+                kind = spec.get("type", "any") if isinstance(spec, dict) else "any"
+                typer.echo(f"    {arg}: {kind if isinstance(kind, str) else '/'.join(kind)}")
+        return
     if clear and (tool or fixed or allowed):
         typer.echo("--clear cannot be combined with --tool, --fixed or --allowed.", err=True)
         raise typer.Exit(2)

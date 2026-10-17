@@ -3398,8 +3398,15 @@ async def agents_page(
         daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
         wallet_spending=_wallet_spending(user["id"]),
         voice_state=_voice_page_state(),
+        report_actions_enabled=_report_actions_enabled(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _report_actions_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("report_actions"))
 
 
 def _voice_enabled() -> bool:

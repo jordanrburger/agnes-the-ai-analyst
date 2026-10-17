@@ -252,6 +252,7 @@ __all__ = [
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
+    "agent_conversation_repo",
     "web_journeys_repo",
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
@@ -882,6 +883,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # reasoning as the entry above.
     "chat_message_feedback": {
         PG: ("src.repositories.chat_message_feedback_pg", "ChatMessageFeedbackPgRepository"),
+    },
+    "agent_conversation": {
+        PG: ("src.repositories.agent_conversations_pg", "AgentConversationPgRepository"),
     },
     # Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY,
     # same reasoning as llm_calls above. The ingest route's PG gate
@@ -1873,6 +1877,10 @@ def llm_calls_repo() -> Any:
 # posture as llm_calls_repo above.
 def chat_message_feedback_repo() -> Any:
     return _build("chat_message_feedback")
+
+
+def agent_conversation_repo() -> Any:
+    return _build("agent_conversation")
 
 
 # Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY, same

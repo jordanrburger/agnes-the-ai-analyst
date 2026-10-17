@@ -1,7 +1,7 @@
 """report actions: one-use dispatch authorizations
 
-Revision ID: 0337_report_action_dispatches
-Revises: 0336_data_apps_files_cache_ttl
+Revision ID: 0338_report_action_dispatches
+Revises: 0337_agent_conversations
 Create Date: 2026-10-17
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0337_report_action_dispatches"
-down_revision: str | None = "0336_data_apps_files_cache_ttl"
+revision: str = "0338_report_action_dispatches"
+down_revision: str | None = "0337_agent_conversations"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -8,6 +8,7 @@ MAX_CONSTRAINTS_PER_TOOL = 10
 MAX_ALLOWED_VALUES = 50
 MAX_ARGUMENT_NAME = 64
 MAX_STRING_VALUE = 512
+MAX_SAFE_INTEGER = 2**53 - 1
 
 ACTION_MODE_PROFILE = "agent-action"
 
@@ -31,6 +32,10 @@ def _is_scalar(value: Any) -> bool:
     return isinstance(value, (int, float))
 
 
+def _unsafe_integer(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and abs(value) > MAX_SAFE_INTEGER
+
+
 def validate_constraints(tool_id: str, raw: Any) -> dict[str, dict[str, Any]]:
     if raw is None:
         return {}
@@ -50,6 +55,10 @@ def validate_constraints(tool_id: str, raw: Any) -> dict[str, dict[str, Any]]:
         if FIXED in rule:
             if not _is_scalar(rule[FIXED]):
                 raise InvalidActionPolicy(f"fixed value of {name!r} on {tool_id!r} must be a string, number or boolean")
+            if _unsafe_integer(rule[FIXED]):
+                raise InvalidActionPolicy(
+                    f"fixed value of {name!r} on {tool_id!r} is an integer beyond +/-{MAX_SAFE_INTEGER}"
+                )
             cleaned[name] = {FIXED: rule[FIXED]}
             continue
         values = rule[ALLOWED]
@@ -59,6 +68,10 @@ def validate_constraints(tool_id: str, raw: Any) -> dict[str, dict[str, Any]]:
             )
         if not all(_is_scalar(v) for v in values):
             raise InvalidActionPolicy(f"allowed values of {name!r} on {tool_id!r} must be strings, numbers or booleans")
+        if any(_unsafe_integer(v) for v in values):
+            raise InvalidActionPolicy(
+                f"allowed values of {name!r} on {tool_id!r} include an integer beyond +/-{MAX_SAFE_INTEGER}"
+            )
         cleaned[name] = {ALLOWED: list(values)}
     return cleaned
 
@@ -79,6 +92,10 @@ def validate_policy(raw: Any) -> dict[str, dict[str, dict[str, Any]]]:
 
 
 def _same_value(left: Any, right: Any) -> bool:
+    if isinstance(left, bool) or isinstance(right, bool):
+        return isinstance(left, bool) and isinstance(right, bool) and left == right
+    if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+        return left == right
     return type(left) is type(right) and left == right
 
 
@@ -86,6 +103,35 @@ def _describe(rule: Mapping[str, Any]) -> str:
     if FIXED in rule:
         return f"must be {rule[FIXED]!r}"
     return "must be one of " + ", ".join(repr(v) for v in rule[ALLOWED])
+
+
+_JSON_TYPES = {
+    "string": lambda v: isinstance(v, str),
+    "boolean": lambda v: isinstance(v, bool),
+    "integer": lambda v: (isinstance(v, int) and not isinstance(v, bool)) or (isinstance(v, float) and v.is_integer()),
+    "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+}
+
+
+def schema_mismatch(name: str, schema: Any, constraint: Mapping[str, Any]) -> str | None:
+    if not isinstance(schema, Mapping):
+        return None
+    values = [constraint[FIXED]] if FIXED in constraint else list(constraint[ALLOWED])
+    declared = schema.get("type")
+    types = [declared] if isinstance(declared, str) else [t for t in declared or [] if isinstance(t, str)]
+    if types:
+        checks = [_JSON_TYPES[t] for t in types if t in _JSON_TYPES]
+        if not checks:
+            return f"argument {name!r} has type {'/'.join(types)} and cannot be constrained to a single value"
+        for value in values:
+            if not any(check(value) for check in checks):
+                return f"argument {name!r} expects {'/'.join(types)}, got {value!r}"
+    enum = schema.get("enum")
+    if isinstance(enum, list):
+        for value in values:
+            if not any(_same_value(value, option) for option in enum):
+                return f"argument {name!r} accepts only {', '.join(repr(o) for o in enum)}, got {value!r}"
+    return None
 
 
 def argument_violation(constraints: Mapping[str, Mapping[str, Any]], arguments: Mapping[str, Any]) -> str | None:
