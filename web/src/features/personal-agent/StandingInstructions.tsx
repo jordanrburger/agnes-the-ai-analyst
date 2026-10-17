@@ -134,12 +134,17 @@ export function StandingInstructions({
     onError: fail,
   })
   const edit = useMutation({
-    mutationFn: ({ id, text }: { id: string; text: string }) => api.edit(agentId ?? '', id, text),
+    mutationFn: ({ id, text, revision }: { id: string; text: string; revision: string }) =>
+      api.edit(agentId ?? '', id, text, revision),
     onSuccess: () => {
       setEditing(null)
       return refresh()
     },
-    onError: fail,
+    onError: (e) => {
+      fail(e)
+      setEditing(null)
+      return refresh()
+    },
   })
   const remove = useMutation({
     mutationFn: (id: string) => api.remove(agentId ?? '', id),
@@ -228,7 +233,7 @@ export function StandingInstructions({
           initial={editing.text}
           busy={edit.isPending}
           onCancel={() => setEditing(null)}
-          onSave={(text) => edit.mutate({ id: editing.id, text })}
+          onSave={(text) => edit.mutate({ id: editing.id, text, revision: editing.revision_id })}
         />
       )}
     </>

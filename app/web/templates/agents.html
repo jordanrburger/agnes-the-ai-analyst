@@ -473,6 +473,7 @@
     undo_superseded: 'It changed again since, so it was left as it is.',
     already_undone: 'That change was already undone.',
     only_the_agent_owner_shares: 'Only the agent’s owner can share instructions.',
+    revision_superseded: 'It changed since you opened it, so your edit was not saved.',
     standing_instructions_disabled: 'Standing instructions are switched off.'
   };
   var query = { knowledge: '', capabilities: '' };  // picker search text
@@ -3997,7 +3998,7 @@
     if (!STANDING_ON) return Promise.resolve();
     var gen = ++standingGen;
     var agentId = a && a.id;
-    var st = { agentId: agentId, data: null, failed: !agentId, busy: false, editId: null, editText: '', newText: '', undo: null, error: '' };
+    var st = { agentId: agentId, data: null, failed: !agentId, busy: false, editId: null, editText: '', editRevision: null, filter: '', newText: '', undo: null, error: '' };
     standing = st;
     if (!agentId) return Promise.resolve();
     return standingFetch(agentId, 'standing-instructions').then(function (data) {
@@ -4049,6 +4050,31 @@
       '</span></div>';
   }
 
+  var STANDING_FILTER_FROM = 6;
+
+  function standingNormalize(s) {
+    return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  }
+
+  function standingShown() {
+    var items = standing.data.data;
+    if (items.length <= STANDING_FILTER_FROM) return items;
+    var terms = standingNormalize(standing.filter).split(/\s+/).filter(Boolean);
+    return items.filter(function (item) {
+      if (standing.editId === item.id) return true;
+      var hay = standingNormalize(item.text);
+      return terms.every(function (term) { return hay.indexOf(term) >= 0; });
+    });
+  }
+
+  function standingRowsHtml() {
+    var d = standing.data;
+    if (!d.data.length) return '<p class="ag-emptyrows">No standing instructions yet. Say one in a chat with this agent, or add it below.</p>';
+    var shown = standingShown();
+    if (!shown.length) return '<p class="ag-emptyrows">Nothing matches your search.</p>';
+    return shown.map(function (item) { return standingRowHtml(item, d.is_agent_owner); }).join('');
+  }
+
   function standingBodyHtml() {
     var st = standing;
     if (!st || (!st.data && !st.failed)) return '<p class="ag-emptyrows">Loading your instructions…</p>';
@@ -4063,9 +4089,12 @@
       html += '<div class="ag-note" role="status">Removed. <button type="button" class="ag-edit" data-ag-standing="undo"' +
         (st.busy ? ' disabled' : '') + '>Undo</button></div>';
     }
-    html += '<div class="ag-rows">' + (d.data.length
-      ? d.data.map(function (item) { return standingRowHtml(item, d.is_agent_owner); }).join('')
-      : '<p class="ag-emptyrows">No standing instructions yet. Say one in a chat with this agent, or add it below.</p>') + '</div>';
+    if (d.data.length > STANDING_FILTER_FROM) {
+      html += '<div class="ag-toolbar"><input type="text" class="ag-search" data-ag-standing-search ' +
+        'value="' + esc(st.filter) + '" placeholder="Search instructions…" autocomplete="off" aria-label="Search instructions">' +
+        '<span class="ag-toolcount" data-standing-count>' + standingShown().length + ' of ' + d.data.length + '</span></div>';
+    }
+    html += '<div class="ag-rows" data-standing-rows>' + standingRowsHtml() + '</div>';
     html += '<div class="ag-sch-form">' +
       '<label class="ag-field"><span>Add an instruction <em>— something this agent should always do for you</em></span>' +
         '<textarea rows="2" maxlength="4000" data-ag-standing-new placeholder="e.g. Answer in Czech.">' + esc(st.newText) + '</textarea></label>' +
@@ -4158,6 +4187,7 @@
       if (!item) return;
       st.editId = id;
       st.editText = item.text;
+      st.editRevision = item.revision_id;
       refreshStanding();
       var field = document.querySelector('[data-ag-standing-input]');
       if (field) field.focus();
@@ -4167,9 +4197,11 @@
     } else if (act === 'save') {
       var edited = st.editText.trim();
       if (!edited) return;
-      standingMutate(st, function () { return standingFetch(st.agentId, base + '/' + encodeURIComponent(id), 'PATCH', { text: edited }); }, function () {
+      standingMutate(st, function () { return standingFetch(st.agentId, base + '/' + encodeURIComponent(id), 'PATCH', { text: edited, expected_revision_id: st.editRevision }); }, function () {
         st.editId = null;
         st.undo = null;
+      }, function () {
+        st.editId = null;
       });
     } else if (act === 'remove') {
       standingMutate(st, function () { return standingFetch(st.agentId, base + '/' + encodeURIComponent(id), 'DELETE'); }, function (removed) {
@@ -4201,7 +4233,13 @@
   document.addEventListener('input', function (e) {
     var el = e.target;
     if (!standing || !el.matches) return;
-    if (el.matches('[data-ag-standing-new]')) standing.newText = el.value;
+    if (el.matches('[data-ag-standing-search]')) {
+      standing.filter = el.value;
+      var rows = document.querySelector('[data-standing-rows]');
+      if (rows) rows.innerHTML = standingRowsHtml();
+      var count = document.querySelector('[data-standing-count]');
+      if (count) count.textContent = standingShown().length + ' of ' + standing.data.data.length;
+    } else if (el.matches('[data-ag-standing-new]')) standing.newText = el.value;
     else if (el.matches('[data-ag-standing-input]')) standing.editText = el.value;
   });
 

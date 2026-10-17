@@ -15,6 +15,7 @@ const MESSAGES: Record<string, string> = {
   instruction_empty: 'Write the instruction first.',
   instruction_too_long: 'That instruction is too long. Shorten it.',
   instruction_not_found: 'That instruction no longer exists.',
+  revision_superseded: 'It changed since you opened it, so your edit was not saved.',
   revision_not_found: 'That change could not be found.',
   undo_superseded: 'It changed again since, so it was left as it is.',
   already_undone: 'That change was already undone.',
@@ -53,11 +54,11 @@ export function standingApi(api: ApiClient) {
           body: { text },
         }),
       ),
-    edit: (agentId: string, instructionId: string, text: string) =>
+    edit: (agentId: string, instructionId: string, text: string, expectedRevisionId: string) =>
       unwrap(
         api.PATCH('/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}', {
           params: { path: item(agentId, instructionId) },
-          body: { text },
+          body: { text, expected_revision_id: expectedRevisionId },
         }),
       ),
     remove: (agentId: string, instructionId: string) =>

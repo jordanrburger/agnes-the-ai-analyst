@@ -43761,6 +43761,26 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** InstructionEditBody */
+        InstructionEditBody: {
+            /**
+             * Expected Revision Id
+             * @description The revision the edit was made against. `409 revision_superseded` when the instruction changed since.
+             */
+            expected_revision_id?: string | null;
+            /**
+             * Source Message Id
+             * @description The message of that chat the instruction came from.
+             */
+            source_message_id?: string | null;
+            /**
+             * Source Session Id
+             * @description The chat the edit was made from, with `source_message_id`.
+             */
+            source_session_id?: string | null;
+            /** Text */
+            text: string;
+        };
         /**
          * InstructionEditor
          * @description A person or group who can change the agent's behaviour by editing its instruction artifact.
@@ -110298,7 +110318,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["InstructionBody"];
+                "application/json": components["schemas"]["InstructionEditBody"];
             };
         };
         responses: {

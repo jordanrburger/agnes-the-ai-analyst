@@ -4093,6 +4093,7 @@ const _USER_NOTE_COLLAPSED = new Set([
   "suggested",
 ]);
 const _userNoteCalls = new Map();
+const _standingToolCalls = new Set();
 const _userNoteIndexCache = new Map();
 const _userNotePending = new Map();
 const _userNoteOf = new WeakMap();
@@ -4182,6 +4183,7 @@ function _userNotePageShow(event) {
 
 function _resetTurnUserNotes() {
   _userNoteCalls.clear();
+  _standingToolCalls.clear();
   _turnUserNotes = [];
 }
 
@@ -4746,10 +4748,11 @@ const _STANDING_FAILURES = {
   instruction_not_found: "That instruction no longer exists.",
   revision_not_found: "That change could not be found.",
   undo_superseded: "It changed again since, so it was left as it is.",
+  revision_superseded: "It changed again since, so it was left as it is.",
+  invalid_source: "That change could not be tied to this message.",
   already_undone: "That change was already undone.",
   standing_instructions_disabled: "Standing instructions are switched off.",
 };
-const _standingToolCalls = new Set();
 const _standingState = new WeakMap();
 
 function _isStandingTool(tool) {
@@ -4828,9 +4831,10 @@ function _showStandingChanges(changes) {
   maybeScrollToBottom();
 }
 
-function _pushStandingEvents(nodes, rawEvents) {
+function _pushStandingEvents(nodes, rawEvents, messageId) {
   if (!Array.isArray(rawEvents)) return;
   const events = rawEvents.map((raw) => _standingEventFrom(raw, false)).filter(Boolean);
+  for (const ev of events) ev.messageId = messageId ? String(messageId) : "";
   if (!events.length) return;
   const box = document.createElement("div");
   box.className = "chat-standing-events";
@@ -4967,19 +4971,14 @@ async function _standingSaveEdit(el, ev) {
   ev.error = "";
   _renderStandingEvent(el, ev);
   try {
-    const listed = await api(_standingPath(ev, "standing-instructions"));
-    const live = (listed.data || []).find((item) => item.id === ev.instructionId);
-    if (!live || live.revision_id !== ev.revisionId) {
-      ev.undoable = false;
-      ev.editing = false;
-      ev.error = _STANDING_FAILURES.undo_superseded;
-      ev.busy = false;
-      _renderStandingEvent(el, ev);
-      return;
-    }
     const row = await api(_standingPath(ev, `standing-instructions/${encodeURIComponent(ev.instructionId)}`), {
       method: "PATCH",
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({
+        text,
+        expected_revision_id: ev.revisionId,
+        source_session_id: ev.messageId ? currentChatId : null,
+        source_message_id: ev.messageId || null,
+      }),
     });
     ev.action = "update";
     ev.text = row.text;
@@ -4991,6 +4990,10 @@ async function _standingSaveEdit(el, ev) {
     _retireStandingEvents(ev.instructionId, el);
   } catch (err) {
     ev.error = _standingFailure(err);
+    if (err && (err.code === "revision_superseded" || err.code === "instruction_not_found")) {
+      ev.undoable = false;
+      ev.editing = false;
+    }
   }
   ev.busy = false;
   _renderStandingEvent(el, ev);
@@ -10349,7 +10352,7 @@ function renderMessage(m) {
   // nodes rather than replacing them, so the marker survives into the DOM.
   const idCarrier = primary || nodes[0] || null;
   if (m.id && idCarrier && idCarrier.dataset) idCarrier.dataset.messageId = String(m.id);
-  if (m.role === "user") _pushStandingEvents(nodes, m.standing_instruction_events);
+  if (m.role === "user") _pushStandingEvents(nodes, m.standing_instruction_events, m.id);
   for (const node of _groupConsecutiveToolCards(nodes)) $("chat-messages").appendChild(node);
   _renderReloadedUserNotes(tailBubble, reloadedNotes);
   if (m.role === "assistant") _markLatestAssistant(tailArticle);

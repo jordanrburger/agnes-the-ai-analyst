@@ -667,6 +667,45 @@ def test_an_edit_that_changes_nothing_is_not_reported_with_an_undo_token(world):
     assert capture.events_by_message(session.id) == {}
 
 
+def test_an_edit_made_against_a_stale_revision_is_refused_and_a_chat_edit_stays_on_its_message(world):
+    from src.standing_instructions import capture
+
+    headers = _auth(world.grantee)
+    session, _turn_id, message_id = _human_turn(world, text="Odpovídej vždy česky")
+    item = world.client.post(_url(world), json={"text": "Answer in Czech"}, headers=headers).json()
+    newer = world.client.patch(_url(world, f"/{item['id']}"), json={"text": "Answer in Czech, briefly"}, headers=headers)
+    assert newer.status_code == 200
+
+    stale = world.client.patch(
+        _url(world, f"/{item['id']}"),
+        json={"text": "Answer in English", "expected_revision_id": item["revision_id"]},
+        headers=headers,
+    )
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "revision_superseded"
+
+    foreign, _, foreign_message = _human_turn(world, email=OTHER, text="x")
+    refused = world.client.patch(
+        _url(world, f"/{item['id']}"),
+        json={"text": "Answer in English", "source_session_id": foreign.id, "source_message_id": foreign_message},
+        headers=headers,
+    )
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "invalid_source"
+
+    fresh = world.client.patch(
+        _url(world, f"/{item['id']}"),
+        json={
+            "text": "Answer in English",
+            "expected_revision_id": newer.json()["revision_id"],
+            "source_session_id": session.id,
+            "source_message_id": message_id,
+        },
+        headers=headers,
+    )
+    assert fresh.status_code == 200
+    events = capture.events_by_message(session.id)[message_id]
+    assert [event["revision_id"] for event in events] == [fresh.json()["revision_id"]]
+
+
 def test_undoing_an_edit_obeys_the_limits_like_an_addition(world, limits):
     from src.standing_instructions import service
 
