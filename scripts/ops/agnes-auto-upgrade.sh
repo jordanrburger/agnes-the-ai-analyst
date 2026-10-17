@@ -254,7 +254,8 @@ _image_repo() {
 }
 
 _normalize_image_ref() {
-    local ref="${1#docker.io/}"
+    local ref="${1#index.docker.io/}"
+    ref="${ref#docker.io/}"
     ref="${ref#library/}"
     case "$ref" in
         *@*) printf '%s@%s' "$(_image_repo "$ref")" "${ref##*@}" ;;
@@ -300,6 +301,9 @@ remove_superseded_images() {
     in_use="$(docker ps -a -q | xargs -r docker inspect -f '{{.Image}}')" || return 0
     keep_ids=""
     protected=""
+    for ref in "${configured_refs[@]}" "${gc_refs[@]}"; do
+        case "$ref" in *'$'*) return 0 ;; esac
+    done
     for ref in "${configured_refs[@]}"; do
         [ -n "$ref" ] || continue
         ref="$(_normalize_image_ref "$ref")"
