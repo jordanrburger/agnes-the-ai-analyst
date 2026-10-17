@@ -300,6 +300,12 @@ _snapshot_app_images() {
     done <<< "$repos"
 }
 
+_mentions_image_ref() {
+    local escaped
+    escaped="$(printf '%s' "$1" | sed 's/[][\.*^$(){}?+|/]/\\&/g')"
+    grep -qE "(^|[^A-Za-z0-9._/:@-])${escaped}([^A-Za-z0-9._-]|$)"
+}
+
 remove_superseded_images() {
     local env_snapshot active_env configured gc_targets in_use keep_ids protected ref id repo line img_ref img_id
     local -a configured_refs gc_refs
@@ -337,7 +343,7 @@ remove_superseded_images() {
             img_id="${line##* }"
             case "$img_ref" in *"<none>"*) continue ;; esac
             grep -qxF "$img_ref" <<< "$protected" && continue
-            grep -qF "$img_ref" <<< "$active_env" && continue
+            _mentions_image_ref "$img_ref" <<< "$active_env" && continue
             grep -qxF "$img_id" <<< "$in_use" && continue
             grep -qxF "$img_id" <<< "$keep_ids" && continue
             [ "$(docker image inspect -f '{{len .RepoTags}}' "$img_id" 2>/dev/null)" = 1 ] || continue
