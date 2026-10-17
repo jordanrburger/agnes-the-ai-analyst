@@ -37783,6 +37783,8 @@ export interface components {
             agent_name: string;
             /** Channels */
             channels: components["schemas"]["ChatChannelRailChannelOut"][];
+            /** Runnable */
+            runnable: boolean;
         };
         /** ChatChannelRailChannelOut */
         ChatChannelRailChannelOut: {

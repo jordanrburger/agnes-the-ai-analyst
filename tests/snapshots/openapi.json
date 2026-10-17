@@ -18869,11 +18869,16 @@
             },
             "title": "Channels",
             "type": "array"
+          },
+          "runnable": {
+            "title": "Runnable",
+            "type": "boolean"
           }
         },
         "required": [
           "agent_id",
           "agent_name",
+          "runnable",
           "channels"
         ],
         "title": "ChatChannelRailAgentOut",

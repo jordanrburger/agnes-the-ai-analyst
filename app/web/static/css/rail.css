@@ -4449,6 +4449,55 @@ html[data-ui-layout="rail"] .rail-channels-new:hover {
     background: var(--ds-state-pressed);
 }
 
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-channel-id] {
+    display: flex;
+    min-height: var(--rail-row-h);
+    padding: 0;
+    border-radius: 8px;
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--ds-text-secondary);
+    border: 1px solid transparent;
+}
+
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-channel-id]:hover {
+    background: var(--rail-hover-bg);
+    color: var(--ds-text-primary);
+}
+
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-channel-id].is-active,
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-channel-id].is-active:hover {
+    background: var(--rail-active-bg);
+    color: var(--ds-primary-dark);
+    font-weight: 600;
+}
+
+html[data-ui-layout="rail"] .rail-channel-icon {
+    flex: 0 0 auto;
+    display: inline-flex;
+    width: 14px;
+    height: 14px;
+    color: var(--ds-text-muted);
+}
+
+html[data-ui-layout="rail"] .rail-channel-icon svg {
+    width: 14px;
+    height: 14px;
+}
+
+html[data-ui-layout="rail"] .rail-channel-row.is-active .rail-channel-icon {
+    color: inherit;
+}
+
+html[data-ui-layout="rail"] a.rail-agent-channel-only-label {
+    color: inherit;
+    text-decoration: none;
+}
+
+html[data-ui-layout="rail"] a.rail-agent-channel-only-label:hover {
+    color: var(--ds-text-primary);
+}
+
 html[data-ui-layout="rail"] .rail-channel-state {
     flex: 0 0 auto;
     font-size: 11px;
@@ -4460,6 +4509,8 @@ html[data-ui-layout="rail"] .rail-agent-channel-only {
     align-items: center;
     padding: 6px var(--rail-row-pad-x) 6px 12px;
     list-style: none;
+    font-size: 13px;
+    line-height: 1.3;
     color: var(--ds-text-secondary);
 }
 

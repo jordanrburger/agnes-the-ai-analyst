@@ -797,6 +797,7 @@
       const url = new URL(window.location.href);
       url.searchParams.delete("channel");
       url.searchParams.delete("channel_thread");
+      if (S.channelId) url.searchParams.delete("session");
       if (S.threadId) url.searchParams.set("channel_thread", S.threadId);
       else if (S.channelId) url.searchParams.set("channel", S.channelId);
       window.history.replaceState({}, "", url.toString());
@@ -856,9 +857,13 @@
     view.hidden = false;
     setText(el("cc-error"), "");
     setText(el("cc-thread-error"), "");
+    if (window.railAgents && typeof window.railAgents.markActive === "function") {
+      window.railAgents.markActive(null);
+    }
     if (window.railAgents && typeof window.railAgents.markActiveChannel === "function") {
       window.railAgents.markActiveChannel(channelId);
     }
+    syncUrl();
     paintHeader();
     const tok = token();
     try {

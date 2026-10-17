@@ -181,6 +181,10 @@
       '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" ' +
       'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
+    const CHANNEL_SVG =
+      '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 4 7 20M17 4l-2 16M4 9h16M3 15h16" ' +
+      'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
     function chatHref(row) {
       return `/chat?agent=${encodeURIComponent(row.agent_id)}`;
     }
@@ -411,6 +415,12 @@
       link.setAttribute("aria-label", channelLabel(channel));
       if (channel.id === activeChannelId) link.setAttribute("aria-current", "page");
 
+      const icon = document.createElement("span");
+      icon.className = "rail-channel-icon";
+      icon.setAttribute("aria-hidden", "true");
+      icon.innerHTML = CHANNEL_SVG;
+      link.appendChild(icon);
+
       const label = document.createElement("span");
       label.className = "cloud-chat-list-label";
       label.textContent = channel.name;
@@ -454,12 +464,13 @@
       title.className = "rail-channels-title";
       title.textContent = "Channels";
       head.appendChild(title);
-      if (entry.row) {
+      if (entry.row || entry.runnable) {
         const add = document.createElement("a");
         add.className = "rail-channels-new";
         add.href = `/channels/new?agent=${encodeURIComponent(entry.agentId)}`;
-        add.textContent = "New";
-        add.setAttribute("aria-label", `New channel with ${entry.agentName}`);
+        add.textContent = "New channel";
+        add.setAttribute("aria-label", "New channel");
+        add.title = `New channel with ${entry.agentName}`;
         head.appendChild(add);
       }
       ul.appendChild(head);
@@ -472,10 +483,13 @@
       const li = document.createElement("li");
       li.dataset.agentId = entry.agentId;
       li.classList.add("rail-agent-channel-only");
-      const label = document.createElement("span");
+      const label = document.createElement(entry.runnable ? "a" : "span");
       label.className = "cloud-chat-list-label rail-agent-channel-only-label";
       label.textContent = entry.agentName;
       label.title = entry.agentName;
+      if (entry.runnable) {
+        label.href = chatHref({ agent_id: entry.agentId });
+      }
       li.appendChild(label);
       return li;
     }
@@ -489,7 +503,13 @@
       }));
       for (const group of channelRows) {
         if (rows.some((row) => row.agent_id === group.agent_id)) continue;
-        entries.push({ row: null, agentId: group.agent_id, agentName: group.agent_name, channels: group.channels });
+        entries.push({
+          row: null,
+          agentId: group.agent_id,
+          agentName: group.agent_name,
+          runnable: group.runnable === true,
+          channels: group.channels,
+        });
       }
       return entries;
     }

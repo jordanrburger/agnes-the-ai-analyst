@@ -6245,6 +6245,13 @@ function _syncAgentIdentity() {
     const sharedNow = _boundDiscussMeta() ? null : _namedAgentForSession();
     sharedMeta.hidden = !(sharedNow && _paintSharedAgentLine(sharedMeta, sharedNow));
   }
+  const schedulesLink = $("chat-thread-schedules");
+  if (schedulesLink) {
+    const own = _boundDiscussMeta() ? null : _namedAgentForSession();
+    const show = !!own && own.mine !== false;
+    if (show) schedulesLink.href = `/agents?open=${encodeURIComponent(own.id)}&section=schedules`;
+    schedulesLink.hidden = !show;
+  }
   const badge = $("chat-thread-agent");
   if (!badge) return;
   if (_boundDiscussMeta()) {
