@@ -253,6 +253,19 @@ _image_repo() {
     printf '%s' "$ref"
 }
 
+_normalize_image_ref() {
+    local ref="$1"
+    case "$ref" in
+        *@*) printf '%s@%s' "$(_image_repo "$ref")" "${ref##*@}" ;;
+        *)
+            case "${ref##*/}" in
+                *:*) printf '%s' "$ref" ;;
+                *) printf '%s:latest' "$ref" ;;
+            esac
+            ;;
+    esac
+}
+
 _local_image_id() {
     local ref="$1"
     case "$ref" in
@@ -267,14 +280,22 @@ _local_image_id() {
 }
 
 remove_superseded_images() {
-    local in_use keep_ids ref id repo line img_ref img_id
-    local -a protected_refs gc_refs
-    mapfile -t protected_refs < <(printf '%s\n' "$IMAGE"; grep -E '^[A-Z0-9_]+_IMAGE=' /opt/agnes/.env 2>/dev/null | cut -d= -f1 | while IFS= read -r key; do _env_get "$key"; done)
+    local env_snapshot in_use keep_ids protected ref id repo line img_ref img_id
+    local -a configured_refs gc_refs
+    env_snapshot="$(cat /opt/agnes/.env 2>/dev/null)" || return 0
+    mapfile -t configured_refs < <(
+        printf '%s\n' "$IMAGE"
+        sed -n -E 's/^[A-Z0-9_]+_IMAGE=//p' <<< "$env_snapshot" \
+          | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
+    )
     gc_refs=( "$IMAGE" "$(_env_get KAI_AGENT_IMAGE)" "$(_env_get DISPATCHER_IMAGE)" )
     in_use="$(docker ps -a -q | xargs -r docker inspect -f '{{.Image}}')" || return 0
     keep_ids=""
-    for ref in "${protected_refs[@]}"; do
+    protected=""
+    for ref in "${configured_refs[@]}"; do
         [ -n "$ref" ] || continue
+        ref="$(_normalize_image_ref "$ref")"
+        protected+="$ref"$'\n'
         id="$(_local_image_id "$ref")" || return 0
         keep_ids+="$id"$'\n'
     done
@@ -285,11 +306,11 @@ remove_superseded_images() {
             img_ref="${line% *}"
             img_id="${line##* }"
             case "$img_ref" in *"<none>"*) continue ;; esac
-            grep -qxF "$img_ref" < <(printf '%s\n' "${protected_refs[@]}") && continue
+            grep -qxF "$img_ref" <<< "$protected" && continue
             grep -qxF "$img_id" <<< "$in_use" && continue
             grep -qxF "$img_id" <<< "$keep_ids" && continue
             [ "$(docker image inspect -f '{{len .RepoTags}}' "$img_id" 2>/dev/null)" = 1 ] || continue
-            docker image rm "$img_ref" >/dev/null 2>&1 \
+            docker image rm "$img_id" >/dev/null 2>&1 \
               && logger -t agnes-auto-upgrade "removed superseded image $img_ref"
         done < <(docker image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' "$repo")
     done
