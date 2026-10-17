@@ -87,10 +87,12 @@ function NewDecisionRequestRoute() {
     const context = String(values.context ?? '').trim()
     const readings = parseReadings(String(values.readings ?? ''))
     const tooLong = readings.find(
-      (reading) => reading.label.length > LABEL_MAX || reading.statement.length > STATEMENT_MAX,
+      (reading) =>
+        Array.from(reading.label).length > LABEL_MAX ||
+        Array.from(reading.statement).length > STATEMENT_MAX,
     )
     if (tooLong) {
-      const message = `Keep each answer's label to ${LABEL_MAX} characters and its text to ${STATEMENT_MAX}: "${tooLong.label.slice(0, 40)}" is too long.`
+      const message = `Keep each answer's label to ${LABEL_MAX} characters and its text to ${STATEMENT_MAX}: "${Array.from(tooLong.label).slice(0, 40).join('')}" is too long.`
       throw new ApiError(message, 422, [{ field: 'readings', message }])
     }
     if (readings.length > MAX_READINGS) {
