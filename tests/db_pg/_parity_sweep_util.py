@@ -35,11 +35,12 @@ from pathlib import Path
 # from this same reload. See ``tests/_backend_pin.py`` for the full docstring
 # and the regression test this mechanism backs.
 from tests._backend_pin import reregister_requires_pg_handler as _reregister_requires_pg_handler
+from tests.db_pg import _clone_db
 from tests.db_pg._schema_replay import is_at_head, migrate_to_head
 
 
 def _alembic_upgrade(pg_engine) -> None:
-    if is_at_head(pg_engine):
+    if _clone_db.promote_to_head(pg_engine) or is_at_head(pg_engine):
         return
     from alembic.config import Config
 
@@ -68,7 +69,26 @@ def _seed_pg_system_groups(pg_engine) -> None:
             )
 
 
-def build_seeded_client(backend, tmp_path, monkeypatch, pg_engine):
+_shared_app: dict = {}
+
+
+def _seeded_client_app(*, fresh: bool):
+    from app.main import create_app
+
+    if fresh:
+        return create_app()
+    if "app" not in _shared_app:
+        app = create_app()
+        _shared_app.update(app=app, pristine=dict(app.state._state))
+        return app
+    app = _shared_app["app"]
+    app.state._state.clear()
+    app.state._state.update(_shared_app["pristine"])
+    app.dependency_overrides.clear()
+    return app
+
+
+def build_seeded_client(backend, tmp_path, monkeypatch, pg_engine, *, fresh_app: bool = False):
     """Configure ``backend`` ('duckdb'|'pg'), seed admin+analyst users, and
     return ``(TestClient, admin_token)``.
 
@@ -120,10 +140,9 @@ def build_seeded_client(backend, tmp_path, monkeypatch, pg_engine):
     user_group_members_repo().add_member("admin1", admin_gid, source="system_seed")
 
     from app.auth.jwt import create_access_token
-    from app.main import create_app
     from fastapi.testclient import TestClient
 
-    fastapi_app = create_app()
+    fastapi_app = _seeded_client_app(fresh=fresh_app)
     _reregister_requires_pg_handler(fastapi_app)
     client = TestClient(fastapi_app)
     return client, create_access_token("admin1", "admin@test.com")

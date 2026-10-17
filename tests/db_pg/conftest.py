@@ -38,8 +38,9 @@ from sqlalchemy.orm import Session
 # transitively import ``src.models`` before the first such test runs
 # (`relation "users" does not exist` from a half-populated metadata).
 import src.models  # noqa: F401
-from tests.db_pg._schema_replay import drop_public, migrate_to_head, reset_to_head, truncate_dirty
+from tests.db_pg._schema_replay import drop_public, migrate_to_head, truncate_dirty
 from tests.db_pg.pgserver_reaper import pgdata_root
+from tests.db_pg import _clone_db
 
 
 _VALID_BACKENDS = {"container", "embedded", "pgserver"}
@@ -357,17 +358,14 @@ _AT_HEAD_ACTIVE = {"active": False}
 
 
 @pytest.fixture
-def pg_engine(_pg_engine_session) -> Iterator[Engine]:
+def pg_engine(request, _pg_engine_session) -> Iterator[Engine]:
     """Per-test engine; empty ``public`` schema on entry."""
-    if not _AT_HEAD_ACTIVE["active"]:
-        _drop_user_schema(_pg_engine_session)
-    yield _pg_engine_session
+    yield _clone_db.engine_for(request, _pg_engine_session, head=_AT_HEAD_ACTIVE["active"])
 
 
 def _engine_at_head(request) -> Engine:
-    engine = request.getfixturevalue("_pg_engine_session")
+    engine = _clone_db.engine_for(request, request.getfixturevalue("_pg_engine_session"), head=True)
     if not _AT_HEAD_ACTIVE["active"]:
-        reset_to_head(engine)
         _AT_HEAD_ACTIVE["active"] = True
         request.addfinalizer(lambda: _AT_HEAD_ACTIVE.update(active=False))
     return engine
