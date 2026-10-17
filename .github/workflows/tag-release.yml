@@ -14,10 +14,6 @@ name: Tag release
 # no-op, a tag that exists without its Release gets the Release created
 # (repairing a half-finished run), and a tag pointing at a different
 # commit refuses — release tags never move.
-#
-# Semver tags deliberately do NOT trigger release.yml (its `on:` has no tag
-# events — the stable-* image build rides the main-branch push), so
-# creating the tag here queues no duplicate build.
 
 #
 # It also fires ITSELF when a release cut lands on main. Dispatching it by
@@ -102,6 +98,7 @@ jobs:
       cancel-in-progress: false
     outputs:
       sha: ${{ steps.validate.outputs.sha }}
+      published: ${{ steps.publish.outputs.published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -185,6 +182,7 @@ jobs:
           fi
 
       - name: Create tag + GitHub Release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.detect.outputs.tag }}
@@ -217,6 +215,7 @@ jobs:
               # (deleting the tag is what demotes it to draft), so this is
               # the one genuinely-done state.
               echo "release $TAG already published — nothing to do"
+              echo "published=false" >> "$GITHUB_OUTPUT"
               ;;
             true)
               # Draft left behind by a deleted tag: publishing it re-creates
@@ -229,6 +228,7 @@ jobs:
                 "$LATEST_FLAG" \
                 --notes-file /tmp/release-body.md
               echo "published existing draft $TAG at $SHA"
+              echo "published=true" >> "$GITHUB_OUTPUT"
               ;;
             *)
               # gh release create makes the tag ref server-side when it does
@@ -241,6 +241,7 @@ jobs:
                 "$LATEST_FLAG" \
                 --notes-file /tmp/release-body.md
               echo "created $TAG at $SHA"
+              echo "published=true" >> "$GITHUB_OUTPUT"
               ;;
           esac
           # Trust nothing above: verify the tag ref actually exists server-side
@@ -266,6 +267,31 @@ jobs:
           # The Latest badge is NOT decided here — see the reconcile-latest
           # job below. Every release is created as not-latest, and a
           # separate, serialized job assigns the badge afterwards.
+
+  build-image:
+    needs: [detect, tag-and-release]
+    if: needs.tag-and-release.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Build the image for the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.detect.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/contents/.github/workflows/release.yml?ref=$TAG" --jq .content \
+            | base64 -d > release-at-tag.yml
+          if ! grep -q 'GHCR_RELEASE:' release-at-tag.yml; then
+            echo "::warning::release.yml at $TAG has no version tag build; no :$TAG image is built"
+            echo "release.yml at $TAG predates the version tag build; no image dispatched" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh workflow run release.yml --repo "$REPO" --ref "$TAG"
+          echo "dispatched release.yml on $TAG" >> "$GITHUB_STEP_SUMMARY"
 
   # Whoever holds the Latest badge is decided ONCE, by a job that asks a
   # question with a single right answer — "which released tag is highest?" —

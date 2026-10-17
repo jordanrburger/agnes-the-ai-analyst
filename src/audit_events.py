@@ -273,6 +273,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     # -- mutation: everything else — writes, admin config, chat lifecycle --
     "agent.memory.write": AuditEvent("agent.memory.write", "mutation", "An agent's memory notebook was written."),
+    "memory.personal_capture": AuditEvent(
+        "memory.personal_capture",
+        "mutation",
+        "Session analysis wrote a note it captured from a person's conversation into their notebook.",
+    ),
     "notification.read": AuditEvent(
         "notification.read", "mutation", "A user marked one of their own inbox notifications as read."
     ),
@@ -983,6 +988,65 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.thread.post",
         "mutation",
         "A running agent posted a message into a person's conversation, possibly opening a topic.",
+    ),
+    "chat_channel.create": AuditEvent(
+        "chat_channel.create", "mutation", "A person created a team channel with a shared agent and a fixed data scope."
+    ),
+    "chat_channel.update": AuditEvent(
+        "chat_channel.update", "mutation", "A channel owner or manager renamed a channel or changed its description."
+    ),
+    "chat_channel.archive": AuditEvent(
+        "chat_channel.archive", "mutation", "A channel owner or manager archived a channel, making it read-only."
+    ),
+    "chat_channel.delete": AuditEvent(
+        "chat_channel.delete", "mutation", "A channel owner erased a channel with all of its threads and messages."
+    ),
+    "chat_channel.member_add": AuditEvent(
+        "chat_channel.member_add", "mutation", "A person was added to a channel."
+    ),
+    "chat_channel.member_role": AuditEvent(
+        "chat_channel.member_role", "mutation", "A channel owner changed a member's role."
+    ),
+    "chat_channel.member_remove": AuditEvent(
+        "chat_channel.member_remove", "mutation", "A member was removed from a channel or left it."
+    ),
+    "chat_channel.thread_create": AuditEvent(
+        "chat_channel.thread_create", "mutation", "A member opened a thread in a channel."
+    ),
+    "chat_channel.thread_update": AuditEvent(
+        "chat_channel.thread_update", "mutation", "A member renamed, closed or reopened a channel thread."
+    ),
+    "chat_channel.message_post": AuditEvent(
+        "chat_channel.message_post", "mutation", "A member posted a message into a channel thread."
+    ),
+    "chat_channel.turn_start": AuditEvent(
+        "chat_channel.turn_start", "mutation", "A member's @mention started an agent turn in a channel thread."
+    ),
+    "chat_channel.turn_refused": AuditEvent(
+        "chat_channel.turn_refused", "mutation", "An @mention of a channel's agent was refused, with a typed reason."
+    ),
+    "chat_channel.turn_stop": AuditEvent(
+        "chat_channel.turn_stop", "mutation", "A running channel turn was stopped by its actor, an owner or a manager."
+    ),
+    "chat_channel.turn_revoked": AuditEvent(
+        "chat_channel.turn_revoked",
+        "system",
+        "A running channel turn was cancelled because a condition it needs no longer held.",
+    ),
+    "chat_channel.messages_read": AuditEvent(
+        "chat_channel.messages_read", "read", "A member read the messages of a channel thread."
+    ),
+    "chat_channel.admin_list": AuditEvent(
+        "chat_channel.admin_list", "read", "An admin listed every channel on the instance."
+    ),
+    "chat_channel.admin_archive": AuditEvent(
+        "chat_channel.admin_archive", "mutation", "An admin archived a channel."
+    ),
+    "chat_channel.admin_delete": AuditEvent(
+        "chat_channel.admin_delete", "mutation", "An admin erased a channel with all of its threads and messages."
+    ),
+    "agent.allow_in_channels": AuditEvent(
+        "agent.allow_in_channels", "mutation", "An agent's owner allowed or stopped allowing it in team channels."
     ),
     "standing_instruction.add": AuditEvent(
         "standing_instruction.add", "mutation", "A person added a standing instruction for an agent."
@@ -1751,6 +1815,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "decision.reaffirm": AuditEvent(
         "decision.reaffirm", "mutation", "A decision owner confirmed a decision still holds."
+    ),
+    "decision.bundle_download": AuditEvent(
+        "decision.bundle_download",
+        "read",
+        "Someone's workspace downloaded the company decisions delivered to their agents.",
     ),
     "decision.browse": AuditEvent(
         "decision.browse", "read", "Someone listed or read company decisions, the binding choices agents follow."

@@ -214,6 +214,7 @@ class StandingInstructionsPgRepository:
         source_message_id: str | None = None,
         span_start: int | None = None,
         span_end: int | None = None,
+        expected_revision_id: str | None = None,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             self._lock(conn, agent_id, person_user_id)
@@ -221,6 +222,8 @@ class StandingInstructionsPgRepository:
             current = next((item for item in active if item["id"] == instruction_id), None)
             if current is None:
                 raise InstructionRefusal("instruction_not_found")
+            if expected_revision_id is not None and current["current_revision_id"] != expected_revision_id:
+                raise InstructionRefusal("revision_superseded")
             if current["text"] == text:
                 current["revision_id"] = None
                 return current

@@ -463,7 +463,7 @@ def require_session_principal(
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
 
     session = chat_session_repo().get_session(session_id)
-    if session is None:
+    if session is None or getattr(session, "channel_thread_id", None):
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
 
     pat_agent_id = agent_id_from_request(request)

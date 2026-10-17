@@ -266,6 +266,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="personal_memory_capture",
+        config_keys=("features", "personal_memory_capture"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Session analysis proposes notes to each person from what they said about themselves, their work "
+            "and the people they work with, in conversations they typed themselves (web chat and Slack direct "
+            "messages); each note waits for the person on their notes page until they save or dismiss it. "
+            "Requires corporate memory, session "
+            "analysis and chat user memory to be on, and a Postgres-backed instance. Off: no personal note is "
+            "proposed; notes already saved stay."
+        ),
+    ),
+    Switch(
         name="chat_durable_turns",
         config_keys=("features", "chat_durable_turns"),
         env_var="",
@@ -1568,6 +1586,26 @@ SWITCHES: tuple[Switch, ...] = (
             "after turning this on; while on, the old rule routes and tools refuse changes. Off: nothing is "
             "recorded or applied and personal artifact agent rules work as before. Postgres only. Turn on "
             "only once every gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="chat_channels",
+        config_keys=("features", "chat_channels_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Team conversations with a shared agent (Chat Channels): a team keeps one conversation space with "
+            "one agent, several lasting threads, and the agent answers only when a member who may run it "
+            "@mentions it. The agent uses only data every member may read, fixed when the channel is created; "
+            "answers appear once finished and checked against the current members, and whoever @mentions the "
+            "agent pays for the answer. Memory, standing instructions and agent writes are not available in "
+            "channels. Needs `agent_conversations`. Off: channel routes answer `404 chat_channels_disabled`, "
+            "running channel turns are cancelled and nothing is deleted. Postgres only. Turn on only once every "
+            "gateway, API process and worker runs a release that carries it."
         ),
     ),
     Switch(

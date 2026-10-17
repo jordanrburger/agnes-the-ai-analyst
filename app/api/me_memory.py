@@ -8,7 +8,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, field_validator
 
 from app.api.agent_memory import MEMORY_SCOPES, MemoryWriteRefused, current_memory_config, write_memory
-from app.api.agents_admin import MemoryListResponse, MemoryRow, _in_budget_ids, _serialize_memory
+from app.api.agents_admin import (
+    MemoryListResponse,
+    MemoryRow,
+    _in_budget_ids,
+    _record_personal_decline,
+    _serialize_memory,
+)
 from app.auth.dependencies import is_chat_session_credential, require_person_credential, require_session_or_user_pat
 from app.chat import user_memory
 from src.audit_helpers import log_safe
@@ -248,4 +254,5 @@ def remove_note(memory_id: str, user: dict = Depends(current_user)) -> None:
     if row["status"] == "archived":
         return
     repo.archive(memory_id)
+    _record_personal_decline(agent["id"], row)
     _audit_step(str(user["id"]), agent["id"], "agent.memory.archive", memory_id, "cli")

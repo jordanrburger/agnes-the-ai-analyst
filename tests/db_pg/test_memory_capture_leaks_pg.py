@@ -316,3 +316,23 @@ def test_a_signal_the_pass_rejects_is_recorded_with_its_reason(stack, monkeypatc
     }
     buckets = ("stored", "questions", "pending", "abandoned", "untracked")
     assert health["refs"] == sum(health[key] for key in buckets) + sum(health["dropped"].values())
+
+
+def test_a_conversation_read_at_the_personal_prompt_version_is_still_swept(stack, monkeypatch):
+    worker, capture, engine, extractor = stack
+    monkeypatch.setattr(worker, "_personal_capture_on", lambda: True)
+    real_capture = worker.capture_memory_signals
+
+    def _down(*a, **kw):
+        raise RuntimeError("signal store is down")
+
+    monkeypatch.setattr(worker, "capture_memory_signals", _down)
+    assert worker.run_session_facets({})["processed"] == 1
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT prompt_version FROM session_facets")).scalar_one() == 6
+
+    monkeypatch.setattr(worker, "capture_memory_signals", real_capture)
+    monkeypatch.setattr(capture, "UNCAPTURED_GRACE", timedelta(0))
+
+    assert worker.run_session_facets({})["signals_recaptured"] == 1
+    assert _stored_kinds(engine) == ["user_taught"]

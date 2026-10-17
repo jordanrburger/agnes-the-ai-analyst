@@ -703,5 +703,96 @@ def test_topic_source_breakdown_reflects_incremental_reassignment_not_stored_siz
 def test_repos_are_registered_pg_only():
     from src.repositories import _REGISTRY
 
-    for key in ("session_facet_embeddings", "session_topics"):
+    for key in ("session_facet_embeddings", "session_topics", "session_taxonomy"):
         assert set(_REGISTRY[key]) == {"pg"}, f"{key} must be Postgres-only under A3"
+
+
+def _fit_run(repo, run_id, *, at, fit_mode, topics):
+    repo.start_run(
+        run_id,
+        created_at=at,
+        random_seed=42,
+        n_init=1,
+        embedding_model="bge-small",
+        embedding_version=1,
+        fit_mode=fit_mode,
+    )
+    repo.complete_run(
+        run_id,
+        topics=[
+            {
+                "topic_id": topic_id,
+                "size": len(keys),
+                "centroid": centroid,
+                "mean_distance": 0.1,
+                "medoid_source": keys[0][0],
+                "medoid_thread_id": keys[0][1],
+                "provisional_name": f"label {topic_id}",
+                "is_misc": topic_id == 0,
+            }
+            for topic_id, centroid, keys in topics
+        ],
+        assignments=[
+            {
+                "source": s,
+                "thread_id": t,
+                "topic_id": topic_id,
+                "distance": 0.1,
+                "assigned_by": "fit",
+                "assigned_at": at,
+            }
+            for topic_id, _centroid, keys in topics
+            for s, t in keys
+        ],
+        k=len(topics),
+        n_conversations=sum(len(keys) for _, _, keys in topics),
+        mean_distance=0.1,
+        completed_at=at,
+    )
+
+
+def test_a_cold_refit_matches_durable_topics_and_the_path_view_places_conversations(pg_app):
+    import sqlalchemy as sa
+
+    from src.repositories import session_taxonomy_repo
+
+    for thread in ("t1", "t2", "t3", "t4"):
+        _facet(pg_app, "chat", thread)
+    with pg_app.begin() as conn:
+        conn.execute(sa.text("UPDATE session_facets SET is_probe = TRUE WHERE thread_id = 't4'"))
+    repo = session_topics_repo()
+    taxonomy = session_taxonomy_repo()
+
+    _fit_run(
+        repo,
+        "r1",
+        at=NOW,
+        fit_mode="cold",
+        topics=[(1, _vec(1.0, 0.0), [("chat", "t1")]), (2, _vec(0.0, 1.0), [("chat", "t2")])],
+    )
+    first = {t["topic_id"]: t for t in repo.topics_for("r1")}
+    assert {t["match_kind"] for t in first.values()} == {"new"}
+    assert {n["name"] for n in taxonomy.nodes(level="topic")} == {"label 1", "label 2"}
+
+    _fit_run(
+        repo,
+        "r2",
+        at=NOW + timedelta(hours=1),
+        fit_mode="cold",
+        topics=[(5, _vec(1.0, 0.05), [("chat", "t1"), ("chat", "t2")]), (0, _vec(0.0, 1.0), [("chat", "t3")])],
+    )
+    second = {t["topic_id"]: t for t in repo.topics_for("r2")}
+    assert second[5]["node_id"] == first[1]["node_id"]
+    assert second[5]["match_kind"] == "matched"
+    assert second[0]["node_id"] is None
+    statuses = {n["id"]: n["status"] for n in taxonomy.nodes(level="topic")}
+    assert statuses[first[2]["node_id"]] == "dormant"
+    assert [e["kind"] for e in taxonomy.events() if e["run_id"] == "r2"] == ["dormant"]
+
+    paths = {p["thread_id"]: p for p in taxonomy.conversation_paths()}
+    assert paths["t1"]["placement"] == "placed"
+    assert paths["t1"]["topic_id"] == first[1]["node_id"]
+    assert paths["t1"]["category_id"] is None
+    assert paths["t3"]["placement"] == "unplaced"
+    assert paths["t4"]["placement"] == "probe"
+    assert taxonomy.placement_counts() == {"placed": 2, "unplaced": 1, "probe": 1}

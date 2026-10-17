@@ -2032,7 +2032,7 @@ The engine is not part of this repository or its release train, so a feature
 that spans both sides (the session-files download route is the canonical
 example) is **two independent rollouts**:
 
-- **Agnes half** rides the normal release process — daily cut → tag →
+- **Agnes half** rides the normal release process — release cut → tag →
   instance auto-upgrade. Nothing manual.
 - **Engine half, per deployment.** The canonical image is built by the
   engine repository's own CI into its own registry, which Agnes VMs cannot

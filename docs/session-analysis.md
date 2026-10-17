@@ -568,10 +568,14 @@ assistant found that what is written down about the data, such as a semantic
 model, metric, glossary entry or skill, is wrong, out of date or silent about
 something the answer depended on) and `knowledge_missing` (the organization has
 not decided or written down something the conversation needed; its subject is
-the open question). The prompt does not ask for the personal kind
-`user_stated_self` yet: a sample of the analyst corpus fired it in most
-conversations, because briefs and automated prompts sit in the user's turn.
-The parser and the guards are in place for it (`PERSONAL_KIND`, at most three
+the open question). The personal kind `user_stated_self` is asked for only in
+the chat corpus, and only when `personal_memory_capture` is on: that run uses
+`PERSONAL_SIGNALS_PROMPT_VERSION` (6), whose prompt adds the kind's definition
+(a lasting fact about the person's own work, in words they typed, with a
+subject that names only the kind of fact). Uploaded analyst sessions never get
+it: a sample of that corpus fired it in most conversations, because briefs and
+automated prompts sit in the user's turn. Turning the switch on re-extracts
+that instance's chat conversations once. The parser and the guards are in place for it (`PERSONAL_KIND`, at most three
 per conversation outside the organization's cap of five), and it is never
 stored in a shared table: the facet row and the capture ledger
 (`memory_signal_captures`) leave it out, so `session_facets.knowledge_signals`
@@ -1180,6 +1184,53 @@ from every centroid keeps its own topic assignment; its distance is stored
 and surfaced on the drill-through view, because a conversation far from
 every centroid is information about the run, not a defect in the
 conversation that needs hiding.
+
+### Conversation taxonomy: durable Topics
+
+Each run's clusters are per-run. Above them sits a durable taxonomy of three
+levels, **Conversation Theme → Conversation Category → Conversation Topic**,
+stored in `session_taxonomy_nodes` (one row per node, kept across runs) with
+every change appended to `session_taxonomy_events`. Design:
+[`superpowers/specs/2026-10-14-session-analysis-v2-taxonomy-design.md`](superpowers/specs/2026-10-14-session-analysis-v2-taxonomy-design.md) §1.
+
+After every fit, and inside the same transaction that makes the run active,
+each cluster except the miscellaneous bucket is linked to a Topic node. A
+fit that finishes after a newer run is recorded as superseded and never
+touches the taxonomy. The link lives on the run's topic row:
+`session_topics.node_id`, `match_kind` and `match_cosine`.
+
+- **Warm refit.** A cluster that kept a previous topic id keeps that topic's
+  node (`match_kind = warm`).
+- **Every other cluster** is matched to an active or dormant Topic by
+  Hungarian assignment on centroid cosine, accepted at
+  `session_analysis.taxonomy.match_threshold` (default 0.95,
+  `match_kind = matched`). In bge-small space neighbouring clusters already
+  sit at 0.88–0.91, so a lower threshold cannot tell a match from a
+  neighbour. A matched node takes the cluster's centroid, and a dormant one
+  is `reactivated`.
+- **An unmatched cluster** becomes a new active Topic (`match_kind = new`,
+  event `created`). It is named provisionally after its medoid's
+  `task_label`, with `named_at` left empty for the naming pass. On a cold
+  refit, a cluster whose best node went to a closer cluster also records a
+  `split` event naming that node.
+- **An unmatched node** goes `dormant`, since it has no cluster in the
+  active run. When its best cluster went to another node, the event is
+  `merged` and names the survivor. `absent_cold_refits` counts consecutive
+  cold refits without a match and resets on one. At
+  `session_analysis.taxonomy.retire_after_cold_refits` (default 2) the node
+  is `retired`: it is never matched again, and its history stays readable.
+  Splits and retirements happen only on cold refits.
+
+The first fit after the taxonomy exists has no nodes, so every cluster
+becomes a new Topic. Categories and Themes have their columns but are not
+filled yet. No LLM call is made at this stage.
+
+`session_conversation_paths` is a view with one row per analysed
+conversation. It joins the active run's assignment to its cluster, Topic,
+Category and Theme. `placement` is `placed`, `unplaced` (no Topic: the
+miscellaneous bucket, not yet assigned, or a retired Topic) or `probe`
+(never clustered). A Topic merged into another resolves to the survivor.
+`session_taxonomy_repo().placement_counts()` returns the three counts.
 
 ### Availability
 
