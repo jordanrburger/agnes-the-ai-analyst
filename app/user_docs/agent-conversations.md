@@ -44,3 +44,19 @@ the next message simply continues on a fresh one, with the recent messages
 restored. Your daily and monthly allowances are not reset by this, and the
 agent's notes about you carry over. Very old details may not be remembered
 exactly, so say again what matters.
+
+## Your artifact agent writes to you here
+
+If you use the personal artifact agent, what it has to tell you arrives as a
+message in your main conversation with it, instead of as an entry in your
+inbox. A message about a mention or a share, and the daily digest, are posted
+there, with a link to what it is about. Nothing is posted twice: for each
+mention or share you get either your agent's message or the standard
+notification, never both. Messages the agent marks important still reach you
+on Slack or Telegram when you have linked them, and the link in that message
+opens this conversation.
+
+The next time you write to the agent, it is shown what it posted since your
+last message, so you can answer a post without repeating it. When the agent
+finishes a reply while you are not looking at the conversation, the
+conversation counts as unread.

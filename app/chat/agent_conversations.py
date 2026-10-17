@@ -9,6 +9,8 @@ from app.chat.types import ChatSession
 MAIN_THREAD = "main"
 MAIN_CONVERSATION_CODE = "main_conversation"
 CONVERSATIONS_DISABLED_CODE = "agent_conversations_disabled"
+AGENT_POSTS_HEADER = "[Messages your agent posted in this conversation since the last turn]"
+AGENT_POST_MAX_CHARS = 2000
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
 AGENT_ACCESS_REVOKED = "agent_access_revoked"
