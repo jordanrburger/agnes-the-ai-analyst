@@ -3724,11 +3724,21 @@
   }
 
   function openAgentPanel(agentId) {
-    if (!document.querySelector('[data-agnes-island="agent-panel"][data-ready]')) {
-      window.location.assign('/agents?open=' + encodeURIComponent(agentId));
-      return;
+    var host = document.querySelector('[data-agnes-island="agent-panel"]');
+    function send() {
+      document.dispatchEvent(new CustomEvent('agnes:agent-panel-open', { detail: { agentId: agentId } }));
     }
-    document.dispatchEvent(new CustomEvent('agnes:agent-panel-open', { detail: { agentId: agentId } }));
+    function fallBack() {
+      window.location.assign('/agents?open=' + encodeURIComponent(agentId));
+    }
+    if (host && host.hasAttribute('data-ready')) { send(); return; }
+    if (!host || !document.querySelector('script[src*="agent-panel"]')) { fallBack(); return; }
+    var waited = 0;
+    var timer = setInterval(function () {
+      waited += 100;
+      if (host.hasAttribute('data-ready')) { clearInterval(timer); send(); }
+      else if (waited >= 3000) { clearInterval(timer); fallBack(); }
+    }, 100);
   }
 
   function builderMenuActions(a) {
