@@ -170,7 +170,7 @@ _SKILLS_DEST = ".claude/skills"
 #: content is admin-registered but authored elsewhere, so the name is reserved
 #: here rather than trusted. Pinned to the runner's constant by
 #: ``tests/test_chat_marketplace_payload.py``.
-RESERVED_MCP_SERVER_NAMES = frozenset({"agnes", "agnes-delegation", "agnes-foundation", "agnes-wallet", "host"})
+RESERVED_MCP_SERVER_NAMES = frozenset({"agnes", "agnes-delegation", "agnes-foundation", "agnes-posting", "agnes-wallet", "host"})
 
 
 _LOGGED_SHADOWED_SKILLS: set[tuple[str, str]] = set()

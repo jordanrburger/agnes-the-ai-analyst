@@ -621,6 +621,12 @@ def agnes_server_url(provider: str = "") -> str:
     return sandbox_rails_url(provider)
 
 
+def _agent_topics_enabled() -> bool:
+    from app.chat.agent_conversations import topics_enabled
+
+    return topics_enabled()
+
+
 def engine_session_id(config) -> str | None:
     """A caller-owned session id when the configured provider is the embedded
     kai-agent engine, else None (repo generates its usual ``chat_<hex>``).
@@ -3107,10 +3113,10 @@ class ChatManager:
             raise
 
     async def _evict_if_main_revoked(self, chat_id: str) -> None:
-        from app.chat.agent_conversations import is_main_conversation, main_conversation_runnable
+        from app.chat.agent_conversations import is_agent_thread, main_conversation_runnable
 
         session = await asyncio.to_thread(self._repo.get_session, chat_id)
-        if is_main_conversation(session) and not await asyncio.to_thread(main_conversation_runnable, session):
+        if is_agent_thread(session) and not await asyncio.to_thread(main_conversation_runnable, session):
             await self.evict_main_conversation_sinks(chat_id)
 
     async def evict_main_conversation_sinks(self, chat_id: str) -> None:
@@ -3135,10 +3141,10 @@ class ChatManager:
                 logger.debug("closing a revoked sink failed for %s", chat_id)
             await self.detach_sink(chat_id, entry.sink)
 
-    def _is_main_conversation_id(self, chat_id: str) -> bool:
-        from app.chat.agent_conversations import is_main_conversation
+    def _is_agent_thread_id(self, chat_id: str) -> bool:
+        from app.chat.agent_conversations import is_agent_thread
 
-        return is_main_conversation(self._repo.get_session(chat_id))
+        return is_agent_thread(self._repo.get_session(chat_id))
 
     def _mark_segment_due(self, chat_id: str) -> None:
         from src.repositories import agent_conversation_repo
@@ -3149,12 +3155,12 @@ class ChatManager:
             logger.warning("could not mark the segment of %s for renewal", chat_id, exc_info=True)
 
     async def renew_conversation_segment(self, chat_id: str) -> bool:
-        from app.chat.agent_conversations import is_main_conversation, main_conversation_runnable
+        from app.chat.agent_conversations import is_agent_thread, main_conversation_runnable
         from src.repositories import agent_conversation_repo
 
         async with self._get_session_lock(chat_id):
             session = await asyncio.to_thread(self._repo.get_session, chat_id)
-            if session is None or not is_main_conversation(session):
+            if session is None or not is_agent_thread(session):
                 return False
             live = self._live.get(chat_id)
             if live is not None and live.turn_in_flight:
@@ -5845,12 +5851,15 @@ class ChatManager:
                 env["AGNES_GIT_BROKER"] = "1"
         if not foundation_mcp_enabled():
             env["AGNES_FOUNDATION_MCP"] = "0"
+        if agent_id and await asyncio.to_thread(_agent_topics_enabled):
+            env["AGNES_AGENT_TOPICS"] = "1"
         if is_action_mode_session(session):
             require_enforcing_provider(self._provider)
             validate_action_session(session)
             env[ACTION_MODE_ENV] = "1"
             env["AGNES_FOUNDATION_MCP"] = "0"
             env.pop("AGNES_GIT_BROKER", None)
+            env.pop("AGNES_AGENT_TOPICS", None)
         argv = ["python3", "/work/runner.py", "--session-id", session.id]
         handle = await self._spawn_with_capacity_reclaim(
             workdir=session_dir, env=env, argv=argv, sandbox_template=sandbox_template
@@ -8144,11 +8153,11 @@ class ChatManager:
             await self._deliver_local_approval(live, request_id, runner.UNATTENDED)
 
     def _only_programmatic_sinks(self, live: LiveSession) -> bool:
-        from app.chat.agent_conversations import is_main_conversation
+        from app.chat.agent_conversations import is_agent_thread
         from app.chat.headless import HeadlessSink
         from app.chat.streaming_sink import StreamingSink
 
-        if not live.sinks or not is_main_conversation(self._repo.get_session(live.chat_id)):
+        if not live.sinks or not is_agent_thread(self._repo.get_session(live.chat_id)):
             return False
         return all(isinstance(entry.sink, StreamingSink | HeadlessSink) for entry in live.sinks)
 
@@ -8251,12 +8260,12 @@ class ChatManager:
         }
 
     async def _with_agent_posts_note(self, live: LiveSession, text: str) -> tuple[str, tuple[datetime, str] | None]:
-        from app.chat.agent_conversations import AGENT_POST_MAX_CHARS, AGENT_POSTS_HEADER, is_main_conversation
+        from app.chat.agent_conversations import AGENT_POST_MAX_CHARS, AGENT_POSTS_HEADER, is_agent_thread
         from src.repositories import agent_conversation_repo
 
         try:
             session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
-            if session is None or not is_main_conversation(session):
+            if session is None or not is_agent_thread(session):
                 return text, None
             posts = await asyncio.to_thread(agent_conversation_repo().unseen_agent_posts, live.chat_id)
         except Exception:
@@ -8276,14 +8285,14 @@ class ChatManager:
             logger.warning("agent post cursor could not advance for %s", chat_id, exc_info=True)
 
     async def _note_away_reply(self, live: LiveSession) -> None:
-        from app.chat.agent_conversations import is_main_conversation
+        from app.chat.agent_conversations import is_agent_thread
         from src.repositories import agent_conversation_repo
 
         if live.sinks:
             return
         try:
             session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
-            if session is not None and is_main_conversation(session):
+            if session is not None and is_agent_thread(session):
                 await asyncio.to_thread(agent_conversation_repo().note_away_reply, live.chat_id)
         except Exception:
             logger.warning("away reply could not be counted as unread for %s", live.chat_id, exc_info=True)
@@ -10774,7 +10783,7 @@ class ChatManager:
                 active_total > max_active
                 and live.turn_in_flight
                 and now_mono - live.turn_started_mono <= max_active
-                and self._is_main_conversation_id(chat_id)
+                and self._is_agent_thread_id(chat_id)
             )
             if over_cap_main_turn:
                 self._mark_segment_due(chat_id)
@@ -11086,6 +11095,7 @@ SENDER_LIMIT_REASONS = frozenset(
         "companion_access_revoked",
         "message_too_long",
         "agent_access_revoked",
+        "topic_closed",
     }
 )
 #: The ``kind`` of the ``error`` frame ``enforce_sender_limits`` broadcasts for
@@ -11315,7 +11325,7 @@ async def enforce_sender_limits(
         session_tokens = repo.session_total_tokens(chat_id)
         if session_tokens >= config.max_session_tokens:
             segment = repo.get_session(chat_id)
-            if segment is not None and segment.agent_thread == "main":
+            if segment is not None and segment.agent_thread in ("main", "topic"):
                 session_tokens -= segment.thread_segment_token_base
         if session_tokens >= config.max_session_tokens:
             if on_limit is not None:
@@ -11354,11 +11364,19 @@ async def enforce_sender_limits(
 
 
 async def refuse_revoked_main_conversation(repo: Any, chat_id: str) -> None:
-    from app.chat.agent_conversations import AGENT_ACCESS_REVOKED, is_main_conversation, main_conversation_runnable
+    from app.chat.agent_conversations import (
+        AGENT_ACCESS_REVOKED,
+        TOPIC_CLOSED_CODE,
+        is_agent_thread,
+        main_conversation_runnable,
+        topic_closed,
+    )
 
     session = await asyncio.to_thread(repo.get_session, chat_id)
-    if is_main_conversation(session) and not await asyncio.to_thread(main_conversation_runnable, session):
+    if is_agent_thread(session) and not await asyncio.to_thread(main_conversation_runnable, session):
         raise RuntimeError(AGENT_ACCESS_REVOKED)
+    if topic_closed(session):
+        raise RuntimeError(TOPIC_CLOSED_CODE)
 
 
 def emit_chat_message_event(*, chat_id: str, surface: str, sender: str) -> None:
