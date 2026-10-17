@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.api.agent_topics import require_posting_session
@@ -198,13 +198,14 @@ def share_standing_instruction(instruction_id: str, resolved: tuple[dict, dict] 
 
 @router.delete(
     "/agents/{agent_id}/standing-instructions/{instruction_id}/sharing",
-    response_model=InstructionOut,
+    status_code=204,
     dependencies=[Depends(require_standing_instructions_enabled)],
 )
-def unshare_standing_instruction(instruction_id: str, resolved: tuple[dict, dict] = Depends(_person_agent)) -> dict:
+def unshare_standing_instruction(instruction_id: str, resolved: tuple[dict, dict] = Depends(_person_agent)) -> Response:
     """Stop sharing one of the agent owner's instructions."""
     user, agent = resolved
-    return _guarded(service.set_sharing, agent["id"], user["id"], instruction_id, shared=False)
+    _guarded(service.set_sharing, agent["id"], user["id"], instruction_id, shared=False)
+    return Response(status_code=204)
 
 
 @router.post(

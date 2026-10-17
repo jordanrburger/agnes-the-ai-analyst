@@ -2062,7 +2062,6 @@ def personal_agent_rules_repo() -> Any:
 
 
 def standing_instructions_repo() -> Any:
-    """Per-person standing instructions of an agent (PG-only)."""
     return _build("standing_instructions")
 
 

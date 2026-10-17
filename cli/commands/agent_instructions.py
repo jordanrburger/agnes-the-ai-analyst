@@ -149,6 +149,6 @@ def instructions_unshare(
 ):
     """Stop sharing one of your instructions (the agent's owner only)."""
     resp = api_delete(_path(slug, f"/{instruction_id}/sharing"))
-    if resp.status_code != 200:
+    if resp.status_code != 204:
         _fail(resp, slug)
     typer.echo("No longer shared.")

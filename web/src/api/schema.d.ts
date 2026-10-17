@@ -110337,13 +110337,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["InstructionOut"];
-                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
