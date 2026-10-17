@@ -911,6 +911,15 @@ _AGENT_SHARED_FILE_REASON = (
     "`agent_session_file_download`) and is meant to be opened in a browser, so "
     "it has no CLI verb or tool of its own"
 )
+_AGENT_CONVERSATION_REASON = (
+    "agent conversations — the caller's own main conversation with an agent "
+    "(ensure/read/mark-read). The CLI reaches the ensure route through "
+    "`agnes chat <slug>`, which resumes the conversation and streams every "
+    "turn over the session routes; the unread marker is a web-rail control "
+    "with no CLI verb. No MCP analogue by design: the conversation is a "
+    "person-to-agent surface whose turns are an open SSE stream, not a "
+    "request/response tool call an MCP client can await"
+)
 _AGENT_SESSION_REASON = (
     "agent-as-API multi-turn sessions (agent-api V1b Task 4) — session "
     "create/history/cancel/delete around a Server-Sent Events turn stream. "
@@ -2567,6 +2576,8 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/jobs/{job_id}/files/download": _AGENT_JOB_FILES_REASON,
     "/api/v1/files/shared/{token}": _AGENT_SHARED_FILE_REASON,
     "/api/v1/agents/{slug}/sessions": _AGENT_SESSION_REASON,
+    "/api/v1/agents/{agent_id}/conversation": _AGENT_CONVERSATION_REASON,
+    "/api/v1/agents/{agent_id}/conversation/read": _AGENT_CONVERSATION_REASON,
     "/api/v1/agents/{slug}/webhooks": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/webhooks/{webhook_id}": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/schedules": _AGENT_SCHEDULES_REASON,

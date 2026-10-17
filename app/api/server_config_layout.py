@@ -3218,6 +3218,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "exclude keeps a person in both lists out; include lets membership of an include group win. An empty include list never overrides an exclusion.",
     },
+    "features.agent_conversations_enabled": {
+        "label": "Give each agent one main conversation per person",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A person talks to an agent in one conversation that keeps its full history, instead of a new chat each time. Off by default.",
+    },
     "features.personal_agent_digest_enabled": {
         "label": "Send the daily personal agent digest",
         "area": "server",

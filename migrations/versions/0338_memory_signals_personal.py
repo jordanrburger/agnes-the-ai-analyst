@@ -1,7 +1,7 @@
 """memory signals: an owner for personal signals and personal declines
 
-Revision ID: 0337_memory_signals_personal
-Revises: 0336_data_apps_files_cache_ttl
+Revision ID: 0338_memory_signals_personal
+Revises: 0337_agent_conversations
 Create Date: 2026-10-13
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0337_memory_signals_personal"
-down_revision: str | Sequence[str] | None = "0336_data_apps_files_cache_ttl"
+revision: str = "0338_memory_signals_personal"
+down_revision: str | Sequence[str] | None = "0337_agent_conversations"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

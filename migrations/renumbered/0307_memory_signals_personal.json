@@ -23,7 +23,8 @@
     "0333_data_app_deployment_notes",
     "0334_data_app_usage",
     "0335_data_app_collaborators",
-    "0336_data_apps_files_cache_ttl"
+    "0336_data_apps_files_cache_ttl",
+    "0337_agent_conversations"
   ],
-  "stamp": "0337_memory_signals_personal"
+  "stamp": "0338_memory_signals_personal"
 }

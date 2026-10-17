@@ -5644,6 +5644,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once every API process and worker runs a release that carries it."
             ),
         },
+        "agent_conversations_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_conversations_enabled", False),
+            "hint": (
+                "Agent conversations: one main conversation per person and agent that keeps its full history "
+                "and renews its sandbox between turns. OFF keeps every agent chat a separate session and the "
+                "conversation routes answer 409 agent_conversations_disabled. Turn on only once every gateway, "
+                "API process and worker runs a release that carries it."
+            ),
+        },
         "personal_agent_digest_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "personal_agent_digest_enabled", True),

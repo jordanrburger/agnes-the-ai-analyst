@@ -321,6 +321,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "ai.key.read": AuditEvent("ai.key.read", "read", "Whether an AI key is saved from the admin page was read."),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
+    "chat.session_segment_renewed": AuditEvent(
+        "chat.session_segment_renewed",
+        "mutation",
+        "An agent conversation's sandbox was renewed between turns after a runtime limit was reached.",
+    ),
     "chat.tool_call": AuditEvent("chat.tool_call", "mutation", "A chat sandbox tool call ran."),
     "co_session_fork": AuditEvent("co_session_fork", "mutation", "A co-presence chat session was forked."),
     # --- node graph (2026-09-22 vocabulary alignment) --------------------
@@ -967,6 +972,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent.session.delete": AuditEvent(
         "agent.session.delete", "mutation", "A multi-turn agent-API session was deleted (archived)."
+    ),
+    "agent.conversation.ensure": AuditEvent(
+        "agent.conversation.ensure", "mutation", "A person opened or created their main conversation with an agent."
     ),
     "agent.session.approval": AuditEvent(
         "agent.session.approval", "mutation", "An approval card on an agent-API session was answered."

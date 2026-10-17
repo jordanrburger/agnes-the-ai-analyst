@@ -1531,6 +1531,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_conversations",
+        config_keys=("features", "agent_conversations_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent conversations: each person has one main conversation per agent, reached from "
+            "`agnes chat <agent>` and `/api/v1/agents/{agent_id}/conversation`, that keeps its full "
+            "history and renews its sandbox between turns when a runtime limit is reached. Off: every "
+            "agent chat is a new, separate session as before and the conversation routes answer "
+            "`409 agent_conversations_disabled`. Postgres only. Turn on only once every gateway, API "
+            "process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
         name="personal_agent_group_precedence",
         config_keys=("personal_agent", "group_precedence"),
         env_var="",
