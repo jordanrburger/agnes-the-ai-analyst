@@ -4844,8 +4844,9 @@ character is refused the same way.
 
 Responses: `200` with `{ok, applied, stale, unknown, conflicts,
 comments_added, attachments_added, attachments_removed}`; `401 unauthorized`; `400 invalid_payload` /
-`unsupported_version`; `409 apply_conflict` when a concurrent push won a
-comment insert (retryable — re-push); `413` past 5 MiB; and `503
+`unsupported_version`; `409 apply_conflict` when this instance recorded a
+pushed comment's id on a comment it sent, between the push's deduplication
+read and its insert (retryable: re-push); `413` past 5 MiB; and `503
 not_configured` when no push secret is set, which is also what an instance
 with the feature switched off always answers.
 
@@ -9507,13 +9508,37 @@ One main conversation per person and agent, behind the `agent_conversations` swi
 
 `POST /api/v1/agents/{agent_id}/conversation/read` — `{seq}` → the conversation body. Moves `read_seq` forward to `seq` (never backward, never past `agent_post_seq`); `unread` is `agent_post_seq > read_seq`.
 
-`GET /api/v1/agent-conversations` — `[{session_id, agent_id, agent_slug, agent_name, is_default, last_message_at, agent_post_seq, read_seq, unread}]`. The caller's main conversations, newest activity first, one per agent the caller can still run (a deleted agent or one no longer shared drops out). Same access rules as the routes above. Never creates a conversation. This is what the web rail's Agents section reads.
+`GET /api/v1/agent-conversations` — `[{session_id, agent_id, agent_slug, agent_name, is_default, is_personal_agent, last_message_at, agent_post_seq, read_seq, unread, topics}]`. The caller's main conversations, newest activity first, one per agent the caller can still run (a deleted agent or one no longer shared drops out). Same access rules as the routes above. Never creates a conversation. This is what the web rail's Agents section reads. With the `agent_topics` switch on, `topics` lists the agent's open topics `[{session_id, title, last_message_at, agent_post_seq, read_seq, unread, created_by}]` and the row's `unread` is true when the main conversation or any open topic has an unread post; with it off `topics` is empty and `unread` is the main conversation's alone.
 
 Covered by the path list:
 
 - /api/v1/agent-conversations
 - /api/v1/agents/{agent_id}/conversation
 - /api/v1/agents/{agent_id}/conversation/read
+
+### `/api/v1/agents/{agent_id}/topics` — Agent topics
+
+Besides the main conversation a person can keep several topics with an agent, each its own chat session with its own history and unread mark. Behind the `agent_topics` switch (default off, and only effective while `agent_conversations` is on): every route below answers `409 {"code": "agent_topics_disabled"}` while it is off, and `501` on a DuckDB app-state backend. Access is the conversation's: the agent must be owned by or shared to the caller (`404 agent_not_found`), the caller needs the chat grant (`403 chat_access_denied`) and an agent PAT is refused (`403 agent_pat_not_allowed`). A topic belongs to the one person it was opened for: the agent's owner and agent PATs get `404` on it, it cannot be deleted or invited into a co-session (`409 agent_topic`), and with the switch off it is hidden and refuses writes while its history is kept.
+
+`GET /api/v1/agents/{agent_id}/threads` — `{source: "server", data: [{session_id, kind, title, agent_id, agent_slug, message_count, last_message_at, agent_post_seq, read_seq, unread, closed_at, created_by}], has_more, next_cursor}`. The main conversation first (`kind: "main"`), then topics (`kind: "topic"`) by creation, newest first, a stable order that paging by `next_cursor` (a keyset on creation time and id) can never skip a row in, whatever activity does; sort by `last_message_at` client-side if you need activity order; `?include_closed=true` adds closed topics (`closed_at` is set) and `?closed_only=true` lists only closed ones. `limit` is 1 to 200 (default 50); carry `next_cursor` back verbatim as `cursor` (`400 invalid_cursor` otherwise).
+
+`GET /api/v1/agent-threads/{session_id}` — one thread body (with `agent_slug`) for a thread of the caller's; `404 thread_not_found` for any other.
+
+`POST /api/v1/agents/{agent_id}/topics` — `{title}` → `201` with the thread body. Opens a topic and creates the main conversation if there is none. `409 topic_limit_reached` (body also carries `limit`) when the caller already has `agent_conversations.max_open_topics_per_agent` open topics (default 20) with this agent; the count and the insert are serialized per person and agent, so concurrent creates cannot pass the limit.
+
+`PATCH /api/v1/agent-threads/{session_id}` — `{title?, closed?}` → the thread body. Renames a topic and/or closes it (`closed: true`) or reopens it (`closed: false`). `409 turn_running` while an answer is being written in the topic, `409 topic_limit_reached` when reopening would pass the open-topic limit, `409 main_conversation` for the main conversation, `404 thread_not_found` for a thread that is not the caller's. A closed topic is hidden from the rail, keeps its history, refuses new messages (`409 topic_closed`) and is never written to by the agent. A body with both a rename and a close or reopen is applied in one transaction or not at all. Archiving a topic through `PUT /api/chat/sessions/{id}/archived` closes it and restoring reopens it; `PUT /api/chat/sessions/{id}/title` refuses a topic (`409 agent_topic`), rename with this route.
+
+`POST /api/v1/agent-threads/{session_id}/read` — `{seq}` → the thread body. Session-addressed twin of the conversation read route: moves `read_seq` forward to `seq`, never backward and never past `agent_post_seq`. Works for the main conversation and topics.
+
+`POST /api/v1/agent-posts` — `{text, topic_id?, new_topic_title?, key?}` → `200 {session_id, message_id, seq, replayed, topic_created, title}`. The running agent's own posting tool (`post_to_conversation`), not a durable user credential: it is authenticated by the identity credential of a live agent session (an interactive turn, a schedule, Run now, an inbound trigger or a delegated child), and the person and agent come from that session, never from the body. A delegated agent posts into the original caller's conversation with itself. With no target the message goes to the person's main conversation; `topic_id` names one of their topics; `new_topic_title` opens a new topic and posts its first message. Giving both is `422 post_one_target_only`. Refusals: `409 topic_closed`, `404 topic_not_found` (also for another person's topic), `409 topic_limit_reached`, `409 post_own_thread` (the thread the turn is answering), `409 post_requires_active_turn` (no turn of the session is executing: a finished or only queued turn cannot post), `429 post_rate_limited` (more than `agent_conversations.max_posts_per_run`, default 20, posts by one run or turn), `403 agent_access_revoked` / `chat_access_denied` when the person can no longer run the agent. `key` makes a retry safe: the same run and `key` with the same text and target returns the stored result (`replayed: true`) even if the topic was since renamed or closed, and the same `key` with different text or target is `409 operation_key_conflict`; a replay returns the stored response exactly as the first call answered it. Without `key` every call is a new post: nothing is deduplicated, so a retry that must be safe has to carry a `key`; the per-run post limit still bounds it. The message is stored as an agent post and shown to the agent at its next turn in that thread (at most 10 posts of 2000 characters each; delivery is at least once, not exactly once), and the person is told live through the notification socket.
+
+Covered by the path list:
+
+- /api/v1/agents/{agent_id}/threads
+- /api/v1/agents/{agent_id}/topics
+- /api/v1/agent-threads/{session_id}
+- /api/v1/agent-threads/{session_id}/read
+- /api/v1/agent-posts
 
 ### `/api/v1/sessions/{id}/artifacts` — sandbox artifact harvest + download (V1b Task 5)
 

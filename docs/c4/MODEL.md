@@ -1748,12 +1748,12 @@ The /api/chat REST and WebSocket routes (sessions, streaming and join, uploads, 
 
 *Component · FastAPI, SSE*
 
-The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switch on every call becomes an agent_run job through the agent_job_protocol outbox and a synchronous call waits for it; otherwise it runs on the local ChatManager or is queued as an agent_response job), multi-turn sessions streamed as AG-UI SSE, each person's private main conversation with an agent (opened, read and marked read through /api/v1/agents/{agent_id}/conversation, paged newest first, never archived or deleted), run reads and attention, and depth-1 delegation that spawns the delegate under the original caller's identity. A coordination lease serializes turns per session.
+The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switch on every call becomes an agent_run job through the agent_job_protocol outbox and a synchronous call waits for it; otherwise it runs on the local ChatManager or is queued as an agent_response job), multi-turn sessions streamed as AG-UI SSE, each person's private main conversation with an agent (opened, read and marked read through /api/v1/agents/{agent_id}/conversation, paged newest first, never archived or deleted), the person's topics with an agent (created, renamed, closed and reopened through /api/v1/agents/{agent_id}/topics and /api/v1/agent-threads/{session_id}) and the running agent's own post into a conversation or topic (POST /api/v1/agent-posts, idempotent through a receipt), run reads and attention, and depth-1 delegation that spawns the delegate under the original caller's identity. A coordination lease serializes turns per session.
 
 - Uses:
   - → `gwChatManager` ChatManager — create_session, turns, cancel and handle_delegation [in-process]
   - → `coordination` Coordination backend — Per-session turn lease [Redis]
-  - → `appState` App state — agent_runs, jobs, session artifacts and main conversations [SQL]
+  - → `appState` App state — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - → `apiBroker` Secret broker — Flushes the broker usage ledger before reporting an agent's monthly usage [in-process]
   - → `wkRuntime` Job runtime — Queues an asynchronous response as an agent_response job [job queue]
   - → `gwAgentRuns` Agent runs — Opens and closes agent runs, dispatches durable agent jobs, runs one-shot turns through the headless and SSE sinks, validates structured output [in-process]
@@ -1768,7 +1768,7 @@ The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switc
 
 *Component · Python*
 
-Owns every live chat and agent session on its replica: create, spawn through a sandbox provider, turn pump, seq-stamped broadcast, idle reap, takeover of a foreign session, delegation, auto-title and the renewal of a main conversation's sandbox between turns when its time or token limit is reached. Built only in a gateway-role process; a session's live state exists only on the replica holding its chat:{id} lease.
+Owns every live chat and agent session on its replica: create, spawn through a sandbox provider, turn pump, seq-stamped broadcast, idle reap, takeover of a foreign session, delegation, auto-title and the renewal of an agent conversation's or topic's sandbox between turns when its time or token limit is reached. Built only in a gateway-role process; a session's live state exists only on the replica holding its chat:{id} lease.
 
 - Uses:
   - → `apiSharepointAccess` SharePoint read scope — Scopes chat document links and agent ingredients to the user [in-process]
@@ -2846,7 +2846,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiWeb` Web pages — Page data [SQL]
   - ← `apiSharepointAccess` SharePoint read scope — corpus_files origin, content dependencies and the read model's inputs [SQL]
   - ← `gwChatApi` Chat API — chat_sessions and chat_messages [SQL]
-  - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts and main conversations [SQL]
+  - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatManager` ChatManager — chat_sessions, chat_messages, participants and user_workdirs [SQL]
   - ← `gwWorkspace` Workspace and profile staging — Agent rows for the spawn-time profile and scope [SQL]
   - ← `gwAgentRuns` Agent runs — agent_runs, the agent_job_protocol outbox and execution profiles [SQL]

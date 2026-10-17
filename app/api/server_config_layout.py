@@ -3233,6 +3233,27 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A person talks to an agent in one conversation that keeps its full history, instead of a new chat each time. Off by default.",
     },
+    "features.agent_topics_enabled": {
+        "label": "Let people keep several topics with an agent",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Besides the main conversation a person can keep topics with an agent, and the agent can post into a topic. Needs agent conversations. Off by default.",
+    },
+    "agent_conversations.max_open_topics_per_agent": {
+        "label": "Open topics per person and agent",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most open topics one person can have with one agent. Closing a topic frees a place.",
+    },
+    "agent_conversations.max_posts_per_run": {
+        "label": "Agent posts per run",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most messages one agent run or turn may post into conversations with its posting tool.",
+    },
     "features.personal_agent_digest_enabled": {
         "label": "Send the daily personal agent digest",
         "area": "server",

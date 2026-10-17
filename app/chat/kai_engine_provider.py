@@ -244,6 +244,7 @@ _CLOSE_TIMEOUT_SECONDS = 30.0
 #: mutates is a property of the tool, not of its name.
 _QUESTION_TOOL = "AskUserQuestion"
 _REMEMBER_TOOL = "mcp__host__remember"
+_POSTING_TOOL = f"mcp__{KAI_HOST_MCP_SERVER}__post_to_conversation"
 
 #: Reason line of an engine approval card. The engine's sandbox auto-approves
 #: an MCP tool only when its ``tools/list`` entry carries
@@ -2034,7 +2035,7 @@ class KaiEngineHandle:
                 self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
                 return
             tool_name = state.tool_names.get(tool_call_id, "tool")
-            if tool_name in _MANDATE_AUTHORIZED_TOOLS:
+            if tool_name in _MANDATE_AUTHORIZED_TOOLS or tool_name == _POSTING_TOOL:
                 self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
                 return
             args = state.tool_args.get(tool_call_id, {})
