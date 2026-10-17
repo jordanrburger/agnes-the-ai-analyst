@@ -724,6 +724,7 @@ from app.api.cli_auth import router as cli_auth_router
 from app.api.collection_folder_reindex import router as collection_folder_reindex_router
 from app.api.collections import router as collections_router  # Slice 2: file corpus upload
 from app.api.company_decisions import router as company_decisions_router
+from app.api.decision_requests import router as decision_requests_router
 from app.api.config_surface import router as config_surface_router
 from app.api.connectors import router as connectors_router
 from app.api.content_system_examples import router as content_system_examples_router
@@ -3684,6 +3685,7 @@ def create_app() -> FastAPI:
     app.include_router(memory_signals_router)
     app.include_router(memory_open_questions_router)
     app.include_router(company_decisions_router)
+    app.include_router(decision_requests_router)
     app.include_router(memory_review_router)
     app.include_router(memory_received_router)
     app.include_router(memory_router)

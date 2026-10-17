@@ -1,0 +1,336 @@
+from __future__ import annotations
+
+import hashlib
+import secrets
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import IntegrityError
+
+from src.models.company_decisions import CompanyDecision, DecisionRequest, DecisionRequestVote
+from src.repositories.memory_open_questions_pg import question_key_sql
+
+DRAFT = "draft"
+OPEN = "open"
+DECIDED = "decided"
+DECLINED = "declined"
+WITHDRAWN = "withdrawn"
+STATUSES = (DRAFT, OPEN, DECIDED, DECLINED, WITHDRAWN)
+CLOSED_STATUSES = (DECIDED, DECLINED, WITHDRAWN)
+ORIGIN_OPEN_QUESTION = "open_question"
+ORIGIN_PERSON = "person"
+ORIGIN_AGENT = "agent"
+ORIGIN_DECISION_REVIEW = "decision_review"
+VIAS = ("web", "cli", "mcp", "chat")
+TEXT_FIELDS = frozenset({"context", "readings"})
+SCOPES = ("mine", "routed", "all")
+_FILE_RETRIES = 3
+
+QuestionUpsert = Callable[[Connection, str], None]
+
+
+class RequestStateError(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def new_request_id() -> str:
+    return "drq_" + secrets.token_hex(8)
+
+
+def question_id_for(question_key: str) -> str:
+    return hashlib.sha256(question_key.encode("utf-8")).hexdigest()[:16]
+
+
+class DecisionRequestsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+        self._t = DecisionRequest.__table__
+        self._votes = DecisionRequestVote.__table__
+        self._decisions = CompanyDecision.__table__
+
+    def _one(self, conn: Connection, request_id: str, *, lock: bool = False) -> dict[str, Any] | None:
+        stmt = sa.select(self._t).where(self._t.c.id == request_id)
+        if lock:
+            stmt = stmt.with_for_update()
+        row = conn.execute(stmt).mappings().first()
+        return dict(row) if row else None
+
+    def _require(self, conn: Connection, request_id: str, status: str) -> dict[str, Any]:
+        row = self._one(conn, request_id, lock=True)
+        if row is None:
+            raise RequestStateError("request_not_found")
+        if row["status"] != status:
+            raise RequestStateError("not_a_draft" if status == DRAFT else "not_open")
+        return row
+
+    def _update(self, conn: Connection, request_id: str, **values: Any) -> dict[str, Any]:
+        stmt = (
+            sa.update(self._t)
+            .where(self._t.c.id == request_id)
+            .values(updated_at=sa.func.now(), **values)
+            .returning(*self._t.c)
+        )
+        return dict(conn.execute(stmt).mappings().one())
+
+    def _vote(self, conn: Connection, request_id: str, user_id: str, via: str) -> bool:
+        stmt = (
+            pg_insert(self._votes)
+            .values(request_id=request_id, user_id=user_id, via=via)
+            .on_conflict_do_nothing(index_elements=[self._votes.c.request_id, self._votes.c.user_id])
+            .returning(self._votes.c.user_id)
+        )
+        return conn.execute(stmt).first() is not None
+
+    def _open_for_key(self, conn: Connection, question_key: str) -> dict[str, Any] | None:
+        stmt = (
+            sa.select(self._t).where(self._t.c.question_key == question_key, self._t.c.status == OPEN).with_for_update()
+        )
+        row = conn.execute(stmt).mappings().first()
+        return dict(row) if row else None
+
+    def question_key(self, question: str) -> str:
+        with self._engine.connect() as conn:
+            return str(
+                conn.execute(sa.text(f"SELECT {question_key_sql('CAST(:q AS text)')}"), {"q": question}).scalar()
+            )
+
+    def get(self, request_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return self._one(conn, request_id)
+
+    def find_open_for_key(self, question_key: str) -> dict[str, Any] | None:
+        stmt = sa.select(self._t).where(self._t.c.question_key == question_key, self._t.c.status == OPEN)
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).mappings().first()
+            return dict(row) if row else None
+
+    def voters(self, request_id: str) -> list[str]:
+        stmt = (
+            sa.select(self._votes.c.user_id)
+            .where(self._votes.c.request_id == request_id)
+            .order_by(self._votes.c.created_at, self._votes.c.user_id)
+        )
+        with self._engine.connect() as conn:
+            return [r[0] for r in conn.execute(stmt)]
+
+    def vote_counts(self, request_ids: Iterable[str]) -> dict[str, int]:
+        ids = list(dict.fromkeys(request_ids))
+        if not ids:
+            return {}
+        stmt = (
+            sa.select(self._votes.c.request_id, sa.func.count())
+            .where(self._votes.c.request_id.in_(ids))
+            .group_by(self._votes.c.request_id)
+        )
+        with self._engine.connect() as conn:
+            return {request_id: int(count) for request_id, count in conn.execute(stmt)}
+
+    def voted_by(self, request_ids: Iterable[str], user_id: str) -> set[str]:
+        ids = list(dict.fromkeys(request_ids))
+        if not ids or not user_id:
+            return set()
+        stmt = sa.select(self._votes.c.request_id).where(
+            self._votes.c.request_id.in_(ids), self._votes.c.user_id == user_id
+        )
+        with self._engine.connect() as conn:
+            return {r[0] for r in conn.execute(stmt)}
+
+    def file_open(self, row: dict[str, Any]) -> tuple[dict[str, Any], bool, bool]:
+        requester = row["requested_by"]
+        for _ in range(_FILE_RETRIES):
+            with self._engine.begin() as conn:
+                inserted = conn.execute(
+                    pg_insert(self._t)
+                    .values(**{**row, "status": OPEN, "confirmed_at": sa.func.now()})
+                    .on_conflict_do_nothing(
+                        index_elements=[self._t.c.question_key], index_where=sa.text("status = 'open'")
+                    )
+                    .returning(*self._t.c)
+                ).first()
+                if inserted is not None:
+                    created = dict(inserted._mapping)
+                    self._vote(conn, created["id"], requester, row["requested_via"])
+                    return created, True, True
+                existing = self._open_for_key(conn, row["question_key"])
+                if existing is None:
+                    continue
+                voted = self._vote(conn, existing["id"], requester, row["requested_via"])
+                return existing, False, voted
+        raise RequestStateError("filing_did_not_settle")
+
+    def insert_draft(self, row: dict[str, Any]) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            return dict(
+                conn.execute(sa.insert(self._t).values(**{**row, "status": DRAFT}).returning(*self._t.c)).one()._mapping
+            )
+
+    def confirm_draft(self, request_id: str, user_id: str, via: str) -> tuple[dict[str, Any], bool]:
+        for _ in range(_FILE_RETRIES):
+            try:
+                with self._engine.begin() as conn:
+                    draft = self._require(conn, request_id, DRAFT)
+                    if draft["requested_by"] != user_id:
+                        raise RequestStateError("not_the_requester")
+                    existing = self._open_for_key(conn, draft["question_key"])
+                    if existing is not None:
+                        self._vote(conn, existing["id"], user_id, via)
+                        conn.execute(sa.delete(self._t).where(self._t.c.id == request_id))
+                        return existing, True
+                    opened = self._update(conn, request_id, status=OPEN, confirmed_at=sa.func.now())
+                    self._vote(conn, request_id, user_id, via)
+                    return opened, False
+            except IntegrityError:
+                continue
+        raise RequestStateError("filing_did_not_settle")
+
+    def vote(self, request_id: str, user_id: str, via: str) -> tuple[dict[str, Any], bool]:
+        with self._engine.begin() as conn:
+            row = self._require(conn, request_id, OPEN)
+            return row, self._vote(conn, request_id, user_id, via)
+
+    def list_for(
+        self,
+        *,
+        scope: str,
+        user_id: str | None,
+        owned_domain_ids: set[str] | None,
+        statuses: Sequence[str],
+        domain_id: str | None,
+        q: str | None,
+        limit: int,
+        offset: int,
+    ) -> list[dict[str, Any]]:
+        t = self._t
+        stmt = sa.select(t).where(t.c.status.in_(list(statuses)))
+        if domain_id is not None:
+            stmt = stmt.where(t.c.domain_id == domain_id)
+        for term in (q or "").split():
+            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            stmt = stmt.where(t.c.question.ilike(f"%{escaped}%", escape="\\"))
+        if scope == "mine":
+            if not user_id:
+                return []
+            voted = sa.select(self._votes.c.request_id).where(self._votes.c.user_id == user_id)
+            stmt = stmt.where(sa.or_(t.c.requested_by == user_id, sa.and_(t.c.status != DRAFT, t.c.id.in_(voted))))
+        else:
+            stmt = stmt.where(t.c.status != DRAFT)
+            if scope == "routed" and owned_domain_ids is not None:
+                if not owned_domain_ids:
+                    return []
+                stmt = stmt.where(t.c.domain_id.in_(sorted(owned_domain_ids)))
+            elif scope == "all" and owned_domain_ids is not None:
+                return []
+        stmt = stmt.order_by(t.c.requested_at.desc(), t.c.id).limit(limit).offset(offset)
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
+    def update_text(self, request_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        values = {k: v for k, v in fields.items() if k in TEXT_FIELDS}
+        with self._engine.begin() as conn:
+            row = self._require(conn, request_id, OPEN)
+            return self._update(conn, request_id, **values) if values else row
+
+    def move(self, request_id: str, domain_id: str | None) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            self._require(conn, request_id, OPEN)
+            return self._update(conn, request_id, domain_id=domain_id)
+
+    def decide(
+        self,
+        request_id: str,
+        *,
+        decision_row: dict[str, Any] | None,
+        link_decision_id: str | None,
+        actor_id: str,
+        upsert_question: QuestionUpsert,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        with self._engine.begin() as conn:
+            request = self._require(conn, request_id, OPEN)
+            if request["pending_decision_id"] is not None:
+                raise RequestStateError("decision_pending")
+            if decision_row is not None:
+                decision = dict(
+                    conn.execute(sa.insert(self._decisions).values(**decision_row).returning(*self._decisions.c))
+                    .one()
+                    ._mapping
+                )
+                if decision["status"] != "active":
+                    updated = self._update(conn, request_id, pending_decision_id=decision["id"])
+                    return updated, decision
+            else:
+                found = (
+                    conn.execute(
+                        sa.select(self._decisions).where(self._decisions.c.id == link_decision_id).with_for_update()
+                    )
+                    .mappings()
+                    .first()
+                )
+                if found is None:
+                    raise RequestStateError("decision_not_found")
+                decision = dict(found)
+                if decision["status"] != "active":
+                    raise RequestStateError("decision_not_active")
+            closed = self._close_decided(
+                conn, request, decision["id"], linked_by=actor_id if decision_row is None else None
+            )
+            upsert_question(conn, decision["id"])
+            return closed, decision
+
+    def _close_decided(
+        self, conn: Connection, request: dict[str, Any], decision_id: str, *, linked_by: str | None
+    ) -> dict[str, Any]:
+        return self._update(
+            conn,
+            request["id"],
+            status=DECIDED,
+            decision_id=decision_id,
+            decided_at=sa.func.now(),
+            linked_by=linked_by,
+            pending_decision_id=None,
+        )
+
+    def close_for_confirmed(
+        self, conn: Connection, decision: dict[str, Any], upsert_question: QuestionUpsert
+    ) -> dict[str, Any] | None:
+        stmt = (
+            sa.select(self._t)
+            .where(self._t.c.pending_decision_id == decision["id"], self._t.c.status == OPEN)
+            .with_for_update()
+        )
+        found = conn.execute(stmt).mappings().first()
+        if found is None:
+            return None
+        closed = self._close_decided(conn, dict(found), decision["id"], linked_by=None)
+        upsert_question(conn, decision["id"])
+        return closed
+
+    def clear_pending(self, conn: Connection, decision_id: str) -> dict[str, Any] | None:
+        stmt = (
+            sa.update(self._t)
+            .where(self._t.c.pending_decision_id == decision_id, self._t.c.status == OPEN)
+            .values(pending_decision_id=None, updated_at=sa.func.now())
+            .returning(*self._t.c)
+        )
+        row = conn.execute(stmt).mappings().first()
+        return dict(row) if row else None
+
+    def close(self, request_id: str, *, status: str, actor_id: str, note: str) -> dict[str, Any]:
+        if status not in (DECLINED, WITHDRAWN):
+            raise ValueError(f"unknown_close_status:{status}")
+        with self._engine.begin() as conn:
+            request = self._require(conn, request_id, OPEN)
+            if request["pending_decision_id"] is not None:
+                raise RequestStateError("decision_pending")
+            return self._update(
+                conn, request_id, status=status, closed_by=actor_id, closed_at=sa.func.now(), close_note=note
+            )
+
+    def delete_draft(self, request_id: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(sa.delete(self._t).where(self._t.c.id == request_id, self._t.c.status == DRAFT))
+            return result.rowcount == 1

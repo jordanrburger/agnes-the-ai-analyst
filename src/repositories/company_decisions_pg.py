@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import secrets
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import date
 from typing import Any
 
@@ -172,7 +172,9 @@ class CompanyDecisionsPgRepository:
             self._update(conn, predecessor_id, status=SUPERSEDED, superseded_at=sa.func.now())
             return created, rejected
 
-    def confirm(self, decision_id: str) -> dict[str, Any]:
+    def confirm(
+        self, decision_id: str, *, then: Callable[[Connection, dict[str, Any]], None] | None = None
+    ) -> dict[str, Any]:
         confirmed: dict[str, Any] | None = None
         with self._engine.begin() as conn:
             unlocked = self._one(conn, decision_id)
@@ -188,6 +190,8 @@ class CompanyDecisionsPgRepository:
                 confirmed = self._update(conn, decision_id, status=ACTIVE, confirmed_at=sa.func.now())
                 if predecessor_id is not None:
                     self._update(conn, predecessor_id, status=SUPERSEDED, superseded_at=sa.func.now())
+                if then is not None:
+                    then(conn, confirmed)
             else:
                 self._update(
                     conn,
@@ -200,12 +204,22 @@ class CompanyDecisionsPgRepository:
             raise DecisionStateError("predecessor_not_active")
         return confirmed
 
-    def reject(self, decision_id: str, *, actor_id: str, note: str) -> dict[str, Any]:
+    def reject(
+        self,
+        decision_id: str,
+        *,
+        actor_id: str,
+        note: str,
+        then: Callable[[Connection, dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             self._require(conn, decision_id, PENDING)
-            return self._update(
+            rejected = self._update(
                 conn, decision_id, status=REJECTED, rejected_at=sa.func.now(), rejected_by=actor_id, reject_note=note
             )
+            if then is not None:
+                then(conn, rejected)
+            return rejected
 
     def retire(self, decision_id: str, *, actor_id: str, reason: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         with self._engine.begin() as conn:

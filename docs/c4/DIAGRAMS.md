@@ -989,7 +989,7 @@ flowchart LR
   e_apiDuckdbSessions -->|"attach_unity_catalog [in-process]"| e_wkDatabricks
   e_apiDuckdbSessions -->|"Per-connection attach token [in-process]"| e_wkKeboola
   e_apiSqlGate -->|"Catalog snapshot of local relations [in-process]"| e_apiDuckdbSessions
-  e_apiDecisions -->|"company_decisions, company_decision_usage, resource_grants, memory_domains…"| e_apiRepositories
+  e_apiDecisions -->|"company_decisions, company_decision_usage, decision_requests…"| e_apiRepositories
   e_apiKnowledgeSearch -->|"Candidate chunks, memory items, metrics and glossary [in-process]"| e_apiRepositories
   e_wkOrchestrator -->|"Takes the DuckLake writer singleton [in-process]"| e_apiDuckdbSessions
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
@@ -1295,8 +1295,8 @@ flowchart LR
   e_apiKnowledgeApi -->|"Fans one query over collections, knowledge and tables [in-process]"| e_apiKnowledgeSearch
   e_apiKnowledgeApi -->|"Proposal review, item retirement, problem reports queued for the improvement…"| e_wkMemoryCapture
   e_apiKnowledgeApi -->|"memory_items with their usage and dismissals, proposals…"| e_appState
-  e_apiDecisions -->|"company_decisions, company_decision_usage, resource_grants, memory_domains…"| e_apiRepositories
-  e_apiDecisions -->|"Confirmation requests, rejections and retirements [in-process]"| e_apiNotify
+  e_apiDecisions -->|"company_decisions, company_decision_usage, decision_requests…"| e_apiRepositories
+  e_apiDecisions -->|"Confirmation requests, rejections, retirements, routed and drafted decision…"| e_apiNotify
   e_apiCollectionsApi -->|"Ingests uploads when the process holds the worker role [in-process]"| e_apiCollectionsIngest
   e_apiCollectionsApi -->|"Upload type allowlists [in-process]"| e_gwFileIntake
   e_apiCollectionsApi -->|"Queues collections-purge, corpus-extraction, facts and, for a walked drive…"| e_wkRuntime
@@ -1344,7 +1344,7 @@ flowchart LR
   e_cliQuery -->|"/api/knowledge/search [HTTPS]"| e_apiKnowledgeApi
   e_cliQuery -->|"Reuses the server's retrieval scoring [in-process]"| e_apiKnowledgeSearch
   e_cliKnowledge -->|"Collections and the fact graph [HTTPS]"| e_apiCollectionsApi
-  e_cliKnowledge -->|"/api/decisions [HTTPS]"| e_apiDecisions
+  e_cliKnowledge -->|"/api/decisions, /api/decision-requests [HTTPS]"| e_apiDecisions
   e_cliMcp -->|"Collections tools [HTTPS]"| e_apiCollectionsApi
   e_cliMcp -->|"knowledge_search tool [HTTPS]"| e_apiKnowledgeApi
   e_cliStack -->|"agnes library upload creates a collection and uploads its files [HTTPS]"| e_apiCollectionsApi
@@ -1910,7 +1910,7 @@ flowchart LR
   e_apiAudit -->|"Retention purges session transcripts [in-process]"| e_apiSessionTelemetry
   e_apiIdentityApi -->|"Purges a deleted user's sessions, usage rows and transcripts [in-process]"| e_apiSessionTelemetry
   e_apiManifest -->|"Runs the usage processor on an uploaded session [in-process]"| e_apiSessionPipeline
-  e_apiDecisions -->|"Confirmation requests, rejections and retirements [in-process]"| e_apiNotify
+  e_apiDecisions -->|"Confirmation requests, rejections, retirements, routed and drafted decision…"| e_apiNotify
   e_apiStandingInstructions -->|"One record per extraction call [in-process]"| e_apiLlmObservability
   e_apiBroker -->|"One record per model call; scrubs relayed sandbox OTLP [in-process]"| e_apiLlmObservability
   e_apiArtifactsService -->|"Mention and decision notifications [in-process]"| e_apiNotify
@@ -3108,7 +3108,7 @@ flowchart LR
   e_cliKnowledge -->|"Semantic models, their annotations and feedback [HTTPS]"| e_apiSemanticApi
   e_cliKnowledge -->|"Glossary [HTTPS]"| e_apiCatalog
   e_cliKnowledge -->|"Collections and the fact graph [HTTPS]"| e_apiCollectionsApi
-  e_cliKnowledge -->|"/api/decisions [HTTPS]"| e_apiDecisions
+  e_cliKnowledge -->|"/api/decisions, /api/decision-requests [HTTPS]"| e_apiDecisions
   e_cliKnowledge -->|"Documentation and the connector manifest [HTTPS]"| e_apiOnboarding
   e_cliKnowledge -->|"Connector attachments [HTTPS]"| e_apiManifest
   e_cliKnowledge -->|"Per-user data-source credentials [HTTPS]"| e_apiSourceConnections

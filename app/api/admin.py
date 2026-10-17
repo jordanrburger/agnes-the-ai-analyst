@@ -5016,6 +5016,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "counted. Applies to the next sync or chat session, no restart."
             ),
         },
+        "request_file_per_minute": {
+            "kind": "int",
+            "default": 6,
+            "hint": (
+                "How many decision requests one person (or their agents) may file a minute. "
+                "Between 1 and 120. Applies at once, no restart."
+            ),
+        },
     },
     "corporate_memory_v2": {
         "enabled": {

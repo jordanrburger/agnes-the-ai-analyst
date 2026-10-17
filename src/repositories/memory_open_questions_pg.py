@@ -1,22 +1,28 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from src.models.memory_signals import MemoryOpenQuestion
 
 QUESTION_ANSWERED = "answered"
 QUESTION_DISMISSED = "dismissed"
-QUESTION_DECISIONS = (QUESTION_ANSWERED, QUESTION_DISMISSED)
+QUESTION_DECIDED = "decided"
+QUESTION_DECISIONS = (QUESTION_ANSWERED, QUESTION_DISMISSED, QUESTION_DECIDED)
+
+
+def question_key_sql(column: str) -> str:
+    return f"lower(regexp_replace(btrim({column}), '\\s+', ' ', 'g'))"
 
 
 _SIGNALS = (
     "SELECT source, thread_id, user_id, subject, conversation_end, created_at, "
-    "lower(regexp_replace(btrim(subject), '\\s+', ' ', 'g')) AS k FROM memory_signals "
+    f"{question_key_sql('subject')} AS k FROM memory_signals "
     "WHERE signal_kind = 'knowledge_missing' AND prompt_version = :pv AND withdrawn_at IS NULL"
 )
 _OPEN_COUNT = sa.text(
@@ -32,6 +38,7 @@ _GROUPS = sa.text(
     "count(DISTINCT user_id) AS distinct_users, count(DISTINCT (source, thread_id)) AS conversations, "
     "min(created_at) AS first_seen_at, max(created_at) AS last_seen_at FROM s GROUP BY k), "
     "d AS (SELECT g.*, q.status AS decided_status, q.decided_by, q.decided_at, q.answer_signal_id, q.note, "
+    "q.decision_id, "
     "q.question_key IS NOT NULL AND EXISTS (SELECT 1 FROM s WHERE s.k = g.k AND NOT "
     "(q.considered_threads @> jsonb_build_array(s.source || '/' || s.thread_id))) AS reopened "
     "FROM g LEFT JOIN memory_open_questions q ON q.question_key = g.k) "
@@ -76,6 +83,8 @@ class MemoryOpenQuestionsPgRepository:
         note: str | None,
         answer_signal_id: str | None,
         considered_threads: Sequence[str],
+        decision_id: str | None = None,
+        conn: Connection | None = None,
     ) -> dict[str, Any]:
         if status not in QUESTION_DECISIONS:
             raise ValueError(f"unknown_question_status:{status}")
@@ -87,6 +96,7 @@ class MemoryOpenQuestionsPgRepository:
             "note": note,
             "answer_signal_id": answer_signal_id,
             "considered_threads": sorted(set(considered_threads)),
+            "decision_id": decision_id,
         }
         stmt = (
             pg_insert(self._table)
@@ -94,8 +104,16 @@ class MemoryOpenQuestionsPgRepository:
             .on_conflict_do_update(index_elements=[self._table.c.question_key], set_=values)
             .returning(*self._table.c)
         )
-        with self._engine.begin() as conn:
-            return dict(conn.execute(stmt).one()._mapping)
+        with self._conn(conn) as c:
+            return dict(c.execute(stmt).one()._mapping)
+
+    @contextmanager
+    def _conn(self, conn: Connection | None) -> Iterator[Connection]:
+        if conn is not None:
+            yield conn
+            return
+        with self._engine.begin() as own:
+            yield own
 
     def delete(self, question_key: str) -> bool:
         with self._engine.begin() as conn:

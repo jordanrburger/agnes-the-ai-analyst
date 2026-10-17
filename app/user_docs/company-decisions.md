@@ -67,6 +67,25 @@ What was decided never changes in place, so an agent that followed a decision al
 
 Nothing is ever deleted: superseded, retired and rejected decisions stay in the log with who did what and when.
 
+## Asking for a decision
+
+When something needs a decision nobody has made, ask for one with a decision request. Give the question, what is at stake, and the competing answers if you know them. Choose the memory domain it belongs to when you can.
+
+- **Who gets it.** The people with decision rights on the domain get an Inbox notice. When the domain has none, or the request has no domain, the admins get it and the request is marked as having no decision owner.
+- **Asking again.** If an open request already asks the same question, ignoring case and spacing, your request adds your vote to it instead of opening another.
+- **Agents.** An agent that hits an unsettled question can only draft a request. A draft reaches no one: only you see it, in your Inbox, until you confirm it. Confirming opens it, or adds your vote to an open request for the same question.
+- **From an open knowledge question.** Admins can file a request from a question on the [Improvement](/admin/improvement/questions) page's Questions list with `agnes decision-request file --open-question <question id>`. The request takes the question's wording, and the question shows as decided once the request is.
+
+A decision owner answers a request in one of three ways:
+
+- **Decide** records a new decision for it. The request closes as decided, and the open knowledge question with the same wording is marked decided. A decision recorded for someone else stays pending, and the request stays open until that person confirms it.
+- **Link** answers it with a decision that already exists. You need decision rights on both domains, and the decision's owners are told.
+- **Decline** closes it without a decision, with a note such as "no decision needed" or "not ours".
+
+The person who asked can also withdraw it. Everyone who asked or voted is told how it ended. A request never expires.
+
+When you record a decision, you can list memory notes it contradicts. Each one gets a proposal to retire it in memory review, which the curator of the note's domain approves. A decision never removes a note by itself.
+
 ## From the command line
 
 ```bash
@@ -81,6 +100,15 @@ agnes decision supersede <id> --title "Travel policy" --statement "Economy class
 agnes decision retire <id> --reason "We no longer have a travel policy."
 agnes decision reaffirm <id> --review-by 2027-06-30
 agnes decision edit <id> --rationale "Agreed at the quarterly review."
+
+agnes decision-request file "Which class do we book for short flights?" --domain <domain id>
+agnes decision-request list                  # what you asked for or voted on, drafts included
+agnes decision-request list --scope routed   # open requests in domains you decide for
+agnes decision-request confirm <id>          # send a draft your agent wrote
+agnes decision-request decide <id> --title "Travel class" --statement "Economy class for flights under 6 hours."
+agnes decision-request decide <id> --link <decision id>
+agnes decision-request decline <id> --note "No decision needed."
+agnes decision-request withdraw <id> --note "Answered elsewhere."
 ```
 
 Add `--json` to any of them for the raw data.

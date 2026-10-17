@@ -68,6 +68,10 @@ _REASONS: dict[str, str] = {
     "decision_confirmation_requested": "A decision was recorded in your name",
     "decision_rejected": "You decided or recorded this decision",
     "decision_retired": "You decided or recorded this decision",
+    "decision_linked": "You decide for this decision's domain",
+    "decision_request_routed": "You decide for this request's domain",
+    "decision_request_draft": "Your agent drafted this decision request",
+    "decision_request_resolved": "You asked for or voted on this decision",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -79,6 +83,8 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "artifact_code_review",
         "sharepoint_crawl_overdue",
         "decision_confirmation_requested",
+        "decision_request_routed",
+        "decision_request_draft",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

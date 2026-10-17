@@ -1822,6 +1822,48 @@ CATALOG: dict[str, AuditEvent] = {
     "decision.browse": AuditEvent(
         "decision.browse", "read", "Someone listed or read company decisions, the binding choices agents follow."
     ),
+    "decision_request.file": AuditEvent(
+        "decision_request.file",
+        "mutation",
+        "Someone asked for a company decision: a person's request opens at once (or adds their vote to the same "
+        "open question), an agent's lands as a draft only its person sees.",
+    ),
+    "decision_request.confirm": AuditEvent(
+        "decision_request.confirm",
+        "mutation",
+        "A person confirmed a decision request their agent drafted, opening it or adding their vote to an open one.",
+    ),
+    "decision_request.discard": AuditEvent(
+        "decision_request.discard", "mutation", "A person discarded a decision request their agent drafted."
+    ),
+    "decision_request.vote": AuditEvent(
+        "decision_request.vote", "mutation", "Someone added their vote to an open decision request."
+    ),
+    "decision_request.update": AuditEvent(
+        "decision_request.update",
+        "mutation",
+        "A requester edited a decision request's context or readings, or a decision owner moved it to another domain.",
+    ),
+    "decision_request.decide": AuditEvent(
+        "decision_request.decide",
+        "mutation",
+        "A decision owner answered a decision request by recording a company decision, "
+        "pending when it names another decider.",
+    ),
+    "decision_request.link": AuditEvent(
+        "decision_request.link",
+        "mutation",
+        "A decision owner answered a decision request with a company decision that already existed.",
+    ),
+    "decision_request.decline": AuditEvent(
+        "decision_request.decline", "mutation", "A decision owner closed a decision request without a decision."
+    ),
+    "decision_request.withdraw": AuditEvent(
+        "decision_request.withdraw", "mutation", "The requester or an admin withdrew a decision request."
+    ),
+    "decision_request.browse": AuditEvent(
+        "decision_request.browse", "read", "Someone listed or read decision requests they may see."
+    ),
     "certification_request.file": AuditEvent(
         "certification_request.file",
         "mutation",
