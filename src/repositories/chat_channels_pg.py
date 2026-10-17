@@ -364,6 +364,7 @@ class ChatChannelsPgRepository:
                 ),
                 {"id": channel_id},
             ).first()
+        assert row is not None
         return int(row[0])
 
     def list_members(self, channel_id: str, *, include_left: bool = False) -> list[dict]:
@@ -793,19 +794,44 @@ class ChatChannelsPgRepository:
             )
 
     def expire_stale_turns(self) -> list[dict]:
-        with self._engine.begin() as conn:
-            rows = (
-                conn.execute(
+        with self._engine.connect() as conn:
+            candidates = [
+                (r[0], r[1])
+                for r in conn.execute(
                     sa.text(
-                        "UPDATE chat_channel_turns SET status = 'failed', refusal_code = :code, ended_at = now() "
-                        "WHERE status = 'running' AND lease_expires_at <= now() RETURNING *"
-                    ),
-                    {"code": LEASE_EXPIRED},
-                )
-                .mappings()
-                .all()
+                        "SELECT id, thread_id FROM chat_channel_turns "
+                        "WHERE status = 'running' AND lease_expires_at <= now()"
+                    )
+                ).all()
+            ]
+        expired: list[dict] = []
+        for turn_id, thread_id in candidates:
+            with self._engine.begin() as conn:
+                thread, _channel = self._lock_pair(conn, thread_id)
+                expired.extend(self._expire_in_tx(conn, thread, turn_id=turn_id))
+        return expired
+
+    @classmethod
+    def _expire_in_tx(cls, conn: Connection, thread: dict, *, turn_id: str | None = None) -> list[dict]:
+        sql = (
+            "UPDATE chat_channel_turns SET status = 'failed', refusal_code = :code, ended_at = now() "
+            "WHERE thread_id = :t AND status = 'running' AND lease_expires_at <= now()"
+        )
+        params: dict[str, Any] = {"code": LEASE_EXPIRED, "t": thread["id"]}
+        if turn_id is not None:
+            sql += " AND id = :id"
+            params["id"] = turn_id
+        rows = [dict(r) for r in conn.execute(sa.text(sql + " RETURNING *"), params).mappings().all()]
+        for row in rows:
+            cls._insert_message(
+                conn,
+                thread,
+                author_kind=AUTHOR_SYSTEM,
+                author_user_id=None,
+                body=f"turn_failed:{LEASE_EXPIRED}",
+                turn_id=row["id"],
             )
-        return [dict(r) for r in rows]
+        return rows
 
     def admit_turn(
         self,
@@ -819,13 +845,7 @@ class ChatChannelsPgRepository:
     ) -> dict:
         with self._engine.begin() as conn:
             thread, channel = self._lock_pair(conn, thread_id)
-            conn.execute(
-                sa.text(
-                    "UPDATE chat_channel_turns SET status = 'failed', refusal_code = :code, ended_at = now() "
-                    "WHERE thread_id = :t AND status = 'running' AND lease_expires_at <= now()"
-                ),
-                {"code": LEASE_EXPIRED, "t": thread_id},
-            )
+            self._expire_in_tx(conn, thread)
             running = (
                 conn.execute(
                     sa.text("SELECT * FROM chat_channel_turns WHERE thread_id = :t AND status = 'running'"),
@@ -882,7 +902,7 @@ class ChatChannelsPgRepository:
             if turn_row is None:
                 raise TurnNotFound(turn_id)
             thread, channel = self._lock_pair(conn, turn_row["thread_id"])
-            turn = (
+            locked = (
                 conn.execute(
                     sa.text(
                         "SELECT *, (lease_expires_at > now()) AS lease_alive FROM chat_channel_turns "
@@ -893,7 +913,7 @@ class ChatChannelsPgRepository:
                 .mappings()
                 .one()
             )
-            turn = dict(turn)
+            turn = dict(locked)
             if turn["status"] != STATUS_RUNNING or int(turn["attempt"]) != int(attempt) or not turn["lease_alive"]:
                 raise TurnFenced(turn_id)
             code = None

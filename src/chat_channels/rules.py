@@ -181,9 +181,7 @@ def agent_gap_keys(agent_id: str, items: list[dict]) -> list[str]:
     from src.agent_scope_intersection import resolve_agent_authority
 
     authority = resolve_agent_authority(agent_id)
-    return sorted(
-        item_key(i) for i in items if i["resource_id"] not in authority.get(i["resource_type"], frozenset())
-    )
+    return sorted(item_key(i) for i in items if i["resource_id"] not in authority.get(i["resource_type"], frozenset()))
 
 
 def reconcile_channel(channel_id: str) -> tuple[dict, list[dict]]:

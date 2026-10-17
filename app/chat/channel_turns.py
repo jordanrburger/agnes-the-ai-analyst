@@ -367,7 +367,9 @@ async def run_channel_turn(manager: Any, turn_id: str) -> None:
     seat_id: str | None = None
     failure: str | None = None
     attached = False
-    _RUNNING[turn_id] = asyncio.current_task()
+    current = asyncio.current_task()
+    if current is not None:
+        _RUNNING[turn_id] = current
     try:
         seat_id = await _prepare_seat(manager, turn)
         actor = await asyncio.to_thread(users_repo().get_by_id, turn["actor_user_id"])

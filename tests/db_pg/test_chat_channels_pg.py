@@ -189,8 +189,6 @@ def _messages(world, thread_id: str, who: str = "alice") -> list[dict]:
     return response.json()["data"]
 
 
-
-
 def test_membership_requires_the_whole_scope_and_isolates_non_members(world):
     channel = _make_channel(world)
     channel_id = channel["id"]
@@ -281,7 +279,7 @@ def test_a_mention_runs_one_buffered_turn_and_publishes_the_answer_once(world, m
     messages = _messages(world, thread["id"])
     assert [m["author_kind"] for m in messages] == ["person", "person", "person", "agent"]
     assert messages[-1]["body"] == "Sales are up." and messages[-1]["turn_id"] == turn_id
-    chat_id, prompt, sender, sent_turn = manager.sent[0]
+    _chat_id, prompt, sender, sent_turn = manager.sent[0]
     assert sender == world.people["bob"].email and sent_turn == turn_id
     assert "Carol: @analyst can I ask too?" in prompt and "Bob: @analyst how are sales?" in prompt
     assert "Alice: @analyst and margin?" in prompt
@@ -407,7 +405,9 @@ def test_a_turn_whose_lease_ran_out_is_fenced_and_frees_the_thread(world):
         repo.publish_turn(turn["id"], attempt=turn["attempt"], body="late", validate=lambda *_args: None)
     assert [t["id"] for t in repo.expire_stale_turns()] == [turn["id"]]
     assert repo.running_turn_for_thread(thread["id"]) is None
-    assert all(m["author_kind"] != "agent" for m in repo.list_messages(thread["id"]))
+    messages = repo.list_messages(thread["id"])
+    assert all(m["author_kind"] != "agent" for m in messages)
+    assert messages[-1]["body"] == "turn_failed:lease_expired"
 
 
 def _running_seat(world, monkeypatch, who: str = "alice"):
@@ -422,7 +422,10 @@ def _running_seat(world, monkeypatch, who: str = "alice"):
     turn = _mention(world, thread["id"], who).json()["turn"]
     repo = chat_channel_repo()
     seat_id = repo.ensure_seat(
-        thread_id=thread["id"], channel_id=channel["id"], agent_id=world.agent_id, session_id=f"chat_{uuid.uuid4().hex[:12]}"
+        thread_id=thread["id"],
+        channel_id=channel["id"],
+        agent_id=world.agent_id,
+        session_id=f"chat_{uuid.uuid4().hex[:12]}",
     )
     token = mint_channel_session_jwt(seat_id, turn["id"], 1)
     return SimpleNamespace(channel=channel, thread=thread, turn=turn, seat_id=seat_id, token=token)
@@ -554,9 +557,10 @@ def test_a_new_epoch_starts_the_seat_from_the_visible_messages_not_from_old_cont
     assert manager.killed == [seat_id]
     prompt = manager.sent[1][1]
     assert "Alice: @analyst one" in prompt and "Alice: @analyst two" in prompt
-    assert chat_channel_repo().get_thread(thread["id"])["seat_epoch"] == chat_channel_repo().get_channel(
-        channel["id"]
-    )["context_epoch"]
+    assert (
+        chat_channel_repo().get_thread(thread["id"])["seat_epoch"]
+        == chat_channel_repo().get_channel(channel["id"])["context_epoch"]
+    )
 
 
 def test_channel_content_never_reaches_per_person_surfaces_exports_or_run_history(world, monkeypatch):
@@ -591,7 +595,9 @@ def test_channel_content_never_reaches_per_person_surfaces_exports_or_run_histor
         assert seat_id not in _call(world, "GET", "/api/v1/agent-conversations", who).text
 
     with get_engine().connect() as conn:
-        runs = conn.execute(sa.text("SELECT COUNT(*) FROM agent_runs WHERE agent_id = :a"), {"a": world.agent_id}).scalar()
+        runs = conn.execute(
+            sa.text("SELECT COUNT(*) FROM agent_runs WHERE agent_id = :a"), {"a": world.agent_id}
+        ).scalar()
     assert runs == 0
 
 
@@ -631,9 +637,7 @@ def test_ticket_scopes_other_than_the_data_and_llm_ones_are_refused_for_a_seat(w
 def test_channel_routes_answer_a_typed_501_on_a_duckdb_instance(state_backend, seeded_app_both, channels_on):
     if state_backend != "duckdb":
         pytest.skip("only the frozen DuckDB backend refuses")
-    response = seeded_app_both["client"].get(
-        "/api/v1/chat-channels", headers=_auth(seeded_app_both["admin_token"])
-    )
+    response = seeded_app_both["client"].get("/api/v1/chat-channels", headers=_auth(seeded_app_both["admin_token"]))
     assert response.status_code == 501
     assert response.json()["error"] == "requires_postgres_backend"
 
@@ -730,7 +734,9 @@ def test_a_seat_on_the_real_manager_streams_nothing_to_members_and_runs_as_the_a
     assert [m["body"] for m in messages if m["author_kind"] == "agent"] == ["Team answer"]
     assert "partial secret" not in str(messages)
     with get_engine().connect() as conn:
-        runs = conn.execute(sa.text("SELECT COUNT(*) FROM agent_runs WHERE agent_id = :a"), {"a": world.agent_id}).scalar()
+        runs = conn.execute(
+            sa.text("SELECT COUNT(*) FROM agent_runs WHERE agent_id = :a"), {"a": world.agent_id}
+        ).scalar()
         persona = (tmp_path / "data" / "channel_sessions" / seat_id / "CLAUDE.md").read_text()
     assert runs == 0
     assert "Team channel" in persona

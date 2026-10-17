@@ -602,7 +602,9 @@ def add_member(channel_id: str, body: ChatChannelAddMemberBody, user: dict = Dep
 
 
 @router.patch("/chat-channels/{channel_id}/members/{member_user_id}", response_model=ChatChannelMemberOut)
-def set_member_role(channel_id: str, member_user_id: str, body: ChatChannelMemberRoleBody, user: dict = Depends(_person)) -> dict:
+def set_member_role(
+    channel_id: str, member_user_id: str, body: ChatChannelMemberRoleBody, user: dict = Depends(_person)
+) -> dict:
     """Change a member's role (owners only). `409 last_owner` when it would leave the channel without an owner."""
     _channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
     _require_role(member, pg.ROLE_OWNER)
@@ -825,7 +827,12 @@ def _admit_mention(manager: Any, thread_id: str, user: dict, channel: dict, mess
     except pg.ThreadBusy as exc:
         raise refuse(409, "channel_thread_busy", turn_id=exc.turn["id"]) from exc
     except pg.AdmissionRefused as exc:
-        _audit(user, "chat_channel.turn_refused", f"chat_channel:{channel['id']}", {"thread_id": thread_id, "code": exc.code})
+        _audit(
+            user,
+            "chat_channel.turn_refused",
+            f"chat_channel:{channel['id']}",
+            {"thread_id": thread_id, "code": exc.code},
+        )
         raise refuse(ADMISSION_STATUS.get(exc.code, 409), exc.code, **exc.detail) from exc
     _audit(
         user,
