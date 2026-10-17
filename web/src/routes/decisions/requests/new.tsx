@@ -17,6 +17,8 @@ import { toast } from '../../../patterns/toast'
 
 const NO_DOMAIN = '__none__'
 const MAX_READINGS = 5
+const LABEL_MAX = 120
+const STATEMENT_MAX = 1000
 
 function parseReadings(text: string): { label: string; statement: string }[] {
   return text
@@ -25,9 +27,9 @@ function parseReadings(text: string): { label: string; statement: string }[] {
     .filter((line) => line !== '')
     .map((line) => {
       const colon = line.indexOf(':')
-      const label = (colon > 0 ? line.slice(0, colon) : line).trim().slice(0, 120)
+      const label = (colon > 0 ? line.slice(0, colon) : line).trim()
       const statement = (colon > 0 ? line.slice(colon + 1).trim() : '') || line
-      return { label, statement: statement.slice(0, 1000) }
+      return { label, statement }
     })
 }
 
@@ -84,6 +86,13 @@ function NewDecisionRequestRoute() {
     const question = String(values.question ?? '').trim()
     const context = String(values.context ?? '').trim()
     const readings = parseReadings(String(values.readings ?? ''))
+    const tooLong = readings.find(
+      (reading) => reading.label.length > LABEL_MAX || reading.statement.length > STATEMENT_MAX,
+    )
+    if (tooLong) {
+      const message = `Keep each answer's label to ${LABEL_MAX} characters and its text to ${STATEMENT_MAX}: "${tooLong.label.slice(0, 40)}" is too long.`
+      throw new ApiError(message, 422, [{ field: 'readings', message }])
+    }
     if (readings.length > MAX_READINGS) {
       throw new ApiError(`List at most ${MAX_READINGS} competing answers.`, 422, [
         { field: 'readings', message: `List at most ${MAX_READINGS} competing answers.` },
