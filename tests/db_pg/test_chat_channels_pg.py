@@ -322,7 +322,7 @@ def test_removing_the_person_who_asked_discards_the_answer(world, monkeypatch):
 
     def remove_actor():
         response = _call(world, "DELETE", f"/api/v1/chat-channels/{channel_id}/members/{world.people['bob'].id}")
-        assert response.status_code == 200, response.text
+        assert response.status_code == 204, response.text
 
     manager = FakeManager("answer for a removed member", before_answer=remove_actor)
     _install_manager(monkeypatch, manager)

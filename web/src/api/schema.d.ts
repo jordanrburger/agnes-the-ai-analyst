@@ -37272,16 +37272,6 @@ export interface components {
             /** Title */
             title: string;
         };
-        /** ChatChannelDeletedOut */
-        ChatChannelDeletedOut: {
-            /**
-             * Deleted
-             * @default true
-             */
-            deleted: boolean;
-            /** Id */
-            id: string;
-        };
         /** ChatChannelListOut */
         ChatChannelListOut: {
             /** Data */
@@ -62830,13 +62820,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["ChatChannelDeletedOut"];
-                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -112785,13 +112773,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["ChatChannelDeletedOut"];
-                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -112982,13 +112968,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["ChatChannelDeletedOut"];
-                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

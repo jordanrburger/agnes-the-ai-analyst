@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import can_access, require_admin, require_agent_profiles_enabled
@@ -271,11 +271,6 @@ class ChatChannelAdminListOut(BaseModel):
     data: list[ChatChannelAdminOut]
 
 
-class ChatChannelDeletedOut(BaseModel):
-    id: str
-    deleted: bool = True
-
-
 def _error(status: int, code: str, **extra: Any) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, **extra})
 
@@ -515,14 +510,14 @@ def update_channel(channel_id: str, body: ChatChannelUpdateBody, user: dict = De
     return _channel_view(channel, role=member["role"])
 
 
-@router.delete("/chat-channels/{channel_id}", response_model=ChatChannelDeletedOut)
-def delete_channel(channel_id: str, user: dict = Depends(_person)) -> dict:
+@router.delete("/chat-channels/{channel_id}", status_code=204)
+def delete_channel(channel_id: str, user: dict = Depends(_person)) -> Response:
     """Erase a channel for good: threads, messages, the agent's seats, turns and scope (owners only)."""
     _channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
     _require_role(member, pg.ROLE_OWNER)
     _erase_channel(channel_id)
     _audit(user, "chat_channel.delete", f"chat_channel:{channel_id}", {})
-    return {"id": channel_id, "deleted": True}
+    return Response(status_code=204)
 
 
 def _erase_channel(channel_id: str) -> None:
@@ -630,8 +625,8 @@ def set_member_role(
     }
 
 
-@router.delete("/chat-channels/{channel_id}/members/{member_user_id}", response_model=ChatChannelDeletedOut)
-def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_person)) -> dict:
+@router.delete("/chat-channels/{channel_id}/members/{member_user_id}", status_code=204)
+def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_person)) -> Response:
     """Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. `409 last_owner` when the last owner would go."""
     _channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
     leaving = member_user_id == user["id"]
@@ -653,7 +648,7 @@ def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_pe
         f"chat_channel:{channel_id}",
         {"member_user_id": member_user_id, "left": leaving, "cancelled_turns": len(cancelled)},
     )
-    return {"id": member_user_id, "deleted": True}
+    return Response(status_code=204)
 
 
 @router.get("/chat-channels/{channel_id}/scope", response_model=ChatChannelScopeOut)
@@ -1001,11 +996,11 @@ def admin_archive_channel(channel_id: str, admin: dict = Depends(require_admin))
     }
 
 
-@admin_router.delete("/chat-channels/{channel_id}", response_model=ChatChannelDeletedOut)
-def admin_delete_channel(channel_id: str, admin: dict = Depends(require_admin)) -> dict:
+@admin_router.delete("/chat-channels/{channel_id}", status_code=204)
+def admin_delete_channel(channel_id: str, admin: dict = Depends(require_admin)) -> Response:
     """Erase a channel for good (admins): threads, messages, the agent's seats, turns and scope."""
     if chat_channel_repo().get_channel(channel_id) is None:
         raise _error(404, "channel_not_found")
     _erase_channel(channel_id)
     _audit(admin, "chat_channel.admin_delete", f"chat_channel:{channel_id}", {})
-    return {"id": channel_id, "deleted": True}
+    return Response(status_code=204)

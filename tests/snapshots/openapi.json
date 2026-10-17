@@ -18112,24 +18112,6 @@
         "title": "ChatChannelCreateThreadBody",
         "type": "object"
       },
-      "ChatChannelDeletedOut": {
-        "properties": {
-          "deleted": {
-            "default": true,
-            "title": "Deleted",
-            "type": "boolean"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "title": "ChatChannelDeletedOut",
-        "type": "object"
-      },
       "ChatChannelListOut": {
         "properties": {
           "data": {
@@ -88162,14 +88144,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatChannelDeletedOut"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {
@@ -161099,14 +161074,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatChannelDeletedOut"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {
@@ -161447,14 +161415,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatChannelDeletedOut"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {
