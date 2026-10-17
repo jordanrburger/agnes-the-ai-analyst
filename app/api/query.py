@@ -478,7 +478,9 @@ def _identity_for_audit(user) -> tuple:
 
     if isinstance(user, PRINCIPAL_TYPES):
         return (
-            getattr(user, "viewer_user_id", None) or getattr(user, "owner_user_id", None),
+            getattr(user, "viewer_user_id", None)
+            or getattr(user, "owner_user_id", None)
+            or getattr(user, "actor_user_id", None),
             getattr(user, "viewer_email", None) or getattr(user, "owner_email", None),
         )
     return user.get("id"), user.get("email")

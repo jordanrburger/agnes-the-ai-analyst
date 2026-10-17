@@ -48,6 +48,11 @@ ResolutionReason = Literal[
     "pat_parent_revoked",
     "session_revoked",
     "wrong_token_type",
+    "channel_capability_not_allowed",
+    "channel_turn_not_running",
+    "channel_scope_not_shared",
+    "channel_sealed",
+    "chat_channels_disabled",
 ]
 
 # Path prefixes an agent PAT (typ="agent_pat") is allowed to authenticate
@@ -118,7 +123,7 @@ ADMIN_GATE_CLOSED_CLAIM = "admin_gate_closed"
 # is refused before any lookup. `None` is the claim-less chat-runner token
 # (`app.auth.access.mint_session_jwt`, `scope="chat"`).
 GENERAL_AUTH_TOKEN_TYPES = frozenset(
-    {None, "session", "pat", "agent_pat", "co_session", "agent_session", "data_app_viewer"}
+    {None, "session", "pat", "agent_pat", "co_session", "agent_session", "data_app_viewer", "channel_session"}
 )
 
 
@@ -479,6 +484,25 @@ def resolve_token_to_user(
     typ = payload.get("typ")
     co_session_id = payload.get("chat_session_id")
 
+    if typ == "channel_session":
+        from src.chat_channels.capabilities import CAPABILITY_REFUSAL_CODE, channel_capability_allowed
+        from src.chat_channels.rules import build_channel_principal
+
+        path = request.url.path if request is not None else ""
+        method = getattr(request, "method", "") if request is not None else ""
+        if not channel_capability_allowed(method, path):
+            return None, CAPABILITY_REFUSAL_CODE
+        session_id = payload.get("chat_session_id")
+        turn_id = payload.get("channel_turn_id")
+        attempt = payload.get("channel_attempt")
+        if not session_id or not turn_id or not isinstance(attempt, int):
+            return None, "invalid_token"
+        channel_principal, channel_reason = build_channel_principal(session_id, turn_id, attempt)
+        if channel_principal is None:
+            return None, channel_reason or "invalid_token"
+        _stash_payload(request, payload)
+        return channel_principal, None
+
     if typ in ("co_session", "agent_session") or co_session_id:
         # Route chat-session reads through the repo factory so co-session
         # resolution works on either backend (DuckDB or Postgres). The old
@@ -569,6 +593,8 @@ def resolve_token_to_user(
         session = chat_session_repo().get_session(co_session_id)
         if session is not None and bool(session.is_co_session):
             return None, "invalid_token"  # FAIL CLOSED
+        if session is not None and getattr(session, "channel_thread_id", None):
+            return None, "invalid_token"
 
     from src.repositories import access_token_repo, users_repo
 

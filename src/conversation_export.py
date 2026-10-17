@@ -783,6 +783,8 @@ def records_for_session_ids(
             continue
         if getattr(session, "private_since", None) is not None:
             continue
+        if getattr(session, "channel_thread_id", None):
+            continue
         sessions_by_id[sid] = session
     resolved_ids = list(sessions_by_id.keys())
     if not resolved_ids:

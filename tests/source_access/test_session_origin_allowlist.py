@@ -33,6 +33,7 @@ _LEGACY = {
     Surface.SLACK_THREAD: so.UNKNOWN_SLACK_THREAD,
     Surface.TEAMS_DM: so.UNKNOWN_ORIGIN,
     Surface.API: so.UNKNOWN_ORIGIN,
+    Surface.CHANNEL: "channel",
 }
 
 
