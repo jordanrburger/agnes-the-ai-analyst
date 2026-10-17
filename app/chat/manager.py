@@ -2039,7 +2039,11 @@ class ChatManager:
         leaves no run — the same (degraded, not wrong) behaviour every chat
         turn had before this existed.
         """
-        if not agent_id or live.channel_seat or str(getattr(live.surface, "value", live.surface) or "") == Surface.API.value:
+        if (
+            not agent_id
+            or getattr(live, "channel_seat", False)
+            or str(getattr(live.surface, "value", live.surface) or "") == Surface.API.value
+        ):
             return
         live.turn_run = open_chat_run(
             agent_id=str(agent_id),
@@ -2907,8 +2911,6 @@ class ChatManager:
             pass
 
     async def _sweep_channel_turns(self) -> None:
-        if not any(live.channel_seat for live in self._live.values()):
-            return
         try:
             from app.chat import channel_turns
 
@@ -2919,7 +2921,7 @@ class ChatManager:
     async def _is_channel_seat_session(self, chat_id: str) -> bool:
         live = self._live.get(chat_id)
         if live is not None:
-            return live.channel_seat
+            return getattr(live, "channel_seat", False)
         session = await asyncio.to_thread(self._repo.get_session, chat_id)
         return session is not None and bool(getattr(session, "channel_thread_id", None))
 
@@ -4752,7 +4754,7 @@ class ChatManager:
         underlying flags must NOT be cleared to fix that (``_partial_save``
         keys the interrupted-answer write on ``turn_in_flight``).
         """
-        if live.channel_seat:
+        if getattr(live, "channel_seat", False):
             return
         try:
             resolved_state = state if state is not None else derive_state(live)
@@ -5451,7 +5453,7 @@ class ChatManager:
         # takeover is by construction a session another gateway already had
         # live, so it is never genuinely "never turned".
         live.turn_id = self._last_turn_marker(chat_id)
-        if not live.channel_seat:
+        if not getattr(live, "channel_seat", False):
             await turn_record.on_spawn(live, session, materialized=False)
         await self._durable.adopt(live)
         self._live[chat_id] = live
@@ -5779,9 +5781,7 @@ class ChatManager:
         from app.auth.access import mint_co_session_jwt, mint_session_jwt
         from app.instance_config import get_instance_brand_short
 
-        if refresh_standing and getattr(session, "agent_id", None) and not getattr(
-            session, "channel_thread_id", None
-        ):
+        if refresh_standing and getattr(session, "agent_id", None) and not getattr(session, "channel_thread_id", None):
             from src.standing_instructions import delivery as standing_delivery
 
             await asyncio.to_thread(standing_delivery.materialize, session, session_dir)
@@ -6126,7 +6126,7 @@ class ChatManager:
             self._known_protocol_sessions.add(live.chat_id)
             return
         main = ticket_repo().mint(live.chat_id, "main")
-        if live.channel_seat:
+        if getattr(live, "channel_seat", False):
             payload = json.dumps({"type": "ticket_push", "main": main}) + "\n"
             async with live._stdin_lock:
                 live.handle.stdin.write(payload.encode("utf-8"))
@@ -6928,7 +6928,7 @@ class ChatManager:
         so it is re-run once when it finishes. Deferrals collapse (a flag,
         not a queue), so a chatty session can never build a backlog.
         """
-        if live.channel_seat:
+        if getattr(live, "channel_seat", False):
             return
         if self._shutting_down:
             # Nothing new once the drain is armed. Checked separately from the
@@ -7288,7 +7288,7 @@ class ChatManager:
                 frame.setdefault("turn_id", executing)
             stamp_frame(live.chat_id, frame)
             for entry in list(live.sinks):
-                if live.channel_seat and not isinstance(entry.sink, ChannelBufferSink):
+                if getattr(live, "channel_seat", False) and not isinstance(entry.sink, ChannelBufferSink):
                     continue
                 try:
                     await entry.sink.send_json(frame)
@@ -7297,7 +7297,7 @@ class ChatManager:
                     dead.append(entry)
         # wave-2F task 3, latency-fix note above: append AFTER the lock is
         # released — never raises (best-effort, see append_frame).
-        if not live.channel_seat:
+        if not getattr(live, "channel_seat", False):
             await append_frame(live.chat_id, frame)
         for entry in dead:
             if entry in live.sinks:
@@ -7962,7 +7962,12 @@ class ChatManager:
             raise
         if standing_session is not None:
             await self._apply_standing_command(
-                live, standing_session, new_turn_id, message_id, original_text, self._turn_actor_email(live, sender_email)
+                live,
+                standing_session,
+                new_turn_id,
+                message_id,
+                original_text,
+                self._turn_actor_email(live, sender_email),
             )
         live.turn_buffer.clear()
         live.live_activity = None
@@ -8243,13 +8248,21 @@ class ChatManager:
           :data:`~app.chat.runner.UNATTENDED` so the one-shot path keeps its
           fast, actionable deny instead of stalling for the full timeout.
         """
-        if live.surface != Surface.API.value and not live.channel_seat and not self._only_programmatic_sinks(live):
+        if (
+            live.surface != Surface.API.value
+            and not getattr(live, "channel_seat", False)
+            and not self._only_programmatic_sinks(live)
+        ):
             return
         request_id = str(frame.get("request_id", ""))
         if not request_id or live.handle is None:
             return
         is_question = frame.get("type") == "question_request"
-        if not is_question and not live.channel_seat and await self._auto_allow_if_approved(live, frame, request_id):
+        if (
+            not is_question
+            and not getattr(live, "channel_seat", False)
+            and await self._auto_allow_if_approved(live, frame, request_id)
+        ):
             return
         logger.info(
             "%s request %s on %s auto-resolved — agent-API session has no client that can answer",
@@ -10432,7 +10445,7 @@ class ChatManager:
         cut from the user's own message instead. The task itself is
         appended to ``live.tasks`` so :meth:`kill` cancels it on shutdown.
         """
-        if live.channel_seat:
+        if getattr(live, "channel_seat", False):
             live.auto_title_started = True
             return
         session = self._repo.get_session(live.chat_id)

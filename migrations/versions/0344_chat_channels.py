@@ -102,6 +102,7 @@ def upgrade() -> None:
         sa.Column("status", sa.String(), server_default=sa.text("'running'"), nullable=False),
         sa.Column("refusal_code", sa.String(), nullable=True),
         sa.Column("context_epoch", sa.BigInteger(), nullable=False),
+        sa.Column("seat_session_id", sa.String(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.Column("ended_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint("kind IN ('mention', 'scheduled_post')", name="ck_chat_channel_turns_kind"),

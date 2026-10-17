@@ -187,25 +187,24 @@ def _audit_revoked(turn: dict) -> None:
     )
 
 
-async def revoke_cancelled_turns(manager: Any, turns: list[dict], seat_ids: Sequence[str] = ()) -> None:
-    from src.repositories import chat_channel_repo
+async def _teardown_turn(manager: Any, turn: dict) -> None:
+    task = _RUNNING.get(turn["id"])
+    if task is not None:
+        task.cancel()
+    seat_id = turn.get("seat_session_id")
+    if not seat_id:
+        return
+    try:
+        await manager.kill(seat_id, reason="channel_revoked")
+    except Exception:
+        logger.warning("channel seat teardown failed for %s", seat_id, exc_info=True)
 
-    repo = chat_channel_repo()
-    seats = list(seat_ids)
+
+async def revoke_cancelled_turns(manager: Any, turns: list[dict], seat_ids: Sequence[str] = ()) -> None:
     for turn in turns:
         await asyncio.to_thread(_audit_revoked, turn)
-        task = _RUNNING.get(turn["id"])
-        if task is not None:
-            task.cancel()
-        if not seat_ids:
-            try:
-                seat_id = await asyncio.to_thread(repo.seat_session_id, turn["thread_id"])
-            except Exception:
-                logger.warning("channel seat lookup failed for turn %s", turn.get("id"), exc_info=True)
-                continue
-            if seat_id:
-                seats.append(seat_id)
-    for seat_id in dict.fromkeys(seats):
+        await _teardown_turn(manager, turn)
+    for seat_id in dict.fromkeys(seat_ids):
         try:
             await manager.kill(seat_id, reason="channel_revoked")
         except Exception:
@@ -223,6 +222,19 @@ def schedule_revocation(turns: list[dict], seat_ids: Sequence[str] = ()) -> None
     fire_and_forget(revoke_cancelled_turns(manager, turns, seat_ids))
 
 
+async def _reconcile_local_tasks(manager: Any, repo: Any) -> None:
+    for turn_id in list(_RUNNING):
+        current = await asyncio.to_thread(repo.get_turn, turn_id)
+        if current is not None and current["status"] == "running":
+            continue
+        if current is None:
+            task = _RUNNING.get(turn_id)
+            if task is not None:
+                task.cancel()
+            continue
+        await _teardown_turn(manager, current)
+
+
 async def sweep_channel_turns(manager: Any) -> None:
     from src.chat_channels.rules import build_channel_principal, reconcile_channel
     from src.repositories import chat_channel_repo
@@ -231,6 +243,7 @@ async def sweep_channel_turns(manager: Any) -> None:
     expired = await asyncio.to_thread(repo.expire_stale_turns)
     if expired:
         await revoke_cancelled_turns(manager, expired)
+    await _reconcile_local_tasks(manager, repo)
     running = await asyncio.to_thread(repo.running_turns)
     for channel_id in dict.fromkeys(turn["channel_id"] for turn in running):
         try:
@@ -241,7 +254,7 @@ async def sweep_channel_turns(manager: Any) -> None:
             logger.warning("channel seal check failed for %s", channel_id, exc_info=True)
     for turn in await asyncio.to_thread(repo.running_turns):
         try:
-            seat_id = await asyncio.to_thread(repo.seat_session_id, turn["thread_id"])
+            seat_id = turn.get("seat_session_id")
             if not seat_id:
                 continue
             principal, reason = await asyncio.to_thread(
@@ -270,8 +283,12 @@ def _build_prompt(turn: dict) -> tuple[str, int]:
         names[member["user_id"]] = _display_name(users_repo().get_by_id(member["user_id"]))
     actor_name = names.get(turn["actor_user_id"]) or _display_name(users_repo().get_by_id(turn["actor_user_id"]))
     fed = int(thread["seat_fed_seq"])
-    messages = repo.list_messages(turn["thread_id"], after_seq=fed, limit=PROMPT_HISTORY_MAX_MESSAGES)
-    fed_upto = max([fed, *[int(m["seq"]) for m in messages]])
+    trigger = repo.get_message(turn["message_id"]) if turn.get("message_id") else None
+    upto = int(trigger["seq"]) if trigger is not None else int(thread["message_seq"])
+    messages = repo.list_messages_window(
+        turn["thread_id"], after_seq=fed, upto_seq=upto, limit=PROMPT_HISTORY_MAX_MESSAGES
+    )
+    fed_upto = max([fed, upto])
     lines: list[str] = []
     for message in messages:
         if message["author_kind"] != "person":
@@ -318,21 +335,29 @@ async def _prepare_seat(manager: Any, turn: dict) -> str:
     repo = chat_channel_repo()
     thread = await asyncio.to_thread(repo.get_thread, turn["thread_id"])
     channel = await asyncio.to_thread(repo.get_channel, turn["channel_id"])
-    seat_id = await asyncio.to_thread(repo.seat_session_id, turn["thread_id"])
-    if seat_id is None:
-        seat_id = await asyncio.to_thread(
-            repo.ensure_seat,
-            thread_id=turn["thread_id"],
-            channel_id=turn["channel_id"],
-            agent_id=channel["agent_id"],
-            session_id=new_thread_session_id(),
-        )
-    elif int(thread["seat_epoch"]) != int(turn["context_epoch"]):
-        await manager.kill(seat_id, reason="channel_context_epoch")
-        await asyncio.to_thread(repo.reset_seat, turn["thread_id"], epoch=int(turn["context_epoch"]))
-    elif await _seat_over_token_budget(manager, seat_id):
-        await manager.kill(seat_id, reason="channel_segment_renewal")
-        await asyncio.to_thread(repo.reset_seat, turn["thread_id"], epoch=int(turn["context_epoch"]))
+    current = await asyncio.to_thread(repo.seat_session_id, turn["thread_id"])
+    renew = False
+    if current is not None:
+        previous = await asyncio.to_thread(repo.previous_turn_status, turn["thread_id"], before_turn_id=turn["id"])
+        if previous is not None and previous != "done":
+            renew = True
+        elif int(thread["seat_epoch"]) != int(turn["context_epoch"]):
+            renew = True
+        elif await _seat_over_token_budget(manager, current):
+            renew = True
+        if renew:
+            await manager.kill(current, reason="channel_seat_renewed")
+    seat_id, retired = await asyncio.to_thread(
+        repo.prepare_seat,
+        turn_id=turn["id"],
+        channel_id=turn["channel_id"],
+        agent_id=channel["agent_id"],
+        new_session_id=new_thread_session_id(),
+        renew=renew,
+        epoch=int(turn["context_epoch"]),
+    )
+    if retired is not None and retired != current:
+        await manager.kill(retired, reason="channel_seat_renewed")
     return seat_id
 
 
@@ -379,7 +404,6 @@ async def run_channel_turn(manager: Any, turn_id: str) -> None:
         await manager.attach(seat_id, sink, is_primary=True)
         attached = True
         await manager.send_user_message(seat_id, prompt, sender_email=actor["email"], turn_id=turn_id)
-        await asyncio.to_thread(repo.mark_seat_fed, turn["thread_id"], fed_upto)
         finished = await _wait_for_answer(sink, float(channel_config.turn_lease_seconds()))
         if not finished:
             failure = "turn_timeout"
@@ -398,6 +422,8 @@ async def run_channel_turn(manager: Any, turn_id: str) -> None:
                 await manager.detach_sink(seat_id, sink)
             except Exception:
                 logger.warning("channel seat sink detach failed for %s", seat_id, exc_info=True)
+    if failure is None and not sink.completed:
+        failure = sink.error_code or "turn_interrupted"
     if failure is None and sink.error_code and not sink.answer:
         failure = sink.error_code
     if failure is None and not sink.answer:
@@ -415,9 +441,14 @@ async def run_channel_turn(manager: Any, turn_id: str) -> None:
         return turn_conditions(channel, members, actor_id, items)
 
     try:
-        await asyncio.to_thread(repo.publish_turn, turn_id, attempt=attempt, body=answer, validate=validate)
+        _ended, _message, withheld = await asyncio.to_thread(
+            repo.publish_turn, turn_id, attempt=attempt, body=answer, validate=validate
+        )
     except TurnFenced:
         logger.info("channel turn %s was fenced before publication; answer dropped", turn_id)
+        return
+    if withheld is None:
+        await asyncio.to_thread(repo.mark_seat_fed, turn["thread_id"], fed_upto)
 
 
 def start_turn_task(manager: Any, turn_id: str) -> None:

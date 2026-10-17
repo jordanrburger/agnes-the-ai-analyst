@@ -129,12 +129,13 @@ def _thread(world, channel_id: str, who: str = "alice") -> dict:
 
 
 class FakeManager:
-    def __init__(self, answer: str | Exception = "the answer", before_answer=None) -> None:
+    def __init__(self, answer: str | Exception = "the answer", before_answer=None, finish: bool = True) -> None:
         from app.chat.config import ChatConfig
 
         self.config = ChatConfig(max_session_tokens=0)
         self.answer = answer
         self.before_answer = before_answer
+        self.finish = finish
         self.sent: list[tuple[str, str, str | None, str | None]] = []
         self.killed: list[str] = []
         self.sinks: dict[str, object] = {}
@@ -142,6 +143,9 @@ class FakeManager:
 
     def active_count_for_user(self, _email: str) -> int:
         return 0
+
+    def get_live(self, _chat_id):
+        return None
 
     async def attach(self, chat_id, sink, *, is_primary=True):
         self.sinks[chat_id] = sink
@@ -160,7 +164,10 @@ class FakeManager:
         if isinstance(self.answer, Exception):
             raise self.answer
         await sink.send_json({"type": "assistant_message", "content": self.answer, "turn_id": turn_id})
-        await sink.send_json({"type": "done", "turn_id": turn_id})
+        if self.finish:
+            await sink.send_json({"type": "done", "turn_id": turn_id})
+        else:
+            await sink.close()
 
 
 def _install_manager(monkeypatch, manager: FakeManager) -> list[str]:
@@ -282,14 +289,14 @@ def test_a_mention_runs_one_buffered_turn_and_publishes_the_answer_once(world, m
     _chat_id, prompt, sender, sent_turn = manager.sent[0]
     assert sender == world.people["bob"].email and sent_turn == turn_id
     assert "Carol: @analyst can I ask too?" in prompt and "Bob: @analyst how are sales?" in prompt
-    assert "Alice: @analyst and margin?" in prompt
+    assert "Alice: @analyst and margin?" not in prompt
     assert _call(world, "GET", f"/api/v1/chat-channel-turns/{turn_id}", "carol").json()["status"] == "done"
 
     again = _mention(world, thread["id"], "alice", "@analyst thanks, and margin?")
     assert again.status_code == 201
     _run_turn(manager, again.json()["turn"]["id"])
     second_prompt = manager.sent[1][1]
-    assert "Alice: @analyst thanks, and margin?" in second_prompt
+    assert "Alice: @analyst thanks, and margin?" in second_prompt and "Alice: @analyst and margin?" in second_prompt
     assert "Bob: @analyst how are sales?" not in second_prompt and "Carol:" not in second_prompt
 
 
@@ -421,11 +428,13 @@ def _running_seat(world, monkeypatch, who: str = "alice"):
     _install_manager(monkeypatch, manager)
     turn = _mention(world, thread["id"], who).json()["turn"]
     repo = chat_channel_repo()
-    seat_id = repo.ensure_seat(
-        thread_id=thread["id"],
+    seat_id, _retired = repo.prepare_seat(
+        turn_id=turn["id"],
         channel_id=channel["id"],
         agent_id=world.agent_id,
-        session_id=f"chat_{uuid.uuid4().hex[:12]}",
+        new_session_id=f"chat_{uuid.uuid4().hex[:12]}",
+        renew=False,
+        epoch=repo.get_channel(channel["id"])["context_epoch"],
     )
     token = mint_channel_session_jwt(seat_id, turn["id"], 1)
     return SimpleNamespace(channel=channel, thread=thread, turn=turn, seat_id=seat_id, token=token)
@@ -568,6 +577,7 @@ def test_a_new_epoch_starts_the_seat_from_the_visible_messages_not_from_old_cont
     _run_turn(manager, second)
 
     assert manager.killed == [seat_id]
+    assert chat_channel_repo().seat_session_id(thread["id"]) != seat_id
     prompt = manager.sent[1][1]
     assert "Alice: @analyst one" in prompt and "Alice: @analyst two" in prompt
     assert (
@@ -659,32 +669,91 @@ def test_channel_routes_are_unreachable_while_the_switch_is_off(state_backend, s
     response = seeded_app_both["client"].get("/api/v1/chat-channels", headers=_auth(seeded_app_both["analyst_token"]))
     assert response.status_code == 404
     assert response.json()["detail"]["code"] == "chat_channels_disabled"
+    allow = seeded_app_both["client"].put(
+        "/api/v1/agents/any/allow-in-channels",
+        headers=_auth(seeded_app_both["analyst_token"]),
+        json={"allowed": True},
+    )
+    assert allow.status_code == 404
+    assert allow.json()["detail"]["code"] == "chat_channels_disabled"
 
 
-def test_a_seat_on_the_real_manager_streams_nothing_to_members_and_runs_as_the_actor(world, monkeypatch, tmp_path):
-    from unittest.mock import AsyncMock, MagicMock
+def test_the_prompt_always_carries_the_triggering_message_within_the_history_cap(world, monkeypatch):
+    from app.chat import channel_turns
 
-    from app.chat.channel_seat import ChannelSeatRefused
-    from app.chat.channel_turns import run_channel_turn
-    from app.chat.config import ChatConfig
-    from app.chat.manager import ChatManager, SinkEntry
-    from app.chat.persistence import ChatRepository
-    from app.chat.turn_context import read_turn
-    from app.chat.workdir import WorkdirManager
-    from app.coordination.factory import coordination
-    from src.db_pg import get_engine
-    from src.repositories import chat_channel_repo
-    from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
-    import sqlalchemy as sa
+    monkeypatch.setattr(channel_turns, "PROMPT_HISTORY_MAX_MESSAGES", 2)
+    channel = _make_channel(world)
+    thread = _thread(world, channel["id"])
+    manager = FakeManager("ok")
+    _install_manager(monkeypatch, manager)
+    for text in ("chatter one", "chatter two", "chatter three"):
+        stored = _call(
+            world, "POST", f"/api/v1/chat-channel-threads/{thread['id']}/messages", "alice", json={"text": text}
+        )
+        assert stored.status_code == 201, stored.text
+    turn_id = _mention(world, thread["id"], "alice", "@analyst now?").json()["turn"]["id"]
+
+    _run_turn(manager, turn_id)
+
+    prompt = manager.sent[0][1]
+    assert "Alice: @analyst now?" in prompt and "chatter three" in prompt
+    assert "chatter two" not in prompt and "chatter one" not in prompt
+
+
+def test_a_failed_turn_leaves_no_context_behind_and_the_next_turn_gets_a_new_seat_with_the_questions(
+    world, monkeypatch
+):
+    from src.repositories import chat_channel_repo, chat_session_repo
 
     channel = _make_channel(world)
-    _add_member(world, channel["id"], "bob")
     thread = _thread(world, channel["id"])
-    _install_manager(monkeypatch, FakeManager())
-    turn_id = _mention(world, thread["id"], "bob", "@analyst totals?").json()["turn"]["id"]
+    manager = FakeManager(RuntimeError("boom"))
+    _install_manager(monkeypatch, manager)
+    first = _mention(world, thread["id"], "alice", "@analyst one").json()["turn"]["id"]
+    _run_turn(manager, first)
+    repo = chat_channel_repo()
+    failed_seat = repo.seat_session_id(thread["id"])
+    assert repo.get_turn(first)["status"] == "failed" and repo.get_turn(first)["seat_session_id"] == failed_seat
+    assert repo.get_thread(thread["id"])["seat_fed_seq"] == 0
+
+    manager.answer = "second answer"
+    second = _mention(world, thread["id"], "alice", "@analyst two").json()["turn"]["id"]
+    _run_turn(manager, second)
+
+    new_seat = repo.seat_session_id(thread["id"])
+    assert new_seat != failed_seat and failed_seat in manager.killed
+    assert chat_session_repo().get_session(failed_seat) is None
+    assert repo.get_turn(second)["seat_session_id"] == new_seat
+    assert "Alice: @analyst one" in manager.sent[1][1] and "Alice: @analyst two" in manager.sent[1][1]
+    assert repo.get_turn(second)["status"] == "done"
+
+
+def test_an_answer_whose_sink_closed_without_completing_is_never_published(world, monkeypatch):
+    from src.repositories import chat_channel_repo
+
+    channel = _make_channel(world)
+    thread = _thread(world, channel["id"])
+    manager = FakeManager("half an ans", finish=False)
+    _install_manager(monkeypatch, manager)
+    turn_id = _mention(world, thread["id"], "alice").json()["turn"]["id"]
+
+    _run_turn(manager, turn_id)
+
+    turn = chat_channel_repo().get_turn(turn_id)
+    assert turn["status"] == "failed" and turn["refusal_code"] == "turn_interrupted"
+    assert all(m["author_kind"] != "agent" for m in _messages(world, thread["id"]))
+
+
+def _real_manager(tmp_path, handle):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager
+    from app.chat.persistence import ChatRepository
+    from app.chat.workdir import WorkdirManager
 
     bundled = tmp_path / "bundled"
-    bundled.mkdir()
+    bundled.mkdir(exist_ok=True)
     (bundled / "CLAUDE.md").write_text("d")
     repo = ChatRepository(None)
     workdir = WorkdirManager(
@@ -697,14 +766,58 @@ def test_a_seat_on_the_real_manager_streams_nothing_to_members_and_runs_as_the_a
         get_template_status=lambda: None,
     )
     provider = MagicMock()
-    handle = FakeHandle()
     provider.spawn = AsyncMock(return_value=handle)
-    manager = ChatManager(
+    return ChatManager(
         provider=provider,
         workdir_mgr=workdir,
         repo=repo,
         config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
+
+
+def test_the_lifecycle_sweep_frees_a_thread_whose_turn_went_stale_while_no_seat_was_live(world, monkeypatch, tmp_path):
+    from src.repositories import chat_channel_repo
+    from tests.chat_fakes import FakeHandle
+
+    channel = _make_channel(world)
+    thread = _thread(world, channel["id"])
+    repo = chat_channel_repo()
+    turn = repo.admit_turn(
+        thread["id"],
+        actor_user_id=world.people["alice"].id,
+        message_id=None,
+        kind="mention",
+        lease_seconds=0,
+        validate=lambda *_args: None,
+    )
+    manager = _real_manager(tmp_path, FakeHandle())
+    assert not manager._live
+
+    asyncio.run(manager._sweep_channel_turns())
+
+    assert repo.get_turn(turn["id"])["status"] == "failed"
+    assert repo.running_turn_for_thread(thread["id"]) is None
+
+
+def test_a_seat_on_the_real_manager_streams_nothing_to_members_and_runs_as_the_actor(world, monkeypatch, tmp_path):
+    from app.chat.channel_seat import ChannelSeatRefused
+    from app.chat.channel_turns import run_channel_turn
+    from app.chat.manager import SinkEntry
+    from app.chat.turn_context import read_turn
+    from app.coordination.factory import coordination
+    from src.db_pg import get_engine
+    from src.repositories import chat_channel_repo
+    from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
+    import sqlalchemy as sa
+
+    channel = _make_channel(world)
+    _add_member(world, channel["id"], "bob")
+    thread = _thread(world, channel["id"])
+    _install_manager(monkeypatch, FakeManager())
+    turn_id = _mention(world, thread["id"], "bob", "@analyst totals?").json()["turn"]["id"]
+
+    handle = FakeHandle()
+    manager = _real_manager(tmp_path, handle)
     leak = FakeWS()
     seen = {}
 
@@ -741,6 +854,7 @@ def test_a_seat_on_the_real_manager_streams_nothing_to_members_and_runs_as_the_a
     assert coordination().stream_read(f"chat-out:{seat_id}") == []
     assert seen["email"] == world.people["bob"].email
     assert seen["record"].user_id == world.people["bob"].id
+    assert manager._repo.daily_anthropic_tokens(world.people["bob"].email) == (1, 1)
     tickets = [json.loads(line) for line in handle._stdin_buf if b'"ticket_push"' in line]
     assert tickets and set(tickets[0]) == {"type", "main"}
     messages = _messages(world, thread["id"], "bob")

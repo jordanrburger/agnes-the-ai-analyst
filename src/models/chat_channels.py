@@ -132,5 +132,6 @@ class ChatChannelTurn(Base):
     status: Mapped[str] = mapped_column(String, server_default=text("'running'"), nullable=False)
     refusal_code: Mapped[str | None] = mapped_column(String, nullable=True)
     context_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    seat_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -10,9 +10,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import can_access, require_admin, require_agent_profiles_enabled
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.dependencies import _get_db, require_person_credential
 from app.auth.pat_resolver import agent_id_from_request
-from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat import channel_turns
 from app.chat.manager import get_current_chat_manager
 from app.cursor import check_limit
@@ -51,12 +50,14 @@ router = APIRouter(
     dependencies=[Depends(require_channels_enabled), Depends(require_agent_profiles_enabled)],
 )
 agent_router = APIRouter(
-    prefix="/api/v1", tags=["chat-channels"], dependencies=[Depends(require_agent_profiles_enabled)]
+    prefix="/api/v1",
+    tags=["chat-channels"],
+    dependencies=[Depends(require_channels_enabled), Depends(require_agent_profiles_enabled)],
 )
 admin_router = APIRouter(
     prefix="/api/admin",
     tags=["chat-channels"],
-    dependencies=[Depends(require_channels_enabled)],
+    dependencies=[Depends(require_channels_enabled), Depends(require_person_credential)],
 )
 
 
@@ -277,11 +278,9 @@ def _error(status: int, code: str, **extra: Any) -> HTTPException:
 
 def _person(
     request: Request,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_person_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    if isinstance(user, PRINCIPAL_TYPES):
-        raise _error(403, "channel_requires_person_credential")
     if agent_id_from_request(request) is not None:
         raise _error(403, "agent_pat_not_allowed")
     from app.auth.view_as import active_ticket
@@ -864,8 +863,16 @@ def _jsonable(message: dict) -> dict:
 def _actor_cap_refusal(manager: Any, user: dict) -> dict | None:
     from app.chat.config import concurrency_cap_for
 
-    cap = concurrency_cap_for(manager.config, user["email"])
-    active = manager.active_count_for_user(user["email"]) + chat_channel_repo().count_running_for_actor(user["id"])
+    repo = chat_channel_repo()
+    email = str(user["email"])
+    cap = concurrency_cap_for(manager.config, email)
+    counted_live = 0
+    for turn in repo.running_turns(actor_user_id=user["id"]):
+        seat_id = turn.get("seat_session_id")
+        live = manager.get_live(seat_id) if seat_id else None
+        if live is None or str(live.user_email).lower() != email.lower():
+            counted_live += 1
+    active = manager.active_count_for_user(email) + counted_live
     if active >= cap:
         return {"active": active, "cap": cap}
     return None

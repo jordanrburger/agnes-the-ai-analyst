@@ -469,7 +469,9 @@ class ChatMessagePgRepository:
                     "COALESCE(SUM(m.tokens_out), 0) "
                     "FROM chat_messages m "
                     "JOIN chat_sessions s ON m.session_id = s.id "
-                    "WHERE s.user_email = :ue "
+                    "WHERE (s.user_email = :ue OR (s.channel_thread_id IS NOT NULL AND EXISTS ("
+                    "SELECT 1 FROM chat_channel_turns t JOIN users u ON u.id = t.actor_user_id "
+                    "WHERE t.id = m.turn_id AND lower(u.email) = lower(:ue)))) "
                     "AND DATE_TRUNC('day', m.created_at) = "
                     "DATE_TRUNC('day', CURRENT_TIMESTAMP)"
                 ),

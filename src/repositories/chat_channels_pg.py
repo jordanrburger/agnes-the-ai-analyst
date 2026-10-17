@@ -7,8 +7,6 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.repositories.sp_origin_pg import SpOriginPgRepository
-
 CHANNEL_SEAT_EMAIL_PREFIX = "channel:"
 ROLE_OWNER = "owner"
 ROLE_MANAGER = "manager"
@@ -509,9 +507,9 @@ class ChatChannelsPgRepository:
                         sa.text("SELECT id FROM file_corpora WHERE id = ANY(:ids)"), {"ids": collections}
                     ).all()
                 }
-                restricted = {
-                    row["id"] for row in SpOriginPgRepository(self._engine).sharepoint_collections(collections)
-                }
+                from src.repositories import sp_origin_repo
+
+                restricted = {row["id"] for row in sp_origin_repo().sharepoint_collections(collections)}
                 for rid in collections:
                     if rid not in existing:
                         states[("collection", rid)] = POLICY_MISSING
@@ -709,6 +707,21 @@ class ChatChannelsPgRepository:
                         "ORDER BY seq LIMIT :limit"
                     ),
                     {"t": thread_id, "after": after_seq, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def list_messages_window(self, thread_id: str, *, after_seq: int, upto_seq: int, limit: int) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM (SELECT * FROM chat_channel_messages WHERE thread_id = :t "
+                        "AND seq > :after AND seq <= :upto ORDER BY seq DESC LIMIT :limit) newest ORDER BY seq"
+                    ),
+                    {"t": thread_id, "after": after_seq, "upto": upto_seq, "limit": limit},
                 )
                 .mappings()
                 .all()
@@ -1008,42 +1021,72 @@ class ChatChannelsPgRepository:
             ).first()
         return row[0] if row else None
 
-    def ensure_seat(self, *, thread_id: str, channel_id: str, agent_id: str, session_id: str) -> str:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    "INSERT INTO chat_sessions (id, user_email, surface, started_at, message_count, archived, "
-                    "agent_id, delegation_depth, agent_thread, origin, memory_off, channel_thread_id) "
-                    "VALUES (:id, :email, 'channel', now(), 0, FALSE, :agent, 0, 'channel', 'channel', TRUE, :t) "
-                    "ON CONFLICT (channel_thread_id) WHERE channel_thread_id IS NOT NULL DO NOTHING"
-                ),
-                {"id": session_id, "email": seat_email(channel_id), "agent": agent_id, "t": thread_id},
-            )
+    def previous_turn_status(self, thread_id: str, *, before_turn_id: str) -> str | None:
+        with self._engine.connect() as conn:
             row = conn.execute(
-                sa.text("SELECT id FROM chat_sessions WHERE channel_thread_id = :t"), {"t": thread_id}
+                sa.text(
+                    "SELECT status FROM chat_channel_turns WHERE thread_id = :t AND id <> :id "
+                    "AND created_at <= (SELECT created_at FROM chat_channel_turns WHERE id = :id) "
+                    "ORDER BY created_at DESC, id DESC LIMIT 1"
+                ),
+                {"t": thread_id, "id": before_turn_id},
             ).first()
-        assert row is not None
-        return row[0]
+        return row[0] if row else None
 
-    def reset_seat(self, thread_id: str, *, epoch: int) -> None:
+    def prepare_seat(
+        self,
+        *,
+        turn_id: str,
+        channel_id: str,
+        agent_id: str,
+        new_session_id: str,
+        renew: bool,
+        epoch: int,
+    ) -> tuple[str, str | None]:
         with self._engine.begin() as conn:
+            turn = self._turn_of(conn, turn_id)
+            thread = self._lock_thread(conn, turn["thread_id"])
+            current = conn.execute(
+                sa.text("SELECT id FROM chat_sessions WHERE channel_thread_id = :t"), {"t": thread["id"]}
+            ).first()
+            retired: str | None = None
+            if current is not None and not renew:
+                seat_id = current[0]
+            else:
+                if current is not None:
+                    retired = current[0]
+                    conn.execute(sa.text("DELETE FROM chat_message_feedback WHERE session_id = :id"), {"id": retired})
+                    conn.execute(
+                        sa.text(
+                            "UPDATE llm_calls SET session_id = NULL, turn_id = NULL, user_id = NULL "
+                            "WHERE session_id = :id"
+                        ),
+                        {"id": retired},
+                    )
+                    conn.execute(sa.text("DELETE FROM chat_sessions WHERE id = :id"), {"id": retired})
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO chat_sessions (id, user_email, surface, started_at, message_count, archived, "
+                        "agent_id, delegation_depth, agent_thread, origin, memory_off, channel_thread_id) "
+                        "VALUES (:id, :email, 'channel', now(), 0, FALSE, :agent, 0, 'channel', 'channel', TRUE, :t)"
+                    ),
+                    {
+                        "id": new_session_id,
+                        "email": seat_email(channel_id),
+                        "agent": agent_id,
+                        "t": thread["id"],
+                    },
+                )
+                conn.execute(
+                    sa.text("UPDATE chat_channel_threads SET seat_fed_seq = 0, seat_epoch = :epoch WHERE id = :t"),
+                    {"t": thread["id"], "epoch": int(epoch)},
+                )
+                seat_id = new_session_id
             conn.execute(
-                sa.text(
-                    "DELETE FROM chat_messages WHERE session_id IN (SELECT id FROM chat_sessions WHERE channel_thread_id = :t)"
-                ),
-                {"t": thread_id},
+                sa.text("UPDATE chat_channel_turns SET seat_session_id = :s WHERE id = :id"),
+                {"s": seat_id, "id": turn_id},
             )
-            conn.execute(
-                sa.text(
-                    "UPDATE chat_sessions SET message_count = 0, last_message_at = NULL, sandbox_id = NULL, "
-                    "runner_pid = NULL, sandbox_paused_at = NULL WHERE channel_thread_id = :t"
-                ),
-                {"t": thread_id},
-            )
-            conn.execute(
-                sa.text("UPDATE chat_channel_threads SET seat_fed_seq = 0, seat_epoch = :epoch WHERE id = :t"),
-                {"t": thread_id, "epoch": int(epoch)},
-            )
+        return seat_id, retired
 
     def mark_seat_fed(self, thread_id: str, fed_seq: int) -> None:
         with self._engine.begin() as conn:
