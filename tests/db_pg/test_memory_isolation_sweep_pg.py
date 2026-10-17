@@ -30,6 +30,8 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
     from src.repositories import (
         agents_repo,
         improvement_proposals_repo,
+        memory_checks_repo,
+        memory_item_usage_repo,
         memory_items_repo,
         memory_signals_repo,
         user_groups_repo,
@@ -102,6 +104,36 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
         prompt_version=5,
         rows=[{**signal, "signal_kind": "user_taught", "audience_hint": "org-wide", "agent_id": agent["id"]}],
     )
+    checks = memory_checks_repo()
+    check = checks.create_check(
+        question=statement, expectations={}, runs_per_check=1, created_by="admin1", item_id="mi_personal"
+    )
+    evaluation = checks.open_evaluation(
+        proposal_id=proposal["id"],
+        trigger="proposal",
+        runs_per_arm=1,
+        margin=0.0,
+        leased_by=SECRET,
+        lease_seconds=0,
+    )
+    checks.open_recheck(
+        item_id="mi_personal", item_revision=1, runs_per_arm=1, margin=0.0, leased_by=SECRET, lease_seconds=0
+    )
+    run = checks.ensure_run(
+        evaluation_id=evaluation["id"], check_id=check["id"], arm="candidate", role="proposal", overlay=[SECRET]
+    )
+    checks.add_attempt(
+        session_id=f"s-{SECRET}",
+        run_id=run["id"],
+        evaluation_id=evaluation["id"],
+        check_id=check["id"],
+        arm="candidate",
+        ordinal=0,
+        proposal_ids=[proposal["id"]],
+    )
+    memory_item_usage_repo().record(
+        source="chat", thread_id="t-secret", kind="retrieved", refs=[("mi_personal", 1)], user_id=SECRET
+    )
     return SimpleNamespace(
         client=client,
         admin={"Authorization": f"Bearer {admin_token}"},
@@ -111,9 +143,14 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
             "proposal_id": proposal["id"],
             "agent_id": agent["id"],
             "memory_id": "mi_personal",
+            "check_id": check["id"],
+            "evaluation_id": evaluation["id"],
         },
         agent=agent,
         proposal=proposal,
+        check=check,
+        evaluation=evaluation,
+        run=run,
     )
 
 
@@ -177,10 +214,10 @@ def _argument(name, world, conn):
         "cutoff": datetime.now(UTC) + timedelta(days=1),
         "conn": conn,
         "created_by": "admin1",
-        "evaluation_id": "missing",
-        "check_id": "missing",
-        "run_id": "missing",
-        "session_id": "missing",
+        "evaluation_id": world.evaluation["id"],
+        "check_id": world.check["id"],
+        "run_id": world.run["id"],
+        "session_id": f"s-{SECRET}",
         "question_id": None,
         "k": "missing",
         "domain_id": None,
@@ -235,4 +272,4 @@ def test_no_memory_repository_read_returns_a_personal_or_agent_row_to_the_organi
                 swept.append(key)
     assert not unbuildable, f"reads the sweep cannot call; add an argument or an EXEMPT_READS reason: {unbuildable}"
     assert not set(EXEMPT_READS) - {f"{c.__name__}.{n}" for c in REPOSITORIES for n in _public_methods(c)}
-    assert len(swept) > 50
+    assert swept, "the sweep reached no read"

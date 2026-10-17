@@ -134,11 +134,15 @@ class MemoryItemUsagePgRepository:
         usage = self._usage
         stmt = (
             sa.select(usage)
-            .where(usage.c.source == source, usage.c.thread_id == thread_id)
+            .where(usage.c.source == source, usage.c.thread_id == thread_id, self._visible_item(reader))
             .order_by(usage.c.kind, usage.c.item_id, usage.c.revision)
         )
         with self._engine.connect() as conn:
             return [dict(row._mapping) for row in conn.execute(stmt)]
+
+    def _visible_item(self, reader: MemoryReader) -> sa.ColumnElement:
+        items = self._items
+        return self._usage.c.item_id.in_(sa.select(items.c.id).where(reader.item_clause(items)))
 
     def _with_facets(self) -> sa.FromClause:
         usage, facets = self._usage, self._facets
@@ -152,7 +156,7 @@ class MemoryItemUsagePgRepository:
         stmt = (
             sa.select(usage, facets.c.task_succeeded, facets.c.outcome_type)
             .select_from(self._with_facets())
-            .where(usage.c.item_id == item_id)
+            .where(usage.c.item_id == item_id, self._visible_item(reader))
             .order_by(usage.c.first_seen_at.desc(), usage.c.source, usage.c.thread_id, usage.c.kind)
             .limit(limit)
         )
@@ -177,7 +181,7 @@ class MemoryItemUsagePgRepository:
                 distinct(facets.c.thread_id.is_not(None)).label("with_facets"),
             )
             .select_from(self._with_facets())
-            .where(usage.c.item_id == item_id)
+            .where(usage.c.item_id == item_id, self._visible_item(reader))
         )
         with self._engine.connect() as conn:
             return {key: int(value or 0) for key, value in conn.execute(stmt).mappings().one().items()}

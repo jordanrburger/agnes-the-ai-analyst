@@ -41,6 +41,7 @@ def upgrade() -> None:
         SET payload = (p.payload - 'audience') || jsonb_build_object(
             'scope',
             COALESCE(
+                p.payload->>'scope',
                 (SELECT 'group:' || g.id FROM user_groups g
                  WHERE p.payload->>'audience' = 'group:' || g.name
                    AND NOT EXISTS (SELECT 1 FROM user_groups x WHERE 'group:' || x.id = p.payload->>'audience')
