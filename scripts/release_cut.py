@@ -37,9 +37,6 @@ before the rename and deletes the fragment files, so the released
 
 Usage::
 
-    scripts/release_cut.py --version 2026.42.0 --dry-run --json   # plan only, no writes
-    scripts/release_cut.py --version 2026.42.0                     # apply
-    scripts/release_cut.py --version 2026.42.1                     # a second cut in the same week
     scripts/release_cut.py --rebaseline            # re-stamp the checksum after a deliberate, reviewed edit to released history — cuts nothing
 
 Exit codes: ``0`` success (including the no-op case: an empty ``[Unreleased]``

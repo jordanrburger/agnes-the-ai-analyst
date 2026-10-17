@@ -168,7 +168,8 @@ Re-dispatching is idempotent and repairing: an already-tagged-and-released
 version is a no-op, a tag without its Release gets the Release, and a tag
 pointing at a different commit refuses. The no-op includes the image: when
 only `:vX.Y.Z` is missing, dispatch `gh workflow run release.yml --ref vX.Y.Z`
-and check its `smoke-test`.
+(only for a tag whose own `release.yml` has the version tag build) and check
+its `smoke-test`.
 
 Never tag or release before merge.
 

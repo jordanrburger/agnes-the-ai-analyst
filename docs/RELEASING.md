@@ -411,7 +411,8 @@ gh workflow run tag-release.yml -f tag=vX.Y.Z \
 A re-run for a Release that is already published dispatches no image build,
 so when only the image is missing (`build-image` failed, or no `release.yml`
 run on the tag started) the repair is `gh workflow run release.yml --ref vX.Y.Z`
-instead; check that its `smoke-test` passed. A version image is never
+instead, for a tag whose own `release.yml` has the version tag build (any tag
+cut after it landed); check that its `smoke-test` passed. A version image is never
 replaced: `release.yml` refuses a tag whose `:vX.Y.Z` already exists, so the
 `vX.Y.Z` build tag names one image, and a broken one is fixed by the next cut.
 
@@ -647,12 +648,8 @@ re-run click, not a second push.
   Closing the PR leaves its `release-cut/vX.Y.Z` branch behind on the
   remote; there is nothing to clean up first — the branch is workflow-owned,
   and the re-dispatch force-pushes over it when it is given the same version.
-- **Wrong version number tagged?** Once `:vX.Y.Z` is published the version is
-  spent: a version image is never replaced, so cut the next version instead.
-  Before the image exists, `git tag -d vX.Y.Z && git push --delete origin
-  vX.Y.Z`, re-tag against the right SHA, update the GitHub Release if you
-  already created it, and build the image with
-  `gh workflow run release.yml --ref vX.Y.Z`.
+- **Wrong version number tagged?** Release tags never move and a version
+  image is never replaced, so the version is spent: cut the next one.
 
 ### CHANGELOG merge hazards
 
@@ -774,7 +771,8 @@ an image.
   `release.yml` has this path (an older tag would run its old workflow and
   publish a dev image, so it gets a warning and no build). The run refuses a
   tag whose `:vX.Y.Z` already exists, so the image is never replaced;
-  `gh workflow run release.yml --ref vX.Y.Z` only builds a missing one. Runs
+  `gh workflow run release.yml --ref vX.Y.Z` only builds a missing one, and
+  only for a tag whose own `release.yml` has this path. Runs
   on a version tag queue instead of cancelling each other. The image carries
   `AGNES_BUILD_TAG=vX.Y.Z`, `AGNES_COMMIT_SHA=<that commit>` and
   `AGNES_VERSION=X.Y.Z+<year>.<month>.<run id>`, and the run refuses a tag

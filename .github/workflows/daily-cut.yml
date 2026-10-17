@@ -1,9 +1,5 @@
 name: Release cut
 
-# E1 (docs/RELEASING.md § Release-cut is a dedicated cut PR): feature PRs no
-# longer carry a release-cut — they only ever add bullets under
-# `## [Unreleased]`.
-#
 # The cut arithmetic lives in scripts/release_cut.py (pure functions, unit
 # tested in tests/test_release_cut.py); this workflow only wires it up.
 # `[Unreleased]` empty on a given day is not an error — the run is a no-op
