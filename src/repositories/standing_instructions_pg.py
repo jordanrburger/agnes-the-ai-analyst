@@ -366,6 +366,10 @@ class StandingInstructionsPgRepository:
                     {"prev": previous, "rev": revision["id"], "id": instruction["id"]},
                 )
             conn.execute(
+                sa.text("UPDATE standing_instructions SET legacy_rule_id = NULL WHERE id = :id"),
+                {"id": instruction["id"]},
+            )
+            conn.execute(
                 sa.text("UPDATE standing_instruction_revisions SET undone_at = CURRENT_TIMESTAMP WHERE id = :id"),
                 {"id": revision["id"]},
             )

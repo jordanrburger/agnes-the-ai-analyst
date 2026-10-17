@@ -827,3 +827,49 @@ def test_action_mode_runs_follow_the_persons_instructions(world):
 
     snapshot = resolver.for_session(run)
     assert snapshot.personal == ("Reply in haiku",) and snapshot.can_capture is False
+
+
+def test_undoing_a_removal_made_by_the_legacy_sync_is_the_persons_decision(personal, monkeypatch):
+    import sqlalchemy as sa
+
+    from app import switches
+    from src.repositories import personal_agent_rules_repo, standing_instructions_repo
+    from src.standing_instructions import service
+
+    real = switches.switch_value
+
+    def switch(value):
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: value if name == "standing_instructions" else real(name)
+        )
+
+    switch(False)
+    rule = _legacy_rule(personal.user_id, "Tell me about pricing")
+    switch(True)
+    migrated = service.list_for(personal.agent_id, personal.user_id)[0]
+
+    switch(False)
+    rules = personal_agent_rules_repo()
+    removal = rules.propose_removal(
+        rule_id=f"par_{uuid.uuid4().hex}",
+        user_id=personal.user_id,
+        target_id=rule["id"],
+        source_message_id="msg",
+        max_pending=20,
+    )
+    rules.confirm(personal.user_id, removal["id"], 100000)
+    switch(True)
+    assert service.list_for(personal.agent_id, personal.user_id) == []
+
+    with standing_instructions_repo().engine.connect() as conn:
+        revision_id = conn.execute(
+            sa.text(
+                "SELECT id FROM standing_instruction_revisions "
+                "WHERE instruction_id = :id AND action = 'remove' ORDER BY created_at DESC LIMIT 1"
+            ),
+            {"id": migrated["id"]},
+        ).scalar_one()
+    assert service.undo(personal.agent_id, personal.user_id, revision_id)["status"] == "active"
+
+    assert [row["text"] for row in service.list_for(personal.agent_id, personal.user_id)] == ["Tell me about pricing"]
+    assert [row["text"] for row in service.list_for(personal.agent_id, personal.user_id)] == ["Tell me about pricing"]
