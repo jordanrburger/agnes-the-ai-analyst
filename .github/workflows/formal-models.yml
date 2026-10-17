@@ -51,6 +51,13 @@ on:
       - "app/api/sharing.py"
       - "src/artifacts/share_notify.py"
       - "src/repositories/artifact_comments_pg.py"
+      - "src/repositories/agent_conversations_pg.py"
+      - "src/repositories/chat_sessions_pg.py"
+      - "app/chat/agent_posting.py"
+      - "app/chat/agent_conversations.py"
+      - "app/api/agent_topics.py"
+      - "app/api/agent_conversations.py"
+      - "app/api/chat.py"
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
