@@ -255,11 +255,11 @@ _image_repo() {
 
 remove_superseded_images() {
     local in_use keep_ids ref repo line img_ref img_id
-    in_use="$(docker ps -a -q | xargs -r docker inspect -f '{{.Image}}')"
+    in_use="$(docker ps -a -q | xargs -r docker inspect -f '{{.Image}}')" || return 0
     keep_ids=""
     for ref in "$@"; do
         [ -n "$ref" ] || continue
-        keep_ids+="$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true)"$'\n'
+        keep_ids+="$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null)"$'\n' || return 0
     done
     for ref in "$@"; do
         [ -n "$ref" ] || continue
