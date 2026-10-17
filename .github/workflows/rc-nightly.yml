@@ -1,16 +1,12 @@
 name: RC nightly
 
-run-name: RC nightly night=${{ inputs.night }} ${{ inputs.candidate_tag }}
+run-name: RC nightly ${{ inputs.candidate_tag }}
 
 on:
   workflow_dispatch:
     inputs:
-      night:
-        description: "The night, YYYY-MM-DD (the date of its morning)"
-        type: string
-        required: true
       candidate_tag:
-        description: "The candidate's immutable build tag, e.g. stable-2026.10.3"
+        description: "The candidate's immutable build tag, e.g. v2026.42.0"
         type: string
         required: true
       candidate_digest:
@@ -30,18 +26,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NIGHT: ${{ inputs.night }}
   CANDIDATE_TAG: ${{ inputs.candidate_tag }}
   CANDIDATE_DIGEST: ${{ inputs.candidate_digest }}
   CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
-  RC_TZ: Europe/Prague
-  RC_NIGHT_OFFSET_HOURS: "3"
-  RC_CHAIN: scripts/rc/rc_chain.yaml
-  RC_DEADLINE: "05:30"
   RC_TEST_TIMEOUT_MINUTES: "120"
-  RC_SEMAPHORE_RESERVE_MINUTES: "15"
-  RC_MIN_TEST_MINUTES: "10"
-  RC_MAX_LEAD_HOURS: "12"
   RC_PYTEST_MARKERS: remote and not codex
   RC_LLM: "1"
   RC_UI_BROWSERS: chromium,firefox,webkit
@@ -81,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           status=0
-          python3 scripts/rc/night_inputs.py --night "${NIGHT}" --candidate-tag "${CANDIDATE_TAG}" \
+          python3 scripts/rc/night_inputs.py --candidate-tag "${CANDIDATE_TAG}" \
             --candidate-digest "${CANDIDATE_DIGEST}" --candidate-commit "${CANDIDATE_COMMIT}" || status=1
           python3 scripts/rc/require_config.py --https-var RC_QA_URL --secret RC_QA_ADMIN_PAT \
             --purpose "the night run" || status=1
@@ -122,18 +110,10 @@ jobs:
           # shellcheck disable=SC2046
           python -m playwright install --with-deps $(tr ',' ' ' <<< "${RC_UI_BROWSERS}")
 
-      - name: Work out the time left before the deadline
-        id: budget
-        run: >-
-          python scripts/rc/deadline.py --night "${NIGHT}" --deadline "${RC_DEADLINE}" --tz "${RC_TZ}"
-          --cap-minutes "${RC_TEST_TIMEOUT_MINUTES}" --reserve-minutes "${RC_SEMAPHORE_RESERVE_MINUTES}"
-          --min-minutes "${RC_MIN_TEST_MINUTES}" --max-lead-hours "${RC_MAX_LEAD_HOURS}"
-
       - name: Run tests/remote
         id: pytest
-        if: steps.budget.outputs.run == 'true'
         continue-on-error: true
-        timeout-minutes: ${{ fromJSON(steps.budget.outputs.minutes) }}
+        timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
         working-directory: candidate
         env:
           AGNES_RC_URL: ${{ vars.RC_QA_URL }}
@@ -173,15 +153,12 @@ jobs:
           CONFIG: ${{ steps.config.outcome }}
           VERSION_CHECK: ${{ steps.version.outcome }}
           INSTALL: ${{ steps.install.outcome }}
-          BUDGET_RUN: ${{ steps.budget.outputs.run }}
-          BUDGET_REASON: ${{ steps.budget.outputs.reason }}
           PYTEST_EXIT: ${{ steps.pytest.outputs.exit }}
           SCAN: ${{ steps.scan.outputs.status }}
         run: |
           set -euo pipefail
           mkdir -p "${RESULTS}"
           jq -n --arg config "${CONFIG}" --arg version_check "${VERSION_CHECK}" --arg install "${INSTALL}" \
-            --arg budget_run "${BUDGET_RUN}" --arg budget_reason "${BUDGET_REASON}" \
             --arg pytest_exit "${PYTEST_EXIT}" --arg scan "${SCAN}" \
             '$ARGS.named' > "${RESULTS}/outcome.json"
           echo "${CANDIDATE_COMMIT}" > "${RESULTS}/test-commit.txt"
@@ -275,13 +252,12 @@ jobs:
             echo "status=withheld" >> "${GITHUB_OUTPUT}"
           fi
 
-      - name: Find tonight's baseline run
+      - name: Find the newest successful baseline run
         id: baseline
         continue-on-error: true
         run: >-
-          python scripts/rc/runs.py find --repo "${GITHUB_REPOSITORY}" --api-url "${GITHUB_API_URL}"
-          --token-env GH_TOKEN --timeout-s "${RC_GITHUB_TIMEOUT_S}" --chain "${RC_CHAIN}" --step rc-baseline
-          --night "${NIGHT}" --tz "${RC_TZ}" --night-offset-hours "${RC_NIGHT_OFFSET_HOURS}"
+          python scripts/rc/runs.py latest --repo "${GITHUB_REPOSITORY}" --api-url "${GITHUB_API_URL}"
+          --token-env GH_TOKEN --timeout-s "${RC_GITHUB_TIMEOUT_S}" --workflow rc-baseline.yml
 
       - name: Download the baseline's results and list the test files that differ
         id: baseline_artifact
@@ -329,7 +305,7 @@ jobs:
           if [ -f previous-last-green/last-green.json ]; then
             args+=(--previous-last-green previous-last-green/last-green.json)
           fi
-          python scripts/rc/semaphore.py --night "${NIGHT}" --candidate-tag "${CANDIDATE_TAG}" \
+          python scripts/rc/semaphore.py --candidate-tag "${CANDIDATE_TAG}" \
             --candidate-digest "${CANDIDATE_DIGEST}" --candidate-commit "${CANDIDATE_COMMIT}" \
             --run-url "${RUN_URL}" --commit-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${CANDIDATE_COMMIT}" \
             --slack-green "${RC_SLACK_GREEN}" --slack-amber "${RC_SLACK_AMBER}" --slack-red "${RC_SLACK_RED}" \
@@ -346,7 +322,7 @@ jobs:
             cat semaphore/summary.md >> "${GITHUB_STEP_SUMMARY}"
           else
             rm -f semaphore/summary.md
-            echo "## RC nightly ${NIGHT}: no semaphore (the semaphore step failed; see its log)" >> "${GITHUB_STEP_SUMMARY}"
+            echo "## RC nightly ${CANDIDATE_TAG}: no semaphore (the semaphore step failed; see its log)" >> "${GITHUB_STEP_SUMMARY}"
           fi
 
       - name: Send the semaphore to Slack
