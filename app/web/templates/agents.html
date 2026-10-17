@@ -426,6 +426,8 @@
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
 <script src="{{ static_url('js/components/share_dialog.js') }}" defer></script>
 {{ spa_island_tags('src/islands/share-dialog/main.tsx') }}
+<div data-agnes-island="agent-panel" data-placement="sheet" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
+{{ spa_island_tags('src/islands/agent-panel/main.tsx') }}
 <script>
 (function () {
   'use strict';
@@ -1249,7 +1251,7 @@
     // a shared agent ('shared') is its owner's to delete.
     var kind = cardOf(a).ownership.kind;
     var deletable = kind !== 'default' && kind !== 'shared';
-    var menu = deletable
+    var menu = kind !== 'default'
       ? '<span class="ag-card-menu" data-ag-menu="' + esc(a.id) + '" data-ag-menu-name="' + esc(agentName(a)) + '"></span>'
       : '';
     // STATE sits top right, where a status pill conventionally lives, and only
@@ -1285,14 +1287,17 @@
     Array.prototype.forEach.call(listView.querySelectorAll('[data-ag-menu]'), function (slot) {
       if (slot.firstChild) return;
       var id = slot.getAttribute('data-ag-menu');
+      var row = agents.filter(function (x) { return x.id === id; })[0];
+      var actions = [{ id: 'panel', label: 'Agent panel', run: function () { openAgentPanel(id); } }];
+      if (row && cardOf(row).ownership.kind !== 'shared') {
+        actions.push(
+          { id: 'share', label: 'Share…', run: function () { shareAgent(row, slot.querySelector('button')); } },
+          { id: 'delete', label: 'Delete', danger: true, run: function () { deleteAgent(id, { confirm: true }); } }
+        );
+      }
       slot.appendChild(window.chatRowMenu.trigger({
         label: slot.getAttribute('data-ag-menu-name') || 'this agent',
-        actions: [
-          { id: 'share', label: 'Share…', run: function () {
-            shareAgent(agents.filter(function (x) { return x.id === id; })[0], slot.querySelector('button'));
-          } },
-          { id: 'delete', label: 'Delete', danger: true, run: function () { deleteAgent(id, { confirm: true }); } },
-        ],
+        actions: actions,
       }));
     });
   }
@@ -3725,8 +3730,15 @@
       SHARE_ICON + 'Share' + chip + '</button>';
   }
 
+  function openAgentPanel(agentId) {
+    document.dispatchEvent(new CustomEvent('agnes:agent-panel-open', { detail: { agentId: agentId } }));
+  }
+
   function builderMenuActions(a) {
     var actions = [];
+    if (!isNewAgent && cardOf(a).ownership.kind !== 'default') {
+      actions.push({ id: 'panel', label: 'Agent panel', run: function () { openAgentPanel(a.id); } });
+    }
     if (a.status === 'ready') {
       actions.push({ id: 'draft', label: 'Revert to draft', run: function () { toggleStatus(a); } });
     }
