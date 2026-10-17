@@ -16060,6 +16060,17 @@
             ],
             "title": "Instruction Id"
           },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
           "reason": {
             "anyOf": [
               {
@@ -16096,6 +16107,17 @@
               }
             ],
             "title": "Text"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
           }
         },
         "required": [

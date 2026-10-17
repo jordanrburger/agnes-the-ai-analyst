@@ -4750,6 +4750,7 @@ function _standingEventFrom(raw, applied) {
   return {
     instructionId: raw.instruction_id,
     revisionId: raw.revision_id,
+    messageId: typeof raw.message_id === "string" ? raw.message_id : "",
     action: raw.action,
     text: String(raw.text || ""),
     undone: raw.undone === true,
@@ -4762,27 +4763,38 @@ function _standingEventFrom(raw, applied) {
   };
 }
 
-function _latestUserArticle() {
+function _retireStandingEvents(instructionId, keep) {
   const root = $("chat-messages");
-  const rows = root ? root.querySelectorAll(".msg-user") : [];
-  return rows.length ? rows[rows.length - 1] : null;
+  if (!root) return;
+  for (const el of root.querySelectorAll(".chat-standing")) {
+    if (el === keep || el.dataset.instructionId !== instructionId) continue;
+    const ev = _standingState.get(el);
+    if (!ev || !ev.undoable) continue;
+    ev.undoable = false;
+    ev.editing = false;
+    _renderStandingEvent(el, ev);
+  }
 }
 
 function _showStandingChanges(changes) {
-  const article = _latestUserArticle();
-  if (!article || !Array.isArray(changes)) return;
   const root = $("chat-messages");
-  const fresh = changes
-    .map((change) => _standingEventFrom(change, true))
-    .filter((ev) => ev && !root.querySelector(`[data-revision-id="${_attrValue(ev.revisionId)}"]`));
-  if (!fresh.length) return;
-  let box = article.nextElementSibling;
-  if (!box || !box.classList.contains("chat-standing-events")) {
-    box = document.createElement("div");
-    box.className = "chat-standing-events";
-    article.after(box);
+  if (!root || !Array.isArray(changes)) return;
+  for (const change of changes) {
+    const ev = _standingEventFrom(change, true);
+    if (!ev || !ev.messageId) continue;
+    if (root.querySelector(`[data-revision-id="${_attrValue(ev.revisionId)}"]`)) continue;
+    const article = root.querySelector(`[data-message-id="${_attrValue(ev.messageId)}"]`);
+    if (!article) continue;
+    let box = article.nextElementSibling;
+    if (!box || !box.classList.contains("chat-standing-events")) {
+      box = document.createElement("div");
+      box.className = "chat-standing-events";
+      article.after(box);
+    }
+    const line = _buildStandingEvent(ev);
+    box.appendChild(line);
+    _retireStandingEvents(ev.instructionId, line);
   }
-  for (const ev of fresh) box.appendChild(_buildStandingEvent(ev));
   maybeScrollToBottom();
 }
 
@@ -4925,6 +4937,16 @@ async function _standingSaveEdit(el, ev) {
   ev.error = "";
   _renderStandingEvent(el, ev);
   try {
+    const listed = await api(_standingPath(ev, "standing-instructions"));
+    const live = (listed.data || []).find((item) => item.id === ev.instructionId);
+    if (!live || live.revision_id !== ev.revisionId) {
+      ev.undoable = false;
+      ev.editing = false;
+      ev.error = _STANDING_FAILURES.undo_superseded;
+      ev.busy = false;
+      _renderStandingEvent(el, ev);
+      return;
+    }
     const row = await api(_standingPath(ev, `standing-instructions/${encodeURIComponent(ev.instructionId)}`), {
       method: "PATCH",
       body: JSON.stringify({ text }),
@@ -4936,6 +4958,7 @@ async function _standingSaveEdit(el, ev) {
     ev.undoable = true;
     ev.editing = false;
     el.dataset.revisionId = row.revision_id;
+    _retireStandingEvents(ev.instructionId, el);
   } catch (err) {
     ev.error = _standingFailure(err);
   }
@@ -9106,6 +9129,7 @@ function handleFrame(frame) {
       // screen standing for the message: it stays (review on #2701,
       // round 5 — taking it down left the message with no trace until the
       // next reload).
+      _stampSubmittedMessage(frame);
       _settlePendingSubmit(currentChatId, frame.client_msg_id);
       break;
     }
@@ -11018,6 +11042,13 @@ function _restoreUndeliveredSubmits(chatId, { note = true, only = null } = {}) {
  *  a second copy). Without an id — an older server — every submit of the
  *  chat still IN FLIGHT is taken as answered; one shown as not sent is
  *  waiting on the reader, not on the server. */
+function _stampSubmittedMessage(frame) {
+  const p = frame && frame.client_msg_id ? _pendingUndeliveredSubmits.get(frame.client_msg_id) : null;
+  if (p && p.el && p.el.dataset && frame.message_id && !p.el.dataset.messageId) {
+    p.el.dataset.messageId = String(frame.message_id);
+  }
+}
+
 function _settlePendingSubmit(chatId, clientMsgId) {
   if (clientMsgId) {
     const p = _pendingUndeliveredSubmits.get(clientMsgId);

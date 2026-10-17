@@ -36442,6 +36442,8 @@ export interface components {
             agent_id?: string | null;
             /** Instruction Id */
             instruction_id?: string | null;
+            /** Message Id */
+            message_id?: string | null;
             /** Reason */
             reason?: string | null;
             /** Revision Id */
@@ -36450,6 +36452,8 @@ export interface components {
             status: string;
             /** Text */
             text?: string | null;
+            /** Turn Id */
+            turn_id?: string | null;
         };
         /** CaptureHealthOut */
         CaptureHealthOut: {

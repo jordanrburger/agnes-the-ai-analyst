@@ -614,7 +614,9 @@
       }
       // Saving is what turns a placeholder into an agent the owner owns:
       // from here on, leaving no longer throws it away.
+      var wasNewAgent = isNewAgent;
       isNewAgent = false;
+      if (wasNewAgent && STANDING_ON) addStandingSectionAfterFirstSave(a);
       /* The baseline is what was SENT, not the live object: re-snapshotting
          here marked an edit made during the PUT as saved. `snapshot` covers
          the editable fields only, so the slug the server re-derived does not
@@ -1479,7 +1481,7 @@
     // The autonomy sections refresh their own bodies as each load lands, so
     // no renderBuilder here — a full re-render would take the caret.
     AgentAutonomy.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; }, focusTool: opts && opts.tool });
-    if (!isNewAgent) loadStanding(current());
+    if (isNewAgent) resetStanding(); else loadStanding(current());
     AgentSpending.close();
     if (!isNewAgent) AgentSpending.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
     AgentVoice.close();
@@ -1527,6 +1529,7 @@
     AgentVoice.close();
     AgentActionPolicy.close();
     currentId = null; baseline = null; isNewAgent = false;
+    resetStanding();
     if (!(opts && opts.fromHistory)) {
       // `replaceUrl` is the delete path: the agent is gone, so its entry goes
       // with it rather than staying behind the new list entry.
@@ -3961,13 +3964,13 @@
     return 'Shared with you by <b>' + esc(ol) + '</b>';
   }
 
-  function standingFetch(slug, suffix, method, body) {
+  function standingFetch(agentId, suffix, method, body) {
     var init = { method: method || 'GET', credentials: 'same-origin', headers: {} };
     if (body !== undefined) {
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
     }
-    return fetch('/api/v1/agents/' + encodeURIComponent(slug) + '/' + suffix, init).then(function (r) {
+    return fetch('/api/v1/agents/' + encodeURIComponent(agentId) + '/' + suffix, init).then(function (r) {
       if (r.status === 204) return null;
       return r.json().catch(function () { return null; }).then(function (data) {
         if (!r.ok) {
@@ -3985,14 +3988,19 @@
     return STANDING_MESSAGES[err && err.code] || 'Something went wrong. Try again.';
   }
 
+  function resetStanding() {
+    standingGen++;
+    standing = null;
+  }
+
   function loadStanding(a) {
     if (!STANDING_ON) return Promise.resolve();
     var gen = ++standingGen;
-    var slug = a && a.slug;
-    var st = { slug: slug, data: null, failed: !slug, busy: false, editId: null, editText: '', newText: '', undo: null, error: '' };
+    var agentId = a && a.id;
+    var st = { agentId: agentId, data: null, failed: !agentId, busy: false, editId: null, editText: '', newText: '', undo: null, error: '' };
     standing = st;
-    if (!slug) return Promise.resolve();
-    return standingFetch(slug, 'standing-instructions').then(function (data) {
+    if (!agentId) return Promise.resolve();
+    return standingFetch(agentId, 'standing-instructions').then(function (data) {
       if (gen === standingGen) st.data = data;
     }).catch(function () {
       if (gen === standingGen) st.failed = true;
@@ -4087,6 +4095,15 @@
       '<div id="ag-standing-body">' + standingBodyHtml() + '</div></section>';
   }
 
+  function addStandingSectionAfterFirstSave(a) {
+    loadStanding(a).then(function () {
+      if (current() !== a || isNewAgent || isRecipient(a)) return;
+      var body = document.getElementById('ag-cfg-body');
+      if (!body || body.querySelector('[data-sec="standing"]')) return;
+      body.insertAdjacentHTML('beforeend', standingSectionHtml(body.querySelectorAll('.ag-sec').length + 1));
+    });
+  }
+
   function refreshStanding() {
     var el = document.getElementById('ag-standing-body');
     if (el) el.innerHTML = standingBodyHtml();
@@ -4107,7 +4124,7 @@
       if (onFail) onFail();
     }).then(function () {
       if (standing !== st) return;
-      return standingFetch(st.slug, 'standing-instructions').then(function (data) {
+      return standingFetch(st.agentId, 'standing-instructions').then(function (data) {
         if (standing === st) { st.data = data; st.failed = false; }
       }).catch(function () {
         if (standing === st) st.failed = true;
@@ -4132,7 +4149,7 @@
     } else if (act === 'add') {
       var text = st.newText.trim();
       if (!text) return;
-      standingMutate(st, function () { return standingFetch(st.slug, base, 'POST', { text: text }); }, function () {
+      standingMutate(st, function () { return standingFetch(st.agentId, base, 'POST', { text: text }); }, function () {
         st.newText = '';
         st.undo = null;
       });
@@ -4150,12 +4167,12 @@
     } else if (act === 'save') {
       var edited = st.editText.trim();
       if (!edited) return;
-      standingMutate(st, function () { return standingFetch(st.slug, base + '/' + encodeURIComponent(id), 'PATCH', { text: edited }); }, function () {
+      standingMutate(st, function () { return standingFetch(st.agentId, base + '/' + encodeURIComponent(id), 'PATCH', { text: edited }); }, function () {
         st.editId = null;
         st.undo = null;
       });
     } else if (act === 'remove') {
-      standingMutate(st, function () { return standingFetch(st.slug, base + '/' + encodeURIComponent(id), 'DELETE'); }, function (removed) {
+      standingMutate(st, function () { return standingFetch(st.agentId, base + '/' + encodeURIComponent(id), 'DELETE'); }, function (removed) {
         st.undo = { revisionId: removed.revision_id };
         if (st.editId === id) st.editId = null;
       });
@@ -4163,7 +4180,7 @@
       if (!st.undo) return;
       var revision = st.undo.revisionId;
       standingMutate(st, function () {
-        return standingFetch(st.slug, 'standing-instruction-revisions/' + encodeURIComponent(revision) + '/undo', 'POST');
+        return standingFetch(st.agentId, 'standing-instruction-revisions/' + encodeURIComponent(revision) + '/undo', 'POST');
       }, function () {
         st.undo = null;
       }, function () {
@@ -4171,7 +4188,7 @@
       });
     } else if (act === 'share' || act === 'unshare') {
       standingMutate(st, function () {
-        return standingFetch(st.slug, base + '/' + encodeURIComponent(id) + '/sharing', act === 'share' ? 'PUT' : 'DELETE');
+        return standingFetch(st.agentId, base + '/' + encodeURIComponent(id) + '/sharing', act === 'share' ? 'PUT' : 'DELETE');
       }, function () {});
     }
   }

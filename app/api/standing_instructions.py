@@ -74,6 +74,8 @@ class CaptureChangeOut(BaseModel):
     status: str
     action: str
     agent_id: str | None = None
+    message_id: str | None = None
+    turn_id: str | None = None
     instruction_id: str | None = None
     revision_id: str | None = None
     text: str | None = None

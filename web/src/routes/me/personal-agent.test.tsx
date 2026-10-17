@@ -199,7 +199,9 @@ describe('Your artifact agent', () => {
     )
     expect(await screen.findByText('Name the table you used')).toBeInTheDocument()
 
-    await userEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0])
+    const [firstRemove] = screen.getAllByRole('button', { name: 'Remove' })
+    if (!firstRemove) throw new Error('no Remove button')
+    await userEvent.click(firstRemove)
     await waitFor(() => expect(screen.queryByText('Answer in Czech')).not.toBeInTheDocument())
     clickToastAction('Instruction removed.', 'Undo')
     await waitFor(() =>
