@@ -159,8 +159,176 @@
     let openHandler = null;
     let inFlight = null;
 
+    const topicsOn = agentsSection.dataset.topics === "1";
+    const expandedAgents = new Set();
+    const closedOpen = new Set();
+    const closedCache = new Map();
+    const newTopicOpen = new Set();
+    const newTopicError = new Map();
+    const CHEVRON_SVG =
+      '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" ' +
+      'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const PLUS_SVG =
+      '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" ' +
+      'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
     function chatHref(row) {
       return `/chat?agent=${encodeURIComponent(row.agent_id)}`;
+    }
+
+    function topicHref(topic) {
+      return `/chat?session=${encodeURIComponent(topic.session_id)}`;
+    }
+
+    function topicTitle(topic) {
+      return topic.title || "Untitled topic";
+    }
+
+    function openTopic(row, topic) {
+      if (!openHandler) {
+        window.location.assign(topicHref(topic));
+        return;
+      }
+      openHandler(row, topic);
+    }
+
+    function actionButton(className, label, svg, onClick) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `rail-agent-action ${className}`;
+      btn.setAttribute("aria-label", label);
+      btn.title = label;
+      btn.innerHTML = svg;
+      btn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onClick();
+      });
+      return btn;
+    }
+
+    function makeTopicRow(row, topic, { closed }) {
+      const li = document.createElement("li");
+      li.dataset.id = topic.session_id;
+      li.dataset.agentId = row.agent_id;
+      li.classList.add("rail-topic-row");
+      if (topic.unread && !closed) li.classList.add("is-unread");
+      if (topic.session_id === activeSessionId) li.classList.add("is-active");
+
+      const link = document.createElement("a");
+      link.className = "cloud-chat-list-link";
+      link.href = topicHref(topic);
+      link.title = topicTitle(topic);
+      link.setAttribute("aria-label", topic.unread && !closed ? `${topicTitle(topic)}, unread messages` : topicTitle(topic));
+      if (topic.session_id === activeSessionId) link.setAttribute("aria-current", "page");
+
+      const label = document.createElement("span");
+      label.className = "cloud-chat-list-label";
+      label.textContent = topicTitle(topic);
+      link.appendChild(label);
+
+      if (topic.unread && !closed) {
+        const dot = document.createElement("span");
+        dot.className = "rail-agent-unread-dot";
+        dot.setAttribute("aria-hidden", "true");
+        link.appendChild(dot);
+      }
+
+      link.addEventListener("click", (event) => {
+        if (!openHandler || event.defaultPrevented) return;
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        openTopic(row, topic);
+      });
+      li.appendChild(link);
+
+      if (closed) {
+        const reopen = document.createElement("button");
+        reopen.type = "button";
+        reopen.className = "rail-topic-reopen";
+        reopen.textContent = "Reopen";
+        reopen.setAttribute("aria-label", `Reopen ${topicTitle(topic)}`);
+        reopen.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          reopenTopic(row, topic);
+        });
+        li.appendChild(reopen);
+      }
+      return li;
+    }
+
+    function makeNewTopicForm(row) {
+      const li = document.createElement("li");
+      li.className = "rail-topic-new";
+      const form = document.createElement("form");
+      form.className = "rail-topic-new-form";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "rail-topic-new-input";
+      input.maxLength = 400;
+      input.placeholder = "Topic title";
+      input.setAttribute("aria-label", `New topic title for ${row.agent_name}`);
+      form.appendChild(input);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        createTopic(row, input.value);
+      });
+      input.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        newTopicOpen.delete(row.agent_id);
+        newTopicError.delete(row.agent_id);
+        render();
+      });
+      li.appendChild(form);
+      queueMicrotask(() => input.focus());
+      return li;
+    }
+
+    function makeTopicsGroup(row) {
+      const group = document.createElement("li");
+      group.className = "rail-topics-group";
+      group.dataset.agentId = row.agent_id;
+      const ul = document.createElement("ul");
+      ul.className = "cloud-chat-list rail-topic-list";
+      ul.setAttribute("role", "list");
+      ul.setAttribute("aria-label", `${row.agent_name} topics`);
+      if (newTopicOpen.has(row.agent_id)) ul.appendChild(makeNewTopicForm(row));
+      if (newTopicError.has(row.agent_id)) {
+        const note = document.createElement("li");
+        note.className = "rail-topic-new-error";
+        note.setAttribute("role", "alert");
+        note.textContent = newTopicError.get(row.agent_id);
+        ul.appendChild(note);
+      }
+      for (const topic of row.topics || []) ul.appendChild(makeTopicRow(row, topic, { closed: false }));
+
+      const closedLi = document.createElement("li");
+      closedLi.className = "rail-topics-closed";
+      const closedToggle = document.createElement("button");
+      closedToggle.type = "button";
+      closedToggle.className = "rail-topics-closed-toggle";
+      const closedIsOpen = closedOpen.has(row.agent_id);
+      closedToggle.setAttribute("aria-expanded", closedIsOpen ? "true" : "false");
+      closedToggle.textContent = "Closed topics";
+      closedToggle.addEventListener("click", () => toggleClosed(row));
+      closedLi.appendChild(closedToggle);
+      ul.appendChild(closedLi);
+      if (closedIsOpen) {
+        const closed = closedCache.get(row.agent_id);
+        const noteText = closed === undefined ? "Loading..." : closed.length === 0 ? "No closed topics" : "";
+        if (noteText) {
+          const note = document.createElement("li");
+          note.className = "rail-topics-note";
+          note.textContent = noteText;
+          ul.appendChild(note);
+        } else {
+          for (const topic of closed) ul.appendChild(makeTopicRow(row, topic, { closed: true }));
+        }
+      }
+      group.appendChild(ul);
+      return group;
     }
 
     function makeRow(row) {
@@ -197,12 +365,144 @@
       });
 
       li.appendChild(link);
+
+      if (topicsOn) {
+        const expanded = expandedAgents.has(row.agent_id);
+        li.classList.add("has-topics");
+        li.classList.toggle("is-expanded", expanded);
+        const toggle = actionButton(
+          "rail-agent-toggle",
+          expanded ? `Hide topics of ${row.agent_name}` : `Show topics of ${row.agent_name}`,
+          CHEVRON_SVG,
+          () => toggleAgent(row),
+        );
+        toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+        li.appendChild(toggle);
+        li.appendChild(
+          actionButton("rail-agent-new-topic", `New topic with ${row.agent_name}`, PLUS_SVG, () => startNewTopic(row)),
+        );
+      }
       return li;
+    }
+
+    function toggleAgent(row) {
+      if (expandedAgents.has(row.agent_id)) expandedAgents.delete(row.agent_id);
+      else expandedAgents.add(row.agent_id);
+      render();
+    }
+
+    function startNewTopic(row) {
+      expandedAgents.add(row.agent_id);
+      newTopicOpen.add(row.agent_id);
+      newTopicError.delete(row.agent_id);
+      render();
+    }
+
+    async function jsonRequest(path, init) {
+      const r = await fetch(path, {
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        ...(init || {}),
+      });
+      let body = null;
+      try {
+        body = await r.json();
+      } catch (_) {}
+      return { ok: r.ok, status: r.status, body };
+    }
+
+    function errorDetail(result) {
+      const detail = result.body && result.body.detail;
+      return detail && typeof detail === "object" ? detail : {};
+    }
+
+    function limitMessage(result) {
+      const limit = errorDetail(result).limit;
+      return limit
+        ? `You already have ${limit} open topics with this agent. Close one to open another.`
+        : "You already have the most open topics allowed with this agent. Close one to open another.";
+    }
+
+    async function createTopic(row, rawTitle) {
+      const title = (rawTitle || "").trim();
+      if (!title) return;
+      const result = await jsonRequest(`/api/v1/agents/${encodeURIComponent(row.agent_id)}/topics`, {
+        method: "POST",
+        body: JSON.stringify({ title }),
+      });
+      if (!result.ok) {
+        newTopicError.set(
+          row.agent_id,
+          errorDetail(result).code === "topic_limit_reached"
+            ? limitMessage(result)
+            : "The topic could not be created. Try again.",
+        );
+        render();
+        return;
+      }
+      newTopicOpen.delete(row.agent_id);
+      newTopicError.delete(row.agent_id);
+      expandedAgents.add(row.agent_id);
+      await reload();
+      const fresh = rowForAgent(row.agent_id) || row;
+      const created = (fresh.topics || []).find((t) => t.session_id === result.body.session_id);
+      openTopic(fresh, created || { session_id: result.body.session_id, title });
+    }
+
+    async function loadClosed(agentId) {
+      const result = await jsonRequest(
+        `/api/v1/agents/${encodeURIComponent(agentId)}/threads?include_closed=true`,
+        { method: "GET" },
+      );
+      closedCache.set(
+        agentId,
+        result.ok && Array.isArray(result.body) ? result.body.filter((t) => t.kind === "topic" && t.closed_at) : [],
+      );
+    }
+
+    async function toggleClosed(row) {
+      if (closedOpen.has(row.agent_id)) {
+        closedOpen.delete(row.agent_id);
+        render();
+        return;
+      }
+      closedOpen.add(row.agent_id);
+      closedCache.delete(row.agent_id);
+      render();
+      await loadClosed(row.agent_id);
+      render();
+    }
+
+    async function reopenTopic(row, topic) {
+      const result = await jsonRequest(`/api/v1/agent-threads/${encodeURIComponent(topic.session_id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ closed: false }),
+      });
+      if (!result.ok) {
+        newTopicError.set(
+          row.agent_id,
+          errorDetail(result).code === "topic_limit_reached"
+            ? limitMessage(result)
+            : "The topic could not be reopened. Try again.",
+        );
+        render();
+        return;
+      }
+      newTopicError.delete(row.agent_id);
+      closedCache.delete(row.agent_id);
+      await reload();
+    }
+
+    function rowForAgent(agentId) {
+      return rows.find((r) => r.agent_id === agentId) || null;
     }
 
     function render() {
       agentsList.innerHTML = "";
-      for (const row of rows) agentsList.appendChild(makeRow(row));
+      for (const row of rows) {
+        agentsList.appendChild(makeRow(row));
+        if (topicsOn && expandedAgents.has(row.agent_id)) agentsList.appendChild(makeTopicsGroup(row));
+      }
       agentsSection.hidden = rows.length === 0;
       if (window.railChatSections) window.railChatSections.sync();
       document.dispatchEvent(new CustomEvent("agnes:agent-conversations-updated", { detail: { rows } }));
@@ -219,6 +519,10 @@
           if (!r.ok) return rows;
           const body = await r.json();
           rows = Array.isArray(body) ? body : [];
+          if (topicsOn) {
+            const stale = [...closedOpen].filter((id) => rowForAgent(id));
+            await Promise.all(stale.map(loadClosed));
+          }
           render();
         } catch (_) {
           return rows;
@@ -248,12 +552,29 @@
           current.agent_post_seq = view.agent_post_seq;
           current.unread = !!view.unread;
           render();
+          if (topicsOn) reload();
         }
+      } catch (_) {}
+    }
+
+    async function markThreadRead(sessionId, seq) {
+      const topic = topicForSession(sessionId);
+      if (topic && Number(seq) <= topic.read_seq) return;
+      try {
+        const r = await fetch(`/api/v1/agent-threads/${encodeURIComponent(sessionId)}/read`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ seq: Math.max(0, Number(seq) || 0) }),
+        });
+        if (!r.ok) return;
+        await reload();
       } catch (_) {}
     }
 
     function markActive(sessionId) {
       activeSessionId = sessionId || null;
+      if (topicsOn && activeSessionId) revealTopic(activeSessionId);
       for (const li of agentsList.querySelectorAll("li[data-id]")) {
         const active = li.dataset.id === activeSessionId;
         li.classList.toggle("is-active", active);
@@ -268,11 +589,35 @@
       return rows.find((r) => r.session_id === sessionId) || null;
     }
 
+    function topicForSession(sessionId) {
+      for (const row of rows) {
+        const hit = (row.topics || []).find((t) => t.session_id === sessionId);
+        if (hit) return hit;
+      }
+      return null;
+    }
+
+    function revealTopic(sessionId) {
+      const row = rows.find((r) => (r.topics || []).some((t) => t.session_id === sessionId));
+      if (!row || expandedAgents.has(row.agent_id)) return;
+      expandedAgents.add(row.agent_id);
+      render();
+    }
+
+    function invalidateClosed(agentId) {
+      closedCache.delete(agentId);
+      if (closedOpen.has(agentId)) loadClosed(agentId).then(render);
+    }
+
     window.railAgents = {
       reload,
       markRead,
       markActive,
+      markThreadRead,
       rowForSession,
+      topicForSession,
+      invalidateClosed,
+      topicsEnabled: topicsOn,
       rows: () => rows,
       onOpen(handler) {
         openHandler = typeof handler === "function" ? handler : null;
@@ -563,7 +908,11 @@
       // A retry that succeeds must clear a failed state left over from an
       // earlier attempt — otherwise a transient blip stays on screen forever.
       if (failedEl) failedEl.hidden = true;
-      render(Array.isArray(sessions) ? sessions.filter((s) => !(window.railAgents && s.agent_thread === "main")) : []);
+      render(
+        Array.isArray(sessions)
+          ? sessions.filter((s) => !(window.railAgents && (s.agent_thread === "main" || s.agent_thread === "topic")))
+          : [],
+      );
     } catch (_) {
       // TCRD-207 (DES-153): the fetch did NOT complete — a distinct FAILED
       // state, never the EMPTY one. The conversations may well still be

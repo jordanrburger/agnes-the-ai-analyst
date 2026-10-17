@@ -16,6 +16,16 @@ You open a topic yourself, or the agent opens one when you ask it to or when it 
 
 When a matter is resolved, close its topic. A closed topic leaves your list and the agent never posts into it, but its history is kept and you can find it again and reopen it. A topic cannot be closed while the agent is answering in it; try again when the answer is done. You cannot write to a closed topic until you reopen it, and reopening needs a free place under the limit.
 
+## In the web
+
+With topics switched on, the sidebar's **Agents** section shows an arrow beside each agent. Open it to see that agent's open topics under it. A topic you have not read is bold with a dot, and the agent shows a dot too when any of its topics, or the main conversation, has something new. Open or close the list per agent; the sidebar forgets which are open when you reload the page.
+
+To start a topic, use the plus beside the agent, type a title and press Enter. If you are at the limit, the sidebar tells you to close one first. Selecting a topic opens it in [Chat](/chat) and marks it read.
+
+In a topic, the title is shown above the conversation. Its more-actions menu offers **Rename topic** and **Close topic**; closing is refused while the agent is still answering, so try again when the answer is done. A closed topic shows **This topic is closed** with **Reopen**, and you cannot write until you reopen it. If a closed topic is the one you wrote in from another tab, the same notice appears.
+
+Under each agent, **Closed topics** lists the closed ones; select **Reopen** beside a topic to bring it back, or its title to read it.
+
 ## From the command line
 
 ```bash

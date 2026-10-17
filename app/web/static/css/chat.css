@@ -7328,3 +7328,25 @@ span.cloud-chat-cite-ref.is-dead {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+.cloud-chat-topic-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-6);
+  border-bottom: 1px solid var(--ds-border);
+  background: var(--ds-surface-sunken);
+  color: var(--ds-text-secondary);
+  font-size: 13px;
+}
+.cloud-chat-topic-banner[hidden] { display: none; }
+.cloud-chat-topic-banner-action {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--ds-primary);
+  cursor: pointer;
+  text-decoration: underline;
+}
