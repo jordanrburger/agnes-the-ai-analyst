@@ -57,7 +57,7 @@ def capturing_agent(record: ConversationRecord, *, arrived_at: datetime | None) 
     if arrived_at < _lookback_start():
         return None
     agent = agents_repo().get_by_id(record.agent_id)
-    if not agent or agent.get("is_default") or (agent.get("memory_write_mode") or "propose") == "off":
+    if not agent or agent.get("deleted_at") is not None or agent.get("is_default") or (agent.get("memory_write_mode") or "propose") == "off":
         return None
     return None if _shared_or_memory_off(record.thread_id) else agent
 
@@ -87,7 +87,7 @@ def route_agent(agent_id: str) -> dict[str, int]:
     counts = _counts()
     signals = memory_signals_repo()
     agent = agents_repo().get_by_id(agent_id)
-    if not agent:
+    if not agent or agent.get("deleted_at") is not None:
         return counts
     signals.delete_stale_agent_signals(before=_lookback_start())
     with signals.agent_routing_lock(agent_id):
@@ -128,12 +128,15 @@ def erase_agent_lessons_from(user_id: str) -> int:
     signals = memory_signals_repo()
     notes = agent_memories_repo()
     erased = 0
-    for note_id in signals.agent_notes_from_user(user_id):
-        note = notes.get(note_id)
-        if note is not None and note.get("status") == "pending":
-            notes.delete(note_id)
-            erased += 1
-    return erased + signals.delete_agent_signals_from_user(user_id)
+    for agent_id in signals.agents_with_signals_from_user(user_id):
+        with signals.agent_routing_lock(agent_id):
+            for note_id in signals.agent_notes_from_user(user_id, agent_id=agent_id):
+                note = notes.get(note_id)
+                if note is not None and note.get("status") == "pending":
+                    notes.delete(note_id)
+                    erased += 1
+            erased += signals.delete_agent_signals_from_user(user_id, agent_id=agent_id)
+    return erased
 
 
 def erase_lessons_of_agent(agent_id: str) -> int:

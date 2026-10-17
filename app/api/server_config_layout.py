@@ -2862,11 +2862,11 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.agent_memory_capture": {
-        "label": "Keep each agent's lessons with the agent",
+        "label": "Keep what each agent is taught with the agent",
         "area": "chat",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Lessons from a named agent's conversations also wait in that agent's notes for its owner; lessons meant for everyone still go to review. Needs corporate memory and agent profiles.",
+        "help": "What people teach a named agent also waits as a note in that agent's notebook for its owner; a note meant for everyone still goes to review. Needs corporate memory and agent profiles.",
         "control": "toggle",
     },
     "voice.enabled": {

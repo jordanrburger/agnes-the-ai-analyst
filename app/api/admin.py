@@ -6068,8 +6068,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agent_memory_capture", False),
             "hint": (
-                "Lessons from a named agent's conversations also wait in that agent's notes "
-                "for its owner. OFF by default. Requires corporate memory and agent profiles."
+                "What people teach a named agent in its conversations also waits as a note in that "
+                "agent's notebook for its owner. OFF by default. Requires corporate memory and agent profiles."
             ),
         },
         "chat_pdf_conversion": {

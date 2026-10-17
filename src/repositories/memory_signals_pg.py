@@ -1179,12 +1179,20 @@ class MemorySignalsPgRepository:
                 **row,
             )
             created = conn.execute(
-                stmt.on_conflict_do_nothing(
+                stmt.on_conflict_do_update(
                     index_elements=["agent_id", "source", "thread_id", "content_hash"],
                     index_where=sa.text("origin = 'agent_capture'"),
-                ).returning(self._table.c.id)
+                    set_={
+                        "user_id": stmt.excluded.user_id,
+                        "conversation_end": stmt.excluded.conversation_end,
+                        "prompt_version": stmt.excluded.prompt_version,
+                        "evidence_quote": stmt.excluded.evidence_quote,
+                        "evidence_turn_ids": stmt.excluded.evidence_turn_ids,
+                    },
+                    where=self._table.c.consumed_at.is_(None),
+                ).returning(sa.literal_column("xmax = 0"))
             ).first()
-            inserted += created is not None
+            inserted += bool(created and created[0])
         return inserted
 
     def agents_with_unconsumed_signals(self, *, since: datetime) -> list[str]:
@@ -1245,11 +1253,23 @@ class MemorySignalsPgRepository:
             )
         return int(result.rowcount or 0)
 
-    def agent_notes_from_user(self, user_id: str) -> list[str]:
+    def agents_with_signals_from_user(self, user_id: str) -> list[str]:
+        table = self._table
+        stmt = (
+            sa.select(table.c.agent_id)
+            .where(table.c.origin == ORIGIN_AGENT_CAPTURE, table.c.user_id == user_id)
+            .distinct()
+            .order_by(table.c.agent_id)
+        )
+        with self._engine.connect() as conn:
+            return [str(agent_id) for agent_id in conn.execute(stmt).scalars()]
+
+    def agent_notes_from_user(self, user_id: str, *, agent_id: str) -> list[str]:
         table = self._table
         stmt = sa.select(table.c.capture_id).where(
             table.c.origin == ORIGIN_AGENT_CAPTURE,
             table.c.user_id == user_id,
+            table.c.agent_id == agent_id,
             table.c.capture_id.is_not(None),
         )
         with self._engine.connect() as conn:
@@ -1265,11 +1285,13 @@ class MemorySignalsPgRepository:
             )
         return int(result.rowcount or 0)
 
-    def delete_agent_signals_from_user(self, user_id: str) -> int:
+    def delete_agent_signals_from_user(self, user_id: str, *, agent_id: str) -> int:
         table = self._table
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.delete(table).where(table.c.origin == ORIGIN_AGENT_CAPTURE, table.c.user_id == user_id)
+                sa.delete(table).where(
+                    table.c.origin == ORIGIN_AGENT_CAPTURE, table.c.user_id == user_id, table.c.agent_id == agent_id
+                )
             )
         return int(result.rowcount or 0)
 
