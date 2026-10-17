@@ -4558,7 +4558,10 @@
           },
           "tabs": {
             "items": {
-              "const": "about",
+              "enum": [
+                "about",
+                "schedules"
+              ],
               "type": "string"
             },
             "title": "Tabs",

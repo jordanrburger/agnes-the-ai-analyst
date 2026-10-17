@@ -947,6 +947,10 @@ _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside 
 The side panel that shows one agent: its role and description, what it can reach and who owns it, and for its owner links on to the agent builder and their team channels with it. It opens from the agent's name in a conversation and from an agent's card on the agents page, with or without a conversation, and what it shows depends on who is looking: the owner, someone the agent is shared with, or an admin inspecting it. Someone who only belongs to a Chat Channel with the agent gets no panel.
 _Avoid_: Agent details, agent drawer, agent profile (that is the agent's definition the owner edits in the builder), inspector
 
+**Agent Schedule**:
+A repeating run of one agent: a name, a cadence and a saved prompt. It runs as the agent's owner, so it belongs to the owner alone: only the owner, in an interactive session, can switch it on or off, run it now, edit or delete it, and nobody the agent is shared with sees it. It is not a digest setting (when a personal agent summarises for its person) or a scheduled post in a Chat Channel (run on the channel's shared access); each of those has its own owner and its own settings.
+_Avoid_: Routine, job (a job is one unit of background work), cron (that is one way to write a cadence), automation
+
 **Chat Channel**:
 A conversation space that belongs to a team rather than to one person: its members, one shared agent, a fixed Channel Scope and its Channel Threads. The agent answers only when a member who may run it @mentions it, uses only data every member may read, and never data that differs per person; its answer appears once it is finished and has been checked against the current members. Exists only where Chat Channels are turned on.
 _Avoid_: Channel (on its own: a Slack channel, a delivery channel and a release channel are other things), room, group chat, shared chat, team chat, co-session (that is a temporary co-driven fork of one person's chat)

@@ -21,7 +21,7 @@ router = APIRouter(
     dependencies=[Depends(require_agent_profiles_enabled)],
 )
 
-PanelTab = Literal["about"]
+PanelTab = Literal["about", "schedules"]
 
 
 class PanelChannel(BaseModel):
@@ -80,7 +80,10 @@ def _owner_channels(agent_id: str, user_id: str) -> tuple[list[dict], int]:
 
 
 def panel_tabs(relation: str, kind: str) -> list[PanelTab]:
-    return ["about"]
+    tabs: list[PanelTab] = ["about"]
+    if relation == "owner" and kind != "default":
+        tabs.append("schedules")
+    return tabs
 
 
 @router.get("/{agent_id}/panel", response_model=AgentPanelOut)

@@ -65,6 +65,7 @@ Open the conversation's menu in the header and choose **Open as a separate chat*
 Choose the agent's name in the conversation header to open the agent panel beside the conversation. You can also open it without a conversation, from the menu of an agent's card in [Agents](/agents). Its **About** tab shows what the agent does, who owns it and what it can reach. What you see depends on your relation to the agent:
 
 - If it is your agent, you also get a link to the agent builder and the names of the team channels you belong to with it; any other channels are only counted. For your artifact agent there is a link to its settings page too.
+- If it is your agent, a **Schedules** tab lists the agent's schedules with their cadence and next run. Switch a schedule on or off and choose **Run now** there; adding or editing a schedule stays in the agent builder and `agnes agent schedule`. Nobody an agent is shared with sees its schedules.
 - If the agent was shared with you, you see its details and what it can reach, and nothing of the owner's schedules, notes or other people's activity.
 - If you only know the agent from a team channel, there is no panel: being in the channel does not give you the agent itself.
 - An admin sees what admins can already inspect, and nothing more.
