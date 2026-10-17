@@ -23,9 +23,10 @@ from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import agent_run_cancel, inbound
 from app.chat.agent_conversations import (
-    is_main_conversation,
+    is_agent_thread,
+    is_topic,
     main_conversation_runnable,
-    refuse_main_conversation,
+    refuse_agent_thread,
 )
 from app.chat.agent_display import (
     AgentDisplay,
@@ -324,6 +325,12 @@ def _get_manager(request: Request) -> ChatManager:
             detail={"kind": "chat_disabled", "hint": "Operator must enable chat.enabled in instance.yaml"},
         )
     return mgr
+
+
+def _hidden_agent_threads() -> tuple[str, ...]:
+    from app.chat.agent_conversations import conversations_enabled
+
+    return ("main", "topic") if conversations_enabled() else ("topic",)
 
 
 def _get_repo(request: Request) -> ChatRepository:
@@ -1089,7 +1096,10 @@ def list_sessions(
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
         sessions = _without_private_under_view_as(
-            _without_hidden_agents(user["id"], repo.list_sessions(user["email"])), user
+            _without_hidden_agents(
+                user["id"], repo.list_sessions(user["email"], hide_agent_threads=_hidden_agent_threads())
+            ),
+            user,
         )
         subject_map = _resolve_session_subjects(sessions, user)
         return _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map))
@@ -1123,6 +1133,7 @@ def list_sessions(
         archived_only=archived and not all_,
         after=after,
         limit=size + 1,
+        hide_agent_threads=_hidden_agent_threads(),
     )
     more = len(rows) > size
     window = rows[:size]
@@ -1555,6 +1566,14 @@ async def rename_session(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    if is_topic(s):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "kind": "agent_topic",
+                "hint": "Rename a topic with PATCH /api/v1/agent-threads/{id} or `agnes chat topic rename`.",
+            },
+        )
     repo.set_title(chat_id, title)
     # Tell every sink of the live session about the new name — the caller's
     # own tab updates from this response, a co-driver's or a second tab's
@@ -2113,8 +2132,22 @@ async def set_session_archived(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    if is_topic(s):
+        from app.api.agent_topics import close_topic_for, reopen_topic_for
+
+        if body.archived:
+            await asyncio.to_thread(close_topic_for, request, chat_id)
+        else:
+            await asyncio.to_thread(reopen_topic_for, chat_id)
+        log_safe(
+            user_id=user["id"],
+            action="chat.session.archive",
+            resource=f"session:{chat_id}",
+            params={"archived": body.archived},
+        )
+        return {"id": chat_id, "archived": body.archived}
     if body.archived:
-        refuse_main_conversation(s)
+        refuse_agent_thread(s)
         # Archiving is not a teardown PROMISE, but it must not hide a live
         # sandbox: an archived conversation leaves the normal history, so a
         # runner that survived it is attached to something nobody looks at
@@ -2201,7 +2234,7 @@ async def delete_session_permanently(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
-    refuse_main_conversation(s)
+    refuse_agent_thread(s)
     if require_archived and not getattr(s, "archived", False):
         # The early, friendly refusal. NOT the enforcement — that is the
         # `require_archived=` on the delete below, which decides the
@@ -2395,7 +2428,7 @@ async def reissue_ticket(
     is_participant = s is not None and s.user_email != user["email"] and _is_live_participant(repo, s, user)
     if s is None or (s.user_email != user["email"] and not is_participant):
         raise HTTPException(404)
-    if is_main_conversation(s) and not await asyncio.to_thread(main_conversation_runnable, s):
+    if is_agent_thread(s) and not await asyncio.to_thread(main_conversation_runnable, s):
         revoked_mgr = getattr(request.app.state, "chat_manager", None)
         if revoked_mgr is not None:
             await revoked_mgr.evict_main_conversation_sinks(chat_id)
@@ -3087,7 +3120,7 @@ async def list_messages(
         raise HTTPException(404)
     if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
-    if is_main_conversation(s) and not await asyncio.to_thread(main_conversation_runnable, s):
+    if is_agent_thread(s) and not await asyncio.to_thread(main_conversation_runnable, s):
         raise HTTPException(404)
     if direction == "backward":
         return await _backward_page(s, user, cursor=cursor, limit=limit)
@@ -3187,7 +3220,7 @@ async def archive_session(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
-    refuse_main_conversation(s)
+    refuse_agent_thread(s)
     # The same rule as `PUT /archived` above — this route archives too, so it
     # must not hide a live sandbox either. Through `_kill_quietly` rather
     # than `_get_manager` so the role-split shapes work here as well: a
@@ -3822,6 +3855,7 @@ async def _deliver_user_msg(
                             "reason": {
                                 "companion_access_revoked": "companion_access",
                                 "agent_access_revoked": "agent_access",
+                                "topic_closed": "topic_closed",
                             }.get(str(exc), "sender_limit"),
                         },
                     )
