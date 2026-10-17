@@ -779,7 +779,16 @@ def _conversation_posts(pg_engine):
     )
 
 
+def _grant_chat():
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import resource_grants_repo, user_groups_repo
+
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+    resource_grants_repo().create(everyone["id"], "chat", "chat", assigned_by="test")
+
+
 def _stage_share_message(world, pg_engine, monkeypatch):
+    _grant_chat()
     pub = make_artifact(world)
     diff = _share(pub)
     batch = claim_batch()
