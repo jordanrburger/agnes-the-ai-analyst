@@ -808,8 +808,8 @@ class IssueReportsPgRepository:
         # tracker gave it, and authorship cannot do the job because both
         # reply channels produce reporter-authored comments.
         #
-        # This read and the INSERT below are two steps, so a concurrent
-        # push can slip a row in between them. The partial unique index
+        # This read and the INSERT below are two steps, so a row
+        # can slip in between them. The partial unique index
         # is what stops that becoming a duplicate: the loser's INSERT
         # raises and this whole transaction rolls back. The caller
         # (`app/api/support.py`) catches that and answers 409, so the

@@ -711,13 +711,10 @@ def _deliver_report(issue_id: str) -> bool:
     the time it gets here.
 
     **These checks NARROW the race; they do not close it.** This is
-    check-then-act — two callers can both pass the read and both POST — and
-    what actually prevents a duplicate ticket is the receiving side keying
-    idempotency on the Agnes id, which answers the second call with a replay.
+    check-then-act.
     Closing it here would take a guarded claim (one ``UPDATE … WHERE
     external_key IS NULL … RETURNING``, the way ``resolve()`` settles its own
-    race) and a column to claim into. Worth doing if far-side idempotency
-    ever weakens; not worth a migration while it holds.
+    race) and a column to claim into.
 
     The ``cutover_at`` check is repeated here even though
     ``list_pending_reports`` already applies it. The write path does not go
