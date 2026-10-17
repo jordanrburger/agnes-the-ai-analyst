@@ -72,12 +72,13 @@ docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-co
     --profile tls up -d
 ```
 
-Plain `docker compose up` builds the image from this checkout. The
-production overlay (`docker-compose.prod.yml`) pulls the published image from
-`ghcr.io/keboola/agnes-the-ai-analyst` instead; that package is being made
-private, so run `docker login ghcr.io` with a GitHub account that can read it
-(a token with `read:packages`) first, or point `AGNES_IMAGE_REPO` at your own
-mirror.
+The production overlay (`docker-compose.prod.yml`) and the Postgres overlay's
+migration services name the published image
+`ghcr.io/keboola/agnes-the-ai-analyst` (`AGNES_IMAGE_REPO`, `AGNES_TAG`). That
+package is being made private: before pulling it, run `docker login ghcr.io`
+with a GitHub account that can read it (a token with `read:packages`), or point
+`AGNES_IMAGE_REPO` at your own mirror. `docker compose up --build` builds every
+service from this checkout instead.
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for full server setup instructions.
 
