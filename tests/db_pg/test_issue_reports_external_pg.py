@@ -8,8 +8,7 @@ Postgres-only (A3 PG-first ratchet).
 The one test here that is a real guard rather than a shape assertion is
 :func:`test_a_second_row_for_the_same_external_comment_id_is_refused`. The
 inbound endpoint deduplicates on the external comment id before inserting,
-but that read and the insert are two steps, and two pushes for one ticket
-can run concurrently. The partial unique index is what makes the
+but that read and the insert are two steps. The partial unique index is what makes the
 deduplication total rather than merely likely: the loser's transaction
 aborts, the endpoint answers non-2xx, and the sender's sweep re-pushes into
 a state where the read now sees the row.

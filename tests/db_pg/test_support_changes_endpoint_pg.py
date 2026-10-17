@@ -754,7 +754,7 @@ class TestSyncedAuthorIsVisible:
 class TestConcurrentInsertConflict:
     """What happens when the partial unique index actually fires.
 
-    The index makes deduplication total under concurrent pushes, but the
+    The index makes deduplication total, but the
     tests around it are all SEQUENTIAL — they prove idempotency across
     separate pushes, not the race. Two overlapping transactions against one
     issue are not something a test can stage deterministically, so what is
@@ -843,7 +843,7 @@ class TestConcurrentInsertConflict:
     def test_an_unrelated_integrity_error_is_not_called_a_conflict(self, state_backend, seeded_app_both, monkeypatch):
         """Devin review on #2611 — one diagnosis for every IntegrityError.
 
-        Only the deduplication index means "a concurrent push won"; any
+        Only the deduplication index is a conflict; any
         other constraint failure is a defect that no amount of re-pushing
         fixes. Reporting it as `apply_conflict` would put the sender in a
         retry loop for ever behind an error describing something that did

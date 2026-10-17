@@ -4844,8 +4844,9 @@ character is refused the same way.
 
 Responses: `200` with `{ok, applied, stale, unknown, conflicts,
 comments_added, attachments_added, attachments_removed}`; `401 unauthorized`; `400 invalid_payload` /
-`unsupported_version`; `409 apply_conflict` when a concurrent push won a
-comment insert (retryable — re-push); `413` past 5 MiB; and `503
+`unsupported_version`; `409 apply_conflict` when this instance recorded a
+pushed comment's id on a comment it sent, between the push's deduplication
+read and its insert (retryable: re-push); `413` past 5 MiB; and `503
 not_configured` when no push secret is set, which is also what an instance
 with the feature switched off always answers.
 

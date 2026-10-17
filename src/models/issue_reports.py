@@ -328,8 +328,7 @@ class IssueComment(Base):
         Index("idx_issue_comments_issue_created", "issue_id", "created_at"),
         Index("idx_issue_comments_owner", "issue_owner_id"),
         # Partial + unique: the deduplication read and the insert that
-        # follows it are two steps, and two inbound pushes for one report
-        # can run concurrently. The index is what stops that window
+        # follows it are two steps. The index is what stops that window
         # producing a duplicate — the loser aborts, the endpoint catches it
         # and answers 409, and the sender re-pushes into a state the read
         # can see. Partial because a locally authored comment has no
