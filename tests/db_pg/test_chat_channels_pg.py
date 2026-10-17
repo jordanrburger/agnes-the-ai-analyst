@@ -960,7 +960,6 @@ def test_an_answer_is_withheld_when_the_agent_lost_part_of_its_scope_during_the_
 
 def test_two_simultaneous_mentions_by_one_person_cannot_both_pass_the_concurrency_cap(world):
     import threading
-    import time
     from concurrent.futures import ThreadPoolExecutor
 
     from src.repositories import chat_channel_repo
@@ -970,13 +969,17 @@ def test_two_simultaneous_mentions_by_one_person_cannot_both_pass_the_concurrenc
     first = _thread(world, channel["id"])
     second = _thread(world, channel["id"])
     repo = chat_channel_repo()
-    barrier = threading.Barrier(2)
+    started: list[str] = []
+    arrivals = threading.Condition()
 
     def slow_validate(*_args):
-        time.sleep(0.3)
+        with arrivals:
+            arrivals.wait_for(lambda: len(started) == 2, timeout=5)
 
     def admit(thread_id: str) -> str:
-        barrier.wait()
+        with arrivals:
+            started.append(thread_id)
+            arrivals.notify_all()
         try:
             repo.admit_turn(
                 thread_id,
