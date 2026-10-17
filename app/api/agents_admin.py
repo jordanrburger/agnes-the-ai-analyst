@@ -61,6 +61,7 @@ from src.repositories import (
     agent_webhooks_repo,
     agents_repo,
     audit_repo,
+    mcp_sources_repo,
     memory_signals_repo,
     resource_grants_repo,
     use_pg,
@@ -687,7 +688,7 @@ def _validated_action_policy(
 ) -> dict[str, Any] | None:
     if requested is None:
         return None
-    from src.agent_action_policy import InvalidActionPolicy, validate_policy
+    from src.agent_action_policy import InvalidActionPolicy, schema_mismatch, validate_policy
 
     try:
         policy = validate_policy(requested)
@@ -712,6 +713,20 @@ def _validated_action_policy(
             tools[tool_id] = tool
     if unknown:
         raise _err(400, "unknown_action_tool", f"not an enabled passthrough tool: {sorted(unknown)}")
+    from app.api.mcp_policy import uses_personal_login
+
+    shared_login = sorted(
+        tool_id
+        for tool_id, tool in tools.items()
+        if not uses_personal_login(mcp_sources_repo().get(tool.get("source_id")) or {})
+    )
+    if shared_login:
+        raise _err(
+            422,
+            "action_tool_needs_personal_sign_in",
+            f"an action runs with the reader's own sign-in, but these tools belong to connections with a shared "
+            f"login: {shared_login}",
+        )
     for tool_id, constraints in policy.items():
         schema = tools[tool_id].get("input_schema")
         properties = schema.get("properties") if isinstance(schema, dict) else None
@@ -726,6 +741,10 @@ def _validated_action_policy(
                 "unknown_action_argument",
                 f"{tool_id} has no argument(s) {bad}; valid arguments: {sorted(properties)}",
             )
+        for name, rule in constraints.items():
+            mismatch = schema_mismatch(name, properties[name], rule)
+            if mismatch:
+                raise _err(422, "action_argument_type_mismatch", f"{tool_id}: {mismatch}")
     return policy
 
 
@@ -1119,6 +1138,62 @@ async def get_agent_reach(
 
     row = _load_agent(agent_id, user, conn, require_owner=False)
     return build_recipient_reach(row, caller_id=user["id"], caller_is_admin=is_user_admin(user["id"], conn))
+
+
+class ActionToolOut(BaseModel):
+    tool_id: str
+    source_id: str
+    source_name: str
+    name: str
+    description: str | None = None
+    input_schema: dict[str, Any] | None = None
+    mutating: bool = False
+    usable_in_action_mode: bool = True
+
+
+class ActionToolsResponse(BaseModel):
+    tools: list[ActionToolOut]
+
+
+@router.get("/{agent_id}/action-tools", response_model=ActionToolsResponse)
+def list_agent_action_tools(
+    agent_id: str,
+    user: Annotated[dict, Depends(require_session_or_user_pat())],
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """MCP tools this agent can reach, with their input schemas, for building
+    its action policy. Whoever may edit the agent; the list is the agent's own
+    reach (its owner's grants narrowed to its connections), never wider."""
+    if not use_pg():
+        raise RequiresPostgresBackend("agent action policies")
+    agent = _load_agent(agent_id, user, conn, require_owner=True)
+    from app.api.agent_tool_approvals import _reachable_passthrough_tools
+    from src.wallet.access_classify import without_purchased
+
+    from app.api.mcp_policy import uses_personal_login
+
+    sources = {s["id"]: s for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))}
+    tools = []
+    for tool in _reachable_passthrough_tools(agent, ignore_action_policy=True):
+        source = sources.get(tool.get("source_id"))
+        if source is None:
+            continue
+        source_name = source.get("name") or source["id"]
+        schema = tool.get("input_schema")
+        tools.append(
+            {
+                "tool_id": tool["tool_id"],
+                "source_id": tool["source_id"],
+                "source_name": source_name,
+                "name": tool.get("exposed_name") or tool["tool_id"],
+                "description": tool.get("description"),
+                "input_schema": schema if isinstance(schema, dict) else None,
+                "mutating": bool(tool.get("mutating")),
+                "usable_in_action_mode": uses_personal_login(source),
+            }
+        )
+    tools.sort(key=lambda t: (t["source_name"], t["name"]))
+    return {"tools": tools}
 
 
 @router.put("/{agent_id}")
@@ -2039,6 +2114,7 @@ async def update_agent_memory(
             audit_params["content_length"] = len(payload.content)
     else:
         repo.archive(memory_id)
+        _record_personal_decline(agent_id, target)
     _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)
 
     updated = repo.get(memory_id)

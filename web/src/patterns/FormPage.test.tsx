@@ -808,3 +808,22 @@ describe('useFormSections — a form inside another archetype', () => {
     )
   })
 })
+
+describe('FormPage — save button', () => {
+  it('is enabled by default and stays disabled until edited when the section opts in', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    renderPage(props({ sections: () => [{ ...section(onSubmit), disableSubmitUntilDirty: true }] }))
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeDisabled()
+    await user.type(screen.getByLabelText(/Name/), '!')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+
+  it('submits from a pristine section by default', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    renderPage(props({ sections: () => [section(onSubmit)] }))
+    await user.click(await screen.findByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+  })
+})

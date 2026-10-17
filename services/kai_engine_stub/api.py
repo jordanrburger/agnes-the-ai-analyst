@@ -801,6 +801,25 @@ SCENARIOS: dict[str, list[dict]] = {
     "remember-replace": _remember_events("remember-replace", ""),
     "remember-observed": _remember_events("remember-observed", ""),
     "remember": _remember_events("remember", ""),
+    "artifactcard": [
+        _text("Publishing it.\n\n"),
+        _tool_call("call_ac", "mcp__agnes__artifact_create", {"title": "Stub artifact"}),
+        _tool_output(
+            "call_ac",
+            _mcp_envelope(
+                {
+                    "id": "stubartifact1",
+                    "head_version": 1,
+                    "title": "Stub artifact",
+                    "url": "http://artifacts.localhost:9100/p/stubshare1",
+                    "visibility": "instance",
+                    "instance_audience": "owner",
+                }
+            ),
+        ),
+        _text("\n\nPublished."),
+        {"type": "finish"},
+    ],
     "default": [
         _text("You said something I have no script for, so here is the default turn. "),
         _tool_call("call_d", "server_info", {}),

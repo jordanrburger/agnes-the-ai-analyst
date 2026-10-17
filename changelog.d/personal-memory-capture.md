@@ -3,7 +3,8 @@
   switch on (it needs corporate memory, session analysis and chat user memory), session analysis
   proposes a note when a person said something about themselves, their work or the people they work
   with, in a chat or Slack direct message they typed in the last 14 days. Every note waits
-  on their notes page until they save or dismiss it, and is not proposed again once dismissed. It is
+  on their notes page until they save or dismiss it, and is not proposed again once dismissed or removed.
+  A note held back by a full notebook or the rate limit is proposed at the next improvement run. It is
   taken only from what they typed, never from tool results, quoted or pasted blocks, and is never
   shown to anyone else. Shared conversations and conversations started without memory are never used.
 

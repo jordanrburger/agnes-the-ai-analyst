@@ -19,8 +19,8 @@ from scripts.bench_memory import answer as answerer
 from scripts.bench_memory.budget import Unlimited
 from scripts.bench_memory.items import Item, Question
 
-NOTEBOOK_ARMS = ("b1", "b1i", "b2")
-CONTEXT_ARMS = ("a0", "a1", "a2", "b1", "b1i", "b2")
+NOTEBOOK_ARMS = ("b1", "b1i")
+CONTEXT_ARMS = ("a0", "a1", "a2", "b1", "b1i")
 E2E_ARM = "b1e2e"
 ALL_ARMS = (*CONTEXT_ARMS, E2E_ARM)
 ARM_NAMES = {
@@ -29,7 +29,6 @@ ARM_NAMES = {
     "a2": "A2 raw-turn RAG (lexical, k=10)",
     "b1": "B1 Memory Notes, neutral relay",
     "b1i": "B1 Memory Notes, instructed relay (diagnostic)",
-    "b2": "B2 Memory Notes, automatic capture",
     "b1e2e": "B1 end-to-end agent answer (secondary)",
 }
 A2_TOP_K = 10
@@ -177,13 +176,8 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
         before_costs = admin.user_costs()
         before_ids = agnes.note_ids(user.agent_id)
         before_notes = agnes.active_note_count(user.agent_id)
-        waited = None
         try:
-            if arm == "b2":
-                result = _capture_session(admin, user, item, session, ingest_id)
-                waited = agnes.approve_pending(user.agent_id)
-            else:
-                result = _relay_with_retry(settings, user, item.relay(session, instructed=arm == "b1i"))
+            result = _relay_with_retry(settings, user, item.relay(session, instructed=arm == "b1i"))
             status, error = "ok", None
         except Exception as exc:  # noqa: BLE001
             result, status, error = {}, "error", str(exc)[:500]
@@ -199,8 +193,6 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
             "notes_backdated": agnes.backdate_notes(agnes.note_ids(user.agent_id) - before_ids, session.date),
             "cost": agnes.cost_delta(before_costs, admin.user_costs(), user.user_id),
         }
-        if arm == "b2":
-            row["notes_waited"] = waited
         settings.budget.settle("relay", estimate, row["cost"]["cost_usd"])
         append_jsonl(directory / "ingest.jsonl", row)
         if status != "ok":
@@ -217,17 +209,6 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
     print(
         f"{arm} {item.dataset}/{item.item_id}: {len(item.sessions)} sessions, {notebook.active_notes} notes", flush=True
     )
-
-
-def _capture_session(
-    admin: agnes.Admin, user: agnes.BenchUser, item: Item, session, ingest_id: str
-) -> dict[str, Any]:
-    started = time.monotonic()
-    sid = f"{item.item_id}-{ingest_id[:12]}-s{session.index}"
-    body = agnes.session_jsonl(sid, session, item.relay_turns(session))
-    agnes.upload_session(admin, user, f"{sid}.jsonl", body)
-    agnes.drain_session_analysis(admin)
-    return {"seconds": round(time.monotonic() - started, 1), "session_id": None}
 
 
 def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, item: Item, ingest_id: str) -> bool:

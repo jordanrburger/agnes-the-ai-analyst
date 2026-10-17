@@ -109,9 +109,6 @@
     "src/features/connection-detail/sections.tsx": {
       "a": 2
     },
-    "src/features/data-app-detail/sections.tsx": {
-      "a": 1
-    },
     "src/features/data-apps-index/columns.tsx": {
       "a": 2
     },
@@ -408,12 +405,6 @@
       "a": 3
     },
     "src/routes/documentation/index.tsx": {
-      "a": 2
-    },
-    "src/routes/features/$slug.tsx": {
-      "a": 3
-    },
-    "src/routes/features/index.tsx": {
       "a": 2
     },
     "src/routes/features/whats-new.tsx": {

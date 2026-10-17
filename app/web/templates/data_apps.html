@@ -33,7 +33,9 @@
           <th>Slug</th>
           <th>State</th>
           <th>Owner</th>
+          <th>Last deployed</th>
           <th>Open</th>
+          <th>Details</th>
         </tr>
       </thead>
       <tbody>
@@ -49,6 +51,7 @@
             {% endif %}
           </td>
           <td>{% if a.kind == 'linked' %}<span class="muted">Keboola</span>{% else %}{{ a.owner_email }}{% endif %}</td>
+          <td>{% if a.kind != 'linked' and a.last_deploy_at %}{{ a.last_deploy_at | string | replace('T', ' ') | truncate(16, True, '') }}{% else %}<span class="muted">—</span>{% endif %}</td>
           <td>
             {% if a.reachable %}
             <a href="{{ a.url }}" target="_blank" rel="noopener">Open ↗</a>
@@ -56,6 +59,7 @@
             <span class="muted">not running</span>
             {% endif %}
           </td>
+          <td><a href="/apps/detail/{{ a.slug }}">Details</a></td>
         </tr>
         {% endfor %}
       </tbody>

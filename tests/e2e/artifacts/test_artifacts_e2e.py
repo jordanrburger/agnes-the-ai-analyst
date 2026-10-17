@@ -160,11 +160,6 @@ def chrome(artifacts_e2e: tuple[str, str]):
 
 @pytest.fixture
 def page(chrome):
-    # ignore_https_errors: the `caddy` service in docker-compose.yml
-    # terminates TLS for the reader host with a Caddy-managed self-signed
-    # cert (`tls internal`) — the instance handoff's hardcoded
-    # `https://<host>/_handoff` redirect target needs a real TLS listener,
-    # and a lab/dev self-signed cert is what that gets. See Caddyfile.
     ctx = chrome.new_context(ignore_https_errors=True)
     p = ctx.new_page()
     yield p
@@ -365,16 +360,6 @@ def test_instance_handoff_round_trip(artifacts_e2e, api, page):
     )
     target = _reader_url(reader_base, pub["share_id"])
 
-    # No prior visit to the main origin, no cookie set anywhere: the
-    # reader host has no viewer session, so it redirects through
-    # /artifacts/handoff on the main origin (LOCAL_DEV_MODE
-    # authenticates that request from configuration, same as any other
-    # main-origin call) and back to /_handoff on the reader host, which
-    # mints the viewer cookie and redirects to the clean URL. The final
-    # redirect uses the SAME hardcoded https://hub.localhost (no port)
-    # shape `reader_urls()` builds — this hits the `caddy` TLS terminator
-    # in front of the same app, not a different one, so only the path is
-    # asserted, not the exact scheme/port.
     _goto_through_sign_in_gate(page, target)
 
     assert page.url.endswith(f"/p/{pub['share_id']}"), f"handoff did not land back on the clean URL: {page.url}"
@@ -798,7 +783,7 @@ def _frame_text(page, frame_id: str, timeout_s: float = 20.0) -> str:
 
 def test_compare_side_by_side_renders_instance_only_without_reader_cookie(artifacts_e2e, api, page):
     """The modal on the MAIN origin (http://localhost) frames the reader host
-    (https://hub.localhost) — two different sites, so the reader host's
+    (http://hub.localhost) — two different sites, so the reader host's
     `pub_session` cookie would never ride into the frames. The modal mints
     one-time embed codes instead: both frames must show the document, not the
     embed gate's "sign in" notice, and no reader-host cookie may be set."""

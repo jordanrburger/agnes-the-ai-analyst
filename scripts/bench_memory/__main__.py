@@ -15,10 +15,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--arms",
         default=None,
-        help=(
-            "comma-separated subset of a0,a1,a2,b1,b1i,b2,b1e2e "
-            "(dev: a0,a1,a2,b1,b1i,b2; regression: all seven; otherwise all but b2)"
-        ),
+        help="comma-separated subset of a0,a1,a2,b1,b1i,b1e2e (dev: a0,a1,a2,b1,b1i; otherwise all six)",
     )
     parser.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
     parser.add_argument(
@@ -85,8 +82,6 @@ def main() -> None:
 
     is_dev = args.tier == "dev"
     default_arms = "a0,a1,a2,b1,b1i" if is_dev else "a0,a1,a2,b1,b1i,b1e2e"
-    if args.tier in ("dev", "regression"):
-        default_arms += ",b2"
     arms = tuple(a.strip() for a in (args.arms or default_arms).split(",") if a.strip())
     unknown = set(arms) - set(ALL_ARMS)
     if unknown:

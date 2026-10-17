@@ -24,9 +24,9 @@ _LINK = re.compile(r"(?:https?://|www\.)[^\s<>()\[\]{}\"']+", re.IGNORECASE)
 
 def own_hosts() -> frozenset[str]:
     from app.auth.public_url import pinned_public_base_url, shareable_origin
-    from app.instance_config import artifacts_config
+    from app.instance_config import artifacts_config, artifacts_origin
 
-    hosts = {_authority(f"https://{str(artifacts_config().get('host') or '').strip()}")}
+    hosts = {_authority(artifacts_origin(str(artifacts_config().get("host") or "")))}
     for origin in (shareable_origin(), pinned_public_base_url()):
         if origin:
             hosts.add(_authority(origin))

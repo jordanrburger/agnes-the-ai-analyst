@@ -261,9 +261,10 @@ def test_a_personal_signal_and_a_decline_are_invisible_to_every_organisation_rea
     }
     assert repo.counts_by_kind(prompt_version=4, include_direct=True) == {"user_taught": 1}
     assert repo.claim_direct(limit=10, lease_seconds=60, max_attempts=3) == []
-    assert [r["subject"] for r in repo.personal_signals_for_conversation(source="chat", thread_id="c1")] == [
+    assert [r["subject"] for r in repo.personal_signals_for_conversation(source="chat", thread_id="c1", owner_user_id="u1")] == [
         "user's manager"
     ]
+    assert repo.personal_signals_for_conversation(source="chat", thread_id="c1", owner_user_id="u2") == []
     assert repo.personal_declined(owner_user_id="u1", content_hash="h1") is True
     assert repo.personal_declined(owner_user_id="u2", content_hash="h1") is False
 
@@ -279,7 +280,11 @@ def test_erasing_a_person_removes_their_personal_signals_and_declines_only(pg_en
     assert repo.delete_personal_for_owner("u1") == 2
     assert repo.personal_declined(owner_user_id="u1", content_hash="h-u1") is False
     assert repo.personal_declined(owner_user_id="u2", content_hash="h-u2") is True
-    assert [r["owner_user_id"] for r in repo.personal_signals_for_conversation(source="chat", thread_id="c1")] == ["u2"]
+    assert repo.personal_signals_for_conversation(source="chat", thread_id="c1", owner_user_id="u1") == []
+    assert [
+        r["owner_user_id"]
+        for r in repo.personal_signals_for_conversation(source="chat", thread_id="c1", owner_user_id="u2")
+    ] == ["u2"]
     assert [r["subject"] for r in repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=4)] == [
         "active customer"
     ]

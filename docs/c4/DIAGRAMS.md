@@ -506,7 +506,7 @@ flowchart TB
   e_gwChatApi -->|"Lists, previews and downloads session files from the engine sandbox [in-process]"| e_gwProvider
   e_gwAgentSessions -->|"create_session, turns, cancel and handle_delegation [in-process]"| e_gwChatManager
   e_gwAgentSessions -->|"Per-session turn lease [Redis]"| e_coordination
-  e_gwAgentSessions -->|"agent_runs, jobs and session artifacts [SQL]"| e_appState
+  e_gwAgentSessions -->|"agent_runs, jobs, session artifacts and main conversations [SQL]"| e_appState
   e_gwAgentSessions -->|"Opens and closes agent runs, dispatches durable agent jobs, runs one-shot…"| e_gwAgentRuns
   e_gwAgentSessions -->|"Downloads a session's harvested artifacts [S3]"| e_objectStore
   e_gwChatManager -->|"Claims, renews and releases chat:{id} [in-process]"| e_gwRouting
@@ -2229,7 +2229,7 @@ flowchart LR
   e_gwChatApi -->|"Saves a session file or chat upload to the Library [in-process]"| e_apiCollectionsIngest
   e_gwAgentSessions -->|"create_session, turns, cancel and handle_delegation [in-process]"| e_gwChatManager
   e_gwAgentSessions -->|"Per-session turn lease [Redis]"| e_coordination
-  e_gwAgentSessions -->|"agent_runs, jobs and session artifacts [SQL]"| e_appState
+  e_gwAgentSessions -->|"agent_runs, jobs, session artifacts and main conversations [SQL]"| e_appState
   e_gwAgentSessions -->|"Flushes the broker usage ledger before reporting an agent's monthly usage…"| e_apiBroker
   e_gwAgentSessions -->|"Queues an asynchronous response as an agent_response job [job queue]"| e_wkRuntime
   e_gwAgentSessions -->|"Opens and closes agent runs, dispatches durable agent jobs, runs one-shot…"| e_gwAgentRuns

@@ -13,6 +13,7 @@ from src.corporate_memory.improvement_decision import (
     fallback_decision,
 )
 from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT_RULE, collapse
+from src.corporate_memory.personal_capture import route_pending_personal
 from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates, load_rejected_candidates
 from src.corporate_memory.review import auto_apply_if_allowed
@@ -473,6 +474,7 @@ def run_improvement(
     stats = run.snapshot()
     from src.corporate_memory.agent_capture import route_pending_agents
 
+    stats["personal_notes_routed"] = route_pending_personal()["written"]
     stats["agent_lessons_routed"] = route_pending_agents()["written"]
     logger.info("memory-improvement: %s", stats)
     return stats

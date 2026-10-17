@@ -411,8 +411,22 @@ def _require_owned(resource_type: str, resource_id: str, user: dict) -> None:
     owner = resolve_owner(resource_type, resource_id)
     if owner is None:
         raise HTTPException(status_code=404, detail="resource_not_found")
-    if owner != user["id"] and not is_user_admin(user["id"]):
+    if (
+        owner != user["id"]
+        and not is_user_admin(user["id"])
+        and not _is_data_app_collaborator(resource_type, resource_id, user)
+    ):
         raise HTTPException(status_code=404, detail="resource_not_found")
+
+
+def _is_data_app_collaborator(resource_type: str, resource_id: str, user: dict) -> bool:
+    if resource_type != "data_app":
+        return False
+    from app.auth.data_app_viewer import is_data_app_collaborator
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(resource_id)
+    return row is not None and is_data_app_collaborator(user["id"], row)
 
 
 @router.get("/groups", response_model=list[ShareTargetResponse])

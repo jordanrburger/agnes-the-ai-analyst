@@ -252,6 +252,7 @@ __all__ = [
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
+    "agent_conversation_repo",
     "web_journeys_repo",
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
@@ -266,6 +267,10 @@ __all__ = [
     "materialized_result_bases_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
+    "data_app_deployments_repo",
+    "data_app_usage_repo",
+    "data_app_collaborators_repo",
+    "data_app_files_repo",
     "data_app_tables_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
@@ -878,6 +883,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "chat_message_feedback": {
         PG: ("src.repositories.chat_message_feedback_pg", "ChatMessageFeedbackPgRepository"),
     },
+    "agent_conversation": {
+        PG: ("src.repositories.agent_conversations_pg", "AgentConversationPgRepository"),
+    },
     # Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY,
     # same reasoning as llm_calls above. The ingest route's PG gate
     # (app/api/web_telemetry.py) raises the typed 501 before ever resolving
@@ -1026,6 +1034,18 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # app-state table, no DuckDB backend.
     "data_app_tables": {
         PG: ("src.repositories.data_app_tables_pg", "DataAppTablesPgRepository"),
+    },
+    "data_app_files": {
+        PG: ("src.repositories.data_app_files_pg", "DataAppFilesPgRepository"),
+    },
+    "data_app_deployments": {
+        PG: ("src.repositories.data_app_deployments_pg", "DataAppDeploymentsPgRepository"),
+    },
+    "data_app_usage": {
+        PG: ("src.repositories.data_app_usage_pg", "DataAppUsagePgRepository"),
+    },
+    "data_app_collaborators": {
+        PG: ("src.repositories.data_app_collaborators_pg", "DataAppCollaboratorsPgRepository"),
     },
     # Artifacts — the artifact row, its versions, above-read grants,
     # quota counters and the blob-deletion outbox
@@ -1855,6 +1875,10 @@ def chat_message_feedback_repo() -> Any:
     return _build("chat_message_feedback")
 
 
+def agent_conversation_repo() -> Any:
+    return _build("agent_conversation")
+
+
 # Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY, same
 # posture as llm_calls_repo above.
 def web_journeys_repo() -> Any:
@@ -1908,6 +1932,22 @@ def materialized_result_bases_repo() -> Any:
 # the app-wide 501 handler.
 def data_app_tables_repo() -> Any:
     return _build("data_app_tables")
+
+
+def data_app_files_repo() -> Any:
+    return _build("data_app_files")
+
+
+def data_app_deployments_repo() -> Any:
+    return _build("data_app_deployments")
+
+
+def data_app_usage_repo() -> Any:
+    return _build("data_app_usage")
+
+
+def data_app_collaborators_repo() -> Any:
+    return _build("data_app_collaborators")
 
 
 # Artifacts (port of the KBC Artifact Hub, issue #2502) — POSTGRES-ONLY.
