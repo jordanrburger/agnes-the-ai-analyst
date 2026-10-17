@@ -288,6 +288,30 @@ def _normalize_primary_key(v):
     return v
 
 
+def _changed_patch_value(before: dict, sections: dict[str, dict[str, Any]], section: str, key: str) -> Any:
+    patch = sections.get(section)
+    if not isinstance(patch, dict) or key not in patch:
+        return None
+    value = patch[key]
+    stored_section = before.get(section)
+    stored = stored_section.get(key) if isinstance(stored_section, dict) else None
+    if value is None or value == "" or value == stored:
+        return None
+    return value
+
+
+def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
+    from app.instance_config import is_logo_mark_markup
+
+    value = _changed_patch_value(before, sections, "instance", "logo_mark_svg")
+    if value is not None and (not isinstance(value, str) or (value.strip() and not is_logo_mark_markup(value))):
+        raise HTTPException(
+            status_code=422,
+            detail="Square logo mark (SVG) needs the SVG code itself, not a web address. "
+            "Open the SVG file in a text editor and paste everything in it.",
+        )
+
+
 # Values that reach a page, or a shell command the page tells someone to paste, in a way HTML autoescape
 # cannot make safe: an `href` (autoescape leaves the SCHEME alone), a `<style>` declaration (a `<style>`
 # element does not decode entities, so the `;` of an escaped quote ends the declaration) and a folder
@@ -310,19 +334,7 @@ def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, A
         is_safe_workspace_dir_name,
     )
 
-    def changed_value(section: str, key: str) -> Any:
-        """The patched value of ``section.key``, or ``None`` when absent, blank or the stored one."""
-        patch = sections.get(section)
-        if not isinstance(patch, dict) or key not in patch:
-            return None
-        value = patch[key]
-        stored_section = before.get(section)
-        stored = stored_section.get(key) if isinstance(stored_section, dict) else None
-        if value is None or value == "" or value == stored:
-            return None
-        return value
-
-    value = changed_value("instance", "privacy_policy_url")
+    value = _changed_patch_value(before, sections, "instance", "privacy_policy_url")
     if value is not None:
         if not isinstance(value, str):
             raise HTTPException(status_code=422, detail="instance.privacy_policy_url must be a string")
@@ -332,7 +344,7 @@ def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, A
                 detail="instance.privacy_policy_url must be an http(s) URL or a relative path",
             )
 
-    value = changed_value("instance", "workspace_dir")
+    value = _changed_patch_value(before, sections, "instance", "workspace_dir")
     folder = value.strip() if isinstance(value, str) else value
     if value is not None and (not isinstance(folder, str) or (folder and not is_safe_workspace_dir_name(folder))):
         raise HTTPException(
@@ -341,7 +353,7 @@ def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, A
         )
 
     for key in THEME_CSS_VAR_MAP:
-        value = changed_value("theme", key)
+        value = _changed_patch_value(before, sections, "theme", key)
         if value is not None and clean_css_value(value) is None:
             raise HTTPException(
                 status_code=422,
@@ -1165,6 +1177,8 @@ _ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS: frozenset[str] = frozenset({"endpoint_url
 
 _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
     {
+        "viewer_query_concurrency_per_reader",
+        "viewer_query_concurrency_total",
         "form_response_max_bytes",
         "max_filtered_runs_per_hour",
         "max_filtered_runs_per_identity_per_hour",
@@ -1172,8 +1186,20 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "viewer_results_per_query",
         "max_rows_per_query",
         "max_result_bytes",
+        "action_approval_ttl_seconds",
+        "action_call_max_bytes",
     }
 )
+
+_ARTIFACTS_ACTION_LIMIT_RANGES: dict[str, tuple[int, int]] = {
+    "action_approval_ttl_seconds": (30, 3600),
+    "action_call_max_bytes": (1024, 262144),
+}
+
+_ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
+    "viewer_query_concurrency_per_reader": (1, 16),
+    "viewer_query_concurrency_total": (1, 64),
+}
 
 _ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 33554432)
 
@@ -1401,10 +1427,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(
                 status_code=422,
                 detail=(
-                    f"artifacts.limits.{extra[0]} cannot be changed here; only form_response_max_bytes, "
-                    "max_filtered_runs_per_hour, max_filtered_runs_per_identity_per_hour and "
-                    "max_filtered_cache_bytes_per_artifact, viewer_results_per_query, max_rows_per_query "
-                    "and max_result_bytes are."
+                    f"artifacts.limits.{extra[0]} cannot be changed here; only "
+                    f"{', '.join(sorted(_ARTIFACTS_EDITABLE_LIMITS_KEYS))} are."
                 ),
             )
         from src.artifacts.queries import HARD_MAX_ROWS
@@ -1438,6 +1462,17 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
                 raise HTTPException(
                     status_code=422, detail=f"artifacts.limits.{field} must be a non-negative integer (0 disables)"
+                )
+        for field, (low, high) in {
+            **_ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES,
+            **_ARTIFACTS_ACTION_LIMIT_RANGES,
+        }.items():
+            value = limits.get(field)
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high
+            ):
+                raise HTTPException(
+                    status_code=422, detail=f"artifacts.limits.{field} must be an integer from {low} to {high}"
                 )
         from src.artifacts.service import MAX_DOCUMENT_COMMENT_BYTES
 
@@ -1558,7 +1593,7 @@ def _validate_artifacts_object_store(object_store: Any) -> None:
             detail="artifacts.object_store.endpoint_url must be an http(s):// URL (or empty for the S3 default)",
         )
     if endpoint_url:
-        reason = _artifacts_endpoint_refusal(endpoint_url)
+        reason = _object_store_endpoint_refusal(endpoint_url)
         if reason:
             raise HTTPException(status_code=422, detail=f"artifacts.object_store.endpoint_url {reason}")
 
@@ -1584,7 +1619,7 @@ def _literal_ip(host: str) -> _ipaddress.IPv4Address | _ipaddress.IPv6Address | 
     return address
 
 
-def _artifacts_endpoint_refusal(endpoint_url: str) -> str | None:
+def _object_store_endpoint_refusal(endpoint_url: str) -> str | None:
     try:
         parts = _urlsplit(endpoint_url)
         host = (parts.hostname or "").rstrip(".")
@@ -1704,6 +1739,15 @@ def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None
         )
 
 
+_DATA_APPS_OBJECT_STORE_KEYS: tuple[str, ...] = ("backend", "bucket", "prefix", "endpoint_url", "region", "root")
+_DATA_APPS_FILE_LIMIT_KEYS: tuple[str, ...] = (
+    "files_max_file_bytes",
+    "files_max_files_per_app",
+    "files_max_total_bytes_per_app",
+    "deployments_keep",
+)
+
+
 def _inherit_default_mcp_redirect_allowlist(sections: dict[str, dict[str, Any]]) -> None:
     from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS
 
@@ -1736,6 +1780,100 @@ def _static_mcp_redirect_allowlist_is_set() -> bool:
     return isinstance(static_mcp, dict) and static_mcp.get("oauth_redirect_uri_allowlist") is not None
 
 
+def _normalized_data_apps_store_value(key: str, value: Any, default_root: str) -> str:
+    text = value.strip() if isinstance(value, str) else ""
+    if key == "backend":
+        return text.lower() or "s3"
+    if key == "root":
+        return text or default_root
+    return text
+
+
+def _reject_data_apps_object_store_relocation(store: dict[str, Any]) -> None:
+    relevant = [k for k in _DATA_APPS_OBJECT_STORE_KEYS if k in store]
+    if not relevant:
+        return
+    from app.instance_config import data_apps_files_object_store_settings
+    from src.repositories import RequiresPostgresBackend, data_app_files_repo, use_pg
+
+    current = data_apps_files_object_store_settings()
+    relocates = any(
+        _normalized_data_apps_store_value(key, store.get(key), current["root"]) != current[key] for key in relevant
+    )
+    if not relocates or not use_pg():
+        return
+    try:
+        has_files = bool(data_app_files_repo().list_app_ids())
+    except RequiresPostgresBackend:
+        has_files = False
+    if has_files:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "data_apps.object_store.* cannot be changed while any data app has files stored: the files "
+                "would be stranded in the old backend, bucket, prefix, endpoint or folder. "
+                "Delete or export those files first."
+            ),
+        )
+
+
+def _validate_data_apps_object_store(store: dict[str, Any]) -> None:
+    from app.instance_config import DATA_APPS_FILES_BACKENDS, data_apps_files_object_store_settings
+    from src.data_apps.files_store import LocalRootInvalid, resolve_local_root
+
+    extra = sorted(k for k in store if k not in _DATA_APPS_OBJECT_STORE_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"data_apps.object_store.{extra[0]} cannot be changed here; only "
+                f"{', '.join(_DATA_APPS_OBJECT_STORE_KEYS)} are. The access and secret keys are a vault "
+                "secret: PUT /api/admin/data-app-files-secrets/{name} (`agnes admin data-app-files-secret set`)."
+            ),
+        )
+    for key in _DATA_APPS_OBJECT_STORE_KEYS:
+        if key in store and store[key] is not None and not isinstance(store[key], str):
+            raise HTTPException(status_code=422, detail=f"data_apps.object_store.{key} must be a string")
+    current = data_apps_files_object_store_settings()
+    effective = {
+        key: _normalized_data_apps_store_value(key, store[key], current["root"]) if key in store else current[key]
+        for key in _DATA_APPS_OBJECT_STORE_KEYS
+    }
+    backend = effective["backend"]
+    if backend not in DATA_APPS_FILES_BACKENDS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"data_apps.object_store.backend must be one of {', '.join(DATA_APPS_FILES_BACKENDS)}",
+        )
+    if backend != "s3":
+        supplied = [name for name in ("endpoint_url", "region") if (store.get(name) or "").strip()]
+        if supplied:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"data_apps.object_store.{supplied[0]} only applies to backend 's3'; "
+                    f"clear it for backend '{backend}'"
+                ),
+            )
+    if backend == "s3":
+        endpoint = effective["endpoint_url"]
+        if endpoint and not endpoint.lower().startswith(("http://", "https://")):
+            raise HTTPException(status_code=422, detail="data_apps.object_store.endpoint_url must be an http(s) URL")
+        if endpoint:
+            reason = _object_store_endpoint_refusal(endpoint)
+            if reason:
+                raise HTTPException(status_code=422, detail=f"data_apps.object_store.endpoint_url {reason}")
+    if backend in ("s3", "gcs") and not effective["bucket"] and backend != current["backend"]:
+        raise HTTPException(
+            status_code=422, detail=f"data_apps.object_store.bucket is required for backend '{backend}'"
+        )
+    if backend == "local" or (store.get("root") or "").strip():
+        try:
+            resolve_local_root(effective["root"])
+        except LocalRootInvalid as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("data_apps")
     if patch is None:
@@ -1747,15 +1885,37 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
     }
-    for key, value in patch.items():
-        if key not in bounds:
-            raise HTTPException(status_code=422, detail=f"data_apps.{key} cannot be changed here")
+    allowed_top = {"object_store", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
+    unknown = sorted(k for k in patch if k not in allowed_top)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
+                "data_apps.deploy_wait_seconds, data_apps.credential_refresh_days, "
+                "data_apps.credential_expiry_warning_days, data_apps.files_max_* and data_apps.deployments_keep are. "
+                "The rest of data_apps is set in instance.yaml or by the deployment."
+            ),
+        )
+    for key, (lower, upper) in bounds.items():
+        value = patch.get(key)
         if value is None:
             continue
-        lower, upper = bounds[key]
         numeric = isinstance(value, (int, float)) if key == "deploy_wait_seconds" else isinstance(value, int)
         if isinstance(value, bool) or not numeric or not lower <= value <= upper:
             raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a number from {lower} to {upper}")
+    for key in _DATA_APPS_FILE_LIMIT_KEYS:
+        if key in patch:
+            value = patch[key]
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a positive integer")
+    if "object_store" not in patch:
+        return
+    store = patch["object_store"]
+    if not isinstance(store, dict):
+        raise HTTPException(status_code=422, detail="data_apps.object_store must be an object")
+    _validate_data_apps_object_store(store)
+    _reject_data_apps_object_store_relocation(store)
 
 
 def _validate_voice_switchboard_number(sections: dict[str, dict[str, Any]]) -> None:
@@ -2016,8 +2176,10 @@ def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail=f"jira.{key} must be {shape[1]}")
 
 
-_GROUP_SOURCES_OKTA_KEYS = frozenset({"enabled", "domain", "client_id", "group_prefix", "groups", "membership_mode"})
-_GROUP_SOURCES_ENTRA_KEYS = frozenset({"enabled", "tenant_id", "client_id", "group_prefix"})
+_GROUP_SOURCES_OKTA_KEYS = frozenset(
+    {"enabled", "domain", "client_id", "group_prefix", "groups", "membership_mode", "admin_group"}
+)
+_GROUP_SOURCES_ENTRA_KEYS = frozenset({"enabled", "tenant_id", "client_id", "group_prefix", "admin_group"})
 _GROUP_SOURCES_KEYS = {"okta": _GROUP_SOURCES_OKTA_KEYS, "entra": _GROUP_SOURCES_ENTRA_KEYS}
 _GROUP_SOURCES_SECRET_HINT = {
     "okta": "the signing key is managed with `agnes admin group-source okta new-key`",
@@ -2037,6 +2199,7 @@ def _group_source_expected(source: str) -> dict[str, Any]:
             "group_prefix": stored.group_prefix,
             "groups": stored.groups,
             "membership_mode": stored.membership_mode,
+            "admin_group": stored.admin_group,
         }
     from app.auth.group_sources import entra_config
 
@@ -2046,6 +2209,7 @@ def _group_source_expected(source: str) -> dict[str, Any]:
         "tenant_id": stored.tenant_id,
         "client_id": stored.client_id,
         "group_prefix": stored.group_prefix,
+        "admin_group": stored.admin_group,
     }
 
 
@@ -2058,7 +2222,7 @@ def _group_source_value_matches(source: str, key: str, value: Any, expected: Any
         return isinstance(value, list | str) and okta_config.parse_groups(value) == expected
     if value is None or isinstance(value, str):
         text_value = (value or "").strip()
-        lowered = key in ("domain", "tenant_id") or (source == "entra" and key == "client_id")
+        lowered = key in ("domain", "tenant_id") or (source == "entra" and key in ("client_id", "admin_group"))
         return (text_value.lower() if lowered else text_value) == expected
     return False
 
@@ -2794,6 +2958,12 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
 #: validator refuses it on save. `tests/test_admin_configure_api.py` holds
 #: every entry to both conditions.
 _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
+    "data_apps": (
+        "only data_apps.object_store.* (where hosted apps store their files), "
+        "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length) "
+        "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
+        "switches stay locked and _validate_data_apps_section refuses everything else"
+    ),
     "artifacts": (
         "only artifacts.code_review.model (the security check's model), "
         "artifacts.status_bars.* (the reader-host status bars), "
@@ -2809,12 +2979,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_rows_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
-        "stays locked and _validate_artifacts_section refuses everything else"
-    ),
-    "data_apps": (
-        "only data_apps.deploy_wait_seconds, data_apps.credential_refresh_days and "
-        "data_apps.credential_expiry_warning_days; the data_apps and data_apps.allow_same_origin "
-        "switches stay locked and _validate_data_apps_section refuses everything else"
+        "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
+        "editable too, and _validate_artifacts_section refuses everything else"
     ),
     "agents": (
         "only agents.run_start_deadline_seconds, agents.agent_run_cancel_lock_timeout_ms and "
@@ -2831,6 +2997,19 @@ _SECTIONS_REFUSING_LOCKED_SWITCHES: tuple[str, ...] = ("agents",)
 #: key it renders, and an export must be valid `apply` input, so either would
 #: otherwise carry a key the section's validator refuses.
 _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
+    "data_apps": (
+        ("object_store", "backend"),
+        ("object_store", "bucket"),
+        ("object_store", "prefix"),
+        ("object_store", "endpoint_url"),
+        ("object_store", "region"),
+        ("object_store", "root"),
+        ("files_max_file_bytes",),
+        ("files_max_files_per_app",),
+        ("files_max_total_bytes_per_app",),
+        ("deployments_keep",),
+        ("deploy_wait_seconds",),
+    ),
     "artifacts": (
         ("code_review", "model"),
         ("status_bars", "expiry_warning_days"),
@@ -2848,6 +3027,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("external_access",),
         ("object_store", "endpoint_url"),
         ("object_store", "region"),
+        ("limits", "viewer_query_concurrency_per_reader"),
+        ("limits", "viewer_query_concurrency_total"),
         ("limits", "form_response_max_bytes"),
         ("limits", "max_filtered_runs_per_hour"),
         ("limits", "max_filtered_runs_per_identity_per_hour"),
@@ -2864,7 +3045,6 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("follows", "feed_scan_limit"),
     ),
     "observability": (("otlp", "endpoint"),),
-    "data_apps": (("deploy_wait_seconds",), ("credential_refresh_days",), ("credential_expiry_warning_days",)),
     "agents": (
         ("run_start_deadline_seconds",),
         ("agent_run_cancel_lock_timeout_ms",),
@@ -3028,7 +3208,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
-    "artifacts": "live",
+    "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()) and chat.enabled (read per call via app/instance_config.py's artifact_chat_enabled()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
     "jira": "live",
     "group_sources": "live",
@@ -3209,8 +3389,7 @@ assert not _UNCLASSIFIED_SECTIONS, (
 # forcing the operator to discover them via the JSON-patch textarea or
 # hitting a runtime error first. The smoke fixture below
 # (data_source.bigquery.billing_project) proves the renderer wiring works
-# end-to-end so subagents 2-4 only have to add registry entries — they
-# don't need to touch admin_server_config.html.
+# end-to-end.
 def _flag_default(section: str, key: str, fallback: bool) -> bool:
     """The default the switch registry declares for a flag-backed field.
 
@@ -3828,6 +4007,101 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "data_apps": {
+        "object_store": {
+            "kind": "object",
+            "hint": (
+                "Where hosted data apps store their uploaded files (images, PDFs, text). Separate from "
+                "the artifacts and distribution stores - nothing falls back to them. backend s3 is any "
+                "S3-compatible bucket whose access and secret keys are a vault secret "
+                "(PUT /api/admin/data-app-files-secrets/{name}, `agnes admin data-app-files-secret set`), "
+                "never a field here; gcs is a Google Cloud Storage bucket reached with the instance's "
+                "service account, no key; local keeps the files on the instance's data disk. Read on "
+                "every request, so a save applies without a restart; s3 or gcs with no bucket turns app "
+                "files off."
+            ),
+            "fields": {
+                "backend": {
+                    "kind": "select",
+                    "default": "s3",
+                    "options": ["s3", "gcs", "local"],
+                    "hint": (
+                        "s3 (default): any S3-compatible bucket, keys in the vault. gcs: a Google Cloud "
+                        "Storage bucket through the instance's service account, no key. local: a folder "
+                        "on the data disk."
+                    ),
+                },
+                "bucket": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Bucket name (s3 and gcs). Empty turns app files off.",
+                },
+                "prefix": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Optional key prefix inside the bucket or folder; objects land under <prefix>/data-apps/<app id>/files/.",
+                },
+                "endpoint_url": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "s3 only: S3-compatible endpoint (MinIO, SeaweedFS). Empty = AWS S3.",
+                },
+                "region": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "s3 only: bucket region, if the endpoint needs one.",
+                },
+                "root": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "local only: folder for the files, inside the instance's data directory. "
+                        "Empty = data-apps-files under it."
+                    ),
+                },
+            },
+        },
+        "files_max_file_bytes": {
+            "kind": "int",
+            "default": 10485760,
+            "hint": "Largest single file an app may upload, in bytes.",
+        },
+        "files_max_files_per_app": {
+            "kind": "int",
+            "default": 1000,
+            "hint": "Most files one app may hold.",
+        },
+        "files_max_total_bytes_per_app": {
+            "kind": "int",
+            "default": 1073741824,
+            "hint": "Total bytes one app may hold across all its files.",
+        },
+        "credential_refresh_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Days before expiry to renew internal non-draft app credentials by redeploy (1-364). Read on every call.",
+        },
+        "credential_expiry_warning_days": {
+            "kind": "int",
+            "default": 14,
+            "hint": "Days before expiry to audit credentials that were not rotated (1-364). Read on every call.",
+        },
+        "deploy_wait_seconds": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Seconds a hosted-app deploy waits for the new container's health check before "
+                "answering (0-120; 0 = do not wait). Serving in time answers running; still "
+                "starting answers 202 deploying; a container that exits answers 502. Read fresh "
+                "on every deploy, so a save applies without a restart."
+            ),
+        },
+        "deployments_keep": {
+            "kind": "int",
+            "default": 50,
+            "hint": "Deployments kept per app in its history (newest first); older ones are pruned on each new deploy.",
+        },
+    },
     "observability": {
         "otlp": {
             "kind": "object",
@@ -3850,28 +4124,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
-        },
-    },
-    "data_apps": {
-        "credential_refresh_days": {
-            "kind": "int",
-            "default": 30,
-            "hint": "Days before expiry to renew internal non-draft app credentials by redeploy (1-364). Read on every call.",
-        },
-        "credential_expiry_warning_days": {
-            "kind": "int",
-            "default": 14,
-            "hint": "Days before expiry to audit credentials that were not rotated (1-364). Read on every call.",
-        },
-        "deploy_wait_seconds": {
-            "kind": "int",
-            "default": 30,
-            "hint": (
-                "Seconds a hosted-app deploy waits for the new container's health check before "
-                "answering (0-120; 0 = do not wait). Serving in time answers running; still "
-                "starting answers 202 deploying; a container that exits answers 502. Read fresh "
-                "on every deploy, so a save applies without a restart."
-            ),
         },
     },
     "personal_agent": {
@@ -4395,6 +4647,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "(1024 to 204800, the document-comment size cap). Read per call, so a save applies to the next answer."
                     ),
                 },
+                "viewer_query_concurrency_per_reader": {
+                    "kind": "int",
+                    "default": 4,
+                    "hint": (
+                        "Live-data queries one reader's refresh runs at once (1 to 16, and at most one fewer "
+                        "than api.scan.max_concurrent_per_user). Read per refresh."
+                    ),
+                },
+                "viewer_query_concurrency_total": {
+                    "kind": "int",
+                    "default": 8,
+                    "hint": (
+                        "Live-data queries all readers' refreshes run at once on this server process (1 to 64). "
+                        "Higher loads reports faster and uses more memory and CPU. Read per refresh."
+                    ),
+                },
                 "viewer_results_per_query": {
                     "kind": "int",
                     "default": 5,
@@ -4406,8 +4674,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 5000,
                     "hint": (
-                        "Most rows one live-data query of an artifact returns (1 to 50000). A query's own "
-                        "max_rows is clamped to it. Read per call."
+                        "Most rows one live-data query of an artifact returns (1 to 50000). A query without "
+                        "its own max_rows gets this many; a declared max_rows is clamped to it. Read per call."
                     ),
                 },
                 "max_result_bytes": {
@@ -4440,6 +4708,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Bytes of filtered results one artifact may hold in the cache at a time; past it new "
                         "filtered runs wait. 0 disables the cap. Read per call."
+                    ),
+                },
+                "action_approval_ttl_seconds": {
+                    "kind": "int",
+                    "default": 300,
+                    "hint": (
+                        "How long the reader has to allow the one external change a report action asks to make "
+                        "(30 to 3600 seconds). After that the approval is void and the change is not made. "
+                        "Read per call."
+                    ),
+                },
+                "action_call_max_bytes": {
+                    "kind": "int",
+                    "default": 16384,
+                    "hint": (
+                        "Largest external change, in bytes of arguments, a report action may ask the reader to "
+                        "approve (1024 to 262144). A larger call is refused, never shortened. Read per call."
                     ),
                 },
             },
@@ -5386,6 +5671,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once every API process and worker runs a release that carries it."
             ),
         },
+        "agent_conversations_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_conversations_enabled", False),
+            "hint": (
+                "Agent conversations: one main conversation per person and agent that keeps its full history "
+                "and renews its sandbox between turns. OFF keeps every agent chat a separate session and the "
+                "conversation routes answer 409 agent_conversations_disabled. Turn on only once every gateway, "
+                "API process and worker runs a release that carries it."
+            ),
+        },
         "personal_agent_digest_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "personal_agent_digest_enabled", True),
@@ -5423,6 +5718,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "its content intact."
             ),
         },
+        "agnes_features": {
+            "kind": "bool",
+            "default": _flag_default("features", "agnes_features", False),
+            "hint": (
+                "Agnes features: the product pages that explain what Agnes can "
+                "do and the timeline of what is new, reached from the Help "
+                "menu, plus /api/agnes-features*. OFF by default. OFF: the pages "
+                "and the API answer 404 and Help keeps pointing at the "
+                "documentation and the changelog. Read on every request."
+            ),
+        },
         "knowledge_digests_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "knowledge_digests_enabled", False),
@@ -5455,6 +5761,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Off: the catalog pages and the approval and owner "
                 "APIs answer 404, metric responses carry no approval block, and "
                 "metric entries in an Artifact are not published or verified."
+            ),
+        },
+        "agnes_features": {
+            "kind": "bool",
+            "default": _flag_default("features", "agnes_features", False),
+            "hint": (
+                "Agnes features: the pages that explain what Agnes can do and what is "
+                "new, reached from the Help menu, plus their API (/api/agnes-features*). "
+                "OFF by default. Off: the pages and the API answer 404."
             ),
         },
         "chat_stream_block_sealing": {
@@ -5795,9 +6110,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": "Favicon href — static path, data: URI, or absolute URL.",
         },
         # Operator-injected HTML/JS blocks rendered into base.html.
-        # `kind: array` renders as a JSON textarea in the admin UI
-        # (per admin_server_config.html:702-708 — arrays fall back to
-        # the JSON path); the hint documents the per-item shape so the
+        # The hint documents the per-item shape so the
         # operator knows what to paste. Resolved by
         # `app/instance_config.py::get_custom_scripts()`.
         "custom_scripts": {
@@ -6678,10 +6991,9 @@ def _strip_redacted_sentinels(value: Any, key_hint: str = "") -> Any:
     Symmetric with `_redact`: the GET handler masks secret-keyed children
     inside nested objects so the form never shows cleartext, and this
     function is the write-side counterpart that ensures the placeholder
-    doesn't make a round-trip back into the overlay. Defense-in-depth
-    alongside the client-side `scrubRedactedSecrets` in
-    `admin_server_config.html` — an API caller (CLI / script) that forgets
-    to scrub still can't corrupt secrets via this endpoint.
+    doesn't make a round-trip back into the overlay, so an API caller
+    (CLI / script) that forgets to scrub can't corrupt secrets via this
+    endpoint.
     """
     if isinstance(value, dict):
         out: dict[str, Any] = {}
@@ -8102,6 +8414,8 @@ def update_server_config(
         projects_before = resolved_bigquery_projects()
         before = _load_current_instance_yaml()
         overlay_before = _read_overlay_leniently(config_path)
+
+        _validate_logo_mark_in_patch(before, request.sections)
 
         # Field-level danger gate, INSIDE the lock and before any write, on the
         # SAME snapshot the merge below and the audit diff are computed from — a
@@ -9984,6 +10298,12 @@ class UpdateTableRequest(BaseModel):
                 f"(e.g. 'cron 0 5 7 * *'), got {v!r}"
             )
         return v
+
+
+class ConfigureResponse(BaseModel):
+    status: Literal["ok"]
+    data_source: Literal["keboola", "bigquery", "local"]
+    connection: Literal["verified", "local"]
 
 
 class ConfigureRequest(BaseModel):
@@ -15482,7 +15802,7 @@ def unregister_table(
         _schedule_bq_materialize(background)
 
 
-@router.post("/configure")
+@router.post("/configure", response_model=ConfigureResponse)
 def configure_instance(
     request: ConfigureRequest,
     background: BackgroundTasks,
@@ -17924,6 +18244,145 @@ async def run_reap_stuck_reviews(
         params={"grace_seconds": grace, "reaped": result.get("reaped", 0), "skipped": result.get("skipped", False)},
     )
     return {"ok": True, "details": result}
+
+
+class SourceTablesCell(BaseModel):
+    """Registered tables attributed to one source."""
+
+    count: int
+    basis: str
+    unlinked: int
+    distributable: int
+    unpackaged: int
+
+
+class SourceSyncCell(BaseModel):
+    """The freshest sync across a source's tables."""
+
+    errors: int
+    last_sync: str | None
+    age_minutes: int | None
+    title: str | None = None
+
+
+class SourceSemanticCell(BaseModel):
+    """Keboola-only: the master token and what the Metastore imported."""
+
+    token: bool
+    metrics: int
+    terms: int
+
+
+class SourceCostCell(BaseModel):
+    """BigQuery / Snowflake / Databricks query caps, as the operator wrote them."""
+
+    scan: str
+    materialize: str
+    title: str | None = None
+
+
+class SourceFileCell(BaseModel):
+    """SharePoint status inputs; the full cell stays on ``/source-pipelines``."""
+
+    certificate_status: str | None
+    crawl_status: str | None
+    collections_no_group: int
+
+
+class SourceNextStep(BaseModel):
+    """The one move that gets a source's data to a person."""
+
+    key: Literal["package", "share", "people"]
+    text: str
+    cta: str
+    href: str
+    verify_cta: str | None = None
+    verify_href: str | None = None
+
+
+class SourceFeedsCell(BaseModel):
+    """Packages holding a source's tables and who they reach (``people`` -1 = everyone)."""
+
+    packages: int
+    groups: int
+    people: int
+    next: SourceNextStep | None = None
+
+
+class DataSourceCard(BaseModel):
+    """One card on /admin/data-sources: a connection row or a derived source."""
+
+    id: str
+    name: str
+    source_type: str
+    derived: bool
+    is_default: bool
+    subtitle: str | None = None
+    settings_href: str | None = None
+    settings_label: str | None = None
+    tables: SourceTablesCell | None = None
+    sync: SourceSyncCell | None = None
+    semantic: SourceSemanticCell | None = None
+    cost: SourceCostCell | None = None
+    file_source: SourceFileCell | None = None
+    feeds: SourceFeedsCell | None = None
+
+
+class DataSourcesOverview(BaseModel):
+    """Every source on this instance, connection rows first, derived ones last."""
+
+    can_store_secrets: bool
+    sources: list[DataSourceCard]
+
+
+def _file_source_cell(cell: dict) -> SourceFileCell:
+    return SourceFileCell(
+        certificate_status=(cell.get("certificate") or {}).get("status"),
+        crawl_status=(cell.get("last_crawl") or {}).get("status"),
+        collections_no_group=(cell.get("identity") or {}).get("collections_no_group") or 0,
+    )
+
+
+def _data_source_card(row: dict, cells: dict) -> DataSourceCard:
+    file_source = cells.get("file_source")
+    return DataSourceCard(
+        id=str(row["id"]),
+        name=row.get("name") or str(row["id"]),
+        source_type=row.get("source_type") or "",
+        derived=bool(row.get("derived")),
+        is_default=bool(row.get("is_default")),
+        subtitle=row.get("subtitle"),
+        settings_href=row.get("settings_href"),
+        settings_label=row.get("settings_label"),
+        tables=cells.get("tables"),
+        sync=cells.get("sync"),
+        semantic=cells.get("semantic"),
+        cost=cells.get("cost"),
+        file_source=_file_source_cell(file_source) if file_source else None,
+        feeds=cells.get("feeds"),
+    )
+
+
+@router.get("/data-sources/overview", response_model=DataSourcesOverview)
+def get_data_sources_overview(
+    user: dict = Depends(require_admin),
+) -> DataSourcesOverview:
+    """Every source card with its pipeline cells, typed for the SPA.
+
+    - Same fold as ``/source-pipelines`` (``_source_inventory``), over the one connection read it made.
+    - Derived sources (no connection row) come last, as on the Jinja page.
+    - Plain ``def``: every call below is blocking I/O, so it runs in the thread pool.
+    """
+    from app.secrets_vault import can_store_secrets
+    from app.web.router import _source_inventory
+
+    inventory = _source_inventory(user=user)
+    pipelines = inventory["pipelines"]
+    rows = [*inventory["connections"], *inventory["derived"]]
+    return DataSourcesOverview(
+        can_store_secrets=can_store_secrets(),
+        sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
+    )
 
 
 @router.get("/source-pipelines")

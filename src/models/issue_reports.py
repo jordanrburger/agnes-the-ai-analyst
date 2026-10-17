@@ -32,6 +32,7 @@ ISSUE_KINDS: tuple[str, ...] = ("bug", "wrong_answer", "request", "question", "o
 #: tracker's own workflow name, or every rename over there becomes a migration
 #: here.
 ISSUE_STATUSES: tuple[str, ...] = ("open", "awaiting_customer", "resolved")
+IGNORED_CHANGE_REASONS: tuple[str, ...] = ("other_ticket", "resolved_unlinked")
 #: A LIST FILTER, never a stored value: no row ever holds it. The list filter
 #: is exact equality (``issue_reports_pg._list``), so filtering on ``open``
 #: alone would drop a report the tracker moved to ``awaiting_customer`` out of
@@ -326,21 +327,6 @@ class IssueComment(Base):
     __table_args__ = (
         Index("idx_issue_comments_issue_created", "issue_id", "created_at"),
         Index("idx_issue_comments_owner", "issue_owner_id"),
-        # Partial + unique: the deduplication read and the insert that
-        # follows it are two steps, and two inbound pushes for one report
-        # can run concurrently. The index is what stops that window
-        # producing a duplicate — the loser aborts, the endpoint catches it
-        # and answers 409, and the sender re-pushes into a state the read
-        # can see. Partial because a locally authored comment has no
-        # external id and several such NULLs on one issue are the ordinary
-        # case.
-        #
-        # Tested in two halves, because the race itself cannot be staged
-        # deterministically: the constraint's own behaviour against a live
-        # database in `tests/db_pg/test_issue_reports_external_pg.py`, and
-        # the endpoint's response to it in
-        # `TestConcurrentInsertConflict`. Neither test runs two overlapping
-        # transactions, and no test here should claim to.
         Index(
             "uq_issue_comments_external_id",
             "issue_id",

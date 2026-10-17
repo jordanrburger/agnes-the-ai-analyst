@@ -141,7 +141,7 @@ Read the linked file before changing the area.
 
 | Need | Use |
 |---|---|
-| Verify a change before calling it done | [`verify-agnes-change`](.claude/skills/verify-agnes-change/SKILL.md) |
+| Verify a change before calling it done; prove it in the running app | [`verify-agnes-change`](.claude/skills/verify-agnes-change/SKILL.md), [`verify-agnes-app`](.claude/skills/verify-agnes-app/SKILL.md) |
 | Decide whether a change needs a test; delete one with evidence; cut an area's tests down (explicit only) | [`agnes-test-writing`](.claude/skills/agnes-test-writing/SKILL.md), [`agnes-test-pruning`](.claude/skills/agnes-test-pruning/SKILL.md), [`agnes-test-review`](.claude/skills/agnes-test-review/SKILL.md) |
 | Review a diff | `/agnes-review` — scope-gated reviewers (including `agnes-reviewer-parity`) merged by `agnes-review-consolidator` |
 | Build a plan in parallel worktrees | `/agnes-build`, which runs `agnes-builder` per task |

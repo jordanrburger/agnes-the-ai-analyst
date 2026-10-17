@@ -97,8 +97,6 @@ def test_transport_stanzas():
     [("http", DOC_HTTP), ("socket", DOC_SOCKET)],
 )
 def test_rendered_manifest_matches_the_operator_doc(transport: str, doc: Path):
-    """The admin Server config page shows `render_manifest` output instead of
-    linking to the docs (they do not ship). It must be the same manifest."""
     from services.slack_bot.manifest import render_manifest
 
     rendered = yaml.safe_load(render_manifest("<your-host>", transport=transport))

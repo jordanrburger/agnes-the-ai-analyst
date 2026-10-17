@@ -1,6 +1,5 @@
-import { Link } from '@keboola/design'
 import type { MouseEvent } from 'react'
-import { Timestamp, type Column } from '../../patterns'
+import { AppLink, Timestamp, type Column } from '../../patterns'
 import type { IssueQueueRow } from './types'
 
 export function issueRef(row: IssueQueueRow): string {
@@ -58,7 +57,7 @@ export function issueColumns(
       header: 'Title',
       className: 'iss-title-cell',
       cell: (r) => (
-        <Link
+        <AppLink
           href={issueDetailHref(r, basePath)}
           title={r.title || undefined}
           className="tw:block tw:max-w-md tw:truncate"
@@ -69,7 +68,7 @@ export function issueColumns(
           }}
         >
           {r.title || ''}
-        </Link>
+        </AppLink>
       ),
     },
   ]

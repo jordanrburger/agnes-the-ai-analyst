@@ -462,7 +462,9 @@ def _query_change(before: dict, after: dict) -> dict | None:
         "sql": before["sql"] != after["sql"],
         "description": before["description"] != after["description"],
         "max_rows": (
-            {"from": before["max_rows"], "to": after["max_rows"]} if before["max_rows"] != after["max_rows"] else None
+            {"from": before.get("max_rows"), "to": after.get("max_rows")}
+            if before.get("max_rows") != after.get("max_rows")
+            else None
         ),
     }
     if any(before.get(k) != after.get(k) for k in _QUERY_FIELDS[3:]):
@@ -543,7 +545,7 @@ def _live_data(
                 "name": q["name"],
                 "sql": sql or "",
                 "sql_truncated": cut,
-                "max_rows": q["max_rows"],
+                "max_rows": q.get("max_rows"),
                 "description": q["description"],
                 **({"metric": q["metric"]} if q.get("metric") else {}),
             }

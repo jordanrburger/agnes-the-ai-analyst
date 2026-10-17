@@ -1,4 +1,5 @@
-import { Button, DropdownMenu } from '@keboola/design'
+import { DropdownMenu } from '@keboola/design'
+import { IconButton } from './IconButton'
 import { EllipsisIcon } from '@keboola/design/icons'
 
 export interface OverflowMenuItem {
@@ -12,6 +13,7 @@ export interface OverflowMenuItem {
 export interface OverflowMenuProps {
   label: string
   items: OverflowMenuItem[]
+  variant?: 'secondary' | 'invisible'
 }
 
 function Item({ item }: { item: OverflowMenuItem }) {
@@ -35,16 +37,16 @@ function Item({ item }: { item: OverflowMenuItem }) {
   )
 }
 
-export function OverflowMenu({ label, items }: OverflowMenuProps) {
+export function OverflowMenu({ label, items, variant = 'secondary' }: OverflowMenuProps) {
   if (items.length === 0) return null
   const safe = items.filter((item) => !item.danger)
   const danger = items.filter((item) => item.danger)
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
-        <Button type="button" variant="secondary" size="icon" aria-label={label}>
+        <IconButton variant={variant} size="icon" label={label}>
           <EllipsisIcon aria-hidden size={16} />
-        </Button>
+        </IconButton>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="end">
         {safe.map((item, i) => (

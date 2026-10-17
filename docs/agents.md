@@ -35,7 +35,11 @@ and, per tool, fixed or allowed values for named arguments (for example a
 `channel_id` that must always be one channel). Set it with
 `agnes agent action-policy <slug> --tool <tool_id> --fixed <tool_id>:<arg>=<value>`
 (`--allowed <tool_id>:<arg>=a,b`, `--clear`) or the `action_policy` field of
-`PUT /api/v1/agents/{agent_id}`. It is Postgres-only. A policy only narrows:
+`PUT /api/v1/agents/{agent_id}`, or in the agent builder's *Action policy* section
+(owner only), which lists the tools the agent can reach
+(`GET /api/v1/agents/{agent_id}/action-tools`, `agnes agent action-policy <slug> --list-tools`)
+and offers a typed field per scalar argument. The server also refuses a value whose
+type does not match the tool's published schema. It is Postgres-only. A policy only narrows:
 the agent's connection scope and the reader's grants still apply first.
 
 The policy is enforced where tools are listed and where they are called, on

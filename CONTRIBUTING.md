@@ -339,7 +339,9 @@ defects came from whole-surface checks. Evidence and the cleanup:
 [`docs/superpowers/specs/2026-10-08-test-diet-design.md`](docs/superpowers/specs/2026-10-08-test-diet-design.md).
 
 **Default: no new test.** A change is verified by running it: the existing
-tests the impacted lane selects, the app, the CLI, the smoke run.
+tests the impacted lane selects, the app, the CLI, the smoke run. To run the
+app the way a user does and keep the evidence, use the
+[`verify-agnes-app`](.claude/skills/verify-agnes-app/SKILL.md) skill.
 
 **A new or uncovered feature gets basic coverage:** its main use case, one
 refusal and one boundary — a handful of tests at whatever level is cheapest

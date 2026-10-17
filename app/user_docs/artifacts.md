@@ -47,7 +47,7 @@ There are four ways in:
 
 A **design system** gives an artifact your organization's colours, fonts and
 components. Browse the available ones at
-[Design systems](/artifacts?view=design-systems). Each card shows the
+[Systems](/artifacts?view=systems), under **Design systems**. Each card shows the
 system's colours and a type sample. Select one to see its details beside the list, a prompt to give your agent, **Use in new artifact**
 and its style guide. A new version keeps the design
 system of the version it was based on; change it, or remove it, only when
@@ -96,9 +96,9 @@ agnes content-system check agnes/plain-language@1 --markdown report.md --languag
 agnes artifact create --markdown report.md --content-system agnes/data-report@2 --writing-style agnes/plain-language@1
 ```
 
-Browse them all under [Content systems](/artifacts?view=content-systems), a
-tab of the Artifacts page, in two groups: **Document types** and **Writing
-styles**. The ⓘ beside the title explains how the three choices fit together.
+Browse them all under [Systems](/artifacts?view=systems), a
+tab of the Artifacts page, in the **Document types** and **Writing
+styles** groups below the design systems. The ⓘ beside the title explains how the three choices fit together.
 Each card says when to use it. Select one to see its details beside the list:
 what it is for, what it is a good fit and not a fit for, a document type's
 outline or a writing style's limits, **Copy chat prompt** to ask your agent for
@@ -111,15 +111,15 @@ and what to use instead, before-and-after examples and its checklist, and for a
 built-in style the same article written in that style. When an administrator has
 imported the worked examples, a document type's page also links **Open the
 example artifact**, and a style's page links the showcase article opened on that
-style. Administrators add them with **Add worked examples** on the
-Content systems tab; importing never overwrites an example someone changed.
+style. Administrators add them with **Add examples › Add worked examples** on the
+Systems tab; importing never overwrites an example someone changed.
 
 To add your own, choose **Add content system**. A content system is best
 written with an AI agent (Claude Code, Codex or the {{ brand }} chat): describe
 whether you want a document type or a writing style and who reads the result, and the agent drafts it following the
 `artifact-content-systems` skill, checks it, and publishes it to the Store. The
-panel has a ready prompt to copy. Likewise, **New design system** on the
-[Design systems](/artifacts?view=design-systems) tab leads with a prompt for
+panel has a ready prompt to copy. Likewise, **New › New design system** on the
+[Systems](/artifacts?view=systems) tab leads with a prompt for
 building one with an agent, and still offers an empty design system if you
 prefer to start from scratch.
 
@@ -314,6 +314,10 @@ form answer, so the author reads it with the other comments. Someone who is
 not signed in yet is asked to sign in, and then presses the form's send
 button again.
 
+You can fill in and send the form from the review page too. While the form holds
+answers you have not sent, the review page does not replace the document with a
+newer version; it offers the newer version instead, so nothing you typed is lost.
+
 The form's send button can be an ordinary submit button. Only pressing the
 button sends the answers: pressing Enter in a field of the form sends nothing.
 
@@ -411,6 +415,13 @@ ways they can run:
 
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
+
+Each query returns at most as many rows as your admin allows per live-data
+query (5,000 unless they changed it). A query can ask for fewer with its own
+`max_rows`; one that names none gets the full allowance, including after an
+admin raises it. Queries published before October 2026 had 5,000 written
+in for them and keep that limit until you publish them again without
+`max_rows`.
 
 Per-reader data is the recommended mode, and a new report uses it unless you
 name an account for shared data that covers everyone the report is shared
@@ -520,17 +531,54 @@ version) and publish with `agnes artifact update <id> --actions actions.json`
 or the `actions` field of the API and the `artifact_update` tool. A doubled brace writes a literal
 brace.
 
+A reader opens an action from the report: the author puts
+`<agnes-action action="file-issue" label="File an issue"></agnes-action>` in
+the document, which draws a button that opens {{ brand }}'s own action page in a
+new tab (`/artifacts/<id>/actions/<action id>`). The button only opens that
+page; it shows no status and carries no numbers. To use a particular
+result of a filtered table or chart, the author can add
+`results="revenue=<result id>"`, which hands over only that result's opaque id.
+The page lists the agent, the tools it may call and the limits on their
+arguments, so you know what the action can do before you start it.
+
 A reader **prepares** an action first. {{ brand }} takes the numbers from
 that reader's own results on the server, never from the page, and shows the
-exact task, how many rows each input has, whether it was cut short and when it
-was computed. Nothing runs and nothing is recomputed between the preview and
-the confirmation. **Confirming** (only from a signed-in browser session, never
+exact task, how many rows each input has, whether it was cut short, whether
+the numbers are verified and when they were computed. If the report was
+republished while the page was open, preparing is refused and you open the
+action again on the current version. Nothing runs and nothing is recomputed
+between the preview and the confirmation. **Confirming** (only from a signed-in browser session, never
 with a token or from an agent) starts the pinned agent with that task. One run
 exists per action and reader for per-reader data, or per set of numbers for
-shared data, so a second click returns the same run. Its status is `running`,
-`succeeded`, `failed`, `unknown` (the outcome could not be confirmed, and
-{{ brand }} never retries it on its own), `cancelled` or `expired`; read it with
-`agnes artifact actions <id> --run <run id>`.
+shared data, so a second click returns the same run.
+
+A run may look things up freely, but it can make exactly one change in the
+outside system, and only after you approve it. When the agent is ready to
+change something, the run waits and shows the system, the tool and every
+detail of the change; allowing it lets that one call through, once. A change
+that differs from what you approved, a second change in the same run, or an
+approval you did not answer in time is refused. A change too large to show in
+full is refused rather than shortened. Only the person who started the run can
+approve it, and only from a signed-in browser session.
+
+After you confirm, the action page follows the run by itself. When the agent
+asks to make its change, the page shows the system, the tool and every
+argument in full, with **Allow** and **Deny**. Your answer is shown as
+delivered to the agent first and as acted on once the agent has done so. When
+the run ends you get a notification in your inbox that opens the run page,
+where the link to what was created, if any, opens in a new tab. If a run first
+reads `unknown` and a later check finds the change was made, you are notified
+again.
+
+The status of a run is `running`, `succeeded` (the change was made and the
+system confirmed it), `failed` (nothing was changed, for example because no
+change was approved), `unknown` (a change was sent but the result could not be
+confirmed, and {{ brand }} never retries it on its own, so check the outside
+system), `cancelled` or `expired`. When the system returns a link to what it
+created, such as a Linear issue or a Slack message, the run shows it. Read a run
+with `agnes artifact actions <id> --run <run id>`.
+
+Actions trust each connection's own declaration of which tools only read, so connect only sources you trust. A tool that is not declared read-only always waits for your approval, and a call that passes a password or token as an argument is refused, because connections supply their own sign-in.
 
 Publishing a new version without `actions` keeps the previous version's
 declarations, also while an administrator has report actions turned off, so
@@ -574,8 +622,8 @@ keeps the tab it starts from, its filters, its sort and its grouping and fields.
 The List or Grid layout is not part of a view: it is one choice for every tab.
 It does not keep a search; if one is active, the note says so. Each view needs its own name. The view becomes a tab of its
 own, named on the page with its description; when there are more views than
-fit, the rest wait under **more** after the tabs. Design systems, Content
-systems and Trash cannot be saved as views.
+fit, the rest wait under **more** after the tabs. Systems and Trash cannot
+be saved as views.
 
 Change a saved view's filters, sort or display and **Reset**, **Save as new
 view** and **Save view** appear in the filter bar: put it back as it was, keep
@@ -587,7 +635,7 @@ its description or filters and **Save view**, or **Delete view**; **Undo** in
 the message brings a deleted view back. When tabs do not fit,
 the rest wait in the **more** menu after them, built-in tabs included; when
 the open view is in there, the menu is highlighted and offers to edit it.
-On a phone, one menu holds every view, Design systems and Trash.
+On a phone, one menu holds every view, Systems and Trash.
 Grouping and fields on the built-in tabs belong to each tab, so grouping My work
 does not regroup All I can see. A link to a saved view opened in a browser
 that does not have it shows its filters and says so. Saved views
@@ -638,9 +686,9 @@ in this browser. A preview loads once its card comes on screen and is let go
 when it scrolls away, so a long grid stays quick. It is read
 only: live data and the reader menu load only when you open the artifact
 itself. Select a card or a row, anywhere outside its checkbox and buttons,
-to open the artifact in a new tab; its **…** menu has **Show details** for
-the details beside the list. A trashed artifact cannot be opened, so its card
-or row shows the details instead. Each card has a checkbox
+to open the artifact in a new tab; its **…** menu has **Open settings** for its page.
+A trashed artifact cannot be opened, so its card or row opens its details
+page instead. Each card has a checkbox
 in the corner of its preview, shown on hover and on every card once you have
 ticked one, for the same actions on several artifacts as in the list. Once
 you have ticked one, selecting another card or row ticks or unticks it
@@ -662,8 +710,8 @@ several tags appears under each of them, and tags are ordered as in your
 choices in this browser, and **Reset to default** brings back the usual view.
 **New artifact** opens a dialog to upload an HTML or Markdown file or paste
 Markdown, with who can open the link, a document type, a writing style and a
-design system. Publishing opens the new artifact. On the Design systems tab,
-**New design system** creates a design system instead.
+design system. Publishing opens the new artifact. On the Systems tab,
+**New › New design system** creates a design system instead.
 
 **What can artifacts do?** (the ⓘ button) shows six situations, each with a
 prompt to copy and hand your assistant. When All I can see or My
@@ -694,57 +742,23 @@ of your channels, or a new one (your agent, or a URL of yours). That choice
 becomes your default, so the next watch is one click. On everything you
 watch the eye sits on a filled background; select it again to stop.
 
-### Details beside the list
+### An artifact's details page
 
-Select **Show details** in a row's or card's **…** menu to see its details
-beside the list without leaving it. At the
-top sit **Share** (if you can share it), then icons that open the artifact in
-a new tab, watch it, and under **⋯** copy its link or move it to the trash.
-The expand icon opens its full details page, which is also where its settings
-are if you can change them. Below come the title and the summary. To rename
-it, select the pencil that appears beside the title (always shown on a touch
-screen) or double-click the title.
+Select **Open settings** (or **Open details**, if you cannot edit the
+artifact) in a row's or card's **…** menu to open the artifact's own
+page, in the same tab. There you share it, set it as draft or final, watch it,
+read and answer comments, see its versions and, if you can edit it, change its
+settings. The page's **⋯** menu has **Rename…** (if you can edit it), and the
+**Your tags** section lists the tags you put on it. Add a tag by typing it and
+pressing Enter, and remove one with its ×. A tag is a short label of at most
+40 characters. Only you see your tags, and selecting one opens the list
+filtered by it. The **Artifacts** link at the top of the page brings you back
+to the same list.
 
-Then one line per property: **Status** (select it to switch between draft and
-final), **Access** (who can open it), **Owner**, the agent that made it if an
-agent did, **Tags**, **Data** (static or live, and for live data whether each
-reader sees their own) and **Edited**, with the current version. Remove a tag
-with its ×, and **Undo** brings it back; **Add tag** opens a list of the tags
-you use, most used first, with a check beside the ones on this artifact.
-Select a tag to put it on or take it off. Typing narrows the list to tags not
-on it yet, so Enter adds the first match, and **Create tag** at the end of the
-list makes a new one. Only you see your tags.
-
-**Share**, or selecting **Access**, opens a dialog where the owner, or an
-admin, decides who can open the artifact. **Who can open it** chooses between
-only the people and groups listed, everyone signed in to {{ brand }}, or anyone
-with the link; making it public asks you first, and a public link can ask for
-a password. Under **People and groups**, add a person or one of your groups
-and give each one a role: **Reader** opens it, **Commenter** also comments,
-**Editor** also changes it and its settings. While everyone who can open it may
-comment, a Reader can comment too, and the dialog says so. Each change says
-what it did, in the dialog and in a message, and both offer **Undo**. A group
-an admin added that you are not in shows as such; you can remove it, after
-confirming, but not change it. **Who can comment** (everyone who can open it,
-or only Commenters and Editors) is in the same dialog. Setting it to only Commenters and Editors is how you stop
-comments on a final artifact. If
-you cannot share it, **Access** says how you got access and who can change it.
-
-**Activity** shows the latest open comments, with the passage each one is
-about, a link to reply and a link to review mode for the rest, then the latest
-versions. Counting readers, letting readers ask {{ brand }} about it, whether
-everyone sees all comments (and, if you can edit but not share, who can
-comment), presentation, reminders, webhooks and the details of live data are
-on the full settings page; its **Artifacts** link brings you back to the same
-list with the details still open.
-
-Press Escape or the close button to hide the details. On a narrow screen the
-details slide in over the list.
-
-The **⋯** menu on a row offers the same actions as the details, plus **Edit tags…**, which
-opens the details with the tag list ready, and **Share…**, which opens the
-**Share** dialog with the people search ready. **Add tag…** on the bar for ticked rows uses the same
-tag list. While you filter by tags, those tags are shown first on every row.
+The **⋯** menu on a row also has **Edit tags…**, which opens the page at **Your
+tags**, and **Share…**, which opens it at **People & access**. **Add tag…** on
+the bar for ticked rows adds a tag to all of them. While you filter by tags,
+those tags are shown first on every row.
 
 ### Working on several at once
 
@@ -762,8 +776,8 @@ Press / to jump to the search box and F to open Filter. Inside Filter, the
 arrow keys move between the filters, the right arrow opens one, the up and
 down arrows move between its values, Space ticks a value, the left arrow goes
 back, and Escape closes the menu. Pointing at a filter with the mouse opens it
-too. Tab moves through the rows, and Enter shows the details of the row you
-are on.
+too. Tab moves through the rows, and Enter opens the artifact of the row you are
+on.
 
 ## Finding artifacts and linking them
 

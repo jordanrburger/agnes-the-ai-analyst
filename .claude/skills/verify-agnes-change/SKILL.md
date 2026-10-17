@@ -131,6 +131,10 @@ change (`src/db.py`, `src/repositories/__init__.py`, `tests/conftest.py`,
 and the full suite in the merge queue without asking. "I want to be sure" is not a reason — CI is already computing that
 answer, in parallel, for free.
 
+A change a user can see — a page, a CLI command, an API response — is also
+verified by running it: the `verify-agnes-app` skill launches a disposable
+instance, drives the feature through its map and keeps the evidence for the PR.
+
 ## Gate 4 — review (judgment only)
 
 ```

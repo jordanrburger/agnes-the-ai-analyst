@@ -125,7 +125,7 @@ class TestClaudeSetupPreview:
         # Admin sees the same layout as everyone else; the marketplace
         # block appears iff the caller has plugin grants in
         # `resource_grants` (the seeded admin in this fixture has none).
-        resp = web_client.get("/setup", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/setup", cookies=admin_cookie)
         assert resp.status_code == 200
         body = resp.text
         # Preview card renders; no token placeholder to render any more.
@@ -166,7 +166,7 @@ class TestClaudeSetupPreview:
         payload has no per-caller content left."""
         import re
 
-        resp = web_client.get("/setup", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/setup", cookies=admin_cookie)
         assert resp.status_code == 200
         body = resp.text
         match = re.search(
@@ -211,7 +211,7 @@ class TestClaudeSetupPreview:
         response) is registered FROM the setup script, not as a /setup-
         page card; that's an unrelated wiring direction.
         """
-        resp = web_client.get("/setup")
+        resp = web_client.get("/_legacy/setup")
         assert resp.status_code == 200
         body = resp.text
         assert "Use with Claude Code / MCP" not in body

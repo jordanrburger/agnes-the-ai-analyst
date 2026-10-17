@@ -65,6 +65,7 @@ _DETAIL_BUILDERS: dict[str, str] = {
     "data_package": "app.api.stack_views:package_detail_payload",
     "memory_domain": "app.api.stack_views:domain_detail_payload",
     "data_app": "app.api.data_apps:app_detail_payload",
+    "data_app_table": "app.services.library_app_tables:app_table_detail_payload",
     "recipe": "app.api.recipes:recipe_detail_payload",
     "files": "app.api.collections:collection_detail_payload",
     "mcp_source": "app.api.mcp_passthrough:source_detail_payload",

@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from app.api.admin_group_sources import _repo, _write
+from app.api.admin_group_sources import ADMIN_GROUP_HINTS, AdminGroupReport, _repo, _write, admin_group_report
 from app.auth.access import require_admin
 from app.auth.group_sources import entra, entra_config
 from app.auth.rate_limit import limiter as _rate_limiter
@@ -41,6 +41,7 @@ class EntraConfigBody(BaseModel):
     tenant_id: str
     client_id: str
     group_prefix: str = ""
+    admin_group: str | None = None
 
 
 class EntraSecretBody(BaseModel):
@@ -56,6 +57,7 @@ class EntraSourceStatus(BaseModel):
     tenant_id: str
     client_id: str
     group_prefix: str
+    admin_group: str
     secret_present: bool
     vault_ready: bool
     bound_users: int
@@ -83,6 +85,7 @@ class EntraTestResult(BaseModel):
     entra_user_id: str
     login: str
     groups: list[EntraTestGroup]
+    admin_group: AdminGroupReport | None = None
 
 
 class EntraStateBody(BaseModel):
@@ -133,6 +136,7 @@ def _status() -> EntraSourceStatus:
         tenant_id=cfg.tenant_id,
         client_id=cfg.client_id,
         group_prefix=cfg.group_prefix,
+        admin_group=cfg.admin_group,
         secret_present=entra_config.client_secret_present(),
         vault_ready=can_store_secrets(),
         it_request=_it_request(cfg),
@@ -154,6 +158,7 @@ def _probe_result(result: entra.ProbeResult, *, enabled: bool) -> EntraTestResul
         entra_user_id=result.entra_user_id,
         login=result.login,
         groups=[EntraTestGroup(id=g.id, name=g.name, mirrored=g.mirrored) for g in result.groups],
+        admin_group=admin_group_report(result.admin_group, ADMIN_GROUP_HINTS),
     )
 
 
@@ -167,7 +172,7 @@ def get_entra_source(user: dict = Depends(require_admin)) -> EntraSourceStatus:
 
 @router.put("/config", response_model=EntraSourceStatus)
 def put_entra_config(body: EntraConfigBody, user: dict = Depends(require_admin)) -> EntraSourceStatus:
-    """Save the directory (tenant) ID, application (client) ID and optional group prefix. Changing the tenant or client ID turns the source off."""
+    """Save the directory (tenant) ID, application (client) ID, optional group prefix and optional admin group. Changing the tenant or client ID turns the source off. `admin_group` is an Entra group object ID (a GUID): its members, nested groups included, get the Admin role (a membership the source writes and removes with the group's); changing it does not turn the source off and takes effect at each person's next refresh. An omitted `admin_group` stays as it is; an empty one clears it."""
     _repo()
     tenant_id = body.tenant_id.strip().lower()
     client_id = body.client_id.strip().lower()
@@ -181,6 +186,12 @@ def put_entra_config(body: EntraConfigBody, user: dict = Depends(require_admin))
             raise HTTPException(status_code=422, detail=f"{field}: {problem}")
     current = entra_config.load()
     values: dict[str, Any] = {"tenant_id": tenant_id, "client_id": client_id, "group_prefix": group_prefix}
+    if body.admin_group is not None:
+        admin_group = body.admin_group.strip().lower()
+        problem = entra_config.admin_group_error(admin_group)
+        if problem:
+            raise HTTPException(status_code=422, detail=f"admin_group: {problem}")
+        values["admin_group"] = admin_group
     if (tenant_id, client_id) != (current.tenant_id, current.client_id):
         values["enabled"] = False
         entra.reset_clients()
@@ -189,7 +200,12 @@ def put_entra_config(body: EntraConfigBody, user: dict = Depends(require_admin))
         user_id=user["id"],
         action="group_source.config_update",
         resource=RESOURCE,
-        params={"tenant_id": tenant_id, "client_id": client_id, "group_prefix": group_prefix},
+        params={
+            "tenant_id": tenant_id,
+            "client_id": client_id,
+            "group_prefix": group_prefix,
+            "admin_group": values.get("admin_group", current.admin_group),
+        },
     )
     return _status()
 

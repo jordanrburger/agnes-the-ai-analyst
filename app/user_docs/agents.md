@@ -335,6 +335,12 @@ the tools their own groups may use. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
 or `--each-person <connection>`.
 
+## One lasting conversation
+
+Where your administrator has turned it on, you keep one lasting conversation
+with each agent instead of starting a new chat every time. See
+[Talking to an agent in one conversation](/documentation/agent-conversations).
+
 ## Your personal artifact agent
 
 If your administrator has turned on the personal artifact agent for you, you
@@ -394,12 +400,13 @@ settings. Everything in a digest is checked against what you can read each time
 you open it: something you lost access to is only counted as no longer
 available. If the agent left alone a change you wanted to hear about, press
 **Report a missed change** next to it, or run `agnes personal-agent missed
-EVENT_ID`; `agnes personal-agent digests` lists them. Set the digest time and
-time zone on the same page (clear a field to go back to the instance default),
-with `agnes artifact follow settings --digest-time 11:00 --timezone
-Europe/Prague` (`default` instead of a value goes back to the instance default),
-or just tell your agent in a chat, for example "send me the digest at 11": it
-changes the setting after you approve the change. Asking what your settings are,
+EVENT_ID`; `agnes personal-agent digests` lists them. Set the digest time on
+the same page and pick the time zone from the list (choose the instance default
+to go back to it), with `agnes artifact follow settings --digest-time 11:00
+--timezone Europe/Prague` (`default` instead of a value goes back to the
+instance default), or just tell your agent in a chat, for example "send me the
+digest at 11 Prague time": it works out the time zone, tells you which one it
+picked and changes the setting after you approve the change. Asking what your settings are,
 such as "what is my digest time?", needs no approval. The same works for following:
 "stop following the Q3 pricing artifact" makes the agent find it, ask which one
 you mean if several match, and unfollow it after you approve; it is not followed
@@ -556,7 +563,7 @@ your access.
 
 **Runs that wait too long are not started.** A background run, a scheduled run or a
 triggered run waits in a queue until the server has room for it. If it is still waiting
-15 minutes after it was accepted (an admin can change this in Server configuration), it
+15 minutes after it was accepted (an admin can change this in Instance settings), it
 is not started at all: no prompt is sent, and no conversation is created (if the time
 runs out while its conversation is being opened, that conversation stays empty). The run is
 recorded as failed with the code `start_deadline_passed` and the message says how long
@@ -668,9 +675,9 @@ request to appear in the same listing, marked with their own session id:
 fetch those with that id. A small file (under 256 KB) comes back inline in
 the tool's response; a larger one comes back as a signed `download_url` you
 can open in a browser with no sign-in, valid for ten minutes by default (an
-admin can change this with `agent_runtime.file_link_ttl_s` in server config).
-A link needs the instance's public URL (`server.public_url` in server
-config); an opened link that has expired shows a short "link expired" page.
+admin can change this with `agent_runtime.file_link_ttl_s` in Instance settings).
+A link needs the instance's public URL (`server.public_url` in Instance
+settings); an opened link that has expired shows a short "link expired" page.
 A file larger than `chat.agent_api_artifact_max_bytes` (25 MB by default) is
 not kept once the run's sandbox ends. The same from a terminal:
 `agnes agent ask` prints the session id and the produced files on stderr after
@@ -702,7 +709,7 @@ uploaded files; `agent_session_files` and `agnes agent files` list everything.
 host the agent's sandbox may reach (kai engine on E2B only, DNS names, no IP
 addresses). Two different things are involved: your request, and the instance
 ceiling `agents.execution.allowed_egress_hosts`, which the operator sets in
-`instance.yaml`. It is not editable in [Server config](/admin/server-config)
+`instance.yaml`. It is not editable in [Instance settings](/admin/server-config)
 today. A request outside the ceiling is refused, and the message tells you
 whether the ceiling is empty (no extra host is allowed at all) or lists what it
 allows. `agnes agent profile show <slug>` prints the ceiling and where it comes
@@ -751,4 +758,4 @@ cannot delegate; start a new conversation to delegate.
 
 ## Message size
 
-Agent session messages and one-shot response inputs share the chat message limit: 100,000 characters by default. Longer inputs return a validation error (`message_too_long`). Admins can change `chat.max_message_chars` in [Server config](/admin/server-config) without a restart. When requesting structured output, leave room for the schema instructions appended to the input. Upload long documents instead of pasting them into a message.
+Agent session messages and one-shot response inputs share the chat message limit: 100,000 characters by default. Longer inputs return a validation error (`message_too_long`). Admins can change `chat.max_message_chars` in [Instance settings](/admin/server-config) without a restart. When requesting structured output, leave room for the schema instructions appended to the input. Upload long documents instead of pasting them into a message.

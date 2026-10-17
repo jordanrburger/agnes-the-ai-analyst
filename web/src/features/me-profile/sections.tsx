@@ -1,7 +1,8 @@
-import { Button, FormGroup, Label, Link, TextInput } from '@keboola/design'
+import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import {
+  AppLink,
   FactList,
   Timestamp,
   type DetailHeader,
@@ -206,13 +207,13 @@ export function profileAside(profile: Profile, access: AccessQuery): DetailSecti
       body: (
         <ul>
           <li>
-            <Link href="/me/activity">Your activity</Link>
+            <AppLink href="/me/activity">Your activity</AppLink>
           </li>
           <li>
-            <Link href="/library?stack=in_stack">Your stack</Link>
+            <AppLink href="/library?stack=in_stack">Your stack</AppLink>
           </li>
           <li>
-            <Link href="/library">Library</Link>
+            <AppLink href="/library">Library</AppLink>
           </li>
         </ul>
       ),

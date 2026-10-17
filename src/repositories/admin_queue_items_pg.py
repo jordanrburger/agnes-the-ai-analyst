@@ -7,6 +7,9 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.repositories.certification_requests_pg import OPEN_PREDICATE as OPEN_CERTIFICATION_REQUEST
+from src.repositories.improvement_proposals_pg import OPEN_STATUSES
+
 
 def _actor(column: str) -> str:
     return (
@@ -17,6 +20,9 @@ def _actor(column: str) -> str:
 
 def _actor_id(column: str) -> str:
     return f"(SELECT u.id FROM users u WHERE u.id = {column} OR u.email = {column} LIMIT 1)"
+
+
+_OPEN_PROPOSAL_STATUSES = "(" + ", ".join(f"'{status}'" for status in OPEN_STATUSES) + ")"
 
 
 @dataclass(frozen=True)
@@ -84,6 +90,34 @@ _QUEUES: dict[str, _Queue] = {
         display="i.number AS number, i.title AS title, i.external_key AS external_key, "
         "COALESCE(NULLIF(iu.name, ''), i.created_by_email, iu.email) AS reporter",
         state=f"i.status AS state, {_actor('i.resolved_by')} AS actor, {_actor_id('i.resolved_by')} AS actor_id",
+    ),
+    "semantic_findings": _Queue(
+        source="improvement_proposals p",
+        item_id="p.id",
+        since="COALESCE(p.created_at, 'epoch'::timestamptz)",
+        waiting=f"p.target_kind = 'semantic_model' AND p.status IN {_OPEN_PROPOSAL_STATUSES}",
+        display="p.payload ->> 'address' AS address, p.subject AS subject, "
+        f"COALESCE({_actor('p.created_by')}, p.created_by) AS finder",
+        state=f"p.status AS state, p.policy_decision AS policy, {_actor('p.decided_by')} AS actor, "
+        f"{_actor_id('p.decided_by')} AS actor_id",
+    ),
+    "semantic_reports": _Queue(
+        source="semantic_feedback f",
+        item_id="f.id",
+        since="COALESCE(f.created_at, 'epoch'::timestamptz)",
+        waiting="f.kind = 'issue' AND f.status <> 'resolved'",
+        display=f"f.question AS question, COALESCE({_actor('f.created_by')}, f.created_by) AS reporter",
+        state=f"f.status AS state, {_actor('f.resolved_by')} AS actor, {_actor_id('f.resolved_by')} AS actor_id",
+    ),
+    "certification_requests": _Queue(
+        source="semantic_feedback",
+        item_id="semantic_feedback.id",
+        since="COALESCE(semantic_feedback.created_at, 'epoch'::timestamptz)",
+        waiting=OPEN_CERTIFICATION_REQUEST,
+        display="semantic_feedback.question AS question, "
+        "(SELECT count(*) FROM semantic_feedback_votes v WHERE v.feedback_id = semantic_feedback.id) AS votes",
+        state="semantic_feedback.status AS state, semantic_feedback.resolution_kind AS resolution, "
+        f"{_actor('semantic_feedback.resolved_by')} AS actor, {_actor_id('semantic_feedback.resolved_by')} AS actor_id",
     ),
 }
 

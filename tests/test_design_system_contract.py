@@ -1790,7 +1790,7 @@ def test_a_pinned_actions_column_is_shadowed_and_never_faded() -> None:
 # way these do on "Actions". Narrowly scoped to the `text-align` inline
 # pattern (not every `style=` on a `<th>`) because a couple of admin
 # templates carry unrelated, legitimate inline styles on a `<th>`
-# (`admin_server_config.html`'s padding tweak, `admin_tables.html`'s
+# (`admin_tables.html`'s
 # JS-generated strikethrough for a renamed/hidden column) that this fix has
 # no reason to touch.
 _TH_INLINE_TEXT_ALIGN_RE = re.compile(r'<th[^>]*\sstyle="[^"]*text-align[^"]*"')

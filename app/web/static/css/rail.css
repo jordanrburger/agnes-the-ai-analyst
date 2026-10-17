@@ -4277,3 +4277,57 @@ html[data-ui-layout="rail"] .rail-setupchain-note {
 }
 
 
+
+@media (min-width: 1025px) {
+    html[data-side-panel-open]:not(:has([role='dialog'][data-state='open']:not([data-side-panel]), [role='alertdialog'][data-state='open'], .modal-backdrop.is-open)) .rail {
+        z-index: 1052;
+        pointer-events: auto;
+    }
+}
+
+html[data-ui-layout="rail"] .rail-agentsec[hidden] {
+    display: none;
+}
+
+html[data-ui-layout="rail"] .rail-agentsec-label {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+}
+
+html[data-ui-layout="rail"] .rail-agentsec + .rail-chatsec .rail-chatsec-hd {
+    margin-top: 12px;
+}
+
+html[data-ui-layout="rail"] .rail-agentsec .cloud-chat-list li.is-unread .cloud-chat-list-label {
+    font-weight: 600;
+    color: var(--ds-text-primary);
+}
+
+html[data-ui-layout="rail"] .rail-agent-unread-dot {
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-primary);
+}
+
+html[data-ui-layout="rail"] .rail-collapse-toggle.has-agent-unread {
+    position: relative;
+}
+
+html[data-ui-layout="rail"] .rail-collapse-toggle.has-agent-unread:not(.has-unread)::after {
+    content: "";
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    width: 8px;
+    height: 8px;
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-primary);
+    box-shadow: 0 0 0 2px var(--ds-surface);
+}
+
+html[data-ui-layout="rail"] .rail-collapse-toggle.has-agent-unread[aria-expanded="true"]::after {
+    display: none;
+}

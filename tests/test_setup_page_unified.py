@@ -43,7 +43,7 @@ def test_setup_page_renders_unified_layout(client):
       `agnes auth whoami` pair).
     - Four steps, so Confirm = step 4 for every caller.
     """
-    resp = client.get("/setup", follow_redirects=True)
+    resp = client.get("/_legacy/setup", follow_redirects=True)
     assert resp.status_code == 200
     text = resp.text
     # Unified flow markers.
@@ -59,8 +59,8 @@ def test_setup_page_ignores_role_query_param(client):
     ignores unknown query params silently — `/setup?role=admin` still
     serves the unified layout. No 422, no redirect, no behavior delta
     vs. bare `/setup`."""
-    bare = client.get("/setup", follow_redirects=True)
-    with_role = client.get("/setup?role=admin", follow_redirects=True)
+    bare = client.get("/_legacy/setup", follow_redirects=True)
+    with_role = client.get("/_legacy/setup?role=admin", follow_redirects=True)
     assert bare.status_code == 200
     assert with_role.status_code == 200
     # Both responses contain the unified-flow marker.
@@ -99,7 +99,7 @@ def test_setup_page_renders_marketplace_for_user_with_grants(client, monkeypatch
 
     client.app.dependency_overrides[get_optional_user] = _admin_user
     try:
-        resp = client.get("/setup", follow_redirects=True)
+        resp = client.get("/_legacy/setup", follow_redirects=True)
     finally:
         client.app.dependency_overrides.pop(get_optional_user, None)
 

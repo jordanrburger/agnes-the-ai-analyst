@@ -1513,6 +1513,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_conversations",
+        config_keys=("features", "agent_conversations_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent conversations: each person has one main conversation per agent, reached from "
+            "`agnes chat <agent>` and `/api/v1/agents/{agent_id}/conversation`, that keeps its full "
+            "history and renews its sandbox between turns when a runtime limit is reached. Off: every "
+            "agent chat is a new, separate session as before and the conversation routes answer "
+            "`409 agent_conversations_disabled`. Postgres only. Turn on only once every gateway, API "
+            "process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
         name="personal_agent_group_precedence",
         config_keys=("personal_agent", "group_precedence"),
         env_var="",
@@ -1527,6 +1545,23 @@ SWITCHES: tuple[Switch, ...] = (
             "`personal_agent.exclude_groups`: `exclude` (default) keeps them out of the personal artifact agent; "
             "`include` lets membership of an include group override the exclusion. An empty include list never "
             "overrides an exclusion. Read on every call."
+        ),
+    ),
+    Switch(
+        name="agnes_features",
+        config_keys=("features", "agnes_features"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agnes features: the product pages that explain what Agnes can do and the "
+            "timeline of what is new, reached from the Help menu, plus their API "
+            "(/api/agnes-features*). Off by default. Off: the pages and the API answer 404 "
+            "and the Help menu keeps pointing at the documentation and the changelog. "
+            "Read on every request."
         ),
     ),
     Switch(

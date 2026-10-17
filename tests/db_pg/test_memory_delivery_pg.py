@@ -210,9 +210,33 @@ def test_an_admin_gets_every_domain_but_only_their_groups(world):
     assert _ids(select_items(audience)) == [open_item]
 
 
+def test_an_admin_who_paused_admin_mode_gets_only_their_groups_domains(world):
+    from app.auth import elevation
+    from src.corporate_memory.delivery import audience_for, select_items
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    admin_group = user_groups_repo().get_by_name("Admin")
+    user_group_members_repo().add_member("fin1", admin_group["id"], "admin", "test")
+    finance_item = world("Invoices are paid within thirty days.", domains=["md_finance"])
+    sales_item = world("Discounts above eighteen percent need approval.", domains=["md_sales"])
+    fin1 = {"id": "fin1", "email": "fin1@example.com"}
+
+    paused = elevation.set_paused_for_request(True)
+    caller = elevation.set_caller_for_request("fin1")
+    try:
+        audience = audience_for(fin1)
+    finally:
+        elevation.reset_caller_for_request(caller)
+        elevation.reset_for_request(paused)
+    assert audience.domain_ids == frozenset({"md_finance"})
+    assert _ids(select_items(audience)) == [finance_item]
+
+    assert sorted(_ids(select_items(audience_for(fin1)))) == sorted([finance_item, sales_item])
+
+
 def test_domain_views_list_and_count_only_what_the_caller_receives(world, monkeypatch):
-    import src.corporate_memory.delivery as delivery
     from app.api.stack_views import domain_detail_payload
+    from src.corporate_memory import delivery
     from src.corporate_memory.delivery import audience_for
     from src.corporate_memory.domain_items import counts_by_domain
 

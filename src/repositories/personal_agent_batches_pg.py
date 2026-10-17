@@ -471,6 +471,17 @@ class PersonalAgentBatchesPgRepository:
             )
             return [str(row[0]) for row in rows]
 
+    def set_conversation_target(self, outbox_id: str, session_id: str, client_msg_id: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE personal_agent_outbox SET target_session_id = :sid, target_client_msg_id = :key "
+                    "WHERE id = :id AND target_session_id IS NULL AND inbox_state = 'pending'"
+                ),
+                {"id": outbox_id, "sid": session_id, "key": client_msg_id},
+            )
+        return bool(result.rowcount)
+
     def claim_destination(self, outbox_id: str, destination: str, from_state: str, to_state: str) -> bool:
         column = {"inbox": "inbox_state", "slack": "slack_state", "telegram": "telegram_state"}[destination]
         with self._engine.begin() as conn:

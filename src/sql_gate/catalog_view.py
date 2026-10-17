@@ -116,6 +116,8 @@ class ResolvedRelation:
 def _place_in(view: CatalogView, catalog: str, schema: str, name: str) -> Place:
     if catalog in REMOTE_ENGINE_ALIASES:
         return "remote"
+    if catalog.startswith(_DUCKLAKE_METADATA_PREFIX):
+        return "system"
     kind = view.catalogs.get(catalog)
     if kind is None:
         return "unknown"

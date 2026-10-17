@@ -17,7 +17,8 @@
     "flipped": "2026-10-15",
     "heads": {
       "jinja": [
-        "app/web/templates/login_magic_link.html"
+        "app/web/templates/login_magic_link.html",
+        "app/web/templates/_login_made_by.html"
       ],
       "react": [
         "web/src/routes/login/email.tsx",

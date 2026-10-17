@@ -17,10 +17,8 @@
     width: 26px; height: 26px; border-radius: 7px; margin-top: 1px;
   }
   .adp-row__glyph svg { width: 15px; height: 15px; }
-  /* The same two tints the cards used, so the kinds stay distinguishable at a
-     glance now that they are two tables rather than two grids. */
-  .adp-row__glyph--data { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); }
-  .adp-row__glyph--memory { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
+  .adp-row__glyph--data { color: var(--ds-kind-data); background: var(--ds-kind-data-soft); }
+  .adp-row__glyph--memory { color: var(--ds-kind-memory); background: var(--ds-kind-memory-soft); }
   .adp-row__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   /* One line, ellipsised. A description is context for the name above it, not
      the row's subject — letting it wrap would make row heights follow how

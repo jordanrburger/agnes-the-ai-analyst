@@ -1043,6 +1043,7 @@ def _merge_tool_patch(existing: dict[str, Any], patch: UpdateToolRequest) -> dic
             "enabled",
             bool(existing.get("enabled")) if existing.get("enabled") is not None else True,
         ),
+        "read_only_hint": existing.get("read_only_hint"),
     }
 
 
@@ -1571,9 +1572,7 @@ async def update_mcp_source(
     still_oauth = (merged.get("auth_method") or "").strip().lower() == "oauth"
     if still_oauth and not was_oauth:
         scheduled = sorted(
-            t["exposed_name"]
-            for t in tool_registry_repo().list_for_source(source_id)
-            if t.get("mode") == "materialize"
+            t["exposed_name"] for t in tool_registry_repo().list_for_source(source_id) if t.get("mode") == "materialize"
         )
         if scheduled:
             raise HTTPException(
@@ -1877,7 +1876,7 @@ def _oauth_redirect_uri() -> str:
             detail={
                 "error": "public_url_not_configured",
                 "message": "no public URL is configured for this server — required to build the OAuth "
-                "redirect_uri. Set one at /admin/server-config (Server config, server.public_url), "
+                "redirect_uri. Set one at /admin/server-config (Instance settings, server.public_url), "
                 "then retry.",
             },
         )

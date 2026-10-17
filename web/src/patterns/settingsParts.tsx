@@ -2,6 +2,7 @@ import {
   Button,
   Checkbox,
   ChipEditor,
+  Combobox,
   FileUpload,
   PasswordInput,
   RadioGroup,
@@ -16,6 +17,7 @@ import { useRouter } from '@tanstack/react-router'
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ConfirmAction } from './ConfirmAction'
 import { DialogShell } from './DialogShell'
+import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { SectionCard } from './SectionCard'
 import {
   formatValue,
@@ -563,20 +565,36 @@ function Control(props: ControlProps) {
     const known = options.some((o) => o.value === String(value))
     return (
       <div className="settings__control-stack">
-        <RadioGroup
-          aria-label={item.label}
-          variant="radio-block"
-          orientation="vertical"
-          value={value === null || value === undefined ? null : String(value)}
-          disabled={disabled}
-          onValueChange={(next: string) => onChange({ value: next })}
-        >
-          {options.map((o) => (
-            <RadioGroup.Item key={o.value} value={o.value} description={o.description}>
-              {o.label}
-            </RadioGroup.Item>
-          ))}
-        </RadioGroup>
+        {control === 'model' && options.length > QUICK_FILTER_THRESHOLD ? (
+          <Combobox<SettingOption>
+            aria-label={item.label}
+            items={options}
+            value={options.find((o) => o.value === String(value)) ?? null}
+            allowClear={false}
+            disabled={disabled}
+            filter={(option, query) => matchesAllTerms(option.label, query)}
+            itemToStringLabel={(option) => option.label}
+            isItemEqualToValue={(a, b) => a.value === b.value}
+            onValueChange={(next) => {
+              if (next) onChange({ value: next.value })
+            }}
+          />
+        ) : (
+          <RadioGroup
+            aria-label={item.label}
+            variant="radio-block"
+            orientation="vertical"
+            value={value === null || value === undefined ? null : String(value)}
+            disabled={disabled}
+            onValueChange={(next: string) => onChange({ value: next })}
+          >
+            {options.map((o) => (
+              <RadioGroup.Item key={o.value} value={o.value} description={o.description}>
+                {o.label}
+              </RadioGroup.Item>
+            ))}
+          </RadioGroup>
+        )}
         {control === 'model' && (
           <TextInput
             aria-label={`Other ${item.label.toLowerCase()}`}
@@ -849,25 +867,27 @@ export function Review({
       }
     >
       <div className="settings__review">
-        {changes.map((c) => {
-          const what = consequence?.(c) ?? (c.item.needsConfirmation ? c.item.help : undefined)
-          return (
-            <div key={c.item.key} className="settings__change">
-              <p className="settings__label">{c.item.label}</p>
-              <p className="settings__diff">
-                <del>{describe(c, 'before')}</del> → <ins>{describe(c, 'after')}</ins>
-              </p>
-              {c.item.effect !== 'live' && restart.length !== changes.length && (
-                <p className="settings__hint">{EFFECT_TAG[c.item.effect]}</p>
-              )}
-              {what && (
-                <p className="settings__consequence">
-                  <strong>What happens:</strong> {what}
+        <div className="settings__review-changes" tabIndex={0} role="group" aria-label="Changes">
+          {changes.map((c) => {
+            const what = consequence?.(c) ?? (c.item.needsConfirmation ? c.item.help : undefined)
+            return (
+              <div key={c.item.key} className="settings__change">
+                <p className="settings__label">{c.item.label}</p>
+                <p className="settings__diff">
+                  <del>{describe(c, 'before')}</del> → <ins>{describe(c, 'after')}</ins>
                 </p>
-              )}
-            </div>
-          )
-        })}
+                {c.item.effect !== 'live' && restart.length !== changes.length && (
+                  <p className="settings__hint">{EFFECT_TAG[c.item.effect]}</p>
+                )}
+                {what && (
+                  <p className="settings__consequence">
+                    <strong>What happens:</strong> {what}
+                  </p>
+                )}
+              </div>
+            )
+          })}
+        </div>
         {restart.length > 0 && (
           <div className="settings__restart-note">
             <p>
@@ -1085,7 +1105,12 @@ export function AreaNav({
       : []),
   ]
   return (
-    <SideNav title="Server config" label="Server config areas" items={items} current={current} />
+    <SideNav
+      title="Instance settings"
+      label="Instance settings areas"
+      items={items}
+      current={current}
+    />
   )
 }
 

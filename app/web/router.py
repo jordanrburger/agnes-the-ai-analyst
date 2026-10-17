@@ -37,6 +37,7 @@ from app.instance_config import (
     FEATURE_FLAGS,
     feature_enabled,
     get_agent_profiles_enabled,
+    get_agnes_features_enabled,
     get_company_decisions_enabled,
     get_contribute_skill_enabled,
     get_custom_scripts,
@@ -68,7 +69,6 @@ from app.instance_config import (
     get_store_moderation_enabled,
     get_studio_enabled,
     get_theme_css_overrides,
-    get_ui_layout,
     get_workspace_dir_name,
     get_workspace_launcher_word,
 )
@@ -530,6 +530,35 @@ def _personal_agent_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def _agent_conversations_nav_enabled(user: dict | None) -> bool:
+    from app.chat.agent_conversations import conversations_enabled
+    from app.instance_config import get_agent_profiles_enabled
+    from src.repositories import use_pg
+
+    if not isinstance(user, dict) or not (get_agent_profiles_enabled() and use_pg()):
+        return False
+    try:
+        return conversations_enabled()
+    except Exception:
+        logger.warning("agent conversations visibility could not be resolved", exc_info=True)
+        return False
+
+
+def _personal_agent_conversation_agent_id(user: dict | None) -> str | None:
+    from src.repositories import personal_agents_repo
+
+    if not _agent_conversations_nav_enabled(user) or not _personal_agent_nav_enabled(user):
+        return None
+    try:
+        binding = personal_agents_repo().get(str(user["id"]))
+    except Exception:
+        logger.warning("personal agent conversation target could not be resolved", exc_info=True)
+        return None
+    if binding is None or binding.get("state") != "active":
+        return None
+    return str(binding["agent_id"])
+
+
 def _artifacts_nav_enabled() -> bool:
     """Whether the "Artifacts" rail entry should render (plan Task 11).
 
@@ -906,7 +935,7 @@ templates.env.globals["admin_nav_tabs"] = resolve_section_tabs
 # navigation blanked out, so the parity comparison was between two different
 # chromes. Strips the prefix for the nav only — the URL the browser shows is
 # untouched.
-from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path, is_legacy_mirror_path
+from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path
 
 templates.env.globals["chrome_path"] = canonical_chrome_path
 
@@ -991,11 +1020,7 @@ _RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
     # (memory_domain_detail.html).
     "memory_domain": ("/library?section=memory_domain", "All memory"),
     "recipe": ("/library?section=recipe", "All recipes"),
-    # Same reasoning as memory_domain: /apps 302s into the Library under
-    # rail. Apps USED to live in the Files band and this pointed there; they
-    # have had their own band since, so back now opens the band the reader
-    # actually came from.
-    "data_app": ("/library?section=data_app", "All apps"),
+    "data_app": ("/apps", "All apps"),
     "plugin": ("/library?section=plugin", "All plugins"),
     "skill": ("/library?section=skill", "All skills"),
     # "All agents" pointed at the templates band — the one link most likely
@@ -2571,6 +2596,12 @@ def _entity_facet_spec() -> list[tuple[str, str, str]]:
     return out
 
 
+def _admin_uploads_shared() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("library_auto_share_admin_uploads"))
+
+
 def _has_connected_tools(user) -> bool:
     """Whether this reader has already connected Agnes to a tool of theirs.
 
@@ -3250,6 +3281,7 @@ def _render_library(
         # init` actually authenticates with, so holding one IS being
         # connected, however they got there.
         library_connected=_has_connected_tools(user),
+        admin_uploads_shared=_admin_uploads_shared(),
     )
     return templates.TemplateResponse(request, "library.html", ctx)
 
@@ -3395,8 +3427,15 @@ async def agents_page(
         daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
         wallet_spending=_wallet_spending(user["id"]),
         voice_state=_voice_page_state(),
+        report_actions_enabled=_report_actions_enabled(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _report_actions_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("report_actions"))
 
 
 def _voice_enabled() -> bool:
@@ -4710,9 +4749,7 @@ async def memory_domain_detail(
     domain = memory_domains_repo().get_by_slug(slug)
     if not domain:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
-    if not (
-        is_user_admin(user["id"], conn) or can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn)
-    ):
+    if not can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn):
         raise HTTPException(status_code=403, detail=f"not_shared:memory domain:{domain['name']}")
 
     source_hint = request.query_params.get("source", "direct")
@@ -4942,6 +4979,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # in _build_context so the palette on a _chrome_ctx page agrees with
         # the palette everywhere else.
         "can_news": get_news_enabled(),
+        "can_agnes_features": get_agnes_features_enabled(),
         "can_knowledge_digests": get_knowledge_digests_ui_enabled(),
         "can_contribute_skill": get_contribute_skill_enabled(),
         # The Moderation & Trust hub, retired on the same pattern: its three
@@ -4958,6 +4996,8 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # switch is off.
         "can_artifacts": _artifacts_nav_enabled(),
         "can_personal_agent": _personal_agent_nav_enabled(user),
+        "can_agent_conversations": _agent_conversations_nav_enabled(user),
+        "personal_agent_conversation_agent_id": _personal_agent_conversation_agent_id(user),
         "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
@@ -5042,6 +5082,13 @@ _STATE_BADGE_CLASS = {
 }
 
 
+def _size_current(serialized: dict) -> dict:
+    from src.data_apps import sizes
+
+    name = serialized.get("size") or sizes.DEFAULT_SIZE
+    return {"name": name, "label": sizes.label_for(name, serialized.get("resources"))}
+
+
 def _state_badge_class(state: str) -> str:
     return _STATE_BADGE_CLASS.get(state, "")
 
@@ -5072,51 +5119,6 @@ async def data_apps_list_page(
     from src.repositories import data_apps_repo, users_repo
 
     enabled = feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False)
-    # Rail: the apps inventory lives in the Library's Artifacts band now —
-    # data apps sit among the caller's artifacts (spec 2026-08-12, revised:
-    # rows keep type_key=data_app for the Type facet, but Files is their
-    # home). Redirect ONLY when the Library will actually show the caller an
-    # app row (the same grant-scoped visibility the Library band applies —
-    # owner or granted, no admin god-mode): a caller with nothing visible
-    # would land on a Library whose band never rendered, with nothing
-    # explaining where the inventory went, so they keep this page's
-    # explicit empty state instead (Devin review on this PR). Feature off →
-    # same reasoning, page renders its explanatory note. 302, not 308
-    # (layout/visibility flips must not be cached).
-    if enabled and get_ui_layout() == "rail" and not is_legacy_mirror_path(request.url.path):
-        from app.resource_types import ResourceType
-
-        # Same grant-scoped visibility as the Library band (owner or explicit
-        # grant, no admin god-mode) — the redirect must predict exactly what
-        # the band will render, or an admin with nothing of their own would
-        # bounce onto a Library with no app rows. The grant set is fetched
-        # ONCE, exactly as the band fetches it (`_granted_ids` in
-        # `library_page`) — a per-row `has_explicit_grant` call here was one
-        # grant lookup per registered app on every /apps hit (Devin review
-        # on PR #1278).
-        try:
-            _app_grants = set(
-                resource_grants_repo().list_resource_ids_for_user(user["id"], ResourceType.DATA_APP.value)
-            )
-        except Exception as e:
-            logger.warning("/apps: could not resolve data-app grants: %s", e)
-            _app_grants = set()
-        _visible_any = any(
-            r.get("state") != "linked_hidden" and (r["owner_user_id"] == user["id"] or r["slug"] in _app_grants)
-            # `limit=100000`, matching the Library band. The repo's default
-            # cap is 1000 and it is applied in SQL BEFORE the ownership/grant
-            # filter, so on a large instance an owner's older app drops out of
-            # this predicate while the band would still list it — the redirect
-            # would strand exactly the person it exists to forward.
-            for r in data_apps_repo().list(include_drafts=False, limit=100000)
-        )
-        if _visible_any:
-            # ``data_app`` is its own band (see `_SECTION_LABELS`); apps only
-            # lived in Files before that split. Pointing here at Files sent an
-            # Apps caller to a section that is not theirs — invisible while
-            # the page named nothing, and wrong the moment it names the entry.
-            return RedirectResponse(url="/library?section=data_app", status_code=302)
-
     cfg = get_data_apps_config()
     apps: list[dict] = []
     if enabled:
@@ -5188,9 +5190,23 @@ async def data_app_detail_page(
     can_share = can_manage
 
     owner = users_repo().get_by_id(row["owner_user_id"])
-    serialized = _serialize(row)
+    from app.api.data_apps import _IDLE_TIMEOUT_MAX, _IDLE_TIMEOUT_MIN, _effective_config
+    from src.data_apps import runtime_settings, sizes
+    from src.data_apps.files import FileLimits
+
+    serialized = _serialize(row, include_env=can_manage)
     serialized["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
     serialized["badge_class"] = _state_badge_class(row["state"])
+    env_vars = runtime_settings.stored_env(row.get("env")) if can_manage else {}
+    serialized["env"] = None
+
+    delete_path = f"/api/data-apps/{slug}"
+    if row.get("is_draft") and row.get("parent_app_id"):
+        parent = data_apps_repo().get(row["parent_app_id"])
+        if parent:
+            delete_path = f"/api/data-apps/{parent['slug']}/drafts/{slug}"
+
+    file_limits = FileLimits.from_config(_effective_config())
 
     return templates.TemplateResponse(
         request,
@@ -5198,6 +5214,18 @@ async def data_app_detail_page(
         {
             **_chrome_ctx(request, user),
             "app": serialized,
+            "env_vars": env_vars,
+            "delete_path": delete_path,
+            "idle_timeout_min": _IDLE_TIMEOUT_MIN,
+            "idle_timeout_max": _IDLE_TIMEOUT_MAX,
+            "file_limits": {
+                "max_file_bytes": file_limits.max_file_bytes,
+                "max_files_per_app": file_limits.max_files_per_app,
+                "max_total_bytes_per_app": file_limits.max_total_bytes_per_app,
+            },
+            "sleep_modes": list(runtime_settings.SLEEP_MODES),
+            "size_options": sizes.catalogue(),
+            "size_current": _size_current(serialized),
             "is_owner": is_owner,
             "is_admin": is_admin,
             "can_manage": can_manage,
@@ -5283,6 +5311,7 @@ async def activity_center_redirect():
     return RedirectResponse(url="/admin/activity", status_code=308)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/activity", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/activity", response_class=HTMLResponse)
 async def admin_activity(
     request: Request,
@@ -5296,6 +5325,7 @@ async def admin_activity(
 
 
 @router.get("/setup", response_class=HTMLResponse)
+@router.get(f"{LEGACY_MIRROR_PREFIX}/setup", response_class=HTMLResponse, include_in_schema=False)
 async def setup_page(
     request: Request,
     user: dict | None = Depends(get_optional_user),
@@ -5314,54 +5344,11 @@ async def setup_page(
     override is set, the live default from
     setup_instructions.resolve_lines() is used.
     """
-    from jinja2 import TemplateError
-
+    from app.api.setup_install import resolve_setup_script
     from cli.profile import profile_name_from_server
-    from src.prompt_render import make_prompt_env
-    from src.welcome_template import _sanitize_banner_html, compute_default_agent_prompt
 
     base_url = str(request.base_url).rstrip("/")
-
-    # Determine the script text: override (Jinja2-rendered) or live default.
-    # The override is per-instance, applies to every caller — admins who set
-    # an override are opting into the exact text they wrote. #622: resolution
-    # honors the install prompt's source_mode toggle (editor DB override vs a
-    # git-bound IWT file).
-    from src.initial_workspace import resolve_prompt
-
-    override_content, _mode = resolve_prompt("install", conn)
-    if override_content:
-        # Admin override — render Jinja2 placeholders server-side.
-        # {server_url} and {token} survive because Jinja2 only processes
-        # double-brace {{ }} syntax; single-brace {x} pass through unchanged.
-        try:
-            from src.welcome_template import build_context as _build_banner_ctx
-
-            # Security audit F4: a non-sandboxed Environment lets an app-Admin's
-            # install-prompt override execute arbitrary Python at render time
-            # (SSTI → RCE on the FastAPI host). make_prompt_env() returns a
-            # SandboxedEnvironment that blocks unsafe attribute/builtin access so
-            # a payload like {{ cycler.__init__.__globals__[...] }} raises. The
-            # SAME override is rendered by src/welcome_template.py and the
-            # welcome/prompts preview endpoints — all route through the shared
-            # factory so no sibling path is left unsandboxed.
-            env = make_prompt_env()
-            template = env.from_string(override_content)
-            ctx_vars = _build_banner_ctx(user=user, server_url=base_url)
-            setup_script_text = _sanitize_banner_html(template.render(**ctx_vars))
-        except (TemplateError, Exception) as exc:
-            logger.warning("setup_page: override render failed (%s); falling back to default", exc)
-            setup_script_text = compute_default_agent_prompt(
-                conn,
-                user=user,
-                server_url=base_url,
-            )
-    else:
-        setup_script_text = compute_default_agent_prompt(
-            conn,
-            user=user,
-            server_url=base_url,
-        )
+    setup_script_text = resolve_setup_script(conn, user, base_url)
 
     # Split for the legacy setup_instructions_lines list variable that the
     # Jinja2 partial (_claude_setup_instructions.jinja) uses.
@@ -5887,7 +5874,7 @@ def _guardrail_thresholds() -> dict[str, int]:
     }
 
 
-@router.get("/store/new", response_class=HTMLResponse)
+@router.get(f"{LEGACY_MIRROR_PREFIX}/store/new", response_class=HTMLResponse, include_in_schema=False)
 async def store_new(
     request: Request,
     user: dict = Depends(get_current_user),
@@ -6591,6 +6578,7 @@ async def admin_package_builder(
     # builder floating on nothing.
     ctx = _build_context(request, user=user)
     ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, None)
+    ctx["admin_uploads_shared"] = _admin_uploads_shared()
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
@@ -6622,6 +6610,7 @@ def admin_package_builder_edit(
     ctx = _build_context(request, user=user)
     ctx["edit_pkg_id"] = package_id
     ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, package_id)
+    ctx["admin_uploads_shared"] = _admin_uploads_shared()
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
@@ -7030,37 +7019,7 @@ async def admin_extraction_fleet_page(
     return templates.TemplateResponse(request, "admin_extraction.html", ctx)
 
 
-@router.get("/admin/server-config/classic", response_class=HTMLResponse)
-async def admin_server_config_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Server configuration editor — instance.yaml fields grouped by section.
-
-    Shell-only page. The form is populated client-side from
-    GET /api/admin/server-config (which redacts secrets) and submitted
-    section-by-section to POST /api/admin/server-config. Auth/server
-    sections require an explicit confirmation dialog before save (see
-    ``_DANGER_SECTIONS`` in the API). Saves trigger the "restart required"
-    banner — hot-reload is out of scope for #91.
-    """
-    from urllib.parse import urlsplit
-
-    from app.auth.public_url import public_base_url
-    from services.slack_bot.manifest import render_manifest
-
-    ctx = _build_context(request, user=user)
-    # The Slack and SSO setup help is rendered here, with this instance's
-    # host filled in: the operator docs it comes from do not ship.
-    host = urlsplit(public_base_url(request=request)).netloc
-    # Built exactly as sso_login builds the redirect_uri it sends to Entra
-    # (the request's own host), so a domain alias shows its own callback.
-    ctx["sso_callback_url"] = str(request.url_for("sso_callback"))
-    ctx["slack_manifest_http"] = render_manifest(host, transport="http")
-    ctx["slack_manifest_socket"] = render_manifest(host, transport="socket")
-    return templates.TemplateResponse(request, "admin_server_config.html", ctx)
-
-
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/data-sources", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/data-sources", response_class=HTMLResponse)
 def admin_data_sources_page(
     request: Request,
@@ -7120,6 +7079,7 @@ def admin_data_sources_page(
     # BigQuery, Jira, uploaded files. Rendered as cards in the SAME list, so
     # "Sources" is every source. See `_source_inventory`.
     ctx["derived_sources"] = inventory["derived"]
+    ctx["admin_uploads_shared"] = _admin_uploads_shared()
     return templates.TemplateResponse(request, "admin_data_sources.html", ctx)
 
 
@@ -7154,7 +7114,7 @@ _DERIVED_SOURCES: dict[str, dict] = {
         "name": "Keboola",
         "subtitle": "Instance-level connection · token from env or vault",
         "settings_href": "/admin/server-config",
-        "settings_label": "Server config",
+        "settings_label": "Instance settings",
     },
     "bigquery": {
         "name": "BigQuery",
@@ -7166,13 +7126,13 @@ _DERIVED_SOURCES: dict[str, dict] = {
         "name": "Snowflake",
         "subtitle": "Live or materialized · SQL warehouse",
         "settings_href": "/admin/server-config",
-        "settings_label": "Server config",
+        "settings_label": "Instance settings",
     },
     "databricks": {
         "name": "Databricks",
         "subtitle": "Live queries & materialized · Unity Catalog",
         "settings_href": "/admin/server-config",
-        "settings_label": "Server config",
+        "settings_label": "Instance settings",
     },
     "jira": {
         "name": "Jira",
@@ -7319,8 +7279,6 @@ def _source_inventory(user: dict | None = None) -> dict:
     """Every source on this instance: its pipeline strip, and the cards that
     have no connection row of their own.
 
-    ``{"pipelines": {source_id: cells}, "derived": [row, …]}``.
-
     **Pipelines.** Four cells per source — tables, sync, semantic layer, who
     it feeds — computed server-side because each one is a fold over a
     different table and the client would otherwise need four more round-trips
@@ -7363,7 +7321,7 @@ def _source_inventory(user: dict | None = None) -> dict:
         connections = source_connections_repo().list()
     except Exception as e:
         logger.warning("data-sources pipelines: could not list connections: %s", e)
-        return {"pipelines": out, "derived": derived}
+        return {"pipelines": out, "derived": derived, "connections": []}
 
     try:
         tables = table_registry_repo().list_all()
@@ -7646,13 +7604,13 @@ def _source_inventory(user: dict | None = None) -> dict:
                 # cost guard in its title instead of replacing it.
                 cells["sync"]["title"] = (
                     f"Live queries run on Snowflake directly (no local scan cap). "
-                    f"Materialized rows are refused above {materialize_cap}. Editable in server config."
+                    f"Materialized rows are refused above {materialize_cap}. Editable in Instance settings."
                 )
             else:
                 cells["cost"] = {
                     "scan": "remote",
                     "materialize": materialize_cap,
-                    "title": "Live queries run on Snowflake directly (no local scan cap). Materialized rows are refused above the materialize cap. Editable in server config.",
+                    "title": "Live queries run on Snowflake directly (no local scan cap). Materialized rows are refused above the materialize cap. Editable in Instance settings.",
                 }
 
         if stype == "databricks":
@@ -7662,13 +7620,13 @@ def _source_inventory(user: dict | None = None) -> dict:
             if has_materialized:
                 cells["sync"]["title"] = (
                     f"Databricks queries run on the SQL warehouse. "
-                    f"Remote results are capped at {remote_cap}; materialized rows are refused above {materialize_cap}. Editable in server config."
+                    f"Remote results are capped at {remote_cap}; materialized rows are refused above {materialize_cap}. Editable in Instance settings."
                 )
             else:
                 cells["cost"] = {
                     "scan": remote_cap,
                     "materialize": materialize_cap,
-                    "title": "Databricks queries run on the SQL warehouse. Remote results are capped at the scan limit and materialized rows are refused above the materialize cap. Editable in server config.",
+                    "title": "Databricks queries run on the SQL warehouse. Remote results are capped at the scan limit and materialized rows are refused above the materialize cap. Editable in Instance settings.",
                 }
 
         # ── File source (sharepoint): a DIFFERENT pipeline shape entirely —
@@ -7719,7 +7677,7 @@ def _source_inventory(user: dict | None = None) -> dict:
         cells["feeds"]["next"] = _source_next_step(stype, cells["tables"], cells["feeds"])
 
         out[cid] = cells
-    return {"pipelines": out, "derived": derived}
+    return {"pipelines": out, "derived": derived, "connections": connections}
 
 
 # Not a real cost model: Agnes has no visibility into the producer's LLM
@@ -8909,7 +8867,7 @@ async def admin_linked_apps_page(
                 "code": "data_apps_disabled",
                 "message": (
                     "Linked apps are switched off on this instance. Turn on data_apps.enabled "
-                    "in server config, then come back."
+                    "in Instance settings, then come back."
                 ),
             },
         )
@@ -10315,8 +10273,9 @@ def _chat_artifact_reader_origin() -> str:
         return ""
     if not cfg.get("enabled"):
         return ""
-    host = str(cfg.get("host") or "").strip().lower().rstrip(".")
-    return f"https://{host}" if host else ""
+    from app.instance_config import artifacts_origin
+
+    return artifacts_origin(str(cfg.get("host") or ""))
 
 
 def _web_journey_metrics_enabled() -> bool:
@@ -11976,7 +11935,7 @@ def artifacts_handoff(
 
     from app.artifacts.reader_auth import HANDOFF_CODE_TTL_SECONDS, reader_level
     from app.coordination.factory import coordination
-    from app.instance_config import artifacts_config
+    from app.instance_config import artifacts_config, artifacts_origin
     from src.artifacts.secrets import handoff_key, new_handoff_code
 
     config = artifacts_config()
@@ -12064,7 +12023,7 @@ def artifacts_handoff(
         _json.dumps(ticket_payload),
         ttl_s=HANDOFF_CODE_TTL_SECONDS,
     )
-    return RedirectResponse(url=f"https://{host}/_handoff?c={quote(code, safe='')}", status_code=302)
+    return RedirectResponse(url=f"{artifacts_origin(host)}/_handoff?c={quote(code, safe='')}", status_code=302)
 
 
 # ---------------------------------------------------------------------------
@@ -12618,12 +12577,24 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         "live_versions": sorted((v["number"] for v in versions if v.get("state") == "live"), reverse=True),
     }
 
+    my_tags: list[str] | None = None
+    if pub.get("status") != "trashed":
+        try:
+            from app.artifacts.access import require_person
+            from src.repositories import artifact_user_tags_repo
+
+            my_tags = artifact_user_tags_repo().tags_on(require_person(user), pub["id"])
+        except Exception:  # noqa: BLE001 — a principal or a missing backend simply gets no tags
+            logger.debug("artifact tags unavailable for this caller", exc_info=True)
+            my_tags = None
+
     return templates.TemplateResponse(
         request,
         "artifact_detail.html",
         {
             **_chrome_ctx(request, user),
             "list_href": _artifact_list_return(request.query_params.get("return")),
+            "my_tags": my_tags,
             "pub": decorated,
             "external_access": cfg.get("external_access"),
             "decisions_card": decisions_card,

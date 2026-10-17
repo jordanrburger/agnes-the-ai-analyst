@@ -1,5 +1,4 @@
-import { Link } from '@keboola/design'
-import { CodeBlock, FactList, Timestamp, type Fact } from '../../patterns'
+import { AppLink, CodeBlock, FactList, Timestamp, type Fact } from '../../patterns'
 import { metricPath } from '../metrics/url'
 import { declarationsOf, describeDeclaration } from './state'
 import type { CertifiedQueryDetail } from './types'
@@ -10,7 +9,11 @@ export function DefinitionSection({ row }: { row: CertifiedQueryDetail }) {
     { label: 'Question', value: row.question },
     {
       label: 'Metric',
-      value: row.metric_id ? <Link href={metricPath(row.metric_id)}>{row.metric_id}</Link> : '',
+      value: row.metric_id ? (
+        <AppLink href={metricPath(row.metric_id)}>{row.metric_id}</AppLink>
+      ) : (
+        ''
+      ),
     },
     { label: 'Owner', value: row.owner?.email ?? row.owner?.user_id ?? 'No owner' },
     { label: 'Created by', value: row.created_by_email ?? row.created_by },

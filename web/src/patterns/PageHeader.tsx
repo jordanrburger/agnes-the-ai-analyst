@@ -27,6 +27,7 @@ export interface PageHeaderProps {
   media?: PageHeaderMedia
   badges?: ReactNode
   kind?: KindTileProps['kind']
+  mark?: ReactNode
   facts?: PageHeaderFact[]
   status?: PageHeaderStatus
   primaryAction?: ReactNode
@@ -99,6 +100,7 @@ export function PageHeader({
   media,
   badges,
   kind,
+  mark,
   facts,
   status,
   primaryAction,
@@ -157,10 +159,21 @@ export function PageHeader({
       ) : (
         heading
       )}
-      {subtitle && <p className="page-header__subtitle">{subtitle}</p>}
+      {subtitle && (
+        <p
+          className={
+            typeof subtitle === 'string'
+              ? 'page-header__subtitle page-header__subtitle--text'
+              : 'page-header__subtitle'
+          }
+          title={typeof subtitle === 'string' ? subtitle : undefined}
+        >
+          {subtitle}
+        </p>
+      )}
     </>
   )
-  if (kind && !media) {
+  if ((kind || mark) && !media) {
     return (
       <section className="page-header page-header--plain page-header--entity">
         {back && (
@@ -170,7 +183,7 @@ export function PageHeader({
         )}
         <div className="page-header__card">
           <div className="page-header__head">
-            <KindTile kind={kind} size={40} />
+            {mark ?? (kind ? <KindTile kind={kind} size={40} /> : null)}
             <div className="page-header__text">
               {eyebrow && <div className="page-header__eyebrow">{eyebrow}</div>}
               {allBadges || help ? (
