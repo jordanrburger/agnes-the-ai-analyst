@@ -132,6 +132,10 @@ class Selection:
             found.append("diff rules")
         return found
 
+    def pytest_args(self) -> list[str]:
+        ids = sorted(t for t in self.tests if t.split("::", 1)[0] not in self.files)
+        return sorted(self.files) + ids
+
     def note(self, path: str, rule: str) -> None:
         self.rules.setdefault(path, [])
         if rule not in self.rules[path]:
@@ -175,7 +179,7 @@ class Repo:
 
     def test_files_under(self, directory: str) -> set[str]:
         prefix = directory.rstrip("/") + "/" if directory else ""
-        return {p for p in self.head_files() if p.startswith(prefix) and is_test_path(p)}
+        return {p for p in self.head_files() if p.startswith(prefix) and is_test_path(p) and in_test_tree(p)}
 
     def source_scanners(self) -> set[str]:
         result = subprocess.run(
@@ -347,7 +351,7 @@ class Selector:
         if path.endswith(".py") and in_test_tree(path) and not is_test_path(path):
             self.select_test_support(change)
             return
-        if is_test_path(path):
+        if is_test_path(path) and in_test_tree(path):
             if change.status != "D":
                 self.sel.files.add(path)
                 self.sel.note(path, "changed-test")
@@ -595,6 +599,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, help="Write the full result as JSON here.")
     parser.add_argument("--summary", type=Path, help="Append a Markdown summary here.")
     parser.add_argument("--print-files", action="store_true", help="Print the selected test files, one per line.")
+    parser.add_argument(
+        "--print-pytest-args",
+        action="store_true",
+        help="Print what to hand pytest, one per line: whole files where a rule selects the file, test ids otherwise.",
+    )
     args = parser.parse_args(argv)
 
     root = args.repo.resolve()
@@ -615,6 +624,8 @@ def main(argv: list[str] | None = None) -> int:
             handle.write(summary_markdown(result))
     if args.print_files:
         print("\n".join(result["files"]))
+    if args.print_pytest_args:
+        print("\n".join(selection.pytest_args()))
     print(
         f"coverage_select: {'FULL' if result['full'] else str(result['selected_files']) + ' files'}, "
         f"{result['selected_test_ids']} test ids, ~{result['estimated_seconds'] / 60:.0f} min summed, "

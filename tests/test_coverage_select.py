@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci.coverage_select import Repo, Selector, recall
+from scripts.ci.coverage_select import Repo, Selection, Selector, recall
 
 SOURCE = """LIMIT = 5
 
@@ -112,3 +112,19 @@ def test_a_failure_outside_the_selection_is_reported_missed(repo, tmp_path, monk
     )
     monkeypatch.chdir(repo_dir)
     assert recall(selection, junit)["missed"] == ["tests/test_page.py::test_page"]
+
+
+def test_pytest_args_run_whole_files_only_where_a_rule_selects_the_file():
+    selection = Selection(
+        tests={"tests/test_a.py::test_one", "tests/test_b.py::test_two"},
+        files={"tests/test_a.py"},
+    )
+    assert selection.pytest_args() == ["tests/test_a.py", "tests/test_b.py::test_two"]
+
+
+def test_a_test_named_file_outside_the_suite_is_never_selected(repo):
+    repo_dir, base = repo
+    head = _commit(repo_dir, {"app/api/admin_test.py": "def test_connection(): pass\n"})
+    selection = _select(repo_dir, base, head)
+    assert "app/api/admin_test.py" not in selection.files
+    assert not any(t.startswith("app/") for t in selection.pytest_args())
