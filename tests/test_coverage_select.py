@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from scripts.ci.coverage_select import Repo, Selector, recall
+
+SOURCE = """LIMIT = 5
+
+
+def total(rows):
+    return sum(rows)
+
+
+def render(request):
+    return templates.TemplateResponse(request, "page.html", {})
+"""
+
+TESTS = [
+    "tests/test_total.py::test_total",
+    "tests/test_page.py::test_page",
+]
+
+MAP = {
+    "version": 1,
+    "commit": "abc",
+    "created": "2026-10-17T00:00:00+00:00",
+    "tests": TESTS,
+    "files": {"src/report.py": {"<module>": [], "total": [0], "render": [1]}},
+}
+
+
+def _git(repo_dir: Path, *args: str) -> str:
+    result = subprocess.run(["git", "-C", str(repo_dir), *args], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, f"git {args} failed: {result.stderr}"
+    return result.stdout.strip()
+
+
+def _commit(repo_dir: Path, paths: dict[str, str]) -> str:
+    for relative_path, content in paths.items():
+        full_path = repo_dir / relative_path
+        full_path.parent.mkdir(parents=True, exist_ok=True)
+        full_path.write_text(content)
+        _git(repo_dir, "add", relative_path)
+    _git(repo_dir, "commit", "-q", "-m", "change")
+    return _git(repo_dir, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> tuple[Path, str]:
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    base = _commit(
+        repo_dir,
+        {
+            "src/report.py": SOURCE,
+            "app/web/templates/page.html": '{% include "_footer.html" %}\n',
+            "app/web/templates/_footer.html": "<footer></footer>\n",
+            "tests/test_total.py": "def test_total(): pass\n",
+            "tests/test_page.py": "def test_page(): pass\n",
+        },
+    )
+    return repo_dir, base
+
+
+def _select(repo_dir: Path, base: str, head: str):
+    return Selector(Repo(repo_dir, base, head), MAP).run()
+
+
+def test_a_function_change_selects_only_the_tests_covering_that_function(repo):
+    repo_dir, base = repo
+    head = _commit(repo_dir, {"src/report.py": SOURCE.replace("sum(rows)", "sum(rows) + 1")})
+    selection = _select(repo_dir, base, head)
+    assert selection.tests == {"tests/test_total.py::test_total"}
+    assert not selection.full
+
+
+def test_a_module_level_change_widens_to_every_test_covering_the_file(repo):
+    repo_dir, base = repo
+    head = _commit(repo_dir, {"src/report.py": SOURCE.replace("LIMIT = 5", "LIMIT = 6")})
+    assert _select(repo_dir, base, head).tests == set(TESTS)
+
+
+def test_an_included_template_reaches_the_tests_covering_its_render_site(repo):
+    repo_dir, base = repo
+    head = _commit(repo_dir, {"app/web/templates/_footer.html": "<footer>v2</footer>\n"})
+    assert _select(repo_dir, base, head).tests == {"tests/test_page.py::test_page"}
+
+
+def test_a_dependency_manifest_or_an_unknown_file_type_asks_for_the_full_suite(repo):
+    repo_dir, base = repo
+    head = _commit(repo_dir, {"pyproject.toml": "[project]\n", "data/blob.parquet": "x"})
+    full = _select(repo_dir, base, head).full
+    assert len(full) == 2
+    assert any("pyproject.toml" in reason for reason in full)
+
+
+def test_a_failure_outside_the_selection_is_reported_missed(repo, tmp_path, monkeypatch):
+    repo_dir, base = repo
+    head = _commit(repo_dir, {"src/report.py": SOURCE.replace("sum(rows)", "sum(rows) + 1")})
+    selection = _select(repo_dir, base, head)
+    junit = tmp_path / "junit"
+    junit.mkdir()
+    (junit / "junit.xml").write_text(
+        '<testsuites><testsuite><testcase classname="tests.test_page" name="test_page">'
+        '<failure message="boom"/></testcase></testsuite></testsuites>'
+    )
+    monkeypatch.chdir(repo_dir)
+    assert recall(selection, junit)["missed"] == ["tests/test_page.py::test_page"]
