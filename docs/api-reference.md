@@ -5215,6 +5215,9 @@ host, all of them for **signed-in readers only**:
   query the verification status, the metric, approver, data-as-of, expiry and
   result id, a bounded sample of values, and the compiled SQL and tables read
   only for a reader who may read every one of those tables.
+- `GET /p/{share_id}/actions/{action_id}[?r.<alias>=<result_id>]` — redirects (`303`) to
+  `<main origin>/artifacts/{artifact_id}/actions/{action_id}`, the trusted action page, carrying
+  only well-formed `r.<alias>` result ids. `404` while the `report_actions` switch is off.
 - `POST /p/{share_id}/data/token` — trade a still-valid data token for a
   fresh one: `200 {token, expires_in}`. Every check a data call makes is
   re-run, plus the password gate; the new token keeps the same binding.

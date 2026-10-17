@@ -228,6 +228,38 @@ def test_prepare_confirm_start_status_runs_once_and_returns_the_same_run_on_a_se
     assert action_runs.status(env["artifact"], _reader(), run["id"])["external_link"] == "https://tracker.example/1"
 
 
+def test_a_prepare_from_a_stale_report_version_is_refused(actions_env):
+    env = actions_env
+    _publish(env)
+    head = int(env["artifact"]["head_version"])
+    env["live"].refresh_shared(env["artifact"], actor_user_id=READER)
+    with pytest.raises(ArtifactError) as refused:
+        action_runs.prepare(env["artifact"], _reader(), "file-issue", None, expected_version=head - 1)
+    assert refused.value.status == 409 and refused.value.code == "action_version_changed"
+    current = action_runs.prepare(env["artifact"], _reader(), "file-issue", None, expected_version=head)
+    assert current["state"] == "prepared"
+
+
+def test_the_reader_is_told_once_per_outcome_and_again_when_unknown_turns_into_success(actions_env, monkeypatch):
+    env = actions_env
+    told: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        "app.notifications.publish_notification", lambda user, payload, **kw: told.append((user, payload))
+    )
+    _publish(env)
+    run = _prepared(env)["run"]
+    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
+    action_runs.record_outcome(run["id"], "unknown", error_code="write_result_uncertain")
+    action_runs.record_outcome(run["id"], "succeeded", external_link="https://tracker.example/1")
+    assert action_runs.record_outcome(run["id"], "succeeded") is None
+    assert [user for user, _ in told] == [READER, READER]
+    assert [payload["event_key"] for _, payload in told] == [
+        f"report_action_outcome:{run['id']}:unknown",
+        f"report_action_outcome:{run['id']}:succeeded",
+    ]
+    assert told[1][1]["url"] == f"/artifacts/{env['artifact']['id']}/actions/file-issue?run={run['id']}"
+
+
 def test_a_task_that_cannot_be_delivered_fails_the_run_and_frees_the_slot(actions_env):
     env = actions_env
     _publish(env)
@@ -867,7 +899,9 @@ def test_another_reader_cannot_answer_and_a_stale_approval_cannot_be_used(dispat
     assert _admit(env, request_id="appr-3").kind == "register"
     assert action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"]["approval_id"] == "appr-3"
     action_dispatch.retire_session(env["session_id"], "session_resumed")
-    assert action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"] is None
+    retired = action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"]
+    assert retired["approval_id"] == "appr-3"
+    assert retired["state"] == "retired" and retired["retired_reason"] == "session_resumed"
 
 
 def test_a_call_carrying_a_credential_argument_is_refused_and_nothing_is_registered(dispatch_env):

@@ -55,7 +55,9 @@
     ".agnes-chart-box canvas{max-width:100%}",
     "agnes-provenance dl{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:.2rem .8rem}",
     "agnes-provenance dt{color:var(--agnes-muted,var(--ds-muted,#667085))}",
-    "agnes-provenance dd{margin:0}"
+    "agnes-provenance dd{margin:0}",
+    "agnes-action{display:inline-block;margin:0 1rem 1rem 0}",
+    ".agnes-action-link{display:inline-block;padding:.45rem .9rem;border:1px solid var(--agnes-border,var(--ds-border,#d0d5dd));border-radius:var(--agnes-radius,var(--ds-radius,8px));font:inherit;font-weight:600;text-decoration:none;color:var(--agnes-text,var(--ds-text,inherit))}"
   ].join("\n");
 
   function installStyle() {
@@ -839,6 +841,53 @@
         select.value = "";
         emit();
       }, null);
+    }
+  });
+
+  var ACTION_ID = /^[a-z][a-z0-9_-]{0,39}$/;
+  var ALIAS = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
+  var RESULT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+  function actionHref(el) {
+    var path = window.location.pathname.match(/^\/p\/([^/]+)(?:\/v\/(\d{1,9}))?(?:\/|$)/);
+    var share = (window.Agnes && window.Agnes.share) || (path ? decodeURIComponent(path[1]) : "");
+    var id = attr(el, "action");
+    if (!share || !ACTION_ID.test(id)) { return ""; }
+    var href = "/p/" + encodeURIComponent(share) + "/actions/" + id;
+    var pairs = [];
+    if (path && path[2]) { pairs.push("v=" + path[2]); }
+    csv(attr(el, "results")).forEach(function (part) {
+      var cut = part.indexOf("=");
+      var alias = cut > 0 ? part.slice(0, cut).trim() : "";
+      var resultId = cut > 0 ? part.slice(cut + 1).trim() : "";
+      if (ALIAS.test(alias) && RESULT_ID.test(resultId) && pairs.length < 16) {
+        pairs.push("r." + alias + "=" + encodeURIComponent(resultId));
+      }
+    });
+    return pairs.length ? href + "?" + pairs.join("&") : href;
+  }
+
+  window.customElements.define("agnes-action", class extends HTMLElement {
+    connectedCallback() {
+      installStyle();
+      var self = this;
+      function draw() {
+        var href = actionHref(self);
+        if (!href) { return false; }
+        var link = node("a", "agnes-action-link", attr(self, "label") || "Open action");
+        link.href = href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        replace(self, link);
+        self.hidden = false;
+        return true;
+      }
+      if (draw()) { return; }
+      self.hidden = true;
+      function retry() { draw(); }
+      document.addEventListener("agnes:data", retry, { once: true });
+      document.addEventListener("DOMContentLoaded", retry, { once: true });
+      window.addEventListener("load", retry, { once: true });
     }
   });
 

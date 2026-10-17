@@ -31944,6 +31944,10 @@ export interface components {
         };
         /** ActionDeclaration */
         ActionDeclaration: {
+            /** Agent */
+            agent?: {
+                [key: string]: unknown;
+            } | null;
             /** Id */
             id: string;
             /** Inputs */
@@ -31952,11 +31956,19 @@ export interface components {
             };
             /** Label */
             label: string;
+            /** Runnable */
+            runnable?: boolean | null;
+            /** Template Current */
+            template_current?: boolean | null;
+            /** Tools */
+            tools?: components["schemas"]["PolicyTool"][] | null;
         };
         /** ActionRun */
         ActionRun: {
             /** Action Id */
             action_id: string;
+            /** Action Label */
+            action_label?: string | null;
             /** Agent */
             agent?: {
                 [key: string]: unknown;
@@ -48665,6 +48677,29 @@ export interface components {
             /** Sql */
             sql?: string | null;
         };
+        /** PolicyRule */
+        PolicyRule: {
+            /** Argument */
+            argument: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "fixed" | "allowed";
+            /** Values */
+            values: unknown[];
+        };
+        /** PolicyTool */
+        PolicyTool: {
+            /** Constraints */
+            constraints: components["schemas"]["PolicyRule"][];
+            /** Source */
+            source?: string | null;
+            /** Tool */
+            tool: string;
+            /** Tool Id */
+            tool_id: string;
+        };
         /**
          * PreferredLanguage
          * @description The caller's preferred language: `cs`, `en`, or null when not set.
@@ -48687,6 +48722,11 @@ export interface components {
         };
         /** PrepareBody */
         PrepareBody: {
+            /**
+             * Expected Version
+             * @description The version number the reader's page was rendered from; a different head is refused with 409.
+             */
+            expected_version?: number | null;
             /**
              * Results
              * @description Input alias to the id of a result you are looking at in the report; omitted aliases use the report's current numbers for that query.
@@ -83223,6 +83263,7 @@ export interface operations {
                 authorization?: string | null;
             };
             path: {
+                artifact_id: string;
                 run_id: string;
             };
             cookie?: never;
@@ -83270,6 +83311,7 @@ export interface operations {
                 authorization?: string | null;
             };
             path: {
+                artifact_id: string;
                 run_id: string;
             };
             cookie?: never;
@@ -83321,6 +83363,7 @@ export interface operations {
                 authorization?: string | null;
             };
             path: {
+                artifact_id: string;
                 run_id: string;
             };
             cookie?: never;
@@ -83371,7 +83414,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -83417,6 +83462,7 @@ export interface operations {
                 authorization?: string | null;
             };
             path: {
+                artifact_id: string;
                 action_id: string;
             };
             cookie?: never;
