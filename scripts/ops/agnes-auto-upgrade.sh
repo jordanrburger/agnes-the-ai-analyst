@@ -307,7 +307,11 @@ remove_superseded_images() {
     done
     for ref in "${configured_refs[@]}"; do
         [ -n "$ref" ] || continue
-        keep_ids+="$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true)"$'\n'
+        if id="$(docker image inspect -f '{{.Id}}' "$ref" 2>&1)"; then
+            keep_ids+="$id"$'\n'
+        else
+            case "$id" in *"No such image"*) ;; *) return 0 ;; esac
+        fi
         ref="$(_normalize_image_ref "$ref")"
         protected+="$ref"$'\n'
         id="$(_local_image_id "$ref")" || return 0
