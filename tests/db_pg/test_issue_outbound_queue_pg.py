@@ -432,7 +432,7 @@ def test_the_hold_lifts_once_the_screenshot_lands(state_backend, seeded_app_both
 def test_the_filing_grace_holds_a_new_report_and_keeps_a_backoff(state_backend, seeded_app_both):
     _pg_only(state_backend)
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
-    new = _file(c, token, title="new")
+    _file(c, token, title="new")
     old = _file(c, token, title="old")
     backed_off = _file(c, token, title="backed off")
     hour_ago = datetime.now(UTC) - timedelta(hours=1)
@@ -450,7 +450,6 @@ def test_the_filing_grace_holds_a_new_report_and_keeps_a_backoff(state_backend, 
     queued = _ids(_repo().list_pending_reports(cutover_at=since, limit=50, min_age_seconds=120))
 
     assert set(queued) == {old["id"], backed_off["id"]}
-    assert new["id"] not in queued
 
 
 def test_the_backoff_grows_but_never_past_its_cap(state_backend, seeded_app_both):

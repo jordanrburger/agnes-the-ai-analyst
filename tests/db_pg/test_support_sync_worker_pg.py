@@ -25,6 +25,7 @@ corruption:
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -615,22 +616,32 @@ def test_a_wedged_prefix_does_not_starve_newer_reports(state_backend, seeded_app
 
 
 @pytest.mark.pg_only
-def test_a_tick_leaves_a_new_report_to_the_immediate_send(state_backend, seeded_app_both, configured, monkeypatch):
+def test_a_tick_leaves_a_new_report_to_the_immediate_send(state_backend, seeded_app_both, monkeypatch, request):
+    import httpx
+
     import app.services.support_sender as sender
 
-    monkeypatch.setattr(sender, "post_file", lambda r: sender.SendResult(attempted=False))
-    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    filed: list[str] = []
 
-    sent: list[str] = []
-    monkeypatch.setattr(sender, "post_file", lambda r: sent.append(r["id"]) or sender.SendResult(external_id="SUP-7"))
+    def _tracker(request: httpx.Request) -> httpx.Response:
+        filed.append(json.loads(request.content)["issue"]["id"])
+        return httpx.Response(200, json={"ok": True, "issue_key": "SUP-7"})
+
+    client = httpx.Client(transport=httpx.MockTransport(_tracker))
+    request.addfinalizer(client.close)
+    monkeypatch.setattr(sender, "_client", lambda: client)
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", (datetime.now(UTC) - timedelta(days=7)).isoformat())
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
     _run()
 
-    assert sent == [], "the tick filed a report its immediate send may still be filing"
+    assert filed == [], "the tick filed a report its immediate send may still be filing"
 
     _make_due(row["id"])
     _run()
 
-    assert sent == [row["id"]]
+    assert filed == [row["id"]]
     assert _repo().get(row["id"])["external_key"] == "SUP-7"
 
 
