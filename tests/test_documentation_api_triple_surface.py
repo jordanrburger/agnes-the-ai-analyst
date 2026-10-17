@@ -932,8 +932,9 @@ _AGENT_POST_REASON = (
     "the running agent's own posting tool (`post_to_conversation`) — a "
     "sandbox-internal RPC reachable only by a live turn's own session-scoped "
     "credential, never a durable credential an analyst holds at a terminal, "
-    "so it has no CLI verb or MCP tool of its own; the person and agent come "
-    "from the session, never from the request"
+    "so it has no CLI verb; the same call is the `post_to_conversation` MCP "
+    "tool for session-bound callers (the embedded engine's sessions), and the "
+    "person and agent come from the session, never from the request"
 )
 _AGENT_SESSION_REASON = (
     "agent-as-API multi-turn sessions (agent-api V1b Task 4) — session "

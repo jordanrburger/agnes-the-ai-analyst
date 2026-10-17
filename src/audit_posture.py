@@ -2880,6 +2880,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "wallet_access_list": "wallet.access.read",
     "wallet_access_share": "wallet.access.share",
     "wallet_access_usage": "wallet.access.usage.read",
+    "post_to_conversation": "agent.thread.post",
     "apify_search_actors": "wallet.access.call",
     "apify_fetch_actor_details": "wallet.access.call",
     "apify_call_actor": "wallet.access.call",
