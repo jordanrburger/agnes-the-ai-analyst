@@ -498,6 +498,19 @@ full reference.
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
+| Conversation taxonomy match policy | `session_analysis.taxonomy.match_threshold` | `0.95` | `get_session_analysis_taxonomy_policy()` |
+
+Applies whenever clustering runs; no LLM calls. `match_threshold` (default
+`0.95`, clamped `0.5`-`1.0`) is the lowest centroid cosine at which a new
+cluster keeps an existing Conversation Topic; `retire_after_cold_refits`
+(default `2`, clamped `1`-`100`) is how many consecutive cold refits a Topic
+may go unmatched before it is retired. Both are editable in
+`/admin/server-config` and read on every fit. See
+[`session-analysis.md`](session-analysis.md#conversation-taxonomy-durable-topics)
+for the full reference.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
 | Recurring-failure issue reports (`None` = off) | `session_analysis.failure_issues.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
 
 Also needs `session_analysis.enabled` and Postgres. `min_conversations`
