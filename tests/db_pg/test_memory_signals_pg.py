@@ -310,7 +310,9 @@ def test_agent_signals_and_declines_are_invisible_to_the_organisation_but_a_prom
         repo.record_agent_signals(source="chat", thread_id="c1", conversation_end=T0, prompt_version=4, rows=[reread])
         == 0
     )
-    assert [r["user_id"] for r in repo.unconsumed_agent_signals(agent_id="agent_7", since=T0 - timedelta(days=1))] == [
+    assert [r["user_id"] for r in repo.unconsumed_agent_signals(
+        agent_id="agent_7", since=T0 - timedelta(days=1), reader=MemoryReader.agent_router("agent_7")
+    )] == [
         "u2"
     ]
     repo.record_agent_decline(agent_id="agent_7", content_hash="h-other")
