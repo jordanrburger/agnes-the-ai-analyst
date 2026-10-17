@@ -1325,6 +1325,7 @@ from tests.fixtures.analyst_bootstrap import (  # noqa: E402,F401
     test_pat_no_grants,
     web_session,
 )
+from tests.fixtures.chat_response_guard import chat_responses_keep_every_field  # noqa: F401
 
 
 @pytest.fixture
