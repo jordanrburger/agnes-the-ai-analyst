@@ -301,9 +301,10 @@ _snapshot_app_images() {
 }
 
 remove_superseded_images() {
-    local env_snapshot configured gc_targets in_use keep_ids protected ref id repo line img_ref img_id
+    local env_snapshot active_env configured gc_targets in_use keep_ids protected ref id repo line img_ref img_id
     local -a configured_refs gc_refs
     env_snapshot="$(cat /opt/agnes/.env 2>/dev/null)" || return 0
+    active_env="$(grep -v '^[[:space:]]*#' <<< "$env_snapshot" || true)"
     grep -qE '^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]+_IMAGE[[:space:]]*:' <<< "$env_snapshot" && return 0
     configured="$(_env_snapshot_values '[A-Z0-9_]+_IMAGE' <<< "$env_snapshot" \
       && _snapshot_app_images <<< "$env_snapshot")" || return 0
@@ -336,7 +337,7 @@ remove_superseded_images() {
             img_id="${line##* }"
             case "$img_ref" in *"<none>"*) continue ;; esac
             grep -qxF "$img_ref" <<< "$protected" && continue
-            grep -qF "$img_ref" <<< "$env_snapshot" && continue
+            grep -qF "$img_ref" <<< "$active_env" && continue
             grep -qxF "$img_id" <<< "$in_use" && continue
             grep -qxF "$img_id" <<< "$keep_ids" && continue
             [ "$(docker image inspect -f '{{len .RepoTags}}' "$img_id" 2>/dev/null)" = 1 ] || continue

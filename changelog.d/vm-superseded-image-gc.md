@@ -6,4 +6,7 @@
   engine bump. Before, only untagged images were removed, so each such change
   left 1.7–3.7 GB on the 30 GB boot disk. An image is removed by its ID and
   only while it has a single tag, so Docker itself refuses one a container
-  uses. Data-app runtime images and every other repository are never touched.
+  uses. Images in any other repository are never touched. A data-app runtime
+  or chat sandbox image set in `instance.yaml` or per app is protected only
+  while a container uses it, so keep those in their own repository (the
+  default).
