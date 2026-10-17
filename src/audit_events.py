@@ -1040,6 +1040,7 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent.allow_in_channels": AuditEvent(
         "agent.allow_in_channels", "mutation", "An agent's owner allowed or stopped allowing it in team channels."
+    ),
     "standing_instruction.add": AuditEvent(
         "standing_instruction.add", "mutation", "A person added a standing instruction for an agent."
     ),

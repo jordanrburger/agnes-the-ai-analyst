@@ -4178,6 +4178,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 500,
             "hint": "Most concrete data items (tables and collections) one channel scope may hold. Read on every call.",
+        },
+    },
     "standing_instructions": {
         "max_count": {
             "kind": "int",

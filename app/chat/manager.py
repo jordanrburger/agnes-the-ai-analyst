@@ -8380,6 +8380,8 @@ class ChatManager:
         from src.standing_instructions import resolver as standing_resolver
         from src.standing_instructions import settings as standing_settings
 
+        if live.channel_seat:
+            return None, None, ""
         if not standing_settings.enabled():
             told = live.standing_instructions_version
             if told in (None, "empty"):
