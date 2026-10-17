@@ -302,7 +302,7 @@ remove_superseded_images() {
     keep_ids=""
     protected=""
     for ref in "${configured_refs[@]}" "${gc_refs[@]}"; do
-        case "$ref" in *'$'*) return 0 ;; esac
+        case "$ref" in *'$'* | *'#'* | *[[:space:]]*) return 0 ;; esac
     done
     for ref in "${configured_refs[@]}"; do
         [ -n "$ref" ] || continue
