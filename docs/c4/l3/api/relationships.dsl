@@ -235,6 +235,7 @@ apiBuilders -> apiCatalog "Reads a candidate table's RBAC-checked columns for th
 
 apiBroker -> apiAgentAuthority "Binds the restricted principal to every brokered request" "in-process"
 apiBroker -> gwTurnHandoff "Reads the turn record; keyless upstream credentials" "in-process"
+apiBroker -> gwChatChannels "Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential" "in-process"
 apiBroker -> apiAppFactory "Replays agnes API and MCP calls in-process under a minted session token" "ASGI"
 apiBroker -> apiDataApps "Data-app control-plane replay" "in-process"
 apiBroker -> apiMcp "Relays the kai engine's MCP requests" "HTTP"

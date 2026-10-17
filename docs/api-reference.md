@@ -9554,6 +9554,54 @@ Covered by the path list:
 - /api/v1/agent-threads/{session_id}/read
 - /api/v1/agent-posts
 
+### `/api/v1/chat-channels` — Chat Channels
+
+A team keeps one conversation space with one shared agent. Behind the `chat_channels` switch (default off, and only effective with `agent_conversations` on; every channel route answers `404 {"code": "chat_channels_disabled"}` while it is off, and `501` on a DuckDB app-state instance). Every route needs a person's own credential with chat access: an agent token, a restricted session credential and a view-as session are refused. A caller who is not a member of a channel gets `404 channel_not_found` / `thread_not_found` / `turn_not_found`, whatever their role, admins included; admins manage channels through `/api/admin/chat-channels`, which never returns content; the admin session transcript tools do not show channel conversations.
+
+`POST /api/v1/chat-channels` — `{name, description?, agent, scope: [{type, id}]}` → `201` with the channel. `agent` is the slug or id of an agent the caller may run; `403 agent_not_allowed_in_channels` unless its owner allowed channels, `409 channel_agent_unavailable`. `scope` items are `data_package`, `table` or `collection`; they are expanded once into concrete tables and collections, which must all be reachable by the caller and by the agent (`422 member_lacks_scope`, `422 scope_item_not_in_agent_authority`, `422 scope_item_not_found`, `422 scope_too_large`) and may carry no row-level policy or per-document access (`422 scope_item_restricted`). The scope never changes afterwards. The caller becomes the owner.
+
+`GET /api/v1/chat-channels` — `{source: "server", data: [channel]}` for the channels the caller belongs to; `include_archived` adds archived ones.
+
+`GET /api/v1/chat-channels/{channel_id}` — one channel with its live `status`: `open`; `blocked` (a member no longer reaches part of the scope: the agent is paused for everyone and that member cannot read); `sealed` (a row-level policy or per-document access was added to a scope item: history is hidden from every member until the previous rule is restored); `agent_unavailable` (the agent was deleted, its owner is inactive or it stopped being allowed in channels); `archived`. Owners and managers also get `problems` (who lost what) and `sealed_items`; members get the status only.
+
+`PATCH /api/v1/chat-channels/{channel_id}` — `{name?, description?, archived?}` (owners and managers). `archived: true` is final: the channel becomes read-only and its running turn is cancelled; `archived: false` is `422 unarchive_not_supported`.
+
+`DELETE /api/v1/chat-channels/{channel_id}` — erases the channel, its threads, messages, the agent's seats and turns (owners only).
+
+`GET /api/v1/chat-channels/{channel_id}/members`, `POST` — `{email, role?}` adds one person (owners and managers; only owners add owners). The person must exist (`422 user_not_found`), hold chat access (`422 member_lacks_chat`) and reach every scope item now (`422 member_lacks_scope` names the items); `409 member_limit_reached` at `chat_channels.max_members`, `409 channel_sealed`, `409 channel_archived`.
+
+`PATCH /api/v1/chat-channels/{channel_id}/members/{member_user_id}` — `{role}` (owners only); `409 last_owner` when no owner would remain. `DELETE` on the same path removes a member, or lets the caller leave: access ends at once, past messages stay attributed and a running turn started by that person is cancelled; owners and managers remove others, only owners remove owners.
+
+`GET /api/v1/chat-channels/{channel_id}/scope` — the concrete tables and collections with the declared item each came from.
+
+`GET /api/v1/chat-channels/{channel_id}/threads`, `POST` — `{title}` → `201` (any member); `409 thread_limit_reached` at `chat_channels.max_open_threads`. `GET /api/v1/chat-channel-threads/{thread_id}` returns the thread with its running turn, if any; `PATCH` — `{title?, closed?}` renames, closes or reopens it (`409 turn_running` while the agent is answering).
+
+`GET /api/v1/chat-channel-threads/{thread_id}/messages` — `?after_seq=&limit=` (1 to 200) → `{source, data, has_more, next_after_seq}`. A member reads a thread only while they reach every scope item and the channel is not sealed (`409 channel_scope_not_shared`, `409 channel_sealed`); this is checked on every read. Messages are `person`, `agent` (the agent's answers) or `system` (typed notes `turn_failed:<code>`, `turn_cancelled:<code>`, `answer_withheld:<code>` that carry no content).
+
+`POST /api/v1/chat-channel-threads/{thread_id}/messages` — `{text, mention_agent?}` → `201 {message, turn}`. A message mentioning the channel's agent (`@<agent-slug>` in the text, or `mention_agent`) starts one turn when the poster is a member who may run the agent. There is no queue and nothing is streamed: the answer is stored as a later `agent` message once it is finished and has been checked against the current members. The message is stored whatever happens to the turn; refusals carry it as `detail.message`: `409 channel_thread_busy`, `403 mention_requires_agent_access`, `403 agent_not_allowed_in_channels`, `409 channel_scope_not_shared`, `409 channel_sealed`, `409 channel_agent_unavailable`, `429 concurrency_cap`, `503 chat_disabled` (a process without agent runtime). `422 message_too_long` at `chat_channels.message_max_chars`; `409 thread_closed`.
+
+`GET /api/v1/chat-channel-turns/{turn_id}` — `{id, thread_id, channel_id, kind, status, actor_user_id, refusal_code, created_at, ended_at}` with `status` `running`, `done`, `failed`, `cancelled` or `refused`; never any content. `POST /api/v1/chat-channel-turns/{turn_id}/stop` stops a running turn (its actor, owners and managers); nothing it produced is published.
+
+`PUT /api/v1/agents/{agent_slug}/allow-in-channels` — `{allowed}` (the agent's owner). Allowing permits use in shared context and on members' budgets; withdrawing cancels the agent's running channel turns at once and pauses every channel it sits in. `GET` on the same path returns `{agent_id, allowed, channel_count}`.
+
+Admin: `GET /api/admin/chat-channels` lists every channel without content, `POST /api/admin/chat-channels/{channel_id}/archive` archives one and `DELETE /api/admin/chat-channels/{channel_id}` erases one (admins).
+
+Covered by the path list:
+
+- /api/v1/chat-channels
+- /api/v1/chat-channels/{channel_id}
+- /api/v1/chat-channels/{channel_id}/members
+- /api/v1/chat-channels/{channel_id}/members/{member_user_id}
+- /api/v1/chat-channels/{channel_id}/scope
+- /api/v1/chat-channels/{channel_id}/threads
+- /api/v1/chat-channel-threads/{thread_id}
+- /api/v1/chat-channel-threads/{thread_id}/messages
+- /api/v1/chat-channel-turns/{turn_id}
+- /api/v1/chat-channel-turns/{turn_id}/stop
+- /api/v1/agents/{agent_slug}/allow-in-channels
+- /api/admin/chat-channels
+- /api/admin/chat-channels/{channel_id}
+- /api/admin/chat-channels/{channel_id}/archive
 ### `/api/v1/agents/{agent_id}/standing-instructions` — Standing instructions
 
 Lasting preferences a person gives an agent, kept per person and agent. Behind the `standing_instructions` switch (default off): every route below answers `409 {"code": "standing_instructions_disabled"}` while it is off, and `501` on a DuckDB app-state backend. The routes take the person's own credential (a signed-in session or a personal access token) and refuse every agent token, service token and sandbox credential (`403`). The path takes the agent's slug or id, resolved among the agents the caller can run (`404 agent_not_found` otherwise). Every route works on the caller's own instructions: another person's instruction id answers `404 instruction_not_found`, including to the agent's owner.

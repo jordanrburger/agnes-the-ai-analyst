@@ -72,6 +72,7 @@ def _row_to_session(row) -> ChatSession:
         thread_segment_token_base=int(row.get("thread_segment_token_base") or 0),
         thread_closed_at=row.get("thread_closed_at"),
         thread_created_by=row.get("thread_created_by"),
+        channel_thread_id=row.get("channel_thread_id"),
     )
 
 
@@ -874,6 +875,7 @@ class ChatSessionPgRepository:
                         # starve an older analyst session out of every
                         # sweep). Devin Review, #2736.
                         "AND profile IS NULL "
+                        "AND channel_thread_id IS NULL "
                         "AND lower(user_email) <> ALL(:system_emails) "
                         "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email "
                         "AND u.kind = :system_kind) "
@@ -948,6 +950,7 @@ class ChatSessionPgRepository:
             # still someone configuring an agent rather than a conversation
             # about their data, and it was being extracted and billed as one.
             "profile IS NULL",
+            "channel_thread_id IS NULL",
             "private_since IS NULL",
             "lower(user_email) <> ALL(:system_emails)",
             "NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email AND u.kind = :system_kind)",

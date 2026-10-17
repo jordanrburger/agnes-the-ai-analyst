@@ -82,6 +82,7 @@ from app.chat.message_parts import (
 )
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
+from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.record_sources import attach_record_sources, declares_records
@@ -1195,6 +1196,7 @@ class LiveSession:
     turn_first_token_observed: bool = False
     turn_model_start_seconds: float | None = None
     sp_links_user: bool = True
+    channel_seat: bool = False
 
     def __post_init__(self) -> None:
         if self.profile == ARTIFACT_COMPANION_SLUG:
@@ -2050,7 +2052,11 @@ class ChatManager:
         leaves no run — the same (degraded, not wrong) behaviour every chat
         turn had before this existed.
         """
-        if not agent_id or str(getattr(live.surface, "value", live.surface) or "") == Surface.API.value:
+        if (
+            not agent_id
+            or getattr(live, "channel_seat", False)
+            or str(getattr(live.surface, "value", live.surface) or "") == Surface.API.value
+        ):
             return
         live.turn_run = open_chat_run(
             agent_id=str(agent_id),
@@ -2917,6 +2923,35 @@ class ChatManager:
         except CoordinationUnavailable:
             pass
 
+    async def _sweep_channel_turns(self) -> None:
+        try:
+            from app.chat import channel_turns
+
+            await channel_turns.sweep_channel_turns(self)
+        except Exception:
+            logger.warning("channel turn sweep failed", exc_info=True)
+
+    def channel_workdir_ids(self) -> list[str]:
+        return self._workdir_mgr.channel_session_ids()
+
+    def purge_channel_workdir(self, chat_id: str) -> None:
+        self._workdir_mgr.purge_channel_session_dir(chat_id)
+
+    def channel_seat_ids(self) -> list[str]:
+        return [chat_id for chat_id, live in list(self._live.items()) if getattr(live, "channel_seat", False)]
+
+    async def _is_channel_seat_session(self, chat_id: str) -> bool:
+        live = self._live.get(chat_id)
+        if live is not None:
+            return getattr(live, "channel_seat", False)
+        session = await asyncio.to_thread(self._repo.get_session, chat_id)
+        return session is not None and bool(getattr(session, "channel_thread_id", None))
+
+    def _prepare_channel_session_dir(self, session: ChatSession) -> Path:
+        from app.chat.channel_turns import channel_claude_md
+
+        return self._workdir_mgr.prepare_channel_session_dir(session.id, channel_claude_md(session))
+
     async def create_session(
         self,
         *,
@@ -3357,6 +3392,10 @@ class ChatManager:
     def _cap_counted_ids(self, open_ids: set[str]) -> set[str]:
         active_ids = {chat_id for chat_id in open_ids if session_counts_toward_cap(chat_id, self._live.get(chat_id))}
         return active_ids | (self._resuming_chat_ids & open_ids)
+
+    def cap_counted_session_ids(self, user_email: str) -> set[str]:
+        open_ids, _ = self._open_session_ids(user_email)
+        return self._cap_counted_ids(open_ids)
 
     def active_count_for_user(self, user_email: str) -> int:
         """Public wrapper over the private cap predicate so callers
@@ -3858,6 +3897,8 @@ class ChatManager:
         ALREADY-live session).
         """
         async with self._get_session_lock(chat_id):
+            if not isinstance(ws, ChannelBufferSink) and await self._is_channel_seat_session(chat_id):
+                raise ChannelSeatRefused("channel_seat_not_attachable")
             live = await self._ensure_live_locked(chat_id)
             await self._seat_sink(live, ws, is_primary=is_primary)
 
@@ -4286,6 +4327,7 @@ class ChatManager:
         chat_id = session.id
         agent_row = self._load_agent_row(session.agent_id)
         companion: CompanionResolution | None = None
+        channel_seat = bool(getattr(session, "channel_thread_id", None))
         if session.is_co_session:
             parts = self._repo.get_session_participants(chat_id)
             emails = [p.user_email for p in parts if p.left_at is None]
@@ -4296,6 +4338,9 @@ class ChatManager:
         elif is_action_mode_session(session):
             emails = []
             session_dir = self._prepare_action_session_dir(session)
+        elif getattr(session, "channel_thread_id", None):
+            emails = []
+            session_dir = self._prepare_channel_session_dir(session)
         else:
             emails = []  # participant_emails is empty for single-user sessions
             self._workdir_mgr.ensure_user_workdir(session.user_email)
@@ -4386,7 +4431,7 @@ class ChatManager:
         # remote sandbox, so this must run first or the agent never sees
         # its memories. Never raises — see agent_profile.materialize_memories.
         narrowed_subject: Any = None
-        if agent_row is not None and not is_action_mode_session(session):
+        if agent_row is not None and not is_action_mode_session(session) and not channel_seat:
             if companion is None:
                 agent_profile.materialize_memories(
                     agent_row,
@@ -4414,18 +4459,19 @@ class ChatManager:
             session_decisions_text,
         )
 
-        check_files = await asyncio.to_thread(render_check_session_rules, session)
-        if check_files is not None:
-            self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, check_files)
-        record_session_memory_delivery(session)
-        if check_files is None and narrowed_subject is not _RULES_WITHHELD:
-            await asyncio.to_thread(
-                record_session_decision_delivery,
-                session,
-                narrowed_subject,
-                rendered=session_decisions_text(session_dir),
-            )
-        if agent_row is not None:
+        if not channel_seat:
+            check_files = await asyncio.to_thread(render_check_session_rules, session)
+            if check_files is not None:
+                self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, check_files)
+            record_session_memory_delivery(session)
+            if check_files is None and narrowed_subject is not _RULES_WITHHELD:
+                await asyncio.to_thread(
+                    record_session_decision_delivery,
+                    session,
+                    narrowed_subject,
+                    rendered=session_decisions_text(session_dir),
+                )
+        if agent_row is not None and not channel_seat:
             from src.standing_instructions import delivery as standing_delivery
 
             standing_version = await asyncio.to_thread(standing_delivery.materialize, session, session_dir)
@@ -4461,6 +4507,8 @@ class ChatManager:
                 # Track C7: from the row, never a default — see
                 # `_delegation_depth_of`.
                 delegation_depth=self._delegation_depth_of(session),
+                channel_seat=channel_seat,
+                sp_links_user=not channel_seat,
             )
             # TEAG-214 Devin finding: seed turn_id from persisted history so a
             # crash-respawn/post-restart spawn of an ALREADY-turned
@@ -4469,7 +4517,8 @@ class ChatManager:
             live.turn_id = self._last_turn_marker(chat_id)
             live.standing_instructions_version = standing_version
             live.tool_set_fingerprint = tool_fingerprint
-            await turn_record.on_spawn(live, session, materialized=True)
+            if not channel_seat:
+                await turn_record.on_spawn(live, session, materialized=True)
             await self._durable.adopt(live)
             self._live[chat_id] = live
             await self._claim_routing_lease(chat_id)
@@ -4760,6 +4809,8 @@ class ChatManager:
         underlying flags must NOT be cleared to fix that (``_partial_save``
         keys the interrupted-answer write on ``turn_in_flight``).
         """
+        if getattr(live, "channel_seat", False):
+            return
         try:
             resolved_state = state if state is not None else derive_state(live)
             resolved_outcome = None
@@ -5032,7 +5083,12 @@ class ChatManager:
             # runner back — reconnect or fresh spawn alike (B6). The live
             # stays PAUSED on refusal; nothing is destroyed or minted.
             await self._assert_companion_ok(session, stage="resume")
-            if session is None or not self._is_current_protocol(session) or self._action_resume_rejected(session):
+            if (
+                session is None
+                or not self._is_current_protocol(session)
+                or self._action_resume_rejected(session)
+                or getattr(session, "channel_thread_id", None)
+            ):
                 # Destroy the old (paused, billable) sandbox BEFORE respawning —
                 # _respawn_fresh overwrites sandbox_id via set_sandbox_ref, so
                 # without this the paused microVM is orphaned and leaks until its
@@ -5137,7 +5193,7 @@ class ChatManager:
         cancelled_run = await self._refuse_cancelled_respawn(session.id, sandbox_id=session.sandbox_id)
         if cancelled_run is not None:
             raise AgentRunCancelled(session.id, cancelled_run)
-        if self._action_resume_rejected(session):
+        if self._action_resume_rejected(session) or getattr(session, "channel_thread_id", None):
             await self._destroy_old_sandbox(session)
             self._repo.clear_sandbox_ref(session.id)
             return await self._spawn_live(session)
@@ -5423,6 +5479,9 @@ class ChatManager:
         elif is_action_mode_session(session):
             emails = []
             session_dir = self._prepare_action_session_dir(session)
+        elif getattr(session, "channel_thread_id", None):
+            emails = []
+            session_dir = self._prepare_channel_session_dir(session)
         else:
             emails = []
             self._workdir_mgr.ensure_user_workdir(session.user_email)
@@ -5444,12 +5503,15 @@ class ChatManager:
             # bound conversation keeps every per-turn gate.
             artifact_bound=is_artifact_bound(session),
             delegation_depth=self._delegation_depth_of(session),
+            channel_seat=bool(getattr(session, "channel_thread_id", None)),
+            sp_links_user=not getattr(session, "channel_thread_id", None),
         )
         # TEAG-214 Devin finding: see _spawn_live's identical line — a
         # takeover is by construction a session another gateway already had
         # live, so it is never genuinely "never turned".
         live.turn_id = self._last_turn_marker(chat_id)
-        await turn_record.on_spawn(live, session, materialized=False)
+        if not getattr(live, "channel_seat", False):
+            await turn_record.on_spawn(live, session, materialized=False)
         await self._durable.adopt(live)
         self._live[chat_id] = live
         await self._claim_routing_lease(chat_id)
@@ -5564,6 +5626,8 @@ class ChatManager:
         #2466). Slack cross-surface attach doesn't need this: it only ever
         joins a session already running for the primary surface.
         """
+        if await self._is_channel_seat_session(chat_id):
+            raise ChannelSeatRefused("channel_seat_not_attachable")
         if ensure_live:
             async with self._get_session_lock(chat_id):
                 live = await self._ensure_live_locked(chat_id)
@@ -5774,12 +5838,14 @@ class ChatManager:
         from app.auth.access import mint_co_session_jwt, mint_session_jwt
         from app.instance_config import get_instance_brand_short
 
-        if refresh_standing and getattr(session, "agent_id", None):
+        if refresh_standing and getattr(session, "agent_id", None) and not getattr(session, "channel_thread_id", None):
             from src.standing_instructions import delivery as standing_delivery
 
             await asyncio.to_thread(standing_delivery.materialize, session, session_dir)
 
-        if session.is_co_session:
+        if getattr(session, "channel_thread_id", None):
+            pass
+        elif session.is_co_session:
             # SR-5: NO seed fallback for co-sessions. A mint failure re-raises
             # and aborts the spawn — never inject a seed token (which carries no
             # co claims and could resolve to admin via the normal user path).
@@ -5926,6 +5992,9 @@ class ChatManager:
             require_enforcing_provider(self._provider)
             validate_action_session(session)
             env[ACTION_MODE_ENV] = "1"
+            env["AGNES_FOUNDATION_MCP"] = "0"
+            env.pop("AGNES_GIT_BROKER", None)
+        if getattr(session, "channel_thread_id", None):
             env["AGNES_FOUNDATION_MCP"] = "0"
             env.pop("AGNES_GIT_BROKER", None)
         argv = ["python3", "/work/runner.py", "--session-id", session.id]
@@ -6114,6 +6183,13 @@ class ChatManager:
             self._known_protocol_sessions.add(live.chat_id)
             return
         main = ticket_repo().mint(live.chat_id, "main")
+        if getattr(live, "channel_seat", False):
+            payload = json.dumps({"type": "ticket_push", "main": main}) + "\n"
+            async with live._stdin_lock:
+                live.handle.stdin.write(payload.encode("utf-8"))
+                await live.handle.stdin.drain()
+            self._known_protocol_sessions.add(live.chat_id)
+            return
         mcp = ticket_repo().mint(live.chat_id, "mcp")
         if is_action_mode_session(live):
             payload = json.dumps({"type": "ticket_push", "main": main, "mcp": mcp}) + "\n"
@@ -6909,6 +6985,8 @@ class ChatManager:
         so it is re-run once when it finishes. Deferrals collapse (a flag,
         not a queue), so a chatty session can never build a backlog.
         """
+        if getattr(live, "channel_seat", False):
+            return
         if self._shutting_down:
             # Nothing new once the drain is armed. Checked separately from the
             # closed-set below because `kill()` DISCARDS a session's flag as it
@@ -7267,6 +7345,8 @@ class ChatManager:
                 frame.setdefault("turn_id", executing)
             stamp_frame(live.chat_id, frame)
             for entry in list(live.sinks):
+                if getattr(live, "channel_seat", False) and not isinstance(entry.sink, ChannelBufferSink):
+                    continue
                 try:
                     await entry.sink.send_json(frame)
                 except Exception:
@@ -7274,7 +7354,8 @@ class ChatManager:
                     dead.append(entry)
         # wave-2F task 3, latency-fix note above: append AFTER the lock is
         # released — never raises (best-effort, see append_frame).
-        await append_frame(live.chat_id, frame)
+        if not getattr(live, "channel_seat", False):
+            await append_frame(live.chat_id, frame)
         for entry in dead:
             if entry in live.sinks:
                 live.sinks.remove(entry)
@@ -7942,7 +8023,12 @@ class ChatManager:
             raise
         if standing_session is not None:
             await self._apply_standing_command(
-                live, standing_session, new_turn_id, message_id, original_text, self._turn_actor_email(live, sender_email)
+                live,
+                standing_session,
+                new_turn_id,
+                message_id,
+                original_text,
+                self._turn_actor_email(live, sender_email),
             )
         live.turn_buffer.clear()
         live.live_activity = None
@@ -8223,13 +8309,21 @@ class ChatManager:
           :data:`~app.chat.runner.UNATTENDED` so the one-shot path keeps its
           fast, actionable deny instead of stalling for the full timeout.
         """
-        if live.surface != Surface.API.value and not self._only_programmatic_sinks(live):
+        if (
+            live.surface != Surface.API.value
+            and not getattr(live, "channel_seat", False)
+            and not self._only_programmatic_sinks(live)
+        ):
             return
         request_id = str(frame.get("request_id", ""))
         if not request_id or live.handle is None:
             return
         is_question = frame.get("type") == "question_request"
-        if not is_question and await self._auto_allow_if_approved(live, frame, request_id):
+        if (
+            not is_question
+            and not getattr(live, "channel_seat", False)
+            and await self._auto_allow_if_approved(live, frame, request_id)
+        ):
             return
         logger.info(
             "%s request %s on %s auto-resolved — agent-API session has no client that can answer",
@@ -8360,6 +8454,8 @@ class ChatManager:
         from src.standing_instructions import resolver as standing_resolver
         from src.standing_instructions import settings as standing_settings
 
+        if getattr(live, "channel_seat", False):
+            return None, None, ""
         if not standing_settings.enabled():
             told = live.standing_instructions_version
             if told in (None, "empty"):
@@ -9560,6 +9656,7 @@ class ChatManager:
             return
         await self._refuse_if_job_session_busy(chat_id, turn_id)
         await self._refuse_revoked_main_conversation(chat_id)
+        channel_seat = await self._guard_channel_delivery(chat_id, turn_id, sender_email)
         await self.renew_conversation_segment(chat_id)
         live = self._live.get(chat_id)
         if live is not None:
@@ -9631,6 +9728,9 @@ class ChatManager:
             raise SessionNotFound(chat_id)
         # SR-10: key all per-user budget/rate checks on the actual SENDER,
         # not the session owner — each co-driver has their own daily/rate window.
+        if channel_seat:
+            live.channel_seat = True
+            live.user_email = str(sender_email)
         sender = sender_email or live.user_email
         await self._enforce_sender_limits(sender, chat_id, live, text=text)
         # TEAG-214 Devin finding ("Idle turns bypass concurrency cap"): the
@@ -9761,6 +9861,15 @@ class ChatManager:
         finally:
             if reserved:
                 self._release_resume_reservation(chat_id)
+
+    async def _guard_channel_delivery(self, chat_id: str, turn_id: str | None, sender_email: str | None) -> bool:
+        session = await asyncio.to_thread(self._repo.get_session, chat_id)
+        if session is None or not getattr(session, "channel_thread_id", None):
+            return False
+        from app.chat import channel_turns
+
+        await asyncio.to_thread(channel_turns.assert_deliverable, session, turn_id, sender_email)
+        return True
 
     async def poll_busy_claim(self, chat_id: str, client_msg_id: str | None) -> str:
         """How a submit id another producer held (``UserMessageClaimBusy``)
@@ -10399,6 +10508,9 @@ class ChatManager:
         cut from the user's own message instead. The task itself is
         appended to ``live.tasks`` so :meth:`kill` cancels it on shutdown.
         """
+        if getattr(live, "channel_seat", False):
+            live.auto_title_started = True
+            return
         session = self._repo.get_session(live.chat_id)
         if session is None or session.title:
             # Either it already has a title (user-supplied at create
@@ -10921,6 +11033,7 @@ class ChatManager:
         now_mono = time.monotonic()
 
         await self._renew_routing_leases()
+        await self._sweep_channel_turns()
 
         to_pause: list[str] = []
         to_kill: list[tuple[str, str]] = []

@@ -522,6 +522,8 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
         session = chat_session_repo().get_session(chat_id)
         if session is None:
             return None
+        if getattr(session, "channel_thread_id", None):
+            return None
         owner = users_repo().get_by_email(session.user_email)
         if not owner:
             return None
@@ -836,6 +838,8 @@ def ensure_chat_transcript_current(chat_id: str) -> ChatTranscriptFreshness:
     # flag cannot change, and answering `export_disabled` for it would hand
     # the admin a remedy -- "turn it on" -- that does nothing. The lookup is
     # a read; nothing below writes until both gates have passed.
+    if getattr(session, "channel_thread_id", None):
+        return freshness
     try:
         owner = users_repo().get_by_email(session.user_email)
     except Exception:
