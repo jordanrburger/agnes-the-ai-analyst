@@ -6313,11 +6313,27 @@ function _agentPanelReady() {
 
 function _openAgentPanel(agentId, fallbackHref) {
   if (!agentId) return;
-  if (!_agentPanelReady()) {
-    window.location.assign(fallbackHref || `/agents?open=${encodeURIComponent(agentId)}`);
+  const send = () => document.dispatchEvent(new CustomEvent("agnes:agent-panel-open", { detail: { agentId } }));
+  const fallBack = () => window.location.assign(fallbackHref || `/agents?open=${encodeURIComponent(agentId)}`);
+  if (_agentPanelReady()) {
+    send();
     return;
   }
-  document.dispatchEvent(new CustomEvent("agnes:agent-panel-open", { detail: { agentId } }));
+  if (!document.querySelector(AGENT_PANEL_ISLAND) || !document.querySelector('script[src*="agent-panel"]')) {
+    fallBack();
+    return;
+  }
+  let waited = 0;
+  const timer = setInterval(() => {
+    waited += 100;
+    if (_agentPanelReady()) {
+      clearInterval(timer);
+      send();
+    } else if (waited >= 3000) {
+      clearInterval(timer);
+      fallBack();
+    }
+  }, 100);
 }
 
 function _paintAgentPanelOpener(badge, meta) {
