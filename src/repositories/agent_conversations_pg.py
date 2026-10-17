@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -12,8 +13,12 @@ from src.repositories.chat_messages_pg import _decode_json_column, insert_messag
 from src.repositories.chat_sessions_pg import _row_to_session
 
 MAIN_THREAD = "main"
+TOPIC_THREAD = "topic"
 POST_KEY_PREFIX = "personal_agent"
+AGENT_POST_KEY_PREFIX = "agent_post:"
+POST_KEY_PREFIXES = (POST_KEY_PREFIX, AGENT_POST_KEY_PREFIX)
 UNSEEN_POSTS_LIMIT = 10
+TITLE_MAX_CHARS = 120
 
 _MESSAGE_COLUMNS = (
     "id, session_id, role, content, tool_calls, parts, tokens_in, tokens_out, "
@@ -27,6 +32,49 @@ class AgentPost:
     message: ChatMessage
     created: bool
     seq: int
+
+
+@dataclass(frozen=True)
+class ThreadPostResult:
+    session_id: str
+    message_id: str
+    seq: int
+    replayed: bool
+    topic_created: bool
+    thread: ChatSession
+
+
+class TopicLimitReached(Exception):
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"open topic limit reached: {limit}")
+        self.limit = limit
+
+
+class TopicClosed(Exception):
+    pass
+
+
+class TopicNotFound(LookupError):
+    pass
+
+
+class TurnRunning(Exception):
+    pass
+
+
+class OperationKeyConflict(Exception):
+    pass
+
+
+class PostRateLimited(Exception):
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"post limit reached: {limit}")
+        self.limit = limit
+
+
+class OwnThread(Exception):
+    pass
+
 
 
 def _to_message(r) -> ChatMessage:
@@ -125,7 +173,7 @@ class AgentConversationPgRepository:
                 sa.text(
                     "UPDATE chat_sessions SET thread_segment_started_at = :now, "
                     "thread_segment_token_base = :base "
-                    "WHERE id = :id AND agent_thread = 'main'"
+                    "WHERE id = :id AND agent_thread IS NOT NULL"
                 ),
                 {"now": datetime.now(UTC), "base": int(token_base), "id": session_id},
             )
@@ -134,7 +182,7 @@ class AgentConversationPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE chat_sessions SET thread_segment_started_at = NULL WHERE id = :id AND agent_thread = 'main'"
+                    "UPDATE chat_sessions SET thread_segment_started_at = NULL WHERE id = :id AND agent_thread IS NOT NULL"
                 ),
                 {"id": session_id},
             )
@@ -145,7 +193,7 @@ class AgentConversationPgRepository:
                 sa.text(
                     "UPDATE chat_sessions SET thread_read_seq = "
                     "GREATEST(thread_read_seq, LEAST(:seq, thread_agent_post_seq)) "
-                    "WHERE id = :id AND agent_thread = 'main' RETURNING thread_read_seq"
+                    "WHERE id = :id AND agent_thread IS NOT NULL RETURNING thread_read_seq"
                 ),
                 {"seq": max(int(seq), 0), "id": session_id},
             ).first()
@@ -155,12 +203,12 @@ class AgentConversationPgRepository:
         row = conn.execute(
             sa.text(
                 "UPDATE chat_sessions SET thread_agent_post_seq = thread_agent_post_seq + 1 "
-                "WHERE id = :id AND agent_thread = 'main' RETURNING thread_agent_post_seq"
+                "WHERE id = :id AND agent_thread IS NOT NULL RETURNING thread_agent_post_seq"
             ),
             {"id": session_id},
         ).first()
         if row is None:
-            raise LookupError(f"not a main conversation: {session_id}")
+            raise LookupError(f"not an agent thread: {session_id}")
         return int(row[0])
 
     def append_agent_post(
@@ -176,12 +224,15 @@ class AgentConversationPgRepository:
     ) -> AgentPost:
         locked = conn.execute(
             sa.text(
-                "SELECT thread_agent_post_seq FROM chat_sessions WHERE id = :id AND agent_thread = 'main' FOR UPDATE"
+                "SELECT thread_agent_post_seq, thread_closed_at FROM chat_sessions "
+                "WHERE id = :id AND agent_thread IS NOT NULL FOR UPDATE"
             ),
             {"id": session_id},
         ).first()
         if locked is None:
-            raise LookupError(f"not a main conversation: {session_id}")
+            raise LookupError(f"not an agent thread: {session_id}")
+        if locked[1] is not None:
+            raise TopicClosed(session_id)
         existing = (
             conn.execute(
                 sa.text(
@@ -246,12 +297,18 @@ class AgentConversationPgRepository:
                 conn.execute(
                     sa.text(
                         f"SELECT {_MESSAGE_COLUMNS} FROM chat_messages m WHERE m.session_id = :id "
-                        "AND starts_with(m.client_msg_id, :prefix) AND (m.created_at, m.id) > ("
+                        "AND (starts_with(m.client_msg_id, :prefix_main) OR starts_with(m.client_msg_id, :prefix_topic)) "
+                        "AND (m.created_at, m.id) > ("
                         "SELECT COALESCE(thread_posts_consumed_at, '-infinity'::timestamptz), "
                         "COALESCE(thread_posts_consumed_id, '') FROM chat_sessions WHERE id = :id) "
                         "ORDER BY m.created_at ASC, m.id ASC LIMIT :limit"
                     ),
-                    {"id": session_id, "prefix": POST_KEY_PREFIX, "limit": int(limit)},
+                    {
+                        "id": session_id,
+                        "prefix_main": POST_KEY_PREFIXES[0],
+                        "prefix_topic": POST_KEY_PREFIXES[1],
+                        "limit": int(limit),
+                    },
                 )
                 .mappings()
                 .all()
@@ -263,7 +320,7 @@ class AgentConversationPgRepository:
             conn.execute(
                 sa.text(
                     "UPDATE chat_sessions SET thread_posts_consumed_at = :at, thread_posts_consumed_id = :mid "
-                    "WHERE id = :id AND agent_thread = 'main' AND "
+                    "WHERE id = :id AND agent_thread IS NOT NULL AND "
                     "(:at, :mid) > (COALESCE(thread_posts_consumed_at, '-infinity'::timestamptz), "
                     "COALESCE(thread_posts_consumed_id, ''))"
                 ),
@@ -275,7 +332,7 @@ class AgentConversationPgRepository:
             conn.execute(
                 sa.text(
                     "UPDATE chat_sessions SET thread_agent_post_seq = thread_agent_post_seq + 1 "
-                    "WHERE id = :id AND agent_thread = 'main'"
+                    "WHERE id = :id AND agent_thread IS NOT NULL"
                 ),
                 {"id": session_id},
             )
@@ -312,3 +369,354 @@ class AgentConversationPgRepository:
         page = [_to_message(r) for r in rows[:limit]]
         page.reverse()
         return page, has_more
+
+    @staticmethod
+    def _lock_pair(conn: Connection, user_email: str, agent_id: str) -> None:
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"agent_threads:{user_email}|{agent_id}"},
+        )
+
+    @staticmethod
+    def _fetch_session(conn: Connection, session_id: str, *, lock: bool = False) -> ChatSession | None:
+        row = (
+            conn.execute(
+                sa.text(
+                    "SELECT * FROM chat_sessions WHERE id = :id AND agent_thread IS NOT NULL"
+                    + (" FOR UPDATE" if lock else "")
+                ),
+                {"id": session_id},
+            )
+            .mappings()
+            .first()
+        )
+        return _row_to_session(row) if row else None
+
+    def get_thread(self, session_id: str) -> ChatSession | None:
+        with self._engine.connect() as conn:
+            return self._fetch_session(conn, session_id)
+
+    def get_topic(self, user_email: str, agent_id: str, topic_id: str) -> ChatSession | None:
+        thread = self.get_thread(topic_id)
+        if (
+            thread is None
+            or thread.agent_thread != TOPIC_THREAD
+            or thread.user_email != user_email
+            or thread.agent_id != agent_id
+        ):
+            return None
+        return thread
+
+    @staticmethod
+    def _count_open_topics(conn: Connection, user_email: str, agent_id: str, *, exclude: str | None = None) -> int:
+        return int(
+            conn.execute(
+                sa.text(
+                    "SELECT COUNT(*) FROM chat_sessions WHERE user_email = :user_email AND agent_id = :agent_id "
+                    "AND agent_thread = 'topic' AND thread_closed_at IS NULL AND id IS DISTINCT FROM :exclude"
+                ),
+                {"user_email": user_email, "agent_id": agent_id, "exclude": exclude},
+            ).scalar()
+            or 0
+        )
+
+    @staticmethod
+    def _ensure_main_on(conn: Connection, session_id: str, user_email: str, agent_id: str) -> ChatSession:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_sessions "
+                "(id, user_email, surface, started_at, message_count, archived, agent_id, "
+                "delegation_depth, agent_thread, thread_segment_started_at) "
+                "VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'main', :now) "
+                "ON CONFLICT (user_email, agent_id) WHERE agent_thread = 'main' DO NOTHING"
+            ),
+            {
+                "id": session_id,
+                "user_email": user_email,
+                "surface": Surface.WEB.value,
+                "now": datetime.now(UTC),
+                "agent_id": agent_id,
+            },
+        )
+        row = (
+            conn.execute(
+                sa.text(
+                    "SELECT * FROM chat_sessions WHERE user_email = :user_email AND agent_id = :agent_id "
+                    "AND agent_thread = 'main'"
+                ),
+                {"user_email": user_email, "agent_id": agent_id},
+            )
+            .mappings()
+            .one()
+        )
+        return _row_to_session(row)
+
+    def _create_topic_on(
+        self,
+        conn: Connection,
+        *,
+        session_id: str,
+        main_session_id: str,
+        user_email: str,
+        agent_id: str,
+        title: str,
+        created_by: str,
+        limit: int,
+    ) -> ChatSession:
+        if self._count_open_topics(conn, user_email, agent_id) >= limit:
+            raise TopicLimitReached(limit)
+        self._ensure_main_on(conn, main_session_id, user_email, agent_id)
+        now = datetime.now(UTC)
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_sessions "
+                "(id, user_email, surface, started_at, message_count, archived, agent_id, delegation_depth, "
+                "agent_thread, thread_segment_started_at, title, thread_created_by) "
+                "VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'topic', :now, :title, :created_by)"
+            ),
+            {
+                "id": session_id,
+                "user_email": user_email,
+                "surface": Surface.WEB.value,
+                "now": now,
+                "agent_id": agent_id,
+                "title": title[:TITLE_MAX_CHARS],
+                "created_by": created_by,
+            },
+        )
+        topic = self._fetch_session(conn, session_id)
+        assert topic is not None
+        return topic
+
+    def create_topic(
+        self,
+        *,
+        session_id: str,
+        main_session_id: str,
+        user_email: str,
+        agent_id: str,
+        title: str,
+        created_by: str,
+        limit: int,
+    ) -> ChatSession:
+        with self._engine.begin() as conn:
+            self._lock_pair(conn, user_email, agent_id)
+            return self._create_topic_on(
+                conn,
+                session_id=session_id,
+                main_session_id=main_session_id,
+                user_email=user_email,
+                agent_id=agent_id,
+                title=title,
+                created_by=created_by,
+                limit=limit,
+            )
+
+    def rename_topic(self, session_id: str, title: str) -> ChatSession | None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE chat_sessions SET title = :title WHERE id = :id AND agent_thread = 'topic'"),
+                {"title": title[:TITLE_MAX_CHARS], "id": session_id},
+            )
+            return self._fetch_session(conn, session_id)
+
+    def close_topic(self, session_id: str, *, turn_in_flight: Callable[[], bool]) -> ChatSession:
+        with self._engine.begin() as conn:
+            topic = self._fetch_session(conn, session_id, lock=True)
+            if topic is None or topic.agent_thread != TOPIC_THREAD:
+                raise TopicNotFound(session_id)
+            if topic.thread_closed_at is not None:
+                return topic
+            if turn_in_flight():
+                raise TurnRunning(session_id)
+            conn.execute(
+                sa.text("UPDATE chat_sessions SET thread_closed_at = :now WHERE id = :id"),
+                {"now": datetime.now(UTC), "id": session_id},
+            )
+            closed = self._fetch_session(conn, session_id)
+            assert closed is not None
+            return closed
+
+    def reopen_topic(self, session_id: str, *, limit: int) -> ChatSession:
+        with self._engine.begin() as conn:
+            probe = self._fetch_session(conn, session_id)
+            if probe is None or probe.agent_thread != TOPIC_THREAD:
+                raise TopicNotFound(session_id)
+            self._lock_pair(conn, probe.user_email, probe.agent_id)
+            topic = self._fetch_session(conn, session_id, lock=True)
+            assert topic is not None
+            if topic.thread_closed_at is None:
+                return topic
+            if self._count_open_topics(conn, topic.user_email, topic.agent_id, exclude=session_id) >= limit:
+                raise TopicLimitReached(limit)
+            conn.execute(
+                sa.text("UPDATE chat_sessions SET thread_closed_at = NULL, archived = FALSE WHERE id = :id"),
+                {"id": session_id},
+            )
+            reopened = self._fetch_session(conn, session_id)
+            assert reopened is not None
+            return reopened
+
+    def list_threads(
+        self, user_email: str, agent_id: str, *, include_closed: bool, limit: int = 200
+    ) -> list[ChatSession]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions WHERE user_email = :user_email AND agent_id = :agent_id "
+                        "AND agent_thread IS NOT NULL AND (:include_closed OR thread_closed_at IS NULL) "
+                        "ORDER BY (agent_thread = 'main') DESC, COALESCE(last_message_at, started_at) DESC, id DESC "
+                        "LIMIT :limit"
+                    ),
+                    {
+                        "user_email": user_email,
+                        "agent_id": agent_id,
+                        "include_closed": include_closed,
+                        "limit": int(limit),
+                    },
+                )
+                .mappings()
+                .all()
+            )
+        return [_row_to_session(r) for r in rows]
+
+    def list_open_topics_for_user(self, user_email: str) -> list[ChatSession]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions WHERE user_email = :user_email AND agent_thread = 'topic' "
+                        "AND thread_closed_at IS NULL "
+                        "ORDER BY COALESCE(last_message_at, started_at) DESC, id DESC"
+                    ),
+                    {"user_email": user_email},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row_to_session(r) for r in rows]
+
+    def latest_user_turn(self, session_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT COALESCE(turn_id, id) FROM chat_messages WHERE session_id = :sid AND role = 'user' "
+                    "ORDER BY created_at DESC, id DESC LIMIT 1"
+                ),
+                {"sid": session_id},
+            ).first()
+        return str(row[0]) if row else None
+
+    def post_to_thread(
+        self,
+        *,
+        producer_id: str,
+        operation_key: str,
+        fingerprint: str,
+        from_session_id: str,
+        user_email: str,
+        agent_id: str,
+        content: str,
+        topic_id: str | None,
+        new_topic_title: str | None,
+        new_session_id: str,
+        new_main_session_id: str,
+        topic_limit: int,
+        max_posts_per_run: int,
+    ) -> ThreadPostResult:
+        producer_key = f"{producer_id}:{operation_key}"
+        with self._engine.begin() as conn:
+            self._lock_pair(conn, user_email, agent_id)
+            receipt = (
+                conn.execute(
+                    sa.text(
+                        "SELECT session_id, fingerprint, message_id, seq FROM agent_thread_post_receipts "
+                        "WHERE producer_key = :key"
+                    ),
+                    {"key": producer_key},
+                )
+                .mappings()
+                .first()
+            )
+            if receipt is not None:
+                if receipt["fingerprint"] != fingerprint:
+                    raise OperationKeyConflict(operation_key)
+                thread = self._fetch_session(conn, receipt["session_id"])
+                if thread is None:
+                    raise TopicNotFound(receipt["session_id"])
+                return ThreadPostResult(
+                    session_id=thread.id,
+                    message_id=receipt["message_id"],
+                    seq=int(receipt["seq"]),
+                    replayed=True,
+                    topic_created=False,
+                    thread=thread,
+                )
+            posted = int(
+                conn.execute(
+                    sa.text("SELECT COUNT(*) FROM agent_thread_post_receipts WHERE producer_id = :pid"),
+                    {"pid": producer_id},
+                ).scalar()
+                or 0
+            )
+            if posted >= max_posts_per_run:
+                raise PostRateLimited(max_posts_per_run)
+            topic_created = False
+            if topic_id is not None:
+                destination = self._fetch_session(conn, topic_id, lock=True)
+                if (
+                    destination is None
+                    or destination.agent_thread != TOPIC_THREAD
+                    or destination.user_email != user_email
+                    or destination.agent_id != agent_id
+                ):
+                    raise TopicNotFound(topic_id)
+            elif new_topic_title is not None:
+                destination = self._create_topic_on(
+                    conn,
+                    session_id=new_session_id,
+                    main_session_id=new_main_session_id,
+                    user_email=user_email,
+                    agent_id=agent_id,
+                    title=new_topic_title,
+                    created_by="agent",
+                    limit=topic_limit,
+                )
+                topic_created = True
+            else:
+                destination = self._ensure_main_on(conn, new_session_id, user_email, agent_id)
+            if destination.id == from_session_id:
+                raise OwnThread(destination.id)
+            post = self.append_agent_post(
+                conn,
+                session_id=destination.id,
+                content=content,
+                client_msg_id=f"{AGENT_POST_KEY_PREFIX}{producer_key}",
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_thread_post_receipts "
+                    "(producer_key, producer_id, session_id, fingerprint, message_id, seq, created_at) "
+                    "VALUES (:key, :pid, :sid, :fp, :mid, :seq, :now)"
+                ),
+                {
+                    "key": producer_key,
+                    "pid": producer_id,
+                    "sid": destination.id,
+                    "fp": fingerprint,
+                    "mid": post.message.id,
+                    "seq": post.seq,
+                    "now": datetime.now(UTC),
+                },
+            )
+            thread = self._fetch_session(conn, destination.id)
+            assert thread is not None
+            return ThreadPostResult(
+                session_id=destination.id,
+                message_id=post.message.id,
+                seq=post.seq,
+                replayed=False,
+                topic_created=topic_created,
+                thread=thread,
+            )

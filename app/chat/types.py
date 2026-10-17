@@ -115,6 +115,8 @@ class ChatSession:
     thread_read_seq: int = 0
     thread_segment_started_at: datetime | None = None
     thread_segment_token_base: int = 0
+    thread_closed_at: datetime | None = None
+    thread_created_by: str | None = None
 
 
 @dataclass
