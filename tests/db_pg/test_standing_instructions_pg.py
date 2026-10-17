@@ -873,3 +873,37 @@ def test_undoing_a_removal_made_by_the_legacy_sync_is_the_persons_decision(perso
 
     assert [row["text"] for row in service.list_for(personal.agent_id, personal.user_id)] == ["Tell me about pricing"]
     assert [row["text"] for row in service.list_for(personal.agent_id, personal.user_id)] == ["Tell me about pricing"]
+
+
+def test_undoing_a_web_edit_of_a_migrated_rule_keeps_its_lineage(personal, monkeypatch):
+    from app import switches
+    from src.repositories import personal_agent_rules_repo
+    from src.standing_instructions import service
+
+    real = switches.switch_value
+
+    def switch(value):
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: value if name == "standing_instructions" else real(name)
+        )
+
+    switch(False)
+    rule = _legacy_rule(personal.user_id, "Tell me about pricing")
+    switch(True)
+    migrated = service.list_for(personal.agent_id, personal.user_id)[0]
+    edited = service.edit(personal.agent_id, personal.user_id, migrated["id"], "Pricing, in bullets", source="web")
+    service.undo(personal.agent_id, personal.user_id, edited["revision_id"])
+    assert service.list_for(personal.agent_id, personal.user_id)[0]["text"] == "Tell me about pricing"
+
+    switch(False)
+    rules = personal_agent_rules_repo()
+    removal = rules.propose_removal(
+        rule_id=f"par_{uuid.uuid4().hex}",
+        user_id=personal.user_id,
+        target_id=rule["id"],
+        source_message_id="msg",
+        max_pending=20,
+    )
+    rules.confirm(personal.user_id, removal["id"], 100000)
+    switch(True)
+    assert service.list_for(personal.agent_id, personal.user_id) == []
