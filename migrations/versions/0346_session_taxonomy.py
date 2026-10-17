@@ -1,7 +1,7 @@
 """session analysis: durable taxonomy nodes, events and conversation paths
 
-Revision ID: 0345_session_taxonomy
-Revises: 0344_company_decision_usage
+Revision ID: 0346_session_taxonomy
+Revises: 0345_chat_channels
 Create Date: 2026-10-15
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0345_session_taxonomy"
-down_revision: str | Sequence[str] | None = "0344_company_decision_usage"
+revision: str = "0346_session_taxonomy"
+down_revision: str | Sequence[str] | None = "0345_chat_channels"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

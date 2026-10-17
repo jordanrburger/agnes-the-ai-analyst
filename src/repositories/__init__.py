@@ -254,6 +254,7 @@ __all__ = [
     "llm_calls_repo",
     "chat_message_feedback_repo",
     "agent_conversation_repo",
+    "chat_channel_repo",
     "web_journeys_repo",
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
@@ -889,6 +890,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_conversation": {
         PG: ("src.repositories.agent_conversations_pg", "AgentConversationPgRepository"),
+    },
+    "chat_channel": {
+        PG: ("src.repositories.chat_channels_pg", "ChatChannelsPgRepository"),
     },
     # Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY,
     # same reasoning as llm_calls above. The ingest route's PG gate
@@ -1897,6 +1901,10 @@ def chat_message_feedback_repo() -> Any:
 
 def agent_conversation_repo() -> Any:
     return _build("agent_conversation")
+
+
+def chat_channel_repo() -> Any:
+    return _build("chat_channel")
 
 
 # Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY, same

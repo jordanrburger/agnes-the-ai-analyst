@@ -456,6 +456,7 @@ require_admin, require_resource_access and can_access over user_groups and resou
   - ← `apiContentSystems` Content systems — Checks a Store content system is visible to the viewer [in-process]
   - ← `apiLibraryModels` Library read models — Classifies the caller and checks grants [in-process]
   - ← `apiWeb` Web pages — Page gating [in-process]
+  - ← `gwChatChannels` Chat Channels — Chat access and the package-aware reach of every member [in-process]
   - ← `gwGrounding` Answer grounding and suggestions — Checks RBAC before linking a document [in-process]
 
 ##### Grant resolution — `apiGrants`
@@ -991,6 +992,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Binds the restricted principal to every brokered request [in-process]
   - → `gwTurnHandoff` Turn handoff and model credentials — Reads the turn record; keyless upstream credentials [in-process]
+  - → `gwChatChannels` Chat Channels — Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential [in-process]
   - → `apiAppFactory` App factory and process roles — Replays agnes API and MCP calls in-process under a minted session token [ASGI]
   - → `apiDataApps` Hosted data apps — Data-app control-plane replay [in-process]
   - → `apiMcp` MCP server — Relays the kai engine's MCP requests [HTTP]
@@ -1025,6 +1027,7 @@ An agent's effective authority per resource type from its agent_scope rows, each
   - ← `apiAgentsApi` Agent profiles API — Owner grants intersected with the declared scope; trigger verification [in-process]
   - ← `apiBroker` Secret broker — Binds the restricted principal to every brokered request [in-process]
   - ← `apiMarketplaceServer` Aggregated marketplace server — Narrows an agent caller to its scope [in-process]
+  - ← `gwChatChannels` Chat Channels — The channel agent's own resolved authority [in-process]
 
 ##### MCP server — `apiMcp`
 
@@ -1816,11 +1819,26 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - ← `apiSessionPipeline` Session pipeline — Exports stale web-chat sessions to JSONL transcripts [in-process]
   - ← `gwChatApi` Chat API — Starts sessions, sends turns, streams frames [in-process]
   - ← `gwAgentSessions` Agent sessions API — create_session, turns, cancel and handle_delegation [in-process]
+  - ← `gwChatChannels` Chat Channels — Spawns a thread's seat and runs one turn through a buffering sink [in-process]
   - ← `gwAgentRuns` Agent runs — Attaches headless and streaming sinks for one turn [in-process]
   - ← `gwSlackBot` Slack bot — Runs a direct message or mention as a chat turn [in-process]
   - ← `wkRuntime` Job runtime — agent_response runs a turn on the live ChatManager [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Runs the agent turn on the live ChatManager [in-process]
   - ← `wkMemoryChecks` Corporate memory checks — Runs each check attempt as a headless one-shot turn on the live ChatManager [in-process]
+
+##### Chat Channels — `gwChatChannels`
+
+*Component · FastAPI, Python*
+
+Team conversations with one shared agent, behind the chat_channels switch: channels, members, a fixed Channel Scope expanded once into concrete tables and collections, lasting threads and messages under /api/v1/chat-channels, and one buffered agent turn per thread. A turn runs the channel's agent in a per-thread seat, a chat session no person owns, through ChatManager under a ChannelPrincipal: the agent's own authority narrowed to the scope items every current member reaches, rebuilt from the database on every request and allowed only the read-only query, catalog and documentation routes. The answer is published once, in one transaction, after membership, reach, policy state and the turn's fence are checked again; a turn that stops qualifying is cancelled, its sandbox killed and its credential stops resolving. On the kai-agent engine a seat gets a narrow tool surface instead of the full MCP app: the host answers its tool calls itself with the read-only query, catalog, schema, sample, metrics, documentation and collection tools, each replayed through the same allowlisted routes, and a workspace of one CLAUDE.md. Seats are left out of exports, session analysis, run history and every per-person list.
+
+- Uses:
+  - → `gwChatManager` ChatManager — Spawns a thread's seat and runs one turn through a buffering sink [in-process]
+  - → `appState` App state — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
+  - → `apiAccess` Access gates — Chat access and the package-aware reach of every member [in-process]
+  - → `apiAgentAuthority` Agent authority and runs — The channel agent's own resolved authority [in-process]
+- Used by:
+  - ← `apiBroker` Secret broker — Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential [in-process]
 
 ##### Routing lease — `gwRouting`
 
@@ -2873,6 +2891,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiSharepointAccess` SharePoint read scope — corpus_files origin, content dependencies and the read model's inputs [SQL]
   - ← `gwChatApi` Chat API — chat_sessions and chat_messages [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
+  - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
   - ← `gwChatManager` ChatManager — chat_sessions, chat_messages, participants and user_workdirs [SQL]
   - ← `gwWorkspace` Workspace and profile staging — Agent rows for the spawn-time profile and scope [SQL]
   - ← `gwAgentRuns` Agent runs — agent_runs, the agent_job_protocol outbox and execution profiles [SQL]
