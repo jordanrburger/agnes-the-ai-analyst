@@ -424,6 +424,7 @@ body.chat-page-body main { margin: 0; padding: 0; }
   transition: background 120ms ease, color 120ms ease;
 }
 .cloud-chat-thread-action + .cloud-chat-thread-action { margin-left: 0; }
+a.cloud-chat-thread-action { text-decoration: none; }
 .cloud-chat-thread-action svg { width: 14px; height: 14px; }
 .cloud-chat-thread-action:hover {
   background: var(--ds-state-hover);

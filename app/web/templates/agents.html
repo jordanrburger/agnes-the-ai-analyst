@@ -3724,6 +3724,10 @@
   }
 
   function openAgentPanel(agentId) {
+    if (!document.querySelector('[data-agnes-island="agent-panel"][data-ready]')) {
+      window.location.assign('/agents?open=' + encodeURIComponent(agentId));
+      return;
+    }
     document.dispatchEvent(new CustomEvent('agnes:agent-panel-open', { detail: { agentId: agentId } }));
   }
 
