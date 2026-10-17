@@ -37098,6 +37098,8 @@ export interface components {
             agent_label: string;
             /** Agent Name */
             agent_name?: string | null;
+            /** Agent Thread */
+            agent_thread?: string | null;
             /** Agent Unresolved */
             agent_unresolved: boolean;
             /** Archived */

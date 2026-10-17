@@ -110,6 +110,7 @@ class ChatSessionRow(BaseModel):
     paused: bool
     agent_id: str | None = None
     agent_label: str
+    agent_thread: str | None = None
     pinned: bool
     pinned_at: ChatStamp | None = None
     archived: bool

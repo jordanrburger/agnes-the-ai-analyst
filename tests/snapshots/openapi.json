@@ -18811,6 +18811,17 @@
             ],
             "title": "Agent Name"
           },
+          "agent_thread": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Thread"
+          },
           "agent_unresolved": {
             "title": "Agent Unresolved",
             "type": "boolean"
