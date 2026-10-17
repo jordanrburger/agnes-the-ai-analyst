@@ -57,6 +57,7 @@ class MemorySignal(Base):
     content_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     owner_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index(
@@ -125,6 +126,23 @@ class MemorySignal(Base):
             postgresql_where=text("origin = 'personal_capture'"),
         ),
         Index("idx_memory_signals_owner", "owner_user_id", postgresql_where=text("owner_user_id IS NOT NULL")),
+        Index(
+            "uq_memory_signals_agent_capture",
+            "agent_id",
+            "source",
+            "thread_id",
+            "content_hash",
+            unique=True,
+            postgresql_where=text("origin = 'agent_capture'"),
+        ),
+        Index(
+            "uq_memory_signals_agent_decline",
+            "agent_id",
+            "content_hash",
+            unique=True,
+            postgresql_where=text("origin = 'agent_decline'"),
+        ),
+        Index("idx_memory_signals_agent", "agent_id", postgresql_where=text("agent_id IS NOT NULL")),
     )
 
 

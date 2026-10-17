@@ -1,7 +1,7 @@
 """decision requests: asks for a company decision, their votes, and decided open knowledge questions
 
-Revision ID: 0348_decision_requests
-Revises: 0347_memory_signals_personal
+Revision ID: 0349_decision_requests
+Revises: 0348_memory_signals_agent
 Create Date: 2026-10-17
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0348_decision_requests"
-down_revision: str | Sequence[str] | None = "0347_memory_signals_personal"
+revision: str = "0349_decision_requests"
+down_revision: str | Sequence[str] | None = "0348_memory_signals_agent"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

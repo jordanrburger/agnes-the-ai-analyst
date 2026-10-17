@@ -347,3 +347,54 @@ def test_a_conversation_read_with_the_personal_prompt_is_cached_at_its_version_a
     status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
     assert status is capture_mod.CaptureStatus.STORED
     assert repo.calls[0]["prompt_version"] == SIGNALS_PROMPT_VERSION
+
+
+def test_a_named_agents_lesson_goes_to_the_agent_and_its_open_question_to_the_organisation(memory_on, monkeypatch):
+    facets_reply = dict(
+        FACETS_REPLY,
+        knowledge_signals=[
+            {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2]},
+            {"kind": "user_taught", "subject": "team bench report", "turn_ids": [2]},
+            {"kind": "knowledge_missing", "subject": "who owns pricing?", "turn_ids": [2]},
+        ],
+    )
+    team_reply = dict(SIGNAL_REPLY, statement="The team's bench report uses the is_bench flag.", audience_hint="team")
+    routed = []
+    monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: None)
+    monkeypatch.setattr(capture_mod, "capturing_agent", lambda record, *, arrived_at: {"id": "agent_7"})
+    monkeypatch.setattr(capture_mod, "route_agent", lambda agent_id: routed.append(agent_id) or {})
+    extractor = Sequenced(facets_reply, SIGNAL_REPLY, team_reply)
+    repo = FakeRepo()
+    status = capture_mod.capture_memory_signals(
+        _facets(extractor), extractor, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
+    )
+    assert status is capture_mod.CaptureStatus.STORED
+    assert sorted((row["signal_kind"], row["agent_id"]) for row in repo.calls[0]["rows"]) == [
+        ("knowledge_missing", "agent_7"),
+        ("user_corrected", "agent_7"),
+        ("user_taught", "agent_7"),
+    ]
+    assert [(row["signal_kind"], row["agent_id"]) for row in repo.calls[0]["agent_rows"]] == [
+        ("user_corrected", "agent_7")
+    ]
+    assert routed == ["agent_7"]
+
+    def fail(agent_id):
+        raise RuntimeError("router down")
+
+    monkeypatch.setattr(capture_mod, "route_agent", fail)
+    extractor = Sequenced(facets_reply, SIGNAL_REPLY, team_reply)
+    repo = FakeRepo()
+    status = capture_mod.capture_memory_signals(
+        _facets(extractor), extractor, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
+    )
+    assert status is capture_mod.CaptureStatus.STORED
+    assert [row["signal_kind"] for row in repo.calls[0]["agent_rows"]] == ["user_corrected"]
+
+    monkeypatch.setattr(capture_mod, "capturing_agent", lambda record, *, arrived_at: None)
+    extractor = Sequenced(facets_reply, SIGNAL_REPLY, team_reply)
+    repo = FakeRepo()
+    capture_mod.capture_memory_signals(_facets(extractor), extractor, model="m", repo_factory=lambda: repo)
+    assert sorted(row["signal_kind"] for row in repo.calls[0]["rows"]) == ["knowledge_missing", "user_corrected", "user_taught"]
+    assert {row["agent_id"] for row in repo.calls[0]["rows"]} == {None}
+    assert list(repo.calls[0]["agent_rows"]) == []

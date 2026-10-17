@@ -91,6 +91,7 @@ _EVIDENCE_FIELDS = (
     "legacy_item_id",
     "confirmed_by_user",
     "approved_upstream",
+    "agent_id",
 )
 
 

@@ -2869,6 +2869,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Session analysis proposes a note to a person from what they said about themselves, their work or the people they work with; each waits for them to save it. Needs corporate memory, session analysis and chat memory.",
         "control": "toggle",
     },
+    "features.agent_memory_capture": {
+        "label": "Keep what each agent is taught with the agent",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "What people teach a named agent also waits as a note in that agent's notebook for its owner; a note meant for everyone still goes to review. Needs corporate memory and agent profiles.",
+        "control": "toggle",
+    },
     "voice.enabled": {
         "label": "Voice calls",
         "area": "ai",

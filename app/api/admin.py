@@ -6072,6 +6072,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and chat user memory."
             ),
         },
+        "agent_memory_capture": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_memory_capture", False),
+            "hint": (
+                "What people teach a named agent in its conversations also waits as a note in that "
+                "agent's notebook for its owner. OFF by default. Requires corporate memory and agent profiles."
+            ),
+        },
         "chat_pdf_conversion": {
             "kind": "bool",
             "default": _flag_default("features", "chat_pdf_conversion", True),
