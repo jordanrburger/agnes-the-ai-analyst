@@ -5353,6 +5353,7 @@
     e.preventDefault();
     const picked = pairChecked().map(cb => ({
       fileId: cb.value, sourceId: cb.dataset.sourceId, label: cb.dataset.label,
+      shared: cb.dataset.shared === '1',
     }));
     const name = (pairNameEl.value || '').trim();
     if (!name) { pairShowErr('Give the collection a name.'); return; }
@@ -5373,6 +5374,13 @@
       if (cResp.status === 409) throw new Error('you already have a collection with that name — try another');
       if (!cResp.ok) throw new Error('create failed (' + cResp.status + ')');
       created = await cResp.json();
+      if (!pairShareNote && created.visibility === 'private' && picked.some(f => f.shared)) {
+        await fetch('/api/collections/' + encodeURIComponent(created.id), {
+          method: 'DELETE',
+          credentials: 'same-origin',
+        });
+        throw new Error('it could not be shared with Everyone, so the people one of these files is shared with would lose access. Nothing was moved');
+      }
       // Sequential, not parallel: each move may soft-delete the collection it
       // empties, and firing them together makes the order of those deletions
       // (and of any failure) unpredictable.
