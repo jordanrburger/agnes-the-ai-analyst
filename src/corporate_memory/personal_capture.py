@@ -114,7 +114,9 @@ def route_pending_personal() -> dict[str, int]:
     if not personal_capture_on():
         return totals
     try:
-        owners = memory_signals_repo().owners_with_unconsumed_personal_signals(since=_lookback_start())
+        owners = memory_signals_repo().owners_with_unconsumed_personal_signals(
+            since=_lookback_start(), reader=MemoryReader.personal_dispatcher()
+        )
     except Exception:
         logger.exception("personal-capture: listing people with pending notes failed")
         return totals

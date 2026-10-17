@@ -89,6 +89,7 @@ class MemoryReader:
     all_groups: bool = False
     personal_signals_of: str | None = None
     agent_signals_of: str | None = None
+    personal_dispatch: bool = False
 
     @classmethod
     def organisation(cls) -> MemoryReader:
@@ -106,6 +107,10 @@ class MemoryReader:
     def agent_router(cls, agent_id: str) -> MemoryReader:
         return cls(everyone=False, agent_signals_of=agent_id)
 
+    @classmethod
+    def personal_dispatcher(cls) -> MemoryReader:
+        return cls(everyone=False, personal_dispatch=True)
+
     @property
     def is_organisation(self) -> bool:
         return self == MemoryReader.organisation()
@@ -117,6 +122,10 @@ class MemoryReader:
     def require_personal(self, owner_user_id: str) -> None:
         if self.personal_signals_of is None or self.personal_signals_of != owner_user_id:
             raise ValueError("this memory read serves the owner's personal router only")
+
+    def require_personal_dispatch(self) -> None:
+        if self != MemoryReader.personal_dispatcher():
+            raise ValueError("this memory read serves the personal router's dispatch only")
 
     def require_agent(self, agent_id: str) -> None:
         if self.agent_signals_of is None or self.agent_signals_of != agent_id:

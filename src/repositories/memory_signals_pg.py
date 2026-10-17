@@ -1116,7 +1116,8 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
-    def owners_with_unconsumed_personal_signals(self, *, since: datetime) -> list[str]:
+    def owners_with_unconsumed_personal_signals(self, *, since: datetime, reader: MemoryReader) -> list[str]:
+        reader.require_personal_dispatch()
         table = self._table
         stmt = (
             sa.select(sa.distinct(table.c.owner_user_id))
