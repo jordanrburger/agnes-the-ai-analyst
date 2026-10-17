@@ -1623,7 +1623,10 @@ def test_real_sdk_bash_timeout_stops_only_expired_foreground_children(tmp_path, 
     child_script = work / "child.py"
     child_script.write_text(
         "import os, pathlib, time\n"
-        "os.setsid()\n"
+        "try:\n"
+        " os.setsid()\n"
+        "except PermissionError:\n"
+        " pass\n"
         "pathlib.Path('child.pid').write_text(str(os.getpid()))\n"
         "while not pathlib.Path('release').exists():\n"
         " time.sleep(0.01)\n"
