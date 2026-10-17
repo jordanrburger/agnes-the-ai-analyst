@@ -1083,6 +1083,22 @@
     maybeMarkRead();
   });
 
+  document.addEventListener("agnes:session-open", (event) => {
+    if (event.detail && event.detail.switching) exitChannelMode();
+  });
+  document.addEventListener("agnes:open-chat", () => exitChannelMode());
+  document.addEventListener("click", (event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (target.closest("#new-chat")) {
+      exitChannelMode();
+      return;
+    }
+    const link = target.closest("#chat-list .cloud-chat-list-link, #pinned-chat-list .cloud-chat-list-link");
+    if (link) exitChannelMode();
+  });
+
   if (window.railAgents && typeof window.railAgents.onOpenChannel === "function") {
     window.railAgents.onOpenChannel((channelId) => openChannel(channelId, null));
   }
