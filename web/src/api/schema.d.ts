@@ -21965,7 +21965,7 @@ export interface paths {
         };
         /**
          * Memory Pipeline
-         * @description Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored (with drop reasons, pending and abandoned captures), how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.
+         * @description Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.
          */
         get: operations["memory_pipeline_api_memory_pipeline_get"];
         put?: never;
@@ -36453,18 +36453,53 @@ export interface components {
         };
         /** CaptureHealthOut */
         CaptureHealthOut: {
-            /** Abandoned */
+            /**
+             * Abandoned
+             * @description References on captures abandoned after repeated failures.
+             */
             abandoned: number;
-            /** Dropped */
+            /**
+             * Abandoned Conversations
+             * @description Conversations whose capture was abandoned.
+             */
+            abandoned_conversations: number;
+            /**
+             * Dropped
+             * @description References the signal pass dropped, by reason.
+             */
             dropped: {
                 [key: string]: number;
             };
-            /** Pending */
+            /**
+             * Pending
+             * @description References on captures waiting for a retry.
+             */
             pending: number;
-            /** Refs */
+            /**
+             * Pending Conversations
+             * @description Conversations whose capture is waiting for a retry.
+             */
+            pending_conversations: number;
+            /**
+             * Questions
+             * @description Missing-knowledge references stored as Open Knowledge Questions.
+             */
+            questions: number;
+            /**
+             * Refs
+             * @description Knowledge-signal references found in conversations; the sum of every bucket below.
+             */
             refs: number;
-            /** Stored */
+            /**
+             * Stored
+             * @description References stored as memory signals.
+             */
             stored: number;
+            /**
+             * Untracked
+             * @description References on captures stored before per-reference outcomes were recorded.
+             */
+            untracked: number;
         };
         /** CaptureOut */
         CaptureOut: {
@@ -48733,6 +48768,7 @@ export interface components {
             signals: components["schemas"]["SignalVolumeOut"];
             /** Stages */
             stages: components["schemas"]["StageOut"][];
+            unbacked_evidence: components["schemas"]["UnbackedEvidenceOut"];
         };
         /**
          * PluginCandidate
@@ -56165,6 +56201,28 @@ export interface components {
             up: number;
             /** Visitors */
             visitors: number;
+        };
+        /** UnbackedEvidenceOut */
+        UnbackedEvidenceOut: {
+            /**
+             * Count
+             * @description Open memory proposals with live signal evidence that no stored signal of its conversation backs.
+             */
+            count: number;
+            /**
+             * Proposals
+             * @description The oldest of those proposals, at most 100.
+             */
+            proposals: components["schemas"]["UnbackedProposalOut"][];
+        };
+        /** UnbackedProposalOut */
+        UnbackedProposalOut: {
+            /** Id */
+            id: string;
+            /** Status */
+            status: string;
+            /** Subject */
+            subject: string;
         };
         /** UndoOut */
         UndoOut: {
