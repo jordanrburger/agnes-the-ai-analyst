@@ -5302,7 +5302,7 @@
   // floor, and the button says so by being unavailable until it is met.
   function pairSyncState() {
     const picked = pairChecked();
-    pairSubmit.disabled = picked.length < 2;
+    pairSubmit.disabled = pairLeftover !== null || picked.length < 2;
     if (pairShareNote) pairShareNote.hidden = !picked.some(cb => cb.dataset.shared === '1');
   }
 
@@ -5384,6 +5384,9 @@
       if (!pairShareNote && created.visibility === 'private' && picked.some(f => f.shared)) {
         pairLeftover = created.id;
         pairSubmit.textContent = 'Create collection';
+        pairSyncState();
+        const pairClose = pairForm.querySelector('.lib-modal-foot [data-close-pair]');
+        if (pairClose) pairClose.textContent = 'Close';
         pairShowErr('"' + name + '" was created but could not be shared with Everyone, so nothing was moved: the people one of these files is shared with would lose access. Close this dialog, share the collection, then move the files into it.');
         return;
       }
