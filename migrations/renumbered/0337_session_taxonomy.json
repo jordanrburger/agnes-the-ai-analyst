@@ -1,0 +1,10 @@
+{
+  "apply": [
+    "0337_agent_conversations",
+    "0338_report_action_dispatches",
+    "0339_tool_read_only_hint",
+    "0340_agent_conversation_delivery",
+    "0341_agent_topics"
+  ],
+  "stamp": "0342_session_taxonomy"
+}

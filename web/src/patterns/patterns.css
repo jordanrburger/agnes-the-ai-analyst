@@ -504,6 +504,56 @@ tr.is-checked:hover,
   background: var(--ds-accent-danger-bg);
 }
 
+:where(#agnes-spa)
+  :is(.pattern-section__body, .builder-section__body)
+  [class~='tw:group/field-box'][class~='tw:border'] {
+  border-color: transparent;
+}
+
+:where(#agnes-spa)
+  :is(.pattern-section__body, .builder-section__body)
+  [class~='tw:group/field-box'][class~='tw:border']:has([data-state='checked']) {
+  background: var(--ds-state-selected-bg);
+}
+
+:where(#agnes-spa)
+  :is(.pattern-section__body, .builder-section__body)
+  [class~='tw:group/field-box'][class~='tw:border']:not(
+    :has([data-state='checked'], :disabled)
+  ):hover {
+  background: var(--ds-state-hover);
+}
+
+:where(#agnes-spa)
+  :is(.pattern-section__body, .builder-section__body)
+  [data-slot='file-upload-dropzone'] {
+  border-color: transparent;
+  background: var(--ds-surface-sunken);
+}
+
+:where(#agnes-spa)
+  :is(.pattern-section__body, .builder-section__body)
+  [data-slot='file-upload-dropzone']:not(
+    [class~='tw:cursor-not-allowed'],
+    [class~='tw:border-primary'],
+    [class~='tw:border-destructive']
+  ):hover {
+  background:
+    linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--ds-surface-sunken);
+}
+
+:where(#agnes-spa)
+  :is(.pattern-section__body, .builder-section__body)
+  [data-slot='file-upload-dropzone'][class~='tw:border-primary'] {
+  background: var(--ds-state-selected-bg);
+}
+
+:where(#agnes-spa)
+  :is(.pattern-section__body, .builder-section__body)
+  [data-slot='file-upload-dropzone'][class~='tw:border-destructive'] {
+  background: var(--ds-accent-danger-bg);
+}
+
 :where(#agnes-spa) .state-panel--warn .state-panel__text {
   color: var(--ds-accent-warn-ink);
 }
@@ -3017,6 +3067,15 @@ html[data-ui-layout='rail'] .container .sidenav-page {
   font-size: 13px;
   color: var(--ds-text-secondary);
   overflow-wrap: break-word;
+}
+.settings__review-changes {
+  max-height: max(7.5rem, calc(100dvh - 440px));
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.modal-backdrop.is-open > .modal-card {
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
 }
 .settings__diff del {
   color: var(--ds-text-muted);
@@ -6547,4 +6606,19 @@ button.resource-chip:active {
 .source-card__verify {
   color: var(--ds-text-muted);
   font-size: 12px;
+}
+
+.editorial-card {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-surface);
+}
+
+.editorial-card--link:hover {
+  background-image: linear-gradient(var(--ds-state-hover), var(--ds-state-hover));
+}
+
+.editorial-card--link:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
 }

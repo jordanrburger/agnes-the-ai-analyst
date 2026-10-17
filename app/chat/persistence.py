@@ -300,6 +300,7 @@ class ChatRepository:
         after: tuple | None = None,
         limit: int | None = None,
         include_profiled: bool = False,
+        hide_agent_threads: tuple[str, ...] = (),
     ) -> list[ChatSession]:
         """The caller's conversations, pinned first then by last message.
 
@@ -331,6 +332,7 @@ class ChatRepository:
             return self._sessions_pg.list_sessions(
                 user_email,
                 include_profiled=include_profiled,
+                hide_agent_threads=hide_agent_threads,
                 include_archived=include_archived,
                 archived_only=archived_only,
                 after=after,

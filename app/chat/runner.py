@@ -429,7 +429,14 @@ _AUTO_APPROVAL_SHADOWED_BY: tuple[str, ...] = ()
 
 
 def _reserved_mcp_server_names() -> frozenset[str]:
-    return frozenset({_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME, "agnes-delegation", _WALLET_MCP_SERVER_NAME})
+    return frozenset(
+        {
+            _AGNES_MCP_SERVER_NAME,
+            _FOUNDATION_MCP_SERVER_NAME,
+            "agnes-delegation",
+            _WALLET_MCP_SERVER_NAME,
+        }
+    )
 
 
 def _mcp_config_files(workdir: Path) -> list[Path]:
@@ -537,6 +544,15 @@ _MANDATE_AUTHORIZED_TOOLS = frozenset(
 
 def _mandate_authorized_tool(tool_name: str) -> bool:
     return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _MANDATE_AUTHORIZED_TOOLS
+
+
+_POSTING_TOOLS = frozenset(
+    f"mcp__{server}__post_to_conversation" for server in (_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME)
+)
+
+
+def _posting_tool_ungated(tool_name: str) -> bool:
+    return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _POSTING_TOOLS
 
 
 def _mcp_tool_display_name(tool_name: str) -> str:
@@ -761,6 +777,7 @@ def _tool_runs_ungated(tool_name: str) -> bool:
         classify_tool(tool_name) in (ToolGate.UNGATED, ToolGate.ELSEWHERE)
         or _mcp_tool_is_read_only(tool_name)
         or _mandate_authorized_tool(tool_name)
+        or _posting_tool_ungated(tool_name)
     )
 
 
@@ -1518,7 +1535,12 @@ class ApprovalGate:
         (`data_app_delete_draft`, `data_app_deploy`, `pull`, …) ran without
         the confirmation its own contract asks for.
         """
-        if _mcp_tool_is_read_only(tool_name) or _mandate_authorized_tool(tool_name):
+        action_mode = _action_mode_active()
+        if (
+            _mcp_tool_is_read_only(tool_name)
+            or (not action_mode and _mandate_authorized_tool(tool_name))
+            or _posting_tool_ungated(tool_name)
+        ):
             return {}
         arguments = _args_preview(tool_input)
         display = _mcp_tool_display_name(tool_name)
@@ -1532,7 +1554,7 @@ class ApprovalGate:
                 # Keyed on tool + arguments, mirroring the Bash path's exact-
                 # command key: approving one delete must not pre-approve the
                 # next one with different arguments.
-                session_key=f"{tool_name} {arguments}",
+                session_key="" if action_mode else f"{tool_name} {arguments}",
                 copy=_MCP_COPY,
                 tool_use_id=tool_use_id,
                 arguments=tool_input if isinstance(tool_input, dict) else None,

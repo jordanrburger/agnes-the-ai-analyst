@@ -13,7 +13,7 @@ from src.artifacts import feed, follows
 from src.artifacts.errors import ArtifactError
 from src.artifacts.identity import is_agent_credential
 from src.audit_helpers import log_safe
-from src.personal_agent.settings import valid_digest_time, valid_timezone
+from src.personal_agent.settings import suggest_timezones, valid_digest_time, valid_timezone
 
 router = APIRouter(tags=["artifacts"], dependencies=[Depends(require_artifacts_enabled)])
 
@@ -241,9 +241,13 @@ def update_settings(body: PersonalAgentSettingsUpdate, user: dict = Depends(_per
             detail={"error": "invalid_digest_time", "message": "digest_local_time must be HH:MM, 00:00 to 23:59"},
         )
     if fields.get("timezone") is not None and not valid_timezone(fields["timezone"]):
+        suggestions = suggest_timezones(fields["timezone"])
+        message = "timezone must be an IANA name, e.g. Europe/Prague"
+        if suggestions:
+            message += f". Did you mean: {', '.join(suggestions)}?"
         raise HTTPException(
             status_code=400,
-            detail={"error": "invalid_timezone", "message": "timezone must be an IANA name, e.g. Europe/Prague"},
+            detail={"error": "invalid_timezone", "message": message, "suggestions": suggestions},
         )
     if pause is not None:
         _set_pause(human_id(user), bool(pause))

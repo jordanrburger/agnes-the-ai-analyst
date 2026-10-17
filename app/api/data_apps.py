@@ -2402,11 +2402,9 @@ async def patch_data_app(
     app reads data with its owner's grants, "sharing is publication") or
     ``'viewer'`` (the proxy hands the container a per-request viewer token
     and reads are authorized as ``owner ∩ viewer``, row policies bound to
-    the viewer — ``app/auth/data_app_viewer.py``). The owner or an Admin may
-    flip it either way; a collaborator may narrow it to ``'viewer'`` but never
-    widen it to ``'owner'`` (403 ``collaborator_cannot_grant_owner_data_access``) —
-    that grant hands every viewer the owner's own data access, so only the
-    owner or an Admin may make it. Postgres-backed instances only: the column is PG-only (A3),
+    the viewer — ``app/auth/data_app_viewer.py``). Only the owner or an Admin
+    may change it; a collaborator is refused (403
+    ``collaborator_cannot_change_data_identity``). Postgres-backed instances only: the column is PG-only (A3),
     so on DuckDB the repo raises ``RequiresPostgresBackend`` → 501 before
     anything else is touched. A reachable app is redeployed synchronously
     (see ``_redeploy_for_data_identity_locked``); the response carries the outcome
@@ -2561,15 +2559,13 @@ async def patch_data_app(
             # demanding confirmation for a no-op made the endpoint impossible to
             # PATCH idempotently (Devin Review on #2599, round 5).
             identity_newly_becomes_owner = payload.data_identity == "owner" and previous_identity != "owner"
-            if identity_newly_becomes_owner and _my_role(user, row) == "collaborator":
+            identity_changes = payload.data_identity is not None and payload.data_identity != previous_identity
+            if identity_changes and _my_role(user, row) == "collaborator":
                 raise HTTPException(
                     status_code=403,
                     detail={
-                        "error": "collaborator_cannot_grant_owner_data_access",
-                        "hint": (
-                            "Switching data identity to 'owner' hands every viewer the app's owner's own "
-                            "data access. Only the app's owner or an Admin can make that change."
-                        ),
+                        "error": "collaborator_cannot_change_data_identity",
+                        "hint": "Only the app's owner or an Admin can change whose data the app reads.",
                     },
                 )
             newly_added_package_ids = (

@@ -1513,6 +1513,43 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_conversations",
+        config_keys=("features", "agent_conversations_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent conversations: each person has one main conversation per agent, reached from "
+            "`agnes chat <agent>` and `/api/v1/agents/{agent_id}/conversation`, that keeps its full "
+            "history and renews its sandbox between turns when a runtime limit is reached. Off: every "
+            "agent chat is a new, separate session as before and the conversation routes answer "
+            "`409 agent_conversations_disabled`. Postgres only. Turn on only once every gateway, API "
+            "process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="agent_topics",
+        config_keys=("features", "agent_topics_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent topics: besides the main conversation, a person can keep several topics with an agent, "
+            "each with its own history and unread mark, and the agent can post into a topic or open a new one "
+            "with its `post_to_conversation` tool, also from schedules, triggers and delegation. A resolved "
+            "topic is closed and hidden, and the agent never posts into a closed one. Needs `agent_conversations`. "
+            "Off: topic routes answer `409 agent_topics_disabled`, existing topics are hidden and cannot be "
+            "written to and the tool is not offered to new sessions. Postgres only. Turn on only once every "
+            "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
         name="personal_agent_group_precedence",
         config_keys=("personal_agent", "group_precedence"),
         env_var="",

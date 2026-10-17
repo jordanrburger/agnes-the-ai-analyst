@@ -48,6 +48,7 @@ _REASONS: dict[str, str] = {
     "artifact_watch": "You watch this artifact",
     "personal_agent_message": "Your artifact agent wrote this",
     "personal_agent_budget": "Your artifact agent ran out of budget",
+    "report_action_outcome": "You ran this report action",
     "artifact_expiry": "You own or edit this artifact",
     "artifact_code_review": "You own this artifact",
     "agent_schedule_attention": "You own this schedule",
@@ -99,7 +100,7 @@ def inbox_reason(kind: str) -> str:
     return _DEFAULT_REASON
 
 
-def _agnes_https_origins() -> set[str]:
+def _agnes_origins() -> set[str]:
     origins: set[str] = set()
     try:
         from app.artifacts.headers import main_origin
@@ -110,11 +111,11 @@ def _agnes_https_origins() -> set[str]:
     except Exception:
         logger.debug("inbox: main origin unavailable", exc_info=True)
     try:
-        from app.instance_config import artifacts_config
+        from app.instance_config import artifacts_origin
 
-        host = str(artifacts_config().get("host") or "").strip().lower()
-        if host:
-            origins.add(f"https://{host}")
+        reader_origin = artifacts_origin()
+        if reader_origin:
+            origins.add(reader_origin)
     except Exception:
         logger.debug("inbox: artifacts host unavailable", exc_info=True)
     return origins
@@ -132,10 +133,10 @@ def safe_inbox_url(url: Any) -> str | None:
         port = parts.port
     except ValueError:
         return None
-    if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.password is not None:
+    if parts.scheme not in ("https", "http") or not parts.hostname or parts.username is not None or parts.password is not None:
         return None
-    origin = f"https://{parts.hostname.lower()}" + (f":{port}" if port else "")
-    return url if origin in _agnes_https_origins() else None
+    origin = f"{parts.scheme}://{parts.hostname.lower()}" + (f":{port}" if port else "")
+    return url if origin in _agnes_origins() else None
 
 
 def clip_text(value: Any, limit: int) -> str | None:
@@ -211,7 +212,9 @@ def bell_counts(user_id: str) -> dict[str, int]:
             repo = notifications_inbox_repo()
         except RequiresPostgresBackend:
             return dict(_EMPTY_BELL)
-        return repo.counts(user_id, sorted(NEEDS_YOU_KINDS))
+        from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
+
+        return repo.counts(user_id, sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
     except Exception:
         logger.warning("notification bell counts failed for %s", user_id, exc_info=True)
         return dict(_EMPTY_BELL)

@@ -76,7 +76,12 @@ function PersonalAgentRoute() {
       failed="Your artifact agent could not be loaded. Reload to try again."
       notFound="Your artifact agent could not be found."
       header={(data) =>
-        agentHeader(data, pause.isPending, () => pause.mutate(data.pause_reason !== 'user'))
+        agentHeader(
+          data,
+          pause.isPending,
+          () => pause.mutate(data.pause_reason !== 'user'),
+          bootstrap.agent_conversations && data.provisioned ? (data.agent_id ?? null) : null,
+        )
       }
       notes={agentNotes}
       sections={(data) =>

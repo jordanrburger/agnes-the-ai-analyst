@@ -288,6 +288,30 @@ def _normalize_primary_key(v):
     return v
 
 
+def _changed_patch_value(before: dict, sections: dict[str, dict[str, Any]], section: str, key: str) -> Any:
+    patch = sections.get(section)
+    if not isinstance(patch, dict) or key not in patch:
+        return None
+    value = patch[key]
+    stored_section = before.get(section)
+    stored = stored_section.get(key) if isinstance(stored_section, dict) else None
+    if value is None or value == "" or value == stored:
+        return None
+    return value
+
+
+def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
+    from app.instance_config import is_logo_mark_markup
+
+    value = _changed_patch_value(before, sections, "instance", "logo_mark_svg")
+    if value is not None and (not isinstance(value, str) or (value.strip() and not is_logo_mark_markup(value))):
+        raise HTTPException(
+            status_code=422,
+            detail="Square logo mark (SVG) needs the SVG code itself, not a web address. "
+            "Open the SVG file in a text editor and paste everything in it.",
+        )
+
+
 # Values that reach a page, or a shell command the page tells someone to paste, in a way HTML autoescape
 # cannot make safe: an `href` (autoescape leaves the SCHEME alone), a `<style>` declaration (a `<style>`
 # element does not decode entities, so the `;` of an escaped quote ends the declaration) and a folder
@@ -310,19 +334,7 @@ def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, A
         is_safe_workspace_dir_name,
     )
 
-    def changed_value(section: str, key: str) -> Any:
-        """The patched value of ``section.key``, or ``None`` when absent, blank or the stored one."""
-        patch = sections.get(section)
-        if not isinstance(patch, dict) or key not in patch:
-            return None
-        value = patch[key]
-        stored_section = before.get(section)
-        stored = stored_section.get(key) if isinstance(stored_section, dict) else None
-        if value is None or value == "" or value == stored:
-            return None
-        return value
-
-    value = changed_value("instance", "privacy_policy_url")
+    value = _changed_patch_value(before, sections, "instance", "privacy_policy_url")
     if value is not None:
         if not isinstance(value, str):
             raise HTTPException(status_code=422, detail="instance.privacy_policy_url must be a string")
@@ -332,7 +344,7 @@ def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, A
                 detail="instance.privacy_policy_url must be an http(s) URL or a relative path",
             )
 
-    value = changed_value("instance", "workspace_dir")
+    value = _changed_patch_value(before, sections, "instance", "workspace_dir")
     folder = value.strip() if isinstance(value, str) else value
     if value is not None and (not isinstance(folder, str) or (folder and not is_safe_workspace_dir_name(folder))):
         raise HTTPException(
@@ -341,7 +353,7 @@ def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, A
         )
 
     for key in THEME_CSS_VAR_MAP:
-        value = changed_value("theme", key)
+        value = _changed_patch_value(before, sections, "theme", key)
         if value is not None and clean_css_value(value) is None:
             raise HTTPException(
                 status_code=422,
@@ -1174,8 +1186,15 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "viewer_results_per_query",
         "max_rows_per_query",
         "max_result_bytes",
+        "action_approval_ttl_seconds",
+        "action_call_max_bytes",
     }
 )
+
+_ARTIFACTS_ACTION_LIMIT_RANGES: dict[str, tuple[int, int]] = {
+    "action_approval_ttl_seconds": (30, 3600),
+    "action_call_max_bytes": (1024, 262144),
+}
 
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
     "viewer_query_concurrency_per_reader": (1, 16),
@@ -1444,7 +1463,10 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 raise HTTPException(
                     status_code=422, detail=f"artifacts.limits.{field} must be a non-negative integer (0 disables)"
                 )
-        for field, (low, high) in _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES.items():
+        for field, (low, high) in {
+            **_ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES,
+            **_ARTIFACTS_ACTION_LIMIT_RANGES,
+        }.items():
             value = limits.get(field)
             if value is not None and (
                 isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high
@@ -2926,6 +2948,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "knowledge",
     "agents",
     "personal_agent",
+    "agent_conversations",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -3182,6 +3205,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "data_apps": "live",
     "agents": "live",
     "personal_agent": "live",
+    "agent_conversations": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -4104,6 +4128,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             },
         },
     },
+    "agent_conversations": {
+        "max_open_topics_per_agent": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "Most open topics one person can have with one agent, counting topics the person and the agent "
+                "opened; closing a topic frees a place and reopening one needs a free place. Read on every call."
+            ),
+        },
+        "max_posts_per_run": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "Most messages one agent run, or one interactive turn, may post into a person's conversations "
+                "with its post_to_conversation tool. Read on every call."
+            ),
+        },
+    },
     "personal_agent": {
         "model": {
             "kind": "string",
@@ -4686,6 +4728,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Bytes of filtered results one artifact may hold in the cache at a time; past it new "
                         "filtered runs wait. 0 disables the cap. Read per call."
+                    ),
+                },
+                "action_approval_ttl_seconds": {
+                    "kind": "int",
+                    "default": 300,
+                    "hint": (
+                        "How long the reader has to allow the one external change a report action asks to make "
+                        "(30 to 3600 seconds). After that the approval is void and the change is not made. "
+                        "Read per call."
+                    ),
+                },
+                "action_call_max_bytes": {
+                    "kind": "int",
+                    "default": 16384,
+                    "hint": (
+                        "Largest external change, in bytes of arguments, a report action may ask the reader to "
+                        "approve (1024 to 262144). A larger call is refused, never shortened. Read per call."
                     ),
                 },
             },
@@ -5657,6 +5716,26 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "from what a person creates, publishes, comments on, is mentioned in or is shared. OFF records "
                 "nothing and answers 409 personal_artifact_agent_disabled on the follow routes. Turn on only "
                 "once every API process and worker runs a release that carries it."
+            ),
+        },
+        "agent_conversations_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_conversations_enabled", False),
+            "hint": (
+                "Agent conversations: one main conversation per person and agent that keeps its full history "
+                "and renews its sandbox between turns. OFF keeps every agent chat a separate session and the "
+                "conversation routes answer 409 agent_conversations_disabled. Turn on only once every gateway, "
+                "API process and worker runs a release that carries it."
+            ),
+        },
+        "agent_topics_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_topics_enabled", False),
+            "hint": (
+                "Agent topics: several topics per person and agent next to the main conversation, and the "
+                "agent's post_to_conversation tool. Needs agent conversations. OFF hides existing topics, "
+                "refuses writes to them and the topic routes answer 409 agent_topics_disabled. Turn on only "
+                "once every gateway, API process and worker runs a release that carries it."
             ),
         },
         "personal_agent_digest_enabled": {
@@ -8392,6 +8471,8 @@ def update_server_config(
         projects_before = resolved_bigquery_projects()
         before = _load_current_instance_yaml()
         overlay_before = _read_overlay_leniently(config_path)
+
+        _validate_logo_mark_in_patch(before, request.sections)
 
         # Field-level danger gate, INSIDE the lock and before any write, on the
         # SAME snapshot the merge below and the audit diff are computed from — a
