@@ -288,32 +288,28 @@ _env_snapshot_values() {
 
 _snapshot_app_images() {
     local snapshot repos tags repo tag
-    snapshot="$(cat)"
-    repos="$(_env_snapshot_values 'AGNES_IMAGE_REPO' <<< "$snapshot")"
-    tags="$(_env_snapshot_values 'AGNES_TAG' <<< "$snapshot")"
+    snapshot="$(cat)" || return 1
+    repos="$(_env_snapshot_values 'AGNES_IMAGE_REPO' <<< "$snapshot" | sed 's|^$|ghcr.io/keboola/agnes-the-ai-analyst|')" || return 1
+    tags="$(_env_snapshot_values 'AGNES_TAG' <<< "$snapshot" | sed 's|^$|stable|')" || return 1
     [ -n "$repos" ] || repos="ghcr.io/keboola/agnes-the-ai-analyst"
     [ -n "$tags" ] || tags="stable"
     while IFS= read -r repo; do
         while IFS= read -r tag; do
-            printf '%s:%s\n' "${repo:-ghcr.io/keboola/agnes-the-ai-analyst}" "${tag:-stable}"
+            printf '%s:%s\n' "$repo" "$tag"
         done <<< "$tags"
     done <<< "$repos"
 }
 
 remove_superseded_images() {
-    local env_snapshot in_use keep_ids protected ref id repo line img_ref img_id
+    local env_snapshot configured gc_targets in_use keep_ids protected ref id repo line img_ref img_id
     local -a configured_refs gc_refs
     env_snapshot="$(cat /opt/agnes/.env 2>/dev/null)" || return 0
     grep -qE '^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]+_IMAGE[[:space:]]*:' <<< "$env_snapshot" && return 0
-    mapfile -t configured_refs < <(
-        printf '%s\n' "$IMAGE"
-        _env_snapshot_values '[A-Z0-9_]+_IMAGE' <<< "$env_snapshot"
-        _snapshot_app_images <<< "$env_snapshot"
-    )
-    mapfile -t gc_refs < <(
-        printf '%s\n' "$IMAGE"
-        _env_snapshot_values 'KAI_AGENT_IMAGE|DISPATCHER_IMAGE' <<< "$env_snapshot"
-    )
+    configured="$(_env_snapshot_values '[A-Z0-9_]+_IMAGE' <<< "$env_snapshot" \
+      && _snapshot_app_images <<< "$env_snapshot")" || return 0
+    gc_targets="$(_env_snapshot_values 'KAI_AGENT_IMAGE|DISPATCHER_IMAGE' <<< "$env_snapshot")" || return 0
+    mapfile -t configured_refs <<< "$IMAGE"$'\n'"$configured"
+    mapfile -t gc_refs <<< "$IMAGE"$'\n'"$gc_targets"
     in_use="$(docker ps -a -q | xargs -r docker inspect -f '{{.Image}}')" || return 0
     keep_ids=""
     protected=""
