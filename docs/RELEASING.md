@@ -408,6 +408,13 @@ gh workflow run tag-release.yml -f tag=vX.Y.Z \
   -f target=$(gh pr view <cut PR> --json mergeCommit --jq .mergeCommit.oid)
 ```
 
+A re-run for a Release that is already published dispatches no image build,
+so when only the image is missing (`build-image` failed, or no `release.yml`
+run on the tag started) the repair is `gh workflow run release.yml --ref vX.Y.Z`
+instead; check that its `smoke-test` passed. A rebuild gets a new digest under
+the same `vX.Y.Z` build tag, so a fleet release cut from the earlier image has
+to be cut again and the RC suites re-run after `rc-qa` runs the new one.
+
 (Name the cut's merge commit. `target` defaults to `main`'s current HEAD,
 which is wrong whenever anything merged after the cut, including a PR the
 merge queue landed in the same push; validation then refuses it.)

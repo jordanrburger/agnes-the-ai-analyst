@@ -29,8 +29,8 @@ Triggered by the user / main agent saying "review the release-cut PR" or
    - `pyproject.toml`'s `version` and `server.json`'s `version` (if present)
      match, and match the new `## [X.Y.Z]` CHANGELOG heading.
    - The cut folded every `changelog.d/` fragment that existed at the base
-     (all of them deleted in this diff; `python3 scripts/release_cut.py
-     --version <the cut's version> --dry-run` on the base lists the bullets) plus whatever sat under
+     (all of them deleted in this diff;
+     `git diff --name-status <base>...<head> -- changelog.d` lists them) plus whatever sat under
      `[Unreleased]` into the new block, and did not touch any previously
      released section.
    - No OTHER open PR still carries an un-shipped fragment that

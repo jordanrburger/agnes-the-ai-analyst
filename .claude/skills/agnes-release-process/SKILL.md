@@ -167,7 +167,9 @@ gh workflow run tag-release.yml -f tag=vX.Y.Z -f target=<cut merge commit>
 Check before you do — `gh run list --workflow=tag-release.yml --limit 3`.
 Re-dispatching is idempotent and repairing: an already-tagged-and-released
 version is a no-op, a tag without its Release gets the Release, and a tag
-pointing at a different commit refuses.
+pointing at a different commit refuses. The no-op includes the image: when
+only `:vX.Y.Z` is missing, dispatch `gh workflow run release.yml --ref vX.Y.Z`
+and check its `smoke-test`.
 
 Never tag or release before merge.
 
