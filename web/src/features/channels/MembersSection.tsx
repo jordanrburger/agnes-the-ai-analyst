@@ -1,6 +1,6 @@
 import { Button, Label, Select, TextInput } from '@keboola/design'
 import { useState } from 'react'
-import { ConfirmAction, LongList, matchesAllTerms, StateView } from '../../patterns'
+import { ConfirmAction, LongList, matchesAllTerms, Note, StateView } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { Channel, ChannelMember, ChannelRole, ChannelsClient } from './api'
 import { channelErrorText } from './errors'
@@ -196,9 +196,9 @@ export function MembersSection({
         </form>
       )}
       {error && (
-        <p role="alert" className="tw:m-0 tw:text-sm">
-          {error}
-        </p>
+        <div role="alert">
+          <Note tone="danger">{error}</Note>
+        </div>
       )}
       <ConfirmAction
         open={removing !== null}
