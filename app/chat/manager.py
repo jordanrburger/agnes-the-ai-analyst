@@ -621,12 +621,6 @@ def agnes_server_url(provider: str = "") -> str:
     return sandbox_rails_url(provider)
 
 
-def _agent_topics_enabled() -> bool:
-    from app.chat.agent_conversations import topics_enabled
-
-    return topics_enabled()
-
-
 def engine_session_id(config) -> str | None:
     """A caller-owned session id when the configured provider is the embedded
     kai-agent engine, else None (repo generates its usual ``chat_<hex>``).
@@ -4964,11 +4958,7 @@ class ChatManager:
             # runner back — reconnect or fresh spawn alike (B6). The live
             # stays PAUSED on refusal; nothing is destroyed or minted.
             await self._assert_companion_ok(session, stage="resume")
-            if (
-                session is None
-                or not self._is_current_protocol(session)
-                or self._action_resume_rejected(session)
-            ):
+            if session is None or not self._is_current_protocol(session) or self._action_resume_rejected(session):
                 # Destroy the old (paused, billable) sandbox BEFORE respawning —
                 # _respawn_fresh overwrites sandbox_id via set_sandbox_ref, so
                 # without this the paused microVM is orphaned and leaks until its
@@ -5851,15 +5841,12 @@ class ChatManager:
                 env["AGNES_GIT_BROKER"] = "1"
         if not foundation_mcp_enabled():
             env["AGNES_FOUNDATION_MCP"] = "0"
-        if agent_id and await asyncio.to_thread(_agent_topics_enabled):
-            env["AGNES_AGENT_TOPICS"] = "1"
         if is_action_mode_session(session):
             require_enforcing_provider(self._provider)
             validate_action_session(session)
             env[ACTION_MODE_ENV] = "1"
             env["AGNES_FOUNDATION_MCP"] = "0"
             env.pop("AGNES_GIT_BROKER", None)
-            env.pop("AGNES_AGENT_TOPICS", None)
         argv = ["python3", "/work/runner.py", "--session-id", session.id]
         handle = await self._spawn_with_capacity_reclaim(
             workdir=session_dir, env=env, argv=argv, sandbox_template=sandbox_template

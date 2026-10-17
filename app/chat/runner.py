@@ -435,7 +435,6 @@ def _reserved_mcp_server_names() -> frozenset[str]:
             _FOUNDATION_MCP_SERVER_NAME,
             "agnes-delegation",
             _WALLET_MCP_SERVER_NAME,
-            _POSTING_MCP_SERVER_NAME,
         }
     )
 
@@ -547,13 +546,9 @@ def _mandate_authorized_tool(tool_name: str) -> bool:
     return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _MANDATE_AUTHORIZED_TOOLS
 
 
-_POSTING_MCP_SERVER_NAME = "agnes-posting"
-_POSTING_TOOLS = frozenset({f"mcp__{_POSTING_MCP_SERVER_NAME}__post_to_conversation"})
-_AGENT_TOPICS_ENV = "AGNES_AGENT_TOPICS"
-
-
-def _agent_topics_active() -> bool:
-    return os.environ.get(_AGENT_TOPICS_ENV, "").strip() == "1" and not _action_mode_active()
+_POSTING_TOOLS = frozenset(
+    f"mcp__{server}__post_to_conversation" for server in (_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME)
+)
 
 
 def _posting_tool_ungated(tool_name: str) -> bool:
@@ -2397,68 +2392,6 @@ def _delegation_mcp_server():
     return create_sdk_mcp_server("agnes-delegation", tools=[_delegate_to_agent])
 
 
-async def _call_posting_endpoint(payload: dict) -> dict:
-    server = os.environ.get("AGNES_SERVER", "").strip()
-    if not server:
-        return {"status": "denied", "reason": "posting_unavailable"}
-    import httpx
-
-    timeout = httpx.Timeout(connect=15.0, read=60.0, write=30.0, pool=15.0)
-    try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(f"{server.rstrip('/')}/api/v1/agent-posts", json=payload)
-    except Exception as exc:  # noqa: BLE001
-        return {"status": "denied", "reason": "post_request_failed", "message": str(exc)}
-    try:
-        body = resp.json()
-    except ValueError:
-        body = None
-    if resp.status_code == 200 and isinstance(body, dict):
-        return {"status": "posted", **body}
-    detail = body.get("detail") if isinstance(body, dict) else None
-    reason = detail.get("code") if isinstance(detail, dict) else None
-    return {"status": "denied", "reason": reason or f"http_{resp.status_code}"}
-
-
-def _posting_mcp_server():
-    try:
-        from claude_agent_sdk import create_sdk_mcp_server, tool  # type: ignore[import-untyped]
-    except ImportError:
-        return None
-
-    @tool(
-        "post_to_conversation",
-        (
-            "Post a message to the person you are working for, in their conversation with you. With no "
-            "target it goes to their main conversation; give topic_id to post into one of their topics, or "
-            "new_topic_title to open a new topic for a new matter and post its first message there (never "
-            "both). Use it to report a result, hand over something you found or ask for a decision when no "
-            "one is typing to you. It cannot post into the conversation you are answering, never into a "
-            "closed topic (reason topic_closed), and the number of posts per run is limited. key makes a "
-            "retry of the same post safe: reuse the key only for the same text and target."
-        ),
-        {
-            "type": "object",
-            "properties": {
-                "text": {"type": "string"},
-                "topic_id": {"type": "string"},
-                "new_topic_title": {"type": "string"},
-                "key": {"type": "string"},
-            },
-            "required": ["text"],
-        },
-    )
-    async def _post_to_conversation(args: dict) -> dict:
-        payload = {"text": str(args.get("text") or "")}
-        for name in ("topic_id", "new_topic_title", "key"):
-            if args.get(name):
-                payload[name] = str(args[name])
-        result = await _call_posting_endpoint(payload)
-        return {"content": [{"type": "text", "text": json.dumps(result)}]}
-
-    return create_sdk_mcp_server(_POSTING_MCP_SERVER_NAME, tools=[_post_to_conversation])
-
-
 _WALLET_TOOL_TEXT_LIMIT = 200 * 1024
 _WALLET_TRUNCATION_MARKER = (
     "\n[truncated: the full response is stored server-side; a retry with the same idempotency_key "
@@ -3997,9 +3930,6 @@ async def _real_agent_loop(
     delegation_server = None if _action_mode_active() else _delegation_mcp_server()
     if delegation_server is not None:
         mcp_servers = {**mcp_servers, "agnes-delegation": delegation_server}
-    posting_server = _posting_mcp_server() if _agent_topics_active() else None
-    if posting_server is not None:
-        mcp_servers = {**mcp_servers, _POSTING_MCP_SERVER_NAME: posting_server}
     wallet_server = None if _action_mode_active() else _wallet_mcp_server()
     if wallet_server is not None:
         mcp_servers = {**mcp_servers, _WALLET_MCP_SERVER_NAME: wallet_server}
