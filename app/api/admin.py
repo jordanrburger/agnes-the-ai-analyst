@@ -2948,6 +2948,8 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "knowledge",
     "agents",
     "personal_agent",
+    "agent_conversations",
+    "standing_instructions",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -3204,6 +3206,8 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "data_apps": "live",
     "agents": "live",
     "personal_agent": "live",
+    "agent_conversations": "live",
+    "standing_instructions": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -4124,6 +4128,51 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
+        },
+    },
+    "agent_conversations": {
+        "max_open_topics_per_agent": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "Most open topics one person can have with one agent, counting topics the person and the agent "
+                "opened; closing a topic frees a place and reopening one needs a free place. Read on every call."
+            ),
+        },
+        "max_posts_per_run": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "Most messages one agent run, or one interactive turn, may post into a person's conversations "
+                "with its post_to_conversation tool. Read on every call."
+            ),
+        },
+    },
+    "standing_instructions": {
+        "max_count": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Most active standing instructions one person can keep for one agent. A person above the limit "
+                "can still edit and remove, not add. Read on every call."
+            ),
+        },
+        "max_chars": {
+            "kind": "int",
+            "default": 4000,
+            "hint": (
+                "Most characters all active standing instructions of one person for one agent may hold. Empty "
+                "means the personal agent rules limit (personal_agent.rules_max_chars). A person above the "
+                "limit can still shorten and remove, not add. Read on every call."
+            ),
+        },
+        "model": {
+            "kind": "string",
+            "default": "claude-haiku-5-5",
+            "hint": (
+                "The model that reads a person's own message and picks out the standing instruction in it. It "
+                "sees that message and the person's current instructions only, with no tools. Read on every call."
+            ),
         },
     },
     "personal_agent": {
@@ -5679,6 +5728,26 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and renews its sandbox between turns. OFF keeps every agent chat a separate session and the "
                 "conversation routes answer 409 agent_conversations_disabled. Turn on only once every gateway, "
                 "API process and worker runs a release that carries it."
+            ),
+        },
+        "agent_topics_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_topics_enabled", False),
+            "hint": (
+                "Agent topics: several topics per person and agent next to the main conversation, and the "
+                "agent's post_to_conversation tool. Needs agent conversations. OFF hides existing topics, "
+                "refuses writes to them and the topic routes answer 409 agent_topics_disabled. Turn on only "
+                "once every gateway, API process and worker runs a release that carries it."
+            ),
+        },
+        "standing_instructions_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "standing_instructions_enabled", False),
+            "hint": (
+                "Standing instructions: lasting preferences a person gives an agent, kept per person and agent "
+                "and applied in every run of that agent for that person. OFF records and applies nothing and "
+                "personal artifact agent rules work as before. Turn on only once every gateway, API process "
+                "and worker runs a release that carries it."
             ),
         },
         "personal_agent_digest_enabled": {

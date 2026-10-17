@@ -8100,7 +8100,14 @@ counters), `cost` (corporate-memory LLM spend per purpose in the window),
 `by_origin`), `judgement` (per signal kind, the memory proposals approved as
 they were, approved with edits and rejected in the window, plus those still
 open), `embeddings` (`available`, and `fallback: "lexical"` when they are
-not) and `kai` (active and withdrawn Kai-note signals).
+not), `kai` (active and withdrawn Kai-note signals), `captures` (the
+knowledge-signal references found in the window's conversations, `refs`, and
+the buckets that add up to it: `stored`, `questions`, `dropped` by reason,
+`pending`, `abandoned` and `untracked`, all counting references, plus
+`pending_conversations` and `abandoned_conversations`) and
+`unbacked_evidence` (`count` of open memory proposals with live signal evidence no
+stored signal backs, and the oldest hundred as `proposals` with `id`,
+`subject` and `status`).
 `GET /api/memory/impact` (`days`, 1-90, default 14) is the improvement loop's
 impact, admin only, over chat conversations only (`corpus: "chat"`):
 `proposals_created`, `proposals_open`, `share_approved` (applied ÷ decided
@@ -9508,13 +9515,65 @@ One main conversation per person and agent, behind the `agent_conversations` swi
 
 `POST /api/v1/agents/{agent_id}/conversation/read` — `{seq}` → the conversation body. Moves `read_seq` forward to `seq` (never backward, never past `agent_post_seq`); `unread` is `agent_post_seq > read_seq`.
 
-`GET /api/v1/agent-conversations` — `[{session_id, agent_id, agent_slug, agent_name, is_default, last_message_at, agent_post_seq, read_seq, unread}]`. The caller's main conversations, newest activity first, one per agent the caller can still run (a deleted agent or one no longer shared drops out). Same access rules as the routes above. Never creates a conversation. This is what the web rail's Agents section reads.
+`GET /api/v1/agent-conversations` — `[{session_id, agent_id, agent_slug, agent_name, is_default, is_personal_agent, last_message_at, agent_post_seq, read_seq, unread, topics}]`. The caller's main conversations, newest activity first, one per agent the caller can still run (a deleted agent or one no longer shared drops out). Same access rules as the routes above. Never creates a conversation. This is what the web rail's Agents section reads. With the `agent_topics` switch on, `topics` lists the agent's open topics `[{session_id, title, last_message_at, agent_post_seq, read_seq, unread, created_by}]` and the row's `unread` is true when the main conversation or any open topic has an unread post; with it off `topics` is empty and `unread` is the main conversation's alone.
 
 Covered by the path list:
 
 - /api/v1/agent-conversations
 - /api/v1/agents/{agent_id}/conversation
 - /api/v1/agents/{agent_id}/conversation/read
+
+### `/api/v1/agents/{agent_id}/topics` — Agent topics
+
+Besides the main conversation a person can keep several topics with an agent, each its own chat session with its own history and unread mark. Behind the `agent_topics` switch (default off, and only effective while `agent_conversations` is on): every route below answers `409 {"code": "agent_topics_disabled"}` while it is off, and `501` on a DuckDB app-state backend. Access is the conversation's: the agent must be owned by or shared to the caller (`404 agent_not_found`), the caller needs the chat grant (`403 chat_access_denied`) and an agent PAT is refused (`403 agent_pat_not_allowed`). A topic belongs to the one person it was opened for: the agent's owner and agent PATs get `404` on it, it cannot be deleted or invited into a co-session (`409 agent_topic`), and with the switch off it is hidden and refuses writes while its history is kept.
+
+`GET /api/v1/agents/{agent_id}/threads` — `{source: "server", data: [{session_id, kind, title, agent_id, agent_slug, message_count, last_message_at, agent_post_seq, read_seq, unread, closed_at, created_by}], has_more, next_cursor}`. The main conversation first (`kind: "main"`), then topics (`kind: "topic"`) by creation, newest first, a stable order that paging by `next_cursor` (a keyset on creation time and id) can never skip a row in, whatever activity does; sort by `last_message_at` client-side if you need activity order; `?include_closed=true` adds closed topics (`closed_at` is set) and `?closed_only=true` lists only closed ones. `limit` is 1 to 200 (default 50); carry `next_cursor` back verbatim as `cursor` (`400 invalid_cursor` otherwise).
+
+`GET /api/v1/agent-threads/{session_id}` — one thread body (with `agent_slug`) for a thread of the caller's; `404 thread_not_found` for any other.
+
+`POST /api/v1/agents/{agent_id}/topics` — `{title}` → `201` with the thread body. Opens a topic and creates the main conversation if there is none. `409 topic_limit_reached` (body also carries `limit`) when the caller already has `agent_conversations.max_open_topics_per_agent` open topics (default 20) with this agent; the count and the insert are serialized per person and agent, so concurrent creates cannot pass the limit.
+
+`PATCH /api/v1/agent-threads/{session_id}` — `{title?, closed?}` → the thread body. Renames a topic and/or closes it (`closed: true`) or reopens it (`closed: false`). `409 turn_running` while an answer is being written in the topic, `409 topic_limit_reached` when reopening would pass the open-topic limit, `409 main_conversation` for the main conversation, `404 thread_not_found` for a thread that is not the caller's. A closed topic is hidden from the rail, keeps its history, refuses new messages (`409 topic_closed`) and is never written to by the agent. A body with both a rename and a close or reopen is applied in one transaction or not at all. Archiving a topic through `PUT /api/chat/sessions/{id}/archived` closes it and restoring reopens it; `PUT /api/chat/sessions/{id}/title` refuses a topic (`409 agent_topic`), rename with this route.
+
+`POST /api/v1/agent-threads/{session_id}/read` — `{seq}` → the thread body. Session-addressed twin of the conversation read route: moves `read_seq` forward to `seq`, never backward and never past `agent_post_seq`. Works for the main conversation and topics.
+
+`POST /api/v1/agent-posts` — `{text, topic_id?, new_topic_title?, key?}` → `200 {session_id, message_id, seq, replayed, topic_created, title}`. The running agent's own posting tool (`post_to_conversation`), not a durable user credential: it is authenticated by the identity credential of a live agent session (an interactive turn, a schedule, Run now, an inbound trigger or a delegated child), and the person and agent come from that session, never from the body. A delegated agent posts into the original caller's conversation with itself. With no target the message goes to the person's main conversation; `topic_id` names one of their topics; `new_topic_title` opens a new topic and posts its first message. Giving both is `422 post_one_target_only`. Refusals: `409 topic_closed`, `404 topic_not_found` (also for another person's topic), `409 topic_limit_reached`, `409 post_own_thread` (the thread the turn is answering), `409 post_requires_active_turn` (no turn of the session is executing: a finished or only queued turn cannot post), `429 post_rate_limited` (more than `agent_conversations.max_posts_per_run`, default 20, posts by one run or turn), `403 agent_access_revoked` / `chat_access_denied` when the person can no longer run the agent. `key` makes a retry safe: the same run and `key` with the same text and target returns the stored result (`replayed: true`) even if the topic was since renamed or closed, and the same `key` with different text or target is `409 operation_key_conflict`; a replay returns the stored response exactly as the first call answered it. Without `key` every call is a new post: nothing is deduplicated, so a retry that must be safe has to carry a `key`; the per-run post limit still bounds it. The message is stored as an agent post and shown to the agent at its next turn in that thread (at most 10 posts of 2000 characters each; delivery is at least once, not exactly once), and the person is told live through the notification socket.
+
+Covered by the path list:
+
+- /api/v1/agents/{agent_id}/threads
+- /api/v1/agents/{agent_id}/topics
+- /api/v1/agent-threads/{session_id}
+- /api/v1/agent-threads/{session_id}/read
+- /api/v1/agent-posts
+
+### `/api/v1/agents/{agent_id}/standing-instructions` — Standing instructions
+
+Lasting preferences a person gives an agent, kept per person and agent. Behind the `standing_instructions` switch (default off): every route below answers `409 {"code": "standing_instructions_disabled"}` while it is off, and `501` on a DuckDB app-state backend. The routes take the person's own credential (a signed-in session or a personal access token) and refuse every agent token, service token and sandbox credential (`403`). The path takes the agent's slug or id, resolved among the agents the caller can run (`404 agent_not_found` otherwise). Every route works on the caller's own instructions: another person's instruction id answers `404 instruction_not_found`, including to the agent's owner.
+
+`GET /api/v1/agents/{agent_id}/standing-instructions` — `{source: "server", data: [{id, text, revision_id, source, shared, shared_outdated, created_at, updated_at}], shared_with_you: [{id, text}], limits: {max_count, max_chars, count, chars}, is_agent_owner}`. The caller's active instructions, oldest first. `shared_with_you` lists the owner's shared instructions when the caller is not the owner. For a personal artifact agent the person's live rules are copied in first (see below).
+
+`POST /api/v1/agents/{agent_id}/standing-instructions` — `{text}` → `201` with one item. `422 instruction_empty` / `instruction_too_long` (1000 characters), `409 too_many_instructions` (`standing_instructions.max_count`, default 30) and `409 instructions_too_long` (`standing_instructions.max_chars`, default the personal agent rules limit). A person above a limit can still shorten and remove, never add.
+
+`PATCH /api/v1/agents/{agent_id}/standing-instructions/{instruction_id}` — `{text}` → the item with a new `revision_id`; the earlier wording stays in its history.
+
+`DELETE /api/v1/agents/{agent_id}/standing-instructions/{instruction_id}` — `200 {instruction_id, revision_id, text}`; `revision_id` is what undoes the removal.
+
+`POST /api/v1/agents/{agent_id}/standing-instruction-revisions/{revision_id}/undo` — `200 {instruction_id, status, text}`. Reverts exactly that change: an addition is removed, an edit is reverted, a removal is restored. `409 undo_superseded` when a later change to the instruction exists (an undo never overwrites a later edit), `409 already_undone`, `404 revision_not_found` for a revision that is not the caller's.
+
+`PUT /api/v1/agents/{agent_id}/standing-instructions/{instruction_id}/sharing` (the item is returned) and `DELETE` the same path (`204`) — share or stop sharing one of the agent owner's own instructions with everyone who uses the agent. Sharing pins the wording at that moment: a later edit is not shared until it is shared again (`shared_outdated`). `403 only_the_agent_owner_shares` for anyone else.
+
+`POST /api/v1/standing-instruction-captures` — `{message_id?}` → `200 {status, changes: [{status, action, agent_id, instruction_id, revision_id, text, reason}]}`. The running agent's trigger for recording the instruction a person just gave, not a durable credential: it is authenticated by the session credential of a live agent session, and the person and agent come from that session. The server reads only the person's own message of the turn being answered, with a small model (`standing_instructions.model`) that sees that message and the person's current instructions and nothing else, and stores each instruction as the exact words of that message (`quote_not_in_message` otherwise; block quotes and fenced code in the message are never taken). `status` is `remembered`, `nothing_to_remember`, `already_captured` or `already_checked` (one extraction per turn). Refused with `403 capture_not_allowed_here` unless the turn is one the person types themselves in a web chat, a Slack direct message or a CLI chat: schedules, triggers, Run now, delegation, event wakes, API runs, shared chats, Slack threads and artifact companions are refused; `409 capture_requires_active_turn` when no turn is executing, `503 capture_unavailable` without a model. `message_id`, when given, must be the message the turn answers. A message that starts with `/remember <text>` or `/forget <number>` is recorded by the server without a model. The server records each chat change for the web chat to show inline with Undo and Edit: the user message rows of `GET /api/chat/sessions/{id}/messages` carry `standing_instruction_events: [{instruction_id, revision_id, action, text, undone, undoable}]`, and a `/remember` or `/forget` also streams a `{"type": "standing_instruction", "turn_id", "changes": [...]}` frame.
+
+With the switch on, a personal artifact agent's rules are copied in once, by legacy rule id, on the first read after the switch is turned on and reconciled on every later read (rules edited while the switch was off follow; an instruction removed here is not brought back). `GET /api/me/personal-agent/rules` then lists the instructions, and the rule proposal, confirmation and rejection routes answer `409 rules_are_standing_instructions`.
+
+Covered by the path list:
+
+- /api/v1/agents/{agent_id}/standing-instructions
+- /api/v1/agents/{agent_id}/standing-instructions/{instruction_id}
+- /api/v1/agents/{agent_id}/standing-instructions/{instruction_id}/sharing
+- /api/v1/agents/{agent_id}/standing-instruction-revisions/{revision_id}/undo
+- /api/v1/standing-instruction-captures
 
 ### `/api/v1/sessions/{id}/artifacts` — sandbox artifact harvest + download (V1b Task 5)
 

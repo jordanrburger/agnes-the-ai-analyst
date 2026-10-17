@@ -36,6 +36,8 @@ agnes chat revenue-analyst --new
 Where agent conversations are not turned on, `agnes chat <agent>` opens a new
 session each time, as it always has.
 
+Where your administrator has also turned on topics, you can keep several topics with an agent next to the main conversation, see [Topics with an agent](/documentation/agent-topics).
+
 ## Long conversations
 
 A conversation can run for months. The sandbox the agent works in is renewed

@@ -1531,6 +1531,46 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_topics",
+        config_keys=("features", "agent_topics_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent topics: besides the main conversation, a person can keep several topics with an agent, "
+            "each with its own history and unread mark, and the agent can post into a topic or open a new one "
+            "with its `post_to_conversation` tool, also from schedules, triggers and delegation. A resolved "
+            "topic is closed and hidden, and the agent never posts into a closed one. Needs `agent_conversations`. "
+            "Off: topic routes answer `409 agent_topics_disabled`, existing topics are hidden and cannot be "
+            "written to and the tool is not offered to new sessions. Postgres only. Turn on only once every "
+            "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="standing_instructions",
+        config_keys=("features", "standing_instructions_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'Standing instructions: lasting preferences a person gives an agent ("from now on answer in '
+            'Czech"), kept per person and agent, applied in every run of that agent for that person and '
+            "shown and edited in Agnes. An agent records one the moment the person says it, in a chat the "
+            "person types themselves; `/remember <text>` "
+            "does the same without a model. The agent's owner may share their own with everyone who uses the "
+            "agent. A person's personal artifact agent rules become standing instructions on the first read "
+            "after turning this on; while on, the old rule routes and tools refuse changes. Off: nothing is "
+            "recorded or applied and personal artifact agent rules work as before. Postgres only. Turn on "
+            "only once every gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
         name="personal_agent_group_precedence",
         config_keys=("personal_agent", "group_precedence"),
         env_var="",

@@ -460,6 +460,30 @@ repository factory), and a fabricated total would be worse than none.
 `estimated_usd` only appears when you supply `?conversations=N` yourself —
 you multiply your own known count by the reported rate.
 
+**One call per conversation depends on the response cap.** The Claude 5
+models think before they answer, and thinking tokens count against
+`max_tokens`. With the cap at 1200, 14–38% of conversations on
+agnes.keboola.dev ran out mid-thought (2026-10-15, Sonnet 5). The
+Anthropic/Vertex extractor retries a truncated response with the same
+prompt at 2× and then 4× the cap, so those conversations paid for their
+input two or three times: 1.15–1.41 calls per conversation where one was
+expected. Measured over successful replies, output ran p50 609–1004, p90
+1344–1700, p99 2222–2584 and max 4425 tokens, thinking included.
+`MAX_RESPONSE_TOKENS` in `src/session_analysis/extract.py` is therefore
+4800, which covers the longest observed reply in one call. The cap is a
+ceiling, not a charge: only the tokens produced are billed. The backfill
+estimate prices output at 2000 tokens, above the measured p90 — not at the
+cap, which would quote every conversation at its worst case.
+
+A truncated attempt is recorded in `llm_calls` as `status="error"`,
+`error_type="LLMTruncatedError"`, `stop_reason="max_tokens"`, so retries
+show up as errors in `/admin/telemetry` instead of hiding among successful
+calls. The memory signal pass (`MAX_SIGNAL_RESPONSE_TOKENS` in
+`src/corporate_memory/signal_pass.py`) truncated 3 of 29 calls at its old
+600 cap in the same jobs; it now allows 2400. To check the rate on an instance, list a session-facets job's
+calls (`GET /api/admin/telemetry/llm-calls?job_id=<id>`) and count the
+rows per `subject_id`.
+
 ## Where the data lands
 
 `session_facets` is a Postgres-only table (Alembic migration `0122`,

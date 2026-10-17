@@ -187,13 +187,13 @@ say so if the diff touches none of these surfaces.
 ### 7. Release-cut implication
 
 Invoke `Skill(agnes-release-process)`. The version bump + CHANGELOG rename
-are no longer a feature PR's job — they are cut once a day by
+are no longer a feature PR's job — they are cut on demand by
 `.github/workflows/daily-cut.yml` into a dedicated PR labeled `release-cut`.
 Check: does this diff touch `pyproject.toml`'s `version`, `server.json`'s
 `version`, or rename `## [Unreleased]` to a version heading? If yes AND this
 PR is not itself the `release-cut` PR, that is Missing — the `changelog.d/`
 fragment is enough; drop the version-bump/rename hunks and let the
-daily cut PR pick them up. If the PR IS the `release-cut` PR (or an
+cut PR pick them up. If the PR IS the `release-cut` PR (or an
 explicit emergency/milestone cut a human asked for), Done.
 
 ### 8. No comments in code
