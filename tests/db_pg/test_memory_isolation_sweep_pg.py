@@ -272,4 +272,11 @@ def test_no_memory_repository_read_returns_a_personal_or_agent_row_to_the_organi
                 swept.append(key)
     assert not unbuildable, f"reads the sweep cannot call; add an argument or an EXEMPT_READS reason: {unbuildable}"
     assert not set(EXEMPT_READS) - {f"{c.__name__}.{n}" for c in REPOSITORIES for n in _public_methods(c)}
-    assert swept, "the sweep reached no read"
+    reads = {
+        f"{cls.__name__}.{name}"
+        for cls in REPOSITORIES
+        for name in _public_methods(cls)
+        if name not in WRITES and name not in ERASURE and f"{cls.__name__}.{name}" not in EXEMPT_READS
+    }
+    assert set(swept) == reads
+    assert {key.split(".")[0] for key in swept} == {cls.__name__ for cls in REPOSITORIES}
