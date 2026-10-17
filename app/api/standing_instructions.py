@@ -54,6 +54,20 @@ class InstructionBody(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
 
+class InstructionEditBody(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    expected_revision_id: str | None = Field(
+        default=None,
+        description="The revision the edit was made against. `409 revision_superseded` when the instruction changed since.",
+    )
+    source_session_id: str | None = Field(
+        default=None, description="The chat the edit was made from, with `source_message_id`."
+    )
+    source_message_id: str | None = Field(
+        default=None, description="The message of that chat the instruction came from."
+    )
+
+
 class RemovedOut(BaseModel):
     instruction_id: str
     revision_id: str
@@ -74,6 +88,8 @@ class CaptureChangeOut(BaseModel):
     status: str
     action: str
     agent_id: str | None = None
+    message_id: str | None = None
+    turn_id: str | None = None
     instruction_id: str | None = None
     revision_id: str | None = None
     text: str | None = None
@@ -87,6 +103,20 @@ class CaptureOut(BaseModel):
 
 def _refuse(exc: service.InstructionRefused) -> HTTPException:
     return HTTPException(status_code=exc.status, detail={"code": exc.code})
+
+
+def _edit_with_source(agent_id: str, person_id: str, instruction_id: str, body: InstructionEditBody, source: str) -> dict:
+    service.verify_chat_source(agent_id, person_id, body.source_session_id, body.source_message_id)
+    return service.edit(
+        agent_id,
+        person_id,
+        instruction_id,
+        body.text,
+        source=source,
+        source_session_id=body.source_session_id,
+        source_message_id=body.source_message_id,
+        expected_revision_id=body.expected_revision_id,
+    )
 
 
 def _person_agent(agent_id: str, user: dict = Depends(require_human_credential)) -> tuple[dict, dict]:
@@ -152,13 +182,20 @@ def add_standing_instruction(
 )
 def edit_standing_instruction(
     instruction_id: str,
-    body: InstructionBody,
+    body: InstructionEditBody,
     request: Request,
     resolved: tuple[dict, dict] = Depends(_person_agent),
 ) -> dict:
     """Replace the text of one of the caller's standing instructions; the earlier text stays in its history. `404 instruction_not_found` for an instruction that is not the caller's."""
     user, agent = resolved
-    return _guarded(service.edit, agent["id"], user["id"], instruction_id, body.text, source=_source(request))
+    return _guarded(
+        _edit_with_source,
+        agent["id"],
+        user["id"],
+        instruction_id,
+        body,
+        _source(request),
+    )
 
 
 @router.delete(

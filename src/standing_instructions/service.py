@@ -13,6 +13,8 @@ STATUS_BY_CODE = {
     "too_many_instructions": 409,
     "instructions_too_long": 409,
     "undo_superseded": 409,
+    "revision_superseded": 409,
+    "invalid_source": 422,
     "already_undone": 409,
     "instruction_empty": 422,
     "instruction_too_long": 422,
@@ -108,6 +110,24 @@ def add(
     return {**item_view(row), "action": "add"}
 
 
+def verify_chat_source(agent_id: str, person_user_id: str, session_id: str | None, message_id: str | None) -> None:
+    if session_id is None and message_id is None:
+        return
+    if not session_id or not message_id:
+        raise InstructionRefused("invalid_source")
+    from src.repositories import chat_message_repo, chat_session_repo
+    from src.standing_instructions import resolver
+
+    session = chat_session_repo().get_session(session_id)
+    if (
+        session is None
+        or str(getattr(session, "agent_id", "") or "") != str(agent_id)
+        or resolver.person_id_for(session) != str(person_user_id)
+        or not chat_message_repo().has_message(session_id, message_id, sender_email=session.user_email)
+    ):
+        raise InstructionRefused("invalid_source")
+
+
 def edit(
     agent_id: str,
     person_user_id: str,
@@ -118,10 +138,12 @@ def edit(
     source_session_id: str | None = None,
     source_message_id: str | None = None,
     span: tuple[int, int] | None = None,
+    expected_revision_id: str | None = None,
 ) -> dict[str, Any]:
     sync_personal_agent_rules(agent_id, person_user_id)
     row = _run(
         _repo().update,
+        expected_revision_id=expected_revision_id,
         agent_id=agent_id,
         person_user_id=person_user_id,
         instruction_id=instruction_id,

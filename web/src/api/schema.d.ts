@@ -36442,6 +36442,8 @@ export interface components {
             agent_id?: string | null;
             /** Instruction Id */
             instruction_id?: string | null;
+            /** Message Id */
+            message_id?: string | null;
             /** Reason */
             reason?: string | null;
             /** Revision Id */
@@ -36450,6 +36452,8 @@ export interface components {
             status: string;
             /** Text */
             text?: string | null;
+            /** Turn Id */
+            turn_id?: string | null;
         };
         /** CaptureHealthOut */
         CaptureHealthOut: {
@@ -43754,6 +43758,26 @@ export interface components {
         };
         /** InstructionBody */
         InstructionBody: {
+            /** Text */
+            text: string;
+        };
+        /** InstructionEditBody */
+        InstructionEditBody: {
+            /**
+             * Expected Revision Id
+             * @description The revision the edit was made against. `409 revision_superseded` when the instruction changed since.
+             */
+            expected_revision_id?: string | null;
+            /**
+             * Source Message Id
+             * @description The message of that chat the instruction came from.
+             */
+            source_message_id?: string | null;
+            /**
+             * Source Session Id
+             * @description The chat the edit was made from, with `source_message_id`.
+             */
+            source_session_id?: string | null;
             /** Text */
             text: string;
         };
@@ -110294,7 +110318,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["InstructionBody"];
+                "application/json": components["schemas"]["InstructionEditBody"];
             };
         };
         responses: {

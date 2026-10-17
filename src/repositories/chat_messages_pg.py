@@ -567,17 +567,20 @@ class ChatMessagePgRepository:
             )
         return [dict(r) for r in rows]
 
-    def has_message(self, session_id: str, message_id: str) -> bool:
+    def has_message(self, session_id: str, message_id: str, *, sender_email: str | None = None) -> bool:
         """Whether ``message_id`` is a message of ``session_id`` — the paged
         messages route's cursor check (see the DuckDB sibling
-        ``ChatRepository.has_message``)."""
+        ``ChatRepository.has_message``). ``sender_email`` narrows it to a
+        message that person sent."""
         if not session_id or not message_id:
             return False
+        sql = "SELECT 1 FROM chat_messages WHERE id = :id AND session_id = :session_id"
+        params = {"id": message_id, "session_id": session_id}
+        if sender_email is not None:
+            sql += " AND lower(sender_email) = lower(:sender)"
+            params["sender"] = sender_email
         with self._engine.connect() as conn:
-            row = conn.execute(
-                sa.text("SELECT 1 FROM chat_messages WHERE id = :id AND session_id = :session_id LIMIT 1"),
-                {"id": message_id, "session_id": session_id},
-            ).first()
+            row = conn.execute(sa.text(sql + " LIMIT 1"), params).first()
         return row is not None
 
     def has_turn(self, session_id: str, turn_id: str) -> bool:

@@ -4093,6 +4093,7 @@ const _USER_NOTE_COLLAPSED = new Set([
   "suggested",
 ]);
 const _userNoteCalls = new Map();
+const _standingToolCalls = new Set();
 const _userNoteIndexCache = new Map();
 const _userNotePending = new Map();
 const _userNoteOf = new WeakMap();
@@ -4182,6 +4183,7 @@ function _userNotePageShow(event) {
 
 function _resetTurnUserNotes() {
   _userNoteCalls.clear();
+  _standingToolCalls.clear();
   _turnUserNotes = [];
 }
 
@@ -4735,6 +4737,266 @@ function _userNoteBeaconDismissals() {
     fetch(_userNoteUrl(note), { method: "DELETE", credentials: "same-origin", keepalive: true }).catch(() => {});
   }
   _userNotePending.clear();
+}
+
+const _STANDING_TOOL = "remember_standing_instruction";
+const _STANDING_LABEL = { add: "Remembered", update: "Updated", remove: "Removed" };
+const _STANDING_FAILURES = {
+  instruction_empty: "Write the instruction first.",
+  instruction_too_long: "That instruction is too long. Shorten it.",
+  instructions_too_long: "Your instructions for this agent are as long as they can be. Shorten or remove one first.",
+  instruction_not_found: "That instruction no longer exists.",
+  revision_not_found: "That change could not be found.",
+  undo_superseded: "It changed again since, so it was left as it is.",
+  revision_superseded: "It changed again since, so it was left as it is.",
+  invalid_source: "That change could not be tied to this message.",
+  already_undone: "That change was already undone.",
+  standing_instructions_disabled: "Standing instructions are switched off.",
+};
+const _standingState = new WeakMap();
+
+function _isStandingTool(tool) {
+  return typeof tool === "string" && _plainToolName(tool) === _STANDING_TOOL;
+}
+
+function _standingToolCall(frame) {
+  if (!_isStandingTool(frame.tool)) return false;
+  if (frame.tool_use_id) _standingToolCalls.add(frame.tool_use_id);
+  clearThinkingPlaceholder();
+  _sealStreamingSegment();
+  return true;
+}
+
+function _standingToolResult(frame) {
+  const tracked = !!frame.tool_use_id && _standingToolCalls.has(frame.tool_use_id);
+  if (!tracked && !_isStandingTool(frame.tool)) return false;
+  if (tracked) _standingToolCalls.delete(frame.tool_use_id);
+  const result = _unwrapPreviewToolResult(frame.result);
+  if (result && typeof result === "object") _showStandingChanges(result.changes);
+  return true;
+}
+
+function _standingEventFrom(raw, applied) {
+  if (!raw || !_STANDING_LABEL[raw.action]) return null;
+  if (typeof raw.instruction_id !== "string" || typeof raw.revision_id !== "string") return null;
+  if (applied && raw.status !== "applied") return null;
+  return {
+    instructionId: raw.instruction_id,
+    revisionId: raw.revision_id,
+    messageId: typeof raw.message_id === "string" ? raw.message_id : "",
+    action: raw.action,
+    text: String(raw.text || ""),
+    undone: raw.undone === true,
+    undoable: raw.undoable !== false,
+    agentId: raw.agent_id || _currentAgentId,
+    editing: false,
+    busy: false,
+    draft: "",
+    error: "",
+  };
+}
+
+function _retireStandingEvents(instructionId, keep) {
+  const root = $("chat-messages");
+  if (!root) return;
+  for (const el of root.querySelectorAll(".chat-standing")) {
+    if (el === keep || el.dataset.instructionId !== instructionId) continue;
+    const ev = _standingState.get(el);
+    if (!ev || !ev.undoable) continue;
+    ev.undoable = false;
+    ev.editing = false;
+    _renderStandingEvent(el, ev);
+  }
+}
+
+function _showStandingChanges(changes) {
+  const root = $("chat-messages");
+  if (!root || !Array.isArray(changes)) return;
+  for (const change of changes) {
+    const ev = _standingEventFrom(change, true);
+    if (!ev || !ev.messageId) continue;
+    if (root.querySelector(`[data-revision-id="${_attrValue(ev.revisionId)}"]`)) continue;
+    const article = root.querySelector(`[data-message-id="${_attrValue(ev.messageId)}"]`);
+    if (!article) continue;
+    let box = article.nextElementSibling;
+    if (!box || !box.classList.contains("chat-standing-events")) {
+      box = document.createElement("div");
+      box.className = "chat-standing-events";
+      article.after(box);
+    }
+    const line = _buildStandingEvent(ev);
+    box.appendChild(line);
+    _retireStandingEvents(ev.instructionId, line);
+  }
+  maybeScrollToBottom();
+}
+
+function _pushStandingEvents(nodes, rawEvents, messageId) {
+  if (!Array.isArray(rawEvents)) return;
+  const events = rawEvents.map((raw) => _standingEventFrom(raw, false)).filter(Boolean);
+  for (const ev of events) ev.messageId = messageId ? String(messageId) : "";
+  if (!events.length) return;
+  const box = document.createElement("div");
+  box.className = "chat-standing-events";
+  for (const ev of events) box.appendChild(_buildStandingEvent(ev));
+  nodes.push(box);
+}
+
+function _buildStandingEvent(ev) {
+  const el = document.createElement("div");
+  el.className = "cloud-chat-note is-collapsed chat-standing";
+  el.dataset.revisionId = ev.revisionId;
+  el.dataset.instructionId = ev.instructionId;
+  _standingState.set(el, ev);
+  _renderStandingEvent(el, ev);
+  return el;
+}
+
+function _standingLink(label, handler, disabled) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "cloud-chat-note-link";
+  button.textContent = label;
+  button.disabled = disabled;
+  button.addEventListener("click", handler);
+  return button;
+}
+
+function _renderStandingEvent(el, ev) {
+  el.dataset.state = ev.undone ? "undone" : "saved";
+  el.classList.toggle("is-editing", ev.editing);
+  el.classList.toggle("is-busy", ev.busy);
+  const main = document.createElement("div");
+  main.className = "cloud-chat-note-main";
+  const line = document.createElement("p");
+  line.className = "cloud-chat-note-outcome";
+  const label = document.createElement("span");
+  label.className = "cloud-chat-note-hd";
+  label.textContent = `${ev.undone ? "Undone" : _STANDING_LABEL[ev.action]}: `;
+  line.appendChild(label);
+  if (!ev.editing) {
+    const text = document.createElement("span");
+    text.textContent = `“${ev.text}”`;
+    line.appendChild(text);
+  }
+  main.appendChild(line);
+  if (ev.editing) {
+    const input = document.createElement("textarea");
+    input.className = "cloud-chat-note-input";
+    input.rows = 2;
+    input.maxLength = 4000;
+    input.setAttribute("aria-label", "Instruction text");
+    input.value = ev.draft;
+    input.disabled = ev.busy;
+    input.addEventListener("input", () => {
+      ev.draft = input.value;
+    });
+    main.appendChild(input);
+  }
+  const actions = document.createElement("div");
+  actions.className = "cloud-chat-note-actions";
+  if (ev.editing) {
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "cloud-chat-note-save";
+    save.textContent = "Save";
+    save.disabled = ev.busy;
+    save.addEventListener("click", () => _standingSaveEdit(el, ev));
+    actions.appendChild(save);
+    actions.appendChild(_standingLink("Cancel", () => _standingCancelEdit(el, ev), ev.busy));
+  } else if (!ev.undone && ev.undoable && ev.agentId) {
+    actions.appendChild(_standingLink("Undo", () => _standingUndo(el, ev), ev.busy));
+    if (ev.action !== "remove") actions.appendChild(_standingLink("Edit", () => _standingEdit(el, ev), ev.busy));
+  }
+  if (actions.children.length) main.appendChild(actions);
+  const error = document.createElement("p");
+  error.className = "cloud-chat-note-error";
+  error.setAttribute("role", "status");
+  error.textContent = ev.error;
+  error.hidden = !ev.error;
+  main.appendChild(error);
+  el.replaceChildren(iconEl("notebook", "cloud-chat-note-icon"), main);
+}
+
+function _standingFailure(err) {
+  return _STANDING_FAILURES[err && err.code] || "Something went wrong. Try again.";
+}
+
+function _standingPath(ev, suffix) {
+  return `/api/v1/agents/${encodeURIComponent(ev.agentId)}/${suffix}`;
+}
+
+function _standingEdit(el, ev) {
+  ev.editing = true;
+  ev.draft = ev.text;
+  ev.error = "";
+  _renderStandingEvent(el, ev);
+  const input = el.querySelector("textarea");
+  if (input) input.focus();
+}
+
+function _standingCancelEdit(el, ev) {
+  ev.editing = false;
+  ev.error = "";
+  _renderStandingEvent(el, ev);
+}
+
+async function _standingUndo(el, ev) {
+  ev.busy = true;
+  ev.error = "";
+  _renderStandingEvent(el, ev);
+  try {
+    await api(_standingPath(ev, `standing-instruction-revisions/${encodeURIComponent(ev.revisionId)}/undo`), {
+      method: "POST",
+    });
+    ev.undone = true;
+  } catch (err) {
+    ev.error = _standingFailure(err);
+    if (err && err.code === "already_undone") ev.undone = true;
+    if (err && err.code === "undo_superseded") ev.undoable = false;
+  }
+  ev.busy = false;
+  _renderStandingEvent(el, ev);
+}
+
+async function _standingSaveEdit(el, ev) {
+  const text = ev.draft.trim();
+  if (!text || text === ev.text.trim()) {
+    ev.error = text ? "" : _STANDING_FAILURES.instruction_empty;
+    if (text) ev.editing = false;
+    _renderStandingEvent(el, ev);
+    return;
+  }
+  ev.busy = true;
+  ev.error = "";
+  _renderStandingEvent(el, ev);
+  try {
+    const row = await api(_standingPath(ev, `standing-instructions/${encodeURIComponent(ev.instructionId)}`), {
+      method: "PATCH",
+      body: JSON.stringify({
+        text,
+        expected_revision_id: ev.revisionId,
+        source_session_id: ev.messageId ? currentChatId : null,
+        source_message_id: ev.messageId || null,
+      }),
+    });
+    ev.action = "update";
+    ev.text = row.text;
+    ev.revisionId = row.revision_id;
+    ev.undone = false;
+    ev.undoable = true;
+    ev.editing = false;
+    el.dataset.revisionId = row.revision_id;
+    _retireStandingEvents(ev.instructionId, el);
+  } catch (err) {
+    ev.error = _standingFailure(err);
+    if (err && (err.code === "revision_superseded" || err.code === "instruction_not_found")) {
+      ev.undoable = false;
+      ev.editing = false;
+    }
+  }
+  ev.busy = false;
+  _renderStandingEvent(el, ev);
 }
 
 // ---------- Copy transcript ----------------------------------------------
@@ -9110,6 +9372,7 @@ function handleFrame(frame) {
       // screen standing for the message: it stays (review on #2701,
       // round 5 — taking it down left the message with no trace until the
       // next reload).
+      _stampSubmittedMessage(frame);
       _settlePendingSubmit(currentChatId, frame.client_msg_id);
       break;
     }
@@ -9148,6 +9411,7 @@ function handleFrame(frame) {
         break;
       }
       if (_userNoteToolCall(frame)) break;
+      if (_standingToolCall(frame)) break;
       if (frame.tool === "AskUserQuestion") {
         // The question card (question_request frame) IS this tool's UI —
         // the generic "running…" block would just duplicate it. Its
@@ -9168,6 +9432,7 @@ function handleFrame(frame) {
       // unavailable." fallback — twice per turn (refresh + credentials),
       // with the shareable URL dropped on the floor.
       if (_userNoteToolResult(frame)) break;
+      if (_standingToolResult(frame)) break;
       const result = _unwrapPreviewToolResult(frame.result);
       const trackedPreviewCall = !!frame.tool_use_id && _previewToolCallIds.has(frame.tool_use_id);
       if (trackedPreviewCall && _isPreviewDirective(result)) {
@@ -9360,6 +9625,9 @@ function handleFrame(frame) {
       // exported handle, and the frame switch should not grow a dependency
       // on it.
       document.dispatchEvent(new CustomEvent("agnes:turn-end"));
+      break;
+    case "standing_instruction":
+      _showStandingChanges(frame.changes);
       break;
     case "session_participants":
       // §5.3 Co-presence: full re-render of the participant roster.
@@ -9945,6 +10213,7 @@ function renderMessage(m) {
       // unconditionally produced `tool: undefined` and an empty fence.
       if (!formatToolCall(tc)) continue;
       if (_isUserNoteTool(tc.tool)) continue;
+      if (_isStandingTool(tc.tool)) continue;
       if (_islandStepsReady()) {
         if (!legacyRun) {
           legacyRun = _islandOpenRun({ live: false });
@@ -9972,6 +10241,7 @@ function renderMessage(m) {
         pushTextBubble(part.text);
         continue;
       }
+      if (part.type === "tool" && _isStandingTool(part.tool)) continue;
       if (part.type === "tool" && part.tool && !_isUserNoteTool(part.tool) && _islandStepsReady()) {
         if (!historyRun) {
           historyRun = _islandOpenRun({ live: false });
@@ -10082,6 +10352,7 @@ function renderMessage(m) {
   // nodes rather than replacing them, so the marker survives into the DOM.
   const idCarrier = primary || nodes[0] || null;
   if (m.id && idCarrier && idCarrier.dataset) idCarrier.dataset.messageId = String(m.id);
+  if (m.role === "user") _pushStandingEvents(nodes, m.standing_instruction_events, m.id);
   for (const node of _groupConsecutiveToolCards(nodes)) $("chat-messages").appendChild(node);
   _renderReloadedUserNotes(tailBubble, reloadedNotes);
   if (m.role === "assistant") _markLatestAssistant(tailArticle);
@@ -11014,6 +11285,13 @@ function _restoreUndeliveredSubmits(chatId, { note = true, only = null } = {}) {
  *  a second copy). Without an id — an older server — every submit of the
  *  chat still IN FLIGHT is taken as answered; one shown as not sent is
  *  waiting on the reader, not on the server. */
+function _stampSubmittedMessage(frame) {
+  const p = frame && frame.client_msg_id ? _pendingUndeliveredSubmits.get(frame.client_msg_id) : null;
+  if (p && p.el && p.el.dataset && frame.message_id && !p.el.dataset.messageId) {
+    p.el.dataset.messageId = String(frame.message_id);
+  }
+}
+
 function _settlePendingSubmit(chatId, clientMsgId) {
   if (clientMsgId) {
     const p = _pendingUndeliveredSubmits.get(clientMsgId);
