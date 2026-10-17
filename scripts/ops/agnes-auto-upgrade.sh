@@ -245,6 +245,40 @@ fi
 docker image prune -f >/dev/null 2>&1 || true
 docker builder prune -f --filter until=168h >/dev/null 2>&1 || true
 
+_image_repo() {
+    local ref="${1%@*}"
+    case "${ref##*/}" in
+        *:*) ref="${ref%:*}" ;;
+    esac
+    printf '%s' "$ref"
+}
+
+remove_superseded_images() {
+    local in_use keep_ids ref repo line img_ref img_id
+    in_use="$(docker ps -a -q | xargs -r docker inspect -f '{{.Image}}')"
+    keep_ids=""
+    for ref in "$@"; do
+        [ -n "$ref" ] || continue
+        keep_ids+="$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true)"$'\n'
+    done
+    for ref in "$@"; do
+        [ -n "$ref" ] || continue
+        repo="$(_image_repo "$ref")"
+        while IFS= read -r line; do
+            img_ref="${line% *}"
+            img_id="${line##* }"
+            case "$img_ref" in *"<none>"*) continue ;; esac
+            [ "$img_ref" = "$ref" ] && continue
+            grep -qxF "$img_id" <<< "$in_use" && continue
+            grep -qxF "$img_id" <<< "$keep_ids" && continue
+            docker image rm "$img_ref" >/dev/null 2>&1 \
+              && logger -t agnes-auto-upgrade "removed superseded image $img_ref"
+        done < <(docker image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' "$repo")
+    done
+}
+
+remove_superseded_images "$IMAGE" "$(_env_get KAI_AGENT_IMAGE)" "$(_env_get DISPATCHER_IMAGE)" || true
+
 # Refresh the bind-mounted config files (compose overlays + Caddyfile) on
 # every tick. Without this, an image-only change is fine, but a change to
 # the Caddyfile or any compose overlay (e.g. a new bind mount, a route,
