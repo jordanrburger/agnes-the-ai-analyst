@@ -25547,7 +25547,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get Agent Thread
+         * @description One of the caller's own threads by id, main conversation or topic; `404 thread_not_found` for any thread that is not theirs.
+         */
+        get: operations["get_agent_thread_api_v1_agent_threads__session_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -25905,7 +25909,7 @@ export interface paths {
         };
         /**
          * List Agent Threads
-         * @description The caller's main conversation and topics with this agent, the main conversation first, then by last activity; closed topics only with `include_closed`.
+         * @description One page of the caller's main conversation and topics with this agent, the main conversation first, then by last activity: `{data, has_more, next_cursor}`. Closed topics only with `include_closed`, or only closed ones with `closed_only`. `limit` is 1 to 200 (default 50); carry `next_cursor` back verbatim as `cursor`.
          */
         get: operations["list_agent_threads_api_v1_agents__agent_id__threads_get"];
         put?: never;
@@ -54953,12 +54957,23 @@ export interface components {
             /** Tool Count */
             tool_count?: number | null;
         };
+        /** ThreadListOut */
+        ThreadListOut: {
+            /** Data */
+            data: components["schemas"]["ThreadOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** ThreadOut */
         ThreadOut: {
             /** Agent Id */
             agent_id: string;
             /** Agent Post Seq */
             agent_post_seq: number;
+            /** Agent Slug */
+            agent_slug?: string | null;
             /** Closed At */
             closed_at?: string | null;
             /** Created By */
@@ -108464,6 +108479,53 @@ export interface operations {
             };
         };
     };
+    get_agent_thread_api_v1_agent_threads__session_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_agent_thread_api_v1_agent_threads__session_id__patch: {
         parameters: {
             query?: never;
@@ -109738,6 +109800,9 @@ export interface operations {
         parameters: {
             query?: {
                 include_closed?: boolean;
+                closed_only?: boolean;
+                limit?: number;
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -109755,7 +109820,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ThreadOut"][];
+                    "application/json": components["schemas"]["ThreadListOut"];
                 };
             };
             /** @description Not authenticated */

@@ -21,9 +21,12 @@ from app.chat.agent_conversations import (
     thread_view,
 )
 from app.chat.agent_posting import PostTarget, post_to_agent_thread
+from app.cursor import check_limit, decode_cursor, encode_cursor, raise_invalid_cursor
 from src.repositories import agent_conversation_repo, agents_repo, chat_message_repo
 from src.repositories.agent_conversations_pg import TopicLimitReached, TopicNotFound, TurnRunning
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable, assert_email_may_use
+
+THREADS_MAX_PAGE_SIZE = 200
 
 router = APIRouter(
     prefix="/api/v1",
@@ -48,6 +51,13 @@ class ThreadOut(BaseModel):
     unread: bool
     closed_at: datetime | None = None
     created_by: str | None = None
+    agent_slug: str | None = None
+
+
+class ThreadListOut(BaseModel):
+    data: list[ThreadOut]
+    has_more: bool
+    next_cursor: str | None = None
 
 
 class CreateTopicBody(BaseModel):
@@ -108,15 +118,44 @@ def _owned_thread_dep(session_id: str, user: dict = Depends(_conversation_caller
     return user, thread, agent
 
 
-@router.get("/agents/{agent_id}/threads", response_model=list[ThreadOut])
+@router.get("/agents/{agent_id}/threads", response_model=ThreadListOut)
 def list_agent_threads(
     include_closed: bool = False,
+    closed_only: bool = False,
+    limit: int = 50,
+    cursor: str | None = None,
     resolved: tuple[dict, dict] = Depends(_conversation_agent),
-) -> list[dict]:
-    """The caller's main conversation and topics with this agent, the main conversation first, then by last activity; closed topics only with `include_closed`."""
+) -> dict:
+    """One page of the caller's main conversation and topics with this agent, the main conversation first, then by last activity: `{data, has_more, next_cursor}`. Closed topics only with `include_closed`, or only closed ones with `closed_only`. `limit` is 1 to 200 (default 50); carry `next_cursor` back verbatim as `cursor`."""
     user, agent = resolved
-    threads = agent_conversation_repo().list_threads(user["email"], agent["id"], include_closed=include_closed)
-    return [thread_view(thread) for thread in threads]
+    check_limit(limit, THREADS_MAX_PAGE_SIZE)
+    if limit < 1:
+        raise HTTPException(status_code=400, detail={"error": "invalid_query", "message": "limit must be at least 1"})
+    try:
+        offset = decode_cursor(cursor)
+    except ValueError:
+        raise_invalid_cursor()
+    rows = agent_conversation_repo().list_threads(
+        user["email"],
+        agent["id"],
+        include_closed=include_closed,
+        closed_only=closed_only,
+        limit=limit + 1,
+        offset=offset,
+    )
+    more = len(rows) > limit
+    return {
+        "data": [{**thread_view(thread), "agent_slug": agent["slug"]} for thread in rows[:limit]],
+        "has_more": more,
+        "next_cursor": encode_cursor(offset + limit) if more else None,
+    }
+
+
+@router.get("/agent-threads/{session_id}", response_model=ThreadOut)
+def get_agent_thread(resolved: tuple[dict, object, dict] = Depends(_owned_thread_dep)) -> dict:
+    """One of the caller's own threads by id, main conversation or topic; `404 thread_not_found` for any thread that is not theirs."""
+    _user, thread, agent = resolved
+    return {**thread_view(thread), "agent_slug": agent["slug"]}
 
 
 @router.post("/agents/{agent_id}/topics", response_model=ThreadOut, status_code=201)

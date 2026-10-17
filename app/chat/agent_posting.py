@@ -51,14 +51,20 @@ def _error(status: int, code: str) -> HTTPException:
 
 
 def execution_identity(session_id: str) -> str:
-    from src.repositories import agent_conversation_repo, agent_runs_repo
+    from app.chat.manager import get_current_chat_manager
+    from src.repositories import agent_runs_repo
 
     run_id = agent_runs_repo().open_run_id_for_session(session_id)
     if run_id:
         return f"run:{run_id}"
-    turn = agent_conversation_repo().latest_user_turn(session_id)
-    if turn:
-        return f"turn:{turn}"
+    manager = get_current_chat_manager()
+    turn_id = manager.executing_turn_id(session_id) if manager is not None else None
+    if turn_id is None and manager is None:
+        from app.chat.session_status import read_executing_turn
+
+        turn_id = read_executing_turn(session_id)
+    if turn_id:
+        return f"turn:{turn_id}"
     raise _error(409, "post_requires_active_turn")
 
 

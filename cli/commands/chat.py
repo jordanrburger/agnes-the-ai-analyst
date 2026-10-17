@@ -2301,12 +2301,17 @@ def _repl(
 
 def _resolve_topic_session(slug: str, topic_id: str) -> str:
     try:
-        rows = api_get_json(f"/api/v1/agents/{encode_segment(slug)}/threads", include_closed="true")
-    except (V2ClientError, AuthError) as exc:
+        match = api_get_json(f"/api/v1/agent-threads/{encode_segment(topic_id)}")
+    except V2ClientError as exc:
+        if exc.status_code == 404:
+            typer.echo(f"Error: no topic {topic_id}. See: agnes chat topics {slug}", err=True)
+            raise typer.Exit(1) from exc
         _render_chat_error(exc, as_json=False)
         raise
-    match = next((row for row in rows if row.get("session_id") == topic_id and row.get("kind") == "topic"), None)
-    if match is None:
+    except AuthError as exc:
+        _render_chat_error(exc, as_json=False)
+        raise
+    if match.get("kind") != "topic" or slug not in (match.get("agent_slug"), match.get("agent_id")):
         typer.echo(f"Error: no topic {topic_id} with {slug}. See: agnes chat topics {slug}", err=True)
         raise typer.Exit(1)
     if match.get("closed_at"):
@@ -2503,26 +2508,32 @@ def _thread_line(row: dict) -> str:
 def chat_topics(
     slug: str = typer.Argument(..., help="Agent slug"),
     closed: bool = typer.Option(False, "--closed", help="List only your closed topics"),
-    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+    limit: int | None = typer.Option(None, "--limit", help="Rows per page (server default when omitted)"),
+    cursor: str | None = typer.Option(None, "--cursor", help="Continue from a previous page's next_cursor"),
+    as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim: {data, has_more, next_cursor}"),
 ) -> None:
     """Your main conversation and open topics with an agent (`*` marks unread); `--closed` lists the closed ones."""
+    params: dict = {"closed_only": "true"} if closed else {}
+    if limit is not None:
+        params["limit"] = limit
+    if cursor:
+        params["cursor"] = cursor
     try:
-        rows = api_get_json(
-            f"/api/v1/agents/{encode_segment(slug)}/threads", include_closed="true" if closed else "false"
-        )
+        body = api_get_json(f"/api/v1/agents/{encode_segment(slug)}/threads", **params)
     except (V2ClientError, AuthError) as exc:
         _render_chat_error(exc, as_json=as_json)
         return
-    if closed:
-        rows = [row for row in rows if row.get("closed_at")]
     if as_json:
-        typer.echo(json.dumps(rows, indent=2, default=str))
+        typer.echo(json.dumps(body, indent=2, default=str))
         return
+    rows = body.get("data") or []
     if not rows:
         typer.echo(f"No {'closed ' if closed else ''}topics with {slug}. Open one: agnes chat topic new {slug} <title>")
         return
     for row in rows:
         typer.echo(_thread_line(row))
+    if body.get("has_more") and body.get("next_cursor"):
+        typer.echo(f"More: agnes chat topics {slug}{' --closed' if closed else ''} --cursor {body['next_cursor']}")
 
 
 @topic_app.command("new")

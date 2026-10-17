@@ -23,6 +23,11 @@ from sqlalchemy.engine import Engine
 from app.chat.types import ChatMessage, DuplicateClientMessage
 
 
+class TopicClosedOnAdmission(RuntimeError):
+    pass
+
+
+
 def _gen_id(prefix: str) -> str:
     return f"{prefix}_{secrets.token_hex(6)}"
 
@@ -204,6 +209,8 @@ class ChatMessagePgRepository:
         client_msg_id: Optional[str],
     ) -> None:
         with self._engine.begin() as conn:
+            if role == "user":
+                self._refuse_closed_topic(conn, session_id)
             insert_message_on(
                 conn,
                 msg_id=msg_id,
@@ -225,6 +232,17 @@ class ChatMessagePgRepository:
                 turn_id=turn_id,
                 client_msg_id=client_msg_id,
             )
+
+    @staticmethod
+    def _refuse_closed_topic(conn, session_id: str) -> None:
+        kind = conn.execute(sa.text("SELECT agent_thread FROM chat_sessions WHERE id = :id"), {"id": session_id}).scalar()
+        if kind != "topic":
+            return
+        closed = conn.execute(
+            sa.text("SELECT thread_closed_at FROM chat_sessions WHERE id = :id FOR UPDATE"), {"id": session_id}
+        ).scalar()
+        if closed is not None:
+            raise TopicClosedOnAdmission("topic_closed")
 
     def list_messages(self, session_id: str, *, after_id: Optional[str] = None, limit: int = 500) -> list[ChatMessage]:
         return self._select_page(session_id, turn_id=None, after_id=after_id, limit=limit)

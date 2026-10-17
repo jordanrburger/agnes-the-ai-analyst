@@ -558,22 +558,33 @@ class AgentConversationPgRepository:
             return reopened
 
     def list_threads(
-        self, user_email: str, agent_id: str, *, include_closed: bool, limit: int = 200
+        self,
+        user_email: str,
+        agent_id: str,
+        *,
+        include_closed: bool,
+        closed_only: bool = False,
+        limit: int = 50,
+        offset: int = 0,
     ) -> list[ChatSession]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         "SELECT * FROM chat_sessions WHERE user_email = :user_email AND agent_id = :agent_id "
-                        "AND agent_thread IS NOT NULL AND (:include_closed OR thread_closed_at IS NULL) "
+                        "AND agent_thread IS NOT NULL "
+                        "AND (CASE WHEN :closed_only THEN thread_closed_at IS NOT NULL "
+                        "WHEN :include_closed THEN TRUE ELSE thread_closed_at IS NULL END) "
                         "ORDER BY (agent_thread = 'main') DESC, COALESCE(last_message_at, started_at) DESC, id DESC "
-                        "LIMIT :limit"
+                        "LIMIT :limit OFFSET :offset"
                     ),
                     {
                         "user_email": user_email,
                         "agent_id": agent_id,
                         "include_closed": include_closed,
+                        "closed_only": closed_only,
                         "limit": int(limit),
+                        "offset": int(offset),
                     },
                 )
                 .mappings()
@@ -596,17 +607,6 @@ class AgentConversationPgRepository:
                 .all()
             )
         return [_row_to_session(r) for r in rows]
-
-    def latest_user_turn(self, session_id: str) -> str | None:
-        with self._engine.connect() as conn:
-            row = conn.execute(
-                sa.text(
-                    "SELECT COALESCE(turn_id, id) FROM chat_messages WHERE session_id = :sid AND role = 'user' "
-                    "ORDER BY created_at DESC, id DESC LIMIT 1"
-                ),
-                {"sid": session_id},
-            ).first()
-        return str(row[0]) if row else None
 
     def post_to_thread(
         self,

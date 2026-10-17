@@ -147,12 +147,26 @@ def _new_topic(repo, agent_id, *, email=GRANTEE, title="t", limit=20, created_by
     )
 
 
+def _open_run(session_id, agent_id):
+    from src.repositories import agent_runs_repo
+
+    agent_runs_repo().open_run(
+        f"run_{uuid.uuid4().hex[:10]}",
+        agent_id,
+        "owner1",
+        "schedule",
+        "go",
+        status="running",
+        session_id=session_id,
+    )
+
+
 def _producer_session(agent_id, email=GRANTEE, turn="turn-1"):
     from app.chat.types import Surface
-    from src.repositories import chat_message_repo, chat_session_repo
+    from src.repositories import chat_session_repo
 
     session = chat_session_repo().create_session(user_email=email, surface=Surface.API, agent_id=agent_id)
-    chat_message_repo().append_message(session_id=session.id, role="user", content="go", turn_id=turn)
+    _open_run(session.id, agent_id)
     return session
 
 
@@ -356,7 +370,7 @@ def test_topic_lifecycle_and_rail_over_http(world, topics_on):
     assert created.status_code == 201 and created.json()["title"] == "Q3 close"
     topic_id = created.json()["session_id"]
 
-    listed = world.client.get(f"/api/v1/agents/{world.agent_id}/threads", headers=headers).json()
+    listed = world.client.get(f"/api/v1/agents/{world.agent_id}/threads", headers=headers).json()["data"]
     assert [row["kind"] for row in listed] == ["main", "topic"]
     rail = world.client.get("/api/v1/agent-conversations", headers=headers).json()
     assert [t["session_id"] for t in rail[0]["topics"]] == [topic_id]
@@ -364,10 +378,15 @@ def test_topic_lifecycle_and_rail_over_http(world, topics_on):
     closed = world.client.patch(f"/api/v1/agent-threads/{topic_id}", json={"closed": True}, headers=headers)
     assert closed.status_code == 200 and closed.json()["closed_at"] is not None
     assert [
-        row["kind"] for row in world.client.get(f"/api/v1/agents/{world.agent_id}/threads", headers=headers).json()
+        row["kind"]
+        for row in world.client.get(f"/api/v1/agents/{world.agent_id}/threads", headers=headers).json()["data"]
     ] == ["main"]
     assert (
-        len(world.client.get(f"/api/v1/agents/{world.agent_id}/threads?include_closed=true", headers=headers).json())
+        len(
+            world.client.get(f"/api/v1/agents/{world.agent_id}/threads?include_closed=true", headers=headers).json()[
+                "data"
+            ]
+        )
         == 2
     )
     assert world.client.get("/api/v1/agent-conversations", headers=headers).json()[0]["topics"] == []
@@ -387,7 +406,8 @@ def test_topic_lifecycle_and_rail_over_http(world, topics_on):
         world.client.patch(f"/api/v1/agent-threads/{topic_id}", json={"closed": False}, headers=headers).status_code
         == 200
     )
-    assert world.client.get(f"/api/v1/agents/{world.agent_id}/threads", headers=headers).json()[1]["closed_at"] is None
+    reopened_rows = world.client.get(f"/api/v1/agents/{world.agent_id}/threads", headers=headers).json()["data"]
+    assert reopened_rows[1]["closed_at"] is None
     assert world.client.patch(f"/api/v1/agent-threads/{topic_id}", json={}, headers=headers).status_code == 422
 
 
@@ -435,7 +455,7 @@ def test_posting_refuses_a_session_that_is_not_the_authenticated_callers(world, 
     from fastapi import HTTPException
 
     from app.chat.agent_posting import PostTarget, post_to_agent_thread
-    from src.repositories import agent_conversation_repo, chat_message_repo
+    from src.repositories import agent_conversation_repo
 
     producer = _producer_session(world.agent_id, email=GRANTEE)
     with pytest.raises(HTTPException) as mismatch:
@@ -450,7 +470,7 @@ def test_posting_refuses_a_session_that_is_not_the_authenticated_callers(world, 
         )
     assert mismatch.value.status_code == 403
     main, _ = agent_conversation_repo().ensure_main(user_email=GRANTEE, agent_id=world.agent_id)
-    chat_message_repo().append_message(session_id=main.id, role="user", content="hi", turn_id="turn-main")
+    _open_run(main.id, world.agent_id)
     with pytest.raises(HTTPException) as own_thread:
         post_to_agent_thread(
             session_id=main.id,
@@ -462,3 +482,94 @@ def test_posting_refuses_a_session_that_is_not_the_authenticated_callers(world, 
             conn=None,
         )
     assert own_thread.value.detail["code"] == "post_own_thread"
+
+
+def test_threads_are_paged_and_one_thread_is_read_by_id(world, topics_on):
+    from src.repositories import agent_conversation_repo
+
+    repo = agent_conversation_repo()
+    topics = [_new_topic(repo, world.agent_id, title=f"t{index}") for index in range(3)]
+    repo.close_topic(topics[0].id, turn_in_flight=lambda: False)
+    headers = _auth(world.grantee_token)
+    url = f"/api/v1/agents/{world.agent_id}/threads"
+
+    first = world.client.get(url, params={"include_closed": "true", "limit": 2}, headers=headers).json()
+    second = world.client.get(
+        url, params={"include_closed": "true", "limit": 2, "cursor": first["next_cursor"]}, headers=headers
+    ).json()
+    closed = world.client.get(url, params={"closed_only": "true"}, headers=headers).json()
+
+    assert len(first["data"]) == 2 and first["has_more"] and first["next_cursor"]
+    assert len(second["data"]) == 2 and not second["has_more"] and second["next_cursor"] is None
+    assert {row["session_id"] for row in first["data"] + second["data"]} == {
+        repo.get_main(GRANTEE, world.agent_id).id,
+        *(topic.id for topic in topics),
+    }
+    assert [row["session_id"] for row in closed["data"]] == [topics[0].id]
+    assert world.client.get(url, params={"cursor": "junk"}, headers=headers).status_code == 400
+    assert world.client.get(url, params={"limit": 500}, headers=headers).status_code == 400
+
+    one = world.client.get(f"/api/v1/agent-threads/{topics[1].id}", headers=headers)
+    other = world.client.get(f"/api/v1/agent-threads/{topics[1].id}", headers=_auth(world.owner_token))
+    assert one.status_code == 200 and one.json()["agent_slug"] == "researcher" and one.json()["kind"] == "topic"
+    assert other.status_code == 404
+
+
+def test_close_and_message_admission_cannot_both_succeed(world):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.api.chat import turn_status
+    from src.repositories import agent_conversation_repo, chat_message_repo
+    from src.repositories.agent_conversations_pg import TurnRunning
+    from src.repositories.chat_messages_pg import TopicClosedOnAdmission
+
+    repo = agent_conversation_repo()
+    messages = chat_message_repo()
+    for _ in range(6):
+        topic = _new_topic(repo, world.agent_id)
+
+        def admit(topic_id=topic.id):
+            try:
+                messages.append_message(session_id=topic_id, role="user", content="hi", turn_id=f"t-{topic_id}")
+                return True
+            except TopicClosedOnAdmission:
+                return False
+
+        def close(topic_id=topic.id):
+            try:
+                repo.close_topic(topic_id, turn_in_flight=lambda: turn_status(None, messages, topic_id).in_flight)
+                return True
+            except TurnRunning:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            admitted = pool.submit(admit)
+            closed = pool.submit(close)
+            outcome = (admitted.result(), closed.result())
+
+        assert outcome in {(True, False), (False, True)}
+
+
+def test_posting_needs_an_executing_turn(world, topics_on):
+    from fastapi import HTTPException
+
+    from app.chat.agent_posting import PostTarget, post_to_agent_thread
+    from app.chat.session_status import publish_executing_turn
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().create_session(user_email=GRANTEE, surface=Surface.API, agent_id=world.agent_id)
+    kwargs = {
+        "session_id": session.id,
+        "caller_email": GRANTEE,
+        "caller_user_id": "grantee1",
+        "target": PostTarget(new_topic_title="Matter"),
+        "text": "x",
+        "key": None,
+        "conn": None,
+    }
+    with pytest.raises(HTTPException) as idle:
+        post_to_agent_thread(**kwargs)
+    assert idle.value.detail["code"] == "post_requires_active_turn"
+    publish_executing_turn(session.id, "turn-running")
+    assert post_to_agent_thread(**kwargs).topic_created
