@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
 from src.models.memory_signals import MemoryOpenQuestion
+from src.corporate_memory.scope import MemoryReader
 
 QUESTION_ANSWERED = "answered"
 QUESTION_DISMISSED = "dismissed"
@@ -17,7 +18,9 @@ QUESTION_DECISIONS = (QUESTION_ANSWERED, QUESTION_DISMISSED)
 _SIGNALS = (
     "SELECT source, thread_id, user_id, subject, conversation_end, created_at, "
     "lower(regexp_replace(btrim(subject), '\\s+', ' ', 'g')) AS k FROM memory_signals "
-    "WHERE signal_kind = 'knowledge_missing' AND prompt_version = :pv AND withdrawn_at IS NULL"
+    "WHERE signal_kind = 'knowledge_missing' AND prompt_version = :pv AND withdrawn_at IS NULL "
+    "AND owner_user_id IS NULL "
+    "AND origin NOT IN ('personal_capture', 'personal_decline', 'agent_capture', 'agent_decline')"
 )
 _GROUPS = sa.text(
     f"WITH s AS ({_SIGNALS}), "
@@ -46,13 +49,16 @@ class MemoryOpenQuestionsPgRepository:
         self._table = MemoryOpenQuestion.__table__
 
     def groups(
-        self, *, prompt_version: int, include_decided: bool, limit: int, question_id: str | None = None
+        self, *, prompt_version: int, include_decided: bool, limit: int, question_id: str | None = None,
+        reader: MemoryReader,
     ) -> list[dict[str, Any]]:
+        reader.require_organisation()
         params = {"pv": prompt_version, "include_decided": include_decided, "limit": limit, "question_id": question_id}
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(_GROUPS, params)]
 
-    def threads(self, question_key: str, *, prompt_version: int) -> list[str]:
+    def threads(self, question_key: str, *, prompt_version: int, reader: MemoryReader) -> list[str]:
+        reader.require_organisation()
         with self._engine.connect() as conn:
             return [r[0] for r in conn.execute(_THREADS, {"pv": prompt_version, "k": question_key})]
 

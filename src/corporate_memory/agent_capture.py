@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import logging
 from datetime import UTC, datetime, timedelta
 
@@ -93,7 +95,9 @@ def route_agent(agent_id: str) -> dict[str, int]:
     with signals.agent_routing_lock(agent_id):
         cfg = current_memory_config()
         while True:
-            pending = signals.unconsumed_agent_signals(agent_id=agent_id, since=_lookback_start())
+            pending = signals.unconsumed_agent_signals(
+                agent_id=agent_id, since=_lookback_start(), reader=MemoryReader.agent_router(agent_id)
+            )
             if not pending:
                 return counts
             if _route_batch(signals, pending, agent, cfg, counts):
@@ -109,7 +113,7 @@ def route_pending_agents() -> dict[str, int]:
     if not agent_capture_on():
         return totals
     try:
-        agent_ids = memory_signals_repo().agents_with_unconsumed_signals(since=_lookback_start())
+        agent_ids = memory_signals_repo().agents_with_unconsumed_signals(since=_lookback_start(), reader=MemoryReader.organisation())
     except Exception:
         logger.exception("agent-capture: listing agents with pending lessons failed")
         return totals
@@ -160,7 +164,9 @@ def _route_batch(signals, pending, agent, cfg, counts) -> bool:
             counts["duplicate"] += 1
             signals.mark_agent_routed(row["id"], note_id=None)
             continue
-        if signals.agent_declined(agent_id=agent["id"], content_hash=content_hash(statement)):
+        if signals.agent_declined(
+            agent_id=agent["id"], content_hash=content_hash(statement), reader=MemoryReader.agent_router(agent["id"])
+        ):
             counts["declined"] += 1
             signals.mark_agent_routed(row["id"], note_id=None)
             continue

@@ -110,6 +110,18 @@ class MemoryReader:
     def is_organisation(self) -> bool:
         return self == MemoryReader.organisation()
 
+    def require_organisation(self) -> None:
+        if not self.is_organisation:
+            raise ValueError("this memory read serves the organisation pipeline only")
+
+    def require_personal(self, owner_user_id: str) -> None:
+        if self.personal_signals_of is None or self.personal_signals_of != owner_user_id:
+            raise ValueError("this memory read serves the owner's personal router only")
+
+    def require_agent(self, agent_id: str) -> None:
+        if self.agent_signals_of is None or self.agent_signals_of != agent_id:
+            raise ValueError("this memory read serves the agent's router only")
+
     def admits(self, scope: str) -> bool:
         parsed = _parse_or_none(scope)
         if parsed is None:

@@ -68,7 +68,7 @@ def recheck_audience(item: Mapping, *, domain_ids: frozenset[str]) -> DeliveryAu
 def _recheck_delivery(session_id: str, evaluation: Mapping) -> CheckDelivery | None:
     from src.repositories import memory_items_repo
 
-    item = memory_items_repo().get(str(evaluation.get("item_id") or ""))
+    item = memory_items_repo().get(str(evaluation.get("item_id") or ""), reader=MemoryReader.organisation())
     if item is None or item["status"] != ACTIVE or item["revision"] != evaluation.get("item_revision"):
         return None
     audience = recheck_audience(item, domain_ids=runner_domain_ids())
@@ -83,14 +83,14 @@ def check_delivery_for_session(session_id: str | None, user_email: str | None) -
     from src.repositories import improvement_proposals_repo, memory_checks_repo
 
     checks = memory_checks_repo()
-    attempt = checks.attempt_for_session(session_id)
+    attempt = checks.attempt_for_session(session_id, reader=MemoryReader.organisation())
     if attempt is None:
         return None
-    evaluation = checks.get_evaluation(attempt["evaluation_id"])
+    evaluation = checks.get_evaluation(attempt["evaluation_id"], reader=MemoryReader.organisation())
     if evaluation is not None and evaluation.get("trigger") == RECHECK:
         return _recheck_delivery(session_id, evaluation)
     proposals = improvement_proposals_repo()
-    subject = proposals.get(evaluation["proposal_id"]) if evaluation else None
+    subject = proposals.get(evaluation["proposal_id"], reader=MemoryReader.organisation()) if evaluation else None
     if subject is None or (subject.get("target_kind") or MEMORY) != MEMORY:
         return None
     audience = check_audience(subject.get("payload") or {}, domain_ids=runner_domain_ids())
@@ -99,7 +99,7 @@ def check_delivery_for_session(session_id: str | None, user_email: str | None) -
     if attempt["arm"] != CANDIDATE_ARM:
         return CheckDelivery(session_id=session_id, arm=BASELINE_ARM, audience=audience, overlay=None)
     proposal_ids = list(dict.fromkeys(attempt.get("proposal_ids") or []))
-    named = [proposals.get(pid) for pid in proposal_ids]
+    named = [proposals.get(pid, reader=MemoryReader.organisation()) for pid in proposal_ids]
     if not named or any(p is None or p["status"] != EVALUATING for p in named):
         return CheckDelivery(session_id=session_id, arm=CANDIDATE_ARM, audience=audience, overlay=None)
     targets = [p.get("target_id") for p in named] + [

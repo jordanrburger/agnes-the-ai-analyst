@@ -33,7 +33,7 @@ def _open_update(world, target_id, statement):
         payload={"title": "Bench", "statement": statement, "domain_ids": ["md_company"], "scope": "all"},
     )
     proposals.claim_for_evaluation(limit=10)
-    return proposals.get(created["id"])
+    return proposals.get(created["id"], reader=MemoryReader.organisation())
 
 
 def test_an_update_check_sees_the_candidate_revision_and_not_the_current_one(world):
@@ -59,7 +59,7 @@ def test_a_retire_check_sees_neither_statement(world):
     repo = improvement_proposals_repo()
     created = repo.create(action="retire", subject="bench", target_id=item_id, payload={"domain_ids": ["md_company"]})
     repo.claim_for_evaluation(limit=10)
-    files = render_memory_rule_files("memory-check-runner@system.local", delivery=_delivery(repo.get(created["id"])))
+    files = render_memory_rule_files("memory-check-runner@system.local", delivery=_delivery(repo.get(created["id"], reader=MemoryReader.organisation())))
     assert "BENCH-OLD" not in "\n".join((files or {}).values())
 
 

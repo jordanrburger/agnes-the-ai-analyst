@@ -16,6 +16,7 @@ from src.corporate_memory.candidates import candidate_item_id
 from src.models.improvement_proposals import ImprovementProposal
 from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
 from src.models.memory_items import MemoryItemDomain
+from src.corporate_memory.scope import MemoryReader
 
 CHECK_ACTIVE = "active"
 CHECK_SUPERSEDED = "superseded"
@@ -101,7 +102,8 @@ class MemoryChecksPgRepository:
             )
             return _row(c.execute(sa.select(self._checks).where(self._checks.c.id == check_id)).one())
 
-    def get_check(self, check_id: str) -> dict | None:
+    def get_check(self, check_id: str, *, reader: MemoryReader) -> dict | None:
+        reader.require_organisation()
         with self._engine.connect() as conn:
             row = conn.execute(sa.select(self._checks).where(self._checks.c.id == check_id)).first()
         return _row(row) if row is not None else None
@@ -114,7 +116,9 @@ class MemoryChecksPgRepository:
         status: str | None = CHECK_ACTIVE,
         limit: int = 50,
         domain_ids: Sequence[str] | None = None,
+        reader: MemoryReader,
     ) -> list[dict]:
+        reader.require_organisation()
         checks = self._checks
         stmt = sa.select(checks).order_by(checks.c.created_at, checks.c.id).limit(limit)
         if domain_ids is not None:
@@ -151,7 +155,8 @@ class MemoryChecksPgRepository:
             sa.or_(checks.c.item_id.is_(None), on_item),
         )
 
-    def active_checks_for_items(self, item_ids: Sequence[str], *, limit: int) -> list[dict]:
+    def active_checks_for_items(self, item_ids: Sequence[str], *, limit: int, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
         wanted = list(dict.fromkeys(item_ids))
         if not wanted:
             return []
@@ -296,7 +301,8 @@ class MemoryChecksPgRepository:
             )
             return _row(conn.execute(sa.select(evaluations).where(evaluations.c.id == evaluation_id)).one())
 
-    def running_recheck(self, item_id: str) -> dict | None:
+    def running_recheck(self, item_id: str, *, reader: MemoryReader) -> dict | None:
+        reader.require_organisation()
         evaluations = self._evaluations
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -308,7 +314,8 @@ class MemoryChecksPgRepository:
             ).first()
         return _row(row) if row is not None else None
 
-    def latest_recheck(self, item_id: str) -> dict | None:
+    def latest_recheck(self, item_id: str, *, reader: MemoryReader) -> dict | None:
+        reader.require_organisation()
         evaluations = self._evaluations
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -319,7 +326,8 @@ class MemoryChecksPgRepository:
             ).first()
         return _row(row) if row is not None else None
 
-    def stale_rechecks(self, *, idle_before: datetime) -> list[dict]:
+    def stale_rechecks(self, *, idle_before: datetime, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
         evaluations = self._evaluations
         stmt = (
             sa.select(evaluations)
@@ -334,7 +342,8 @@ class MemoryChecksPgRepository:
         with self._engine.connect() as conn:
             return [_row(r) for r in conn.execute(stmt)]
 
-    def get_evaluation(self, evaluation_id: str) -> dict | None:
+    def get_evaluation(self, evaluation_id: str, *, reader: MemoryReader) -> dict | None:
+        reader.require_organisation()
         evaluations = self._evaluations
         with self._engine.connect() as conn:
             row = conn.execute(sa.select(evaluations).where(evaluations.c.id == evaluation_id)).first()
@@ -396,7 +405,8 @@ class MemoryChecksPgRepository:
                 )
             ).rowcount
 
-    def running_evaluation(self, proposal_id: str) -> dict | None:
+    def running_evaluation(self, proposal_id: str, *, reader: MemoryReader) -> dict | None:
+        reader.require_organisation()
         evaluations = self._evaluations
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -408,7 +418,8 @@ class MemoryChecksPgRepository:
             ).first()
         return _row(row) if row is not None else None
 
-    def leasable_evaluations(self, *, limit: int, proposal_ids: Sequence[str] | None = None) -> list[dict]:
+    def leasable_evaluations(self, *, limit: int, proposal_ids: Sequence[str] | None = None, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
         evaluations = self._evaluations
         stmt = sa.select(evaluations).where(
             evaluations.c.status == EVALUATION_RUNNING, _lease_is_free(evaluations), _not_recheck(evaluations)
@@ -459,7 +470,8 @@ class MemoryChecksPgRepository:
             )
             return result.rowcount == 1
 
-    def stale_evaluations(self, *, idle_before: datetime) -> list[dict]:
+    def stale_evaluations(self, *, idle_before: datetime, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
         evaluations = self._evaluations
         stmt = (
             sa.select(evaluations)
@@ -474,7 +486,8 @@ class MemoryChecksPgRepository:
         with self._engine.connect() as conn:
             return [_row(r) for r in conn.execute(stmt)]
 
-    def latest_evaluation(self, proposal_id: str) -> dict | None:
+    def latest_evaluation(self, proposal_id: str, *, reader: MemoryReader) -> dict | None:
+        reader.require_organisation()
         evaluations = self._evaluations
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -485,7 +498,8 @@ class MemoryChecksPgRepository:
             ).first()
         return _row(row) if row is not None else None
 
-    def latest_evaluations(self, proposal_ids: Sequence[str]) -> dict[str, dict]:
+    def latest_evaluations(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict]:
+        reader.require_organisation()
         wanted = list(dict.fromkeys(proposal_ids))
         if not wanted:
             return {}
@@ -499,7 +513,8 @@ class MemoryChecksPgRepository:
         with self._engine.connect() as conn:
             return {row.proposal_id: _row(row) for row in conn.execute(stmt)}
 
-    def evaluation_count(self, proposal_id: str) -> int:
+    def evaluation_count(self, proposal_id: str, *, reader: MemoryReader) -> int:
+        reader.require_organisation()
         evaluations = self._evaluations
         with self._engine.connect() as conn:
             return int(
@@ -534,7 +549,8 @@ class MemoryChecksPgRepository:
                 ).one()
             )
 
-    def runs_for_evaluation(self, evaluation_id: str) -> list[dict]:
+    def runs_for_evaluation(self, evaluation_id: str, *, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
         runs = self._runs
         with self._engine.connect() as conn:
             return [
@@ -546,7 +562,8 @@ class MemoryChecksPgRepository:
                 )
             ]
 
-    def runs_for_check(self, check_id: str, *, limit: int = 20) -> list[dict]:
+    def runs_for_check(self, check_id: str, *, limit: int = 20, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
         runs = self._runs
         with self._engine.connect() as conn:
             return [
@@ -617,7 +634,8 @@ class MemoryChecksPgRepository:
             )
             return _row(conn.execute(sa.select(attempts).where(attempts.c.session_id == session_id)).one())
 
-    def attempt_for_session(self, session_id: str) -> dict | None:
+    def attempt_for_session(self, session_id: str, *, reader: MemoryReader) -> dict | None:
+        reader.require_organisation()
         attempts = self._attempts
         with self._engine.connect() as conn:
             row = conn.execute(sa.select(attempts).where(attempts.c.session_id == session_id)).first()
@@ -671,7 +689,8 @@ class MemoryChecksPgRepository:
                 )
             )
 
-    def attempts_for_run(self, run_id: str) -> list[dict]:
+    def attempts_for_run(self, run_id: str, *, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
         attempts = self._attempts
         with self._engine.connect() as conn:
             return [

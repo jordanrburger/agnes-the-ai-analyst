@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Annotated, Any, Literal
@@ -426,8 +428,8 @@ def _evidence(row: dict[str, Any]) -> MemoryEvidenceOut:
 
 
 def _proposal(row: dict[str, Any]) -> MemoryProposalOut:
-    latest = memory_checks_repo().latest_evaluation(row["id"])
-    evidence = improvement_proposals_repo().evidence_summary([row["id"]]).get(row["id"])
+    latest = memory_checks_repo().latest_evaluation(row["id"], reader=MemoryReader.organisation())
+    evidence = improvement_proposals_repo().evidence_summary([row["id"]], reader=MemoryReader.organisation()).get(row["id"])
     return MemoryProposalOut.model_validate(
         {
             **_summary(row, latest, DomainSharing.load(), evidence),
@@ -451,11 +453,11 @@ def _sees_check(reviewer: _Reviewer, row: dict[str, Any]) -> bool:
     if not row.get("proposal_id") and not row.get("item_id"):
         return False
     if row.get("proposal_id"):
-        proposal = improvement_proposals_repo().get(row["proposal_id"])
+        proposal = improvement_proposals_repo().get(row["proposal_id"], reader=MemoryReader.organisation())
         if proposal is None or not reviewer.sees_proposal(proposal):
             return False
     if row.get("item_id"):
-        item = memory_items_repo().get(row["item_id"])
+        item = memory_items_repo().get(row["item_id"], reader=MemoryReader.organisation())
         if item is None or not reviewer.sees(item["domain_ids"]):
             return False
     return True
@@ -473,7 +475,7 @@ def _item(row: dict[str, Any], hidden: Collection[str], sharing: DomainSharing) 
 def _hidden_proposals(reviewer: _Reviewer, proposal_ids: Sequence[str | None]) -> set[str]:
     if reviewer.curated is None:
         return set()
-    return improvement_proposals_repo().admin_only_ids([pid for pid in proposal_ids if pid])
+    return improvement_proposals_repo().admin_only_ids([pid for pid in proposal_ids if pid], reader=MemoryReader.organisation())
 
 
 def _revision(row: dict[str, Any], hidden: Collection[str]) -> MemoryRevisionOut:
@@ -489,14 +491,14 @@ def _review_error(exc: ReviewError) -> HTTPException:
 
 
 def _proposal_or_404(proposal_id: str) -> dict[str, Any]:
-    row = improvement_proposals_repo().get(proposal_id)
+    row = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     if row is None:
         raise HTTPException(status_code=404, detail={"error": "proposal_not_found"})
     return row
 
 
 def _item_or_404(item_id: str) -> dict[str, Any]:
-    row = memory_items_repo().get(item_id)
+    row = memory_items_repo().get(item_id, reader=MemoryReader.organisation())
     if row is None:
         raise HTTPException(status_code=404, detail={"error": "item_not_found"})
     return row
@@ -506,7 +508,7 @@ def _curated_items(curated: set[str], domain_id: str | None, status: str | None,
     domains = [d for d in ([domain_id] if domain_id else sorted(curated)) if d in curated]
     merged: dict[str, dict[str, Any]] = {}
     for domain in domains:
-        for row in memory_items_repo().list_items(status=status, domain_id=domain, limit=limit):
+        for row in memory_items_repo().list_items(status=status, domain_id=domain, limit=limit, reader=MemoryReader.organisation()):
             merged[row["id"]] = row
     rows = sorted(merged.values(), key=lambda r: r["id"])
     rows.sort(key=lambda r: r["updated_at"], reverse=True)
@@ -537,11 +539,10 @@ def list_memory_proposals(
         include_unassigned=reviewer.curated is None,
         limit=limit,
         action=action,
-        include_admin_only=reviewer.curated is None,
-    )
+        include_admin_only=reviewer.curated is None, reader=MemoryReader.organisation())
     ids = [r["id"] for r in rows]
-    evaluations = memory_checks_repo().latest_evaluations(ids)
-    evidence = improvement_proposals_repo().evidence_summary(ids)
+    evaluations = memory_checks_repo().latest_evaluations(ids, reader=MemoryReader.organisation())
+    evidence = improvement_proposals_repo().evidence_summary(ids, reader=MemoryReader.organisation())
     sharing = DomainSharing.load()
     return MemoryProposalListResponse(
         proposals=[
@@ -621,7 +622,7 @@ def decide_memory_proposal(
 
 
 def _volatile_count_error(proposal_id: str, new_text: str | None) -> HTTPException:
-    payload = (improvement_proposals_repo().get(proposal_id) or {}).get("payload") or {}
+    payload = (improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation()) or {}).get("payload") or {}
     counts = volatile_counts_for(payload, new_text if new_text is not None else payload.get("new_text"))
     return HTTPException(status_code=422, detail={"error": "volatile_count", "counts": counts})
 
@@ -635,7 +636,7 @@ def list_memory_items(
 ) -> MemoryItemListResponse:
     """Memory items in the store. Admins see all; a domain curator sees items in their domains."""
     if reviewer.curated is None:
-        rows = memory_items_repo().list_items(status=status, domain_id=domain_id, limit=limit)
+        rows = memory_items_repo().list_items(status=status, domain_id=domain_id, limit=limit, reader=MemoryReader.organisation())
     else:
         rows = _curated_items(reviewer.curated, domain_id, status, limit)
     hidden = _hidden_proposals(reviewer, [r.get("proposal_id") for r in rows])
@@ -654,12 +655,11 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
     row = _item_or_404(item_id)
     if not reviewer.sees(row["domain_ids"]):
         raise _forbidden()
-    revisions = [r for r in memory_items_repo().list_revisions(item_id) if reviewer.sees(r["domain_ids"])]
+    revisions = [r for r in memory_items_repo().list_revisions(item_id, reader=MemoryReader.organisation()) if reviewer.sees(r["domain_ids"])]
     proposal_ids = list(dict.fromkeys(r["proposal_id"] for r in revisions if r.get("proposal_id")))
     hidden = _hidden_proposals(reviewer, [row.get("proposal_id"), *proposal_ids])
     evidence = improvement_proposals_repo().evidence_for_proposals(
-        [pid for pid in proposal_ids if pid not in hidden], limit=ITEM_EVIDENCE_SHOWN
-    )
+        [pid for pid in proposal_ids if pid not in hidden], limit=ITEM_EVIDENCE_SHOWN, reader=MemoryReader.organisation())
     return MemoryItemDetailOut.model_validate(
         {
             **_item(row, hidden, DomainSharing.load()).model_dump(),
@@ -687,10 +687,10 @@ def get_memory_item_usage(
     usage_repo = memory_item_usage_repo()
     usage = [
         MemoryItemUsageOut.model_validate(_fields(MemoryItemUsageOut, r, "first_seen_at"))
-        for r in usage_repo.usage_for_item(item_id, limit=limit)
+        for r in usage_repo.usage_for_item(item_id, limit=limit, reader=MemoryReader.organisation())
     ]
     return MemoryItemUsageResponse(
-        usage=usage, totals=MemoryItemUsageTotalsOut.model_validate(usage_repo.usage_totals(item_id))
+        usage=usage, totals=MemoryItemUsageTotalsOut.model_validate(usage_repo.usage_totals(item_id, reader=MemoryReader.organisation()))
     )
 
 
@@ -724,7 +724,7 @@ def list_memory_checks(
 ) -> MemoryCheckListResponse:
     """Memory checks, oldest first; a domain curator sees those whose proposal and item are each in their domains."""
     if proposal_id is not None and reviewer.curated is not None:
-        proposal = improvement_proposals_repo().get(proposal_id)
+        proposal = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
         if proposal is not None and not reviewer.sees_proposal(proposal):
             return MemoryCheckListResponse(checks=[])
     rows = memory_checks_repo().list_checks(
@@ -732,8 +732,7 @@ def list_memory_checks(
         item_id=item_id,
         status=status,
         limit=limit,
-        domain_ids=None if reviewer.curated is None else sorted(reviewer.curated),
-    )
+        domain_ids=None if reviewer.curated is None else sorted(reviewer.curated), reader=MemoryReader.organisation())
     return MemoryCheckListResponse(checks=[_check(r) for r in rows])
 
 
@@ -741,12 +740,12 @@ def list_memory_checks(
 def get_memory_check(check_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> MemoryCheckDetailOut:
     """One memory check with its latest 20 runs, newest first, for an admin or a curator of its proposal's and item's domains."""
     repo = memory_checks_repo()
-    row = repo.get_check(check_id)
+    row = repo.get_check(check_id, reader=MemoryReader.organisation())
     if row is None:
         raise HTTPException(status_code=404, detail={"error": "check_not_found"})
     if not _sees_check(reviewer, row):
         raise _forbidden()
-    runs = [_check_run(r) for r in repo.runs_for_check(check_id, limit=CHECK_RUNS_SHOWN)]
+    runs = [_check_run(r) for r in repo.runs_for_check(check_id, limit=CHECK_RUNS_SHOWN, reader=MemoryReader.organisation())]
     return MemoryCheckDetailOut.model_validate({**_check(row).model_dump(), "runs": runs})
 
 

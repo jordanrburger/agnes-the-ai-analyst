@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from types import SimpleNamespace
 
 import pytest
@@ -101,7 +103,7 @@ def test_a_candidate_session_gets_the_overlay_and_records_it(world):
     _attempt("s-cand", proposal, check, evaluation, "candidate")
     files = render_check_session_rules(_session("s-cand"))
     assert "BENCH-NEW" in "\n".join(files.values())
-    attempt = memory_checks_repo().attempt_for_session("s-cand")
+    attempt = memory_checks_repo().attempt_for_session("s-cand", reader=MemoryReader.organisation())
     assert attempt["rules_fingerprint"] and attempt["overlay_fingerprint"]
     assert attempt["detail"]["delivered_ids"] == [proposal["target_id"]]
 
@@ -114,7 +116,7 @@ def test_a_baseline_session_gets_the_real_bundle_and_no_overlay(world):
     _attempt("s-base", proposal, check, evaluation, "baseline")
     text = "\n".join(render_check_session_rules(_session("s-base")).values())
     assert "BENCH-OLD" in text and "BENCH-NEW" not in text
-    assert memory_checks_repo().attempt_for_session("s-base")["overlay_fingerprint"] is None
+    assert memory_checks_repo().attempt_for_session("s-base", reader=MemoryReader.organisation())["overlay_fingerprint"] is None
 
 
 def test_a_person_cannot_borrow_a_check_session_id(world):
@@ -128,7 +130,7 @@ def test_a_person_cannot_borrow_a_check_session_id(world):
     assert render_check_session_rules(_session("s-stolen", email="fin1@example.com")) is None
     assert check_delivery_for_session("s-stolen", "fin1@example.com") is None
     assert check_delivery_for_session("s-stolen", "semantic-drafter@system.local") is None
-    assert memory_checks_repo().attempt_for_session("s-stolen")["rules_fingerprint"] is None
+    assert memory_checks_repo().attempt_for_session("s-stolen", reader=MemoryReader.organisation())["rules_fingerprint"] is None
 
 
 def test_no_overlay_once_the_proposal_is_decided(world):
@@ -141,7 +143,7 @@ def test_no_overlay_once_the_proposal_is_decided(world):
     _attempt("s-late", proposal, check, evaluation, "candidate")
     text = "\n".join((render_check_session_rules(_session("s-late")) or {}).values())
     assert "BENCH-NEW" not in text
-    assert memory_checks_repo().attempt_for_session("s-late")["overlay_fingerprint"] is None
+    assert memory_checks_repo().attempt_for_session("s-late", reader=MemoryReader.organisation())["overlay_fingerprint"] is None
 
 
 def test_a_repeated_proposal_id_still_builds_the_overlay(world):
@@ -152,7 +154,7 @@ def test_a_repeated_proposal_id_still_builds_the_overlay(world):
     _attempt("s-dup", proposal, check, evaluation, "candidate", proposal_ids=[proposal["id"], proposal["id"]])
     files = render_check_session_rules(_session("s-dup"))
     assert "BENCH-NEW" in "\n".join(files.values())
-    assert memory_checks_repo().attempt_for_session("s-dup")["overlay_fingerprint"]
+    assert memory_checks_repo().attempt_for_session("s-dup", reader=MemoryReader.organisation())["overlay_fingerprint"]
 
 
 def test_no_check_delivery_on_the_legacy_memory_path(world, monkeypatch):
@@ -179,7 +181,7 @@ def test_a_failed_render_records_no_materialisation(world, monkeypatch):
 
     monkeypatch.setattr(memory_api, "build_agent_bundle", _boom)
     assert render_check_session_rules(_session("s-fail")) is None
-    attempt = memory_checks_repo().attempt_for_session("s-fail")
+    attempt = memory_checks_repo().attempt_for_session("s-fail", reader=MemoryReader.organisation())
     assert attempt["rules_fingerprint"] is None and attempt["overlay_fingerprint"] is None
 
 
@@ -201,7 +203,7 @@ def test_a_check_session_records_no_usage(world):
     proposal, check, evaluation = _evaluating_update(world)
     _attempt("s-usage", proposal, check, evaluation, "candidate")
     assert record_session_memory_delivery(_session("s-usage")) == 0
-    assert memory_item_usage_repo().list_for_thread("chat", "s-usage") == []
+    assert memory_item_usage_repo().list_for_thread("chat", "s-usage", reader=MemoryReader.organisation()) == []
 
 
 def test_knowledge_search_in_a_check_session_sees_the_overlay_and_records_nothing(world):
@@ -216,7 +218,7 @@ def test_knowledge_search_in_a_check_session_sees_the_overlay_and_records_nothin
     hits = [r for r in response.json()["results"] if r["type"] == "knowledge"]
     assert any("BENCH-NEW" in str(h) for h in hits)
     assert not any("BENCH-OLD" in str(h) for h in hits)
-    assert memory_item_usage_repo().list_for_thread("chat", "s-ks") == []
+    assert memory_item_usage_repo().list_for_thread("chat", "s-ks", reader=MemoryReader.organisation()) == []
 
 
 def test_a_person_searching_with_a_check_session_id_sees_only_the_real_library(world):

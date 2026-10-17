@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -51,7 +53,7 @@ def _capture(repo, thread="c1", end=T0, rows=None):
 
 
 def _pending(repo):
-    return repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)
+    return repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())
 
 
 def _consume(repo, conversation):
@@ -74,7 +76,7 @@ def test_a_new_capture_is_unconsumed_until_marked(repo):
 
 def test_an_empty_capture_is_still_offered_once(repo):
     _capture(repo, rows=[])
-    assert len(repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)) == 1
+    assert len(repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())) == 1
     assert (
         repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=SIGNALS_PROMPT_VERSION) == []
     )
@@ -143,13 +145,13 @@ def test_pending_captures_are_not_offered(repo):
         knowledge_signals=[],
         max_attempts=3,
     )
-    assert repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
+    assert repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()) == []
 
 
 def test_the_limit_is_respected(repo):
     for i in range(3):
         _capture(repo, thread=f"c{i}")
-    assert len(repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=2)) == 2
+    assert len(repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=2, reader=MemoryReader.organisation())) == 2
 
 
 def test_a_prompt_version_bump_keeps_consumed_lessons_consumed_and_offers_only_new_ones(repo):

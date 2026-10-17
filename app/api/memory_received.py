@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from dataclasses import replace
 from datetime import datetime
 from typing import Annotated, Any
@@ -64,7 +66,7 @@ def _out(rows: list[tuple[dict[str, Any], bool]]) -> list[ReceivedItemOut]:
     if not rows:
         return []
     names = {d["id"]: d["name"] for d in memory_domains_repo().list(limit=10_000)}
-    counts = memory_items_repo().conversation_counts([item["id"] for item, _ in rows])
+    counts = memory_items_repo().conversation_counts([item["id"] for item, _ in rows], reader=MemoryReader.organisation())
     out = []
     for item, dismissed in rows:
         updated = item.get("updated_at")

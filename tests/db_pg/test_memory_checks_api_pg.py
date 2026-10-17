@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import json
 
 import pytest
@@ -95,7 +97,7 @@ def _to_status(proposal_id, status):
     assert proposal_id in claimed
     if status != "evaluating":
         assert proposals.finish_evaluation(proposal_id, status=status) is True
-    return proposals.get(proposal_id)
+    return proposals.get(proposal_id, reader=MemoryReader.organisation())
 
 
 def _evaluate(proposal_id, check_id):
@@ -270,7 +272,7 @@ def test_requesting_a_reevaluation_requeues_the_proposal_and_audits_it(client, a
     queued = client.post(f"/api/memory/proposals/{proposal_id}/evaluations", headers=admin_headers)
     assert queued.status_code == 202, queued.text
     assert queued.json() == {"proposal_id": proposal_id, "status": "drafted"}
-    assert improvement_proposals_repo().get(proposal_id)["status"] == "drafted"
+    assert improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())["status"] == "drafted"
     rows, _ = audit_repo().query(action="memory_check.evaluation_requested", limit=10)
     assert len(rows) == 1
     assert rows[0]["user_id"] == "admin1"
@@ -291,7 +293,7 @@ def test_an_evaluating_or_applied_proposal_cannot_be_requeued(client, admin_head
     refused = client.post(f"/api/memory/proposals/{evaluating_proposal['id']}/evaluations", headers=admin_headers)
     assert refused.status_code == 409
     assert refused.json()["detail"] == {"error": "proposal_not_reevaluable"}
-    assert improvement_proposals_repo().get(evaluating_proposal["id"])["status"] == "evaluating"
+    assert improvement_proposals_repo().get(evaluating_proposal["id"], reader=MemoryReader.organisation())["status"] == "evaluating"
     applied = _propose(statement="Applied one.")
     decide(applied["id"], decision="approve", actor_id="admin1")
     refused = client.post(f"/api/memory/proposals/{applied['id']}/evaluations", headers=admin_headers)
@@ -313,7 +315,7 @@ def test_a_person_without_review_rights_gets_403(client, analyst_headers, unveri
     ]
     assert [r.status_code for r in responses] == [403, 403, 403]
     assert {json.dumps(r.json()["detail"]) for r in responses} == {json.dumps({"error": "not_a_curator"})}
-    assert improvement_proposals_repo().get(unverified_proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(unverified_proposal["id"], reader=MemoryReader.organisation())["status"] == "unverified"
 
 
 @pytest.mark.pg_only

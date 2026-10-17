@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import logging
 import time
 from collections.abc import Callable, Sequence
@@ -391,7 +393,7 @@ def pending_captures(
     repo = _repo(repo_factory)
     if repo is None or not thread_ids:
         return {}
-    found = repo.pending_captures(source=source, prompt_version=SIGNALS_PROMPT_VERSION, thread_ids=list(thread_ids))
+    found = repo.pending_captures(source=source, prompt_version=SIGNALS_PROMPT_VERSION, thread_ids=list(thread_ids), reader=MemoryReader.organisation())
     found.update(
         {
             row["thread_id"]: (row["conversation_end"], row["knowledge_signals"])
@@ -400,8 +402,7 @@ def pending_captures(
                 prompt_version=SIGNALS_PROMPT_VERSION,
                 facet_versions=FACET_VERSIONS,
                 limit=len(thread_ids),
-                thread_ids=list(thread_ids),
-            )
+                thread_ids=list(thread_ids), reader=MemoryReader.organisation())
         }
     )
     return found
@@ -415,7 +416,7 @@ def due_captures(
         return []
     due = {
         row["thread_id"]: row
-        for row in repo.pending_captures_due(source=source, prompt_version=SIGNALS_PROMPT_VERSION, limit=limit)
+        for row in repo.pending_captures_due(source=source, prompt_version=SIGNALS_PROMPT_VERSION, limit=limit, reader=MemoryReader.organisation())
     }
     if len(due) < limit:
         uncaptured = repo.uncaptured_facets(
@@ -423,8 +424,7 @@ def due_captures(
             prompt_version=SIGNALS_PROMPT_VERSION,
             facet_versions=FACET_VERSIONS,
             limit=limit,
-            older_than=UNCAPTURED_GRACE,
-        )
+            older_than=UNCAPTURED_GRACE, reader=MemoryReader.organisation())
         for row in uncaptured:
             if row["thread_id"] in due or len(due) < limit:
                 due[row["thread_id"]] = row

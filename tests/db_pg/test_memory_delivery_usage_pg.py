@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import json
 from types import SimpleNamespace
 
@@ -29,7 +31,7 @@ def _session(chat_id="chat-1", *, agent_id=None, co=False):
 def _rows(chat_id="chat-1"):
     from src.repositories import memory_item_usage_repo
 
-    return [(r["kind"], r["item_id"], r["revision"]) for r in memory_item_usage_repo().list_for_thread("chat", chat_id)]
+    return [(r["kind"], r["item_id"], r["revision"]) for r in memory_item_usage_repo().list_for_thread("chat", chat_id, reader=MemoryReader.organisation())]
 
 
 def test_a_plain_session_records_its_delivered_items_once(world):
@@ -119,7 +121,7 @@ def _push(world, user_id: str, session_id: str, manifest: list[dict] | None):
 def _analyst_rows(session_id: str):
     from src.repositories import memory_item_usage_repo
 
-    rows = memory_item_usage_repo().list_for_thread("analyst", session_id)
+    rows = memory_item_usage_repo().list_for_thread("analyst", session_id, reader=MemoryReader.organisation())
     return [(r["kind"], r["item_id"], r["revision"], r["user_id"]) for r in rows]
 
 

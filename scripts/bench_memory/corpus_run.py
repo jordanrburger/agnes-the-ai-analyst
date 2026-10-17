@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import argparse
 import json
 import logging
@@ -295,7 +297,7 @@ def _improve(extractor: Any, spend: _Spend) -> tuple[list[dict], bool]:
 def _signals_by_conversation() -> dict[str, list[dict]]:
     from src.repositories import memory_signals_repo
 
-    rows = memory_signals_repo().list_signals(limit=10_000)
+    rows = memory_signals_repo().list_signals(limit=10_000, reader=MemoryReader.organisation())
     out: dict[str, list[dict]] = {}
     for row in rows:
         out.setdefault(row["thread_id"], []).append(
@@ -313,10 +315,10 @@ def _proposals(seeded: dict[str, str], conversation_ids: set[str]) -> list[dict]
     from src.repositories import improvement_proposals_repo
 
     repo = improvement_proposals_repo()
-    rows = [*repo.list(target_kind="memory", limit=None), *repo.list(target_kind="semantic_model", limit=None)]
+    rows = [*repo.list(target_kind="memory", limit=None, reader=MemoryReader.organisation()), *repo.list(target_kind="semantic_model", limit=None, reader=MemoryReader.organisation())]
     out = []
     for row in rows:
-        full = repo.get(row["id"]) or row
+        full = repo.get(row["id"], reader=MemoryReader.organisation()) or row
         payload = full.get("payload") or {}
         threads = sorted(
             {e.get("thread_id") for e in full.get("evidence") or [] if e.get("thread_id") in conversation_ids}

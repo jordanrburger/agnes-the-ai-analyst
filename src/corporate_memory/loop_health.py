@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
@@ -65,9 +67,9 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
         ],
         "check_budget_usd": float(config.get("check_daily_budget_usd") or 0.0),
         "check_spent_today_usd": spent_today(now),
-        "signals": signals.volume_since(since),
-        "judgement": improvement_proposals_repo().judgement_since(since),
+        "signals": signals.volume_since(since, reader=MemoryReader.organisation()),
+        "judgement": improvement_proposals_repo().judgement_since(since, reader=MemoryReader.organisation()),
         "embeddings": _embeddings(),
-        "kai": signals.external_counts(source=KAI_MEMORY_SOURCE),
-        "captures": signals.capture_health(since=since),
+        "kai": signals.external_counts(source=KAI_MEMORY_SOURCE, reader=MemoryReader.organisation()),
+        "captures": signals.capture_health(since=since, reader=MemoryReader.organisation()),
     }

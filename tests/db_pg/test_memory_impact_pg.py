@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -155,6 +157,6 @@ def test_pipeline_reports_judgement_by_signal_kind(w):
     w.proposal(status="applied", edited_fields=["statement"])
     w.proposal(status="rejected", signal_kind="user_corrected")
     w.proposal(status="unverified", signal_kind="user_corrected")
-    rows = {r["signal_kind"]: r for r in improvement_proposals_repo().judgement_since(NOW - timedelta(days=7))}
+    rows = {r["signal_kind"]: r for r in improvement_proposals_repo().judgement_since(NOW - timedelta(days=7), reader=MemoryReader.organisation())}
     assert (rows["user_taught"]["approved_as_is"], rows["user_taught"]["approved_edited"]) == (1, 1)
     assert (rows["user_corrected"]["rejected"], rows["user_corrected"]["open"]) == (1, 1)

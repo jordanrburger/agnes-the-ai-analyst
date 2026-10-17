@@ -24,6 +24,8 @@ Design constraints:
 
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import ipaddress
 import json
 import logging
@@ -625,28 +627,28 @@ def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], que
 def _memory_proposal_exists(proposal_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import improvement_proposals_repo
 
-    return improvement_proposals_repo().get(proposal_id) is not None
+    return improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation()) is not None
 
 
 def _memory_proposal_denied(proposal_id: str, user: dict[str, Any]) -> str | None:
     from src.corporate_memory.curation import curated_domain_ids, sees_proposal
     from src.repositories import improvement_proposals_repo
 
-    row = improvement_proposals_repo().get(proposal_id)
+    row = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     return None if row is not None and sees_proposal(curated_domain_ids(user), row) else "not_a_curator"
 
 
 def _memory_item_exists(item_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import memory_items_repo
 
-    return memory_items_repo().get(item_id) is not None
+    return memory_items_repo().get(item_id, reader=MemoryReader.organisation()) is not None
 
 
 def _memory_item_denied(item_id: str, user: dict[str, Any]) -> str | None:
     from src.corporate_memory.curation import curated_domain_ids, sees_domains
     from src.repositories import memory_items_repo
 
-    row = memory_items_repo().get(item_id)
+    row = memory_items_repo().get(item_id, reader=MemoryReader.organisation())
     return None if row is not None and sees_domains(curated_domain_ids(user), row["domain_ids"]) else "not_a_curator"
 
 

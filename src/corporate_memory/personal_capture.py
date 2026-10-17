@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import hashlib
 import logging
 from datetime import UTC, datetime, timedelta
@@ -96,7 +98,9 @@ def route_personal(owner_user_id: str) -> dict[str, int]:
         agent = None
         cfg = current_memory_config()
         while True:
-            pending = signals.unconsumed_personal_signals(owner_user_id=owner_user_id, since=_lookback_start())
+            pending = signals.unconsumed_personal_signals(
+                owner_user_id=owner_user_id, since=_lookback_start(), reader=MemoryReader.personal_router(owner_user_id)
+            )
             if not pending:
                 return counts
             agent = agent or agents_repo().get_or_create_default(owner_user_id)
@@ -114,7 +118,11 @@ def _route_batch(signals, pending, agent, cfg, owner_user_id, counts) -> bool:
             counts["duplicate"] += 1
             signals.mark_personal_routed(row["id"], note_id=None)
             continue
-        if signals.personal_declined(owner_user_id=owner_user_id, content_hash=content_hash(statement)):
+        if signals.personal_declined(
+            owner_user_id=owner_user_id,
+            content_hash=content_hash(statement),
+            reader=MemoryReader.personal_router(owner_user_id),
+        ):
             counts["declined"] += 1
             signals.mark_personal_routed(row["id"], note_id=None)
             continue

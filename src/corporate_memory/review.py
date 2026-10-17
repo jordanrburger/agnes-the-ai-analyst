@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import logging
 from collections.abc import Sequence
 from typing import Any
@@ -76,7 +78,7 @@ def _lock_targets(
         raise ReviewError("target_not_active", 409)
     items = memory_items_repo()
     statuses = items.lock_items([target, *losers], conn=conn)
-    domains = items.domain_ids_for(list(statuses), conn=conn)
+    domains = items.domain_ids_for(list(statuses), conn=conn, reader=MemoryReader.organisation())
     _require_curated(curated, *(domains.get(item_id, []) for item_id in statuses))
     if statuses.get(target) != ITEM_ACTIVE:
         raise ReviewError("target_not_active", 409)
@@ -113,7 +115,7 @@ def _apply(
         if action == "retire":
             _lock_targets(conn, target, [], curated)
             items.retire(target, conn=conn)
-            return items.get(target, conn=conn)
+            return items.get(target, conn=conn, reader=MemoryReader.organisation())
         if action == "resolve_conflict":
             losers = list(dict.fromkeys(i for i in payload["conflict_item_ids"] if i != target))
             _lock_targets(conn, target, losers, curated)
@@ -143,7 +145,7 @@ def _statement_edited(payload: dict[str, Any]) -> bool:
 def _verification_after_approval(proposal_id: str, payload: dict[str, Any]) -> str:
     if _statement_edited(payload):
         return VERIFICATION_UNVERIFIED
-    latest = memory_checks_repo().latest_evaluation(proposal_id)
+    latest = memory_checks_repo().latest_evaluation(proposal_id, reader=MemoryReader.organisation())
     if latest is not None and latest.get("status") == VERIFICATION_VERIFIED:
         return VERIFICATION_VERIFIED
     return VERIFICATION_UNVERIFIED
@@ -207,7 +209,7 @@ def decide(
                 **proposal,
                 "payload": payload,
                 "directive_findings": findings,
-                "evidence": proposals.evidence_rows(proposal_id, conn=conn),
+                "evidence": proposals.evidence_rows(proposal_id, conn=conn, reader=MemoryReader.organisation()),
             }
             if policy_decision == "auto":
                 if decide_policy(rechecked, get_memory_config(), manifest_unknown=manifest_blocks_auto(rechecked)) != "auto":
@@ -238,7 +240,7 @@ def decide(
     if recheck is not None:
         request_item_rechecks([recheck])
     return {
-        "proposal": proposals.get(proposal_id),
+        "proposal": proposals.get(proposal_id, reader=MemoryReader.organisation()),
         "item": item,
         "annotation": semantic.annotation if semantic is not None else None,
     }
@@ -303,7 +305,7 @@ def _decide_semantic(
 
 
 def auto_apply_if_allowed(proposal_id: str) -> dict | None:
-    proposal = improvement_proposals_repo().get(proposal_id)
+    proposal = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     if proposal is None:
         logger.info("memory auto-apply declined for %s: proposal_not_found", proposal_id)
         return None
@@ -323,7 +325,7 @@ def retire_item(item_id: str, *, curated: set[str] | None = None) -> dict:
         statuses = items.lock_items([item_id], conn=conn)
         if item_id not in statuses:
             raise ReviewError("item_not_found", 404)
-        _require_curated(curated, items.domain_ids_for([item_id], conn=conn).get(item_id, []))
+        _require_curated(curated, items.domain_ids_for([item_id], conn=conn, reader=MemoryReader.organisation()).get(item_id, []))
         if not items.retire(item_id, conn=conn):
             raise ReviewError("target_not_active", 409)
-        return items.get(item_id, conn=conn)
+        return items.get(item_id, conn=conn, reader=MemoryReader.organisation())

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, NamedTuple
@@ -61,7 +63,7 @@ def _findings(statement: str) -> list[dict]:
 
 def _propose_retire(conn: Connection, item: dict, signal: dict, reasons: Reasons) -> str | None:
     proposals = improvement_proposals_repo()
-    if proposals.has_open_for_target(target_id=item["id"], action="retire", conn=conn):
+    if proposals.has_open_for_target(target_id=item["id"], action="retire", conn=conn, reader=MemoryReader.organisation()):
         return None
     payload = {
         "title": item["title"],
@@ -86,8 +88,7 @@ def _propose_retire(conn: Connection, item: dict, signal: dict, reasons: Reasons
 def _propose_revert(conn: Connection, item: dict, revision: dict, signal: dict, reasons: Reasons) -> str | None:
     proposals = improvement_proposals_repo()
     if proposals.has_open_for_target(
-        target_id=item["id"], action="update", evidence_kind=EVIDENCE_KIND_WITHDRAWAL, conn=conn
-    ):
+        target_id=item["id"], action="update", evidence_kind=EVIDENCE_KIND_WITHDRAWAL, conn=conn, reader=MemoryReader.organisation()):
         return None
     payload = {
         "title": revision["title"],
@@ -113,11 +114,10 @@ def _propose_revert(conn: Connection, item: dict, revision: dict, signal: dict, 
 
 def _assess(conn: Connection, item_id: str, signal: dict, reasons: Reasons, out: dict[str, Any]) -> None:
     items = memory_items_repo()
-    item = items.get(item_id, conn=conn)
-    revisions = items.list_revisions(item_id, conn=conn)
+    item = items.get(item_id, conn=conn, reader=MemoryReader.organisation())
+    revisions = items.list_revisions(item_id, conn=conn, reader=MemoryReader.organisation())
     live = improvement_proposals_repo().with_live_evidence(
-        [r["proposal_id"] for r in revisions if r["proposal_id"] is not None], conn=conn
-    )
+        [r["proposal_id"] for r in revisions if r["proposal_id"] is not None], conn=conn, reader=MemoryReader.organisation())
     supported = [r for r in revisions if r["proposal_id"] is None or r["proposal_id"] in live]
     if not supported:
         proposal_id = _propose_retire(conn, item, signal, reasons)
@@ -153,7 +153,7 @@ def withdraw_evidence(signals: Sequence[dict], *, changed: bool = False) -> dict
                     statement=(signal.get("statement") or "") if changed else None,
                     conn=conn,
                 )
-                item_ids = items.active_ids_from_proposals(touched, conn=conn)
+                item_ids = items.active_ids_from_proposals(touched, conn=conn, reader=MemoryReader.organisation())
                 statuses = items.lock_items(item_ids, conn=conn)
                 for item_id in item_ids:
                     if statuses.get(item_id) == ITEM_ACTIVE:
@@ -230,7 +230,7 @@ def reconcile_superseded(
     for row in changed["withdrawn"]:
         by_proposal.setdefault(row["proposal_id"], row)
     for proposal_id, row in sorted(by_proposal.items()):
-        item_ids = items.active_ids_from_proposals([proposal_id], conn=conn)
+        item_ids = items.active_ids_from_proposals([proposal_id], conn=conn, reader=MemoryReader.organisation())
         statuses = items.lock_items(item_ids, conn=conn)
         for item_id in item_ids:
             if statuses.get(item_id) == ITEM_ACTIVE:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -74,7 +76,7 @@ def _open(item_id, action=None):
     from src.repositories import improvement_proposals_repo
     from src.repositories.improvement_proposals_pg import OPEN_STATUSES
 
-    rows = improvement_proposals_repo().list(limit=50)
+    rows = improvement_proposals_repo().list(limit=50, reader=MemoryReader.organisation())
     return [
         p
         for p in rows
@@ -85,13 +87,13 @@ def _open(item_id, action=None):
 def _get(item_id):
     from src.repositories import memory_items_repo
 
-    return memory_items_repo().get(item_id)
+    return memory_items_repo().get(item_id, reader=MemoryReader.organisation())
 
 
 def _due():
     from src.repositories import memory_items_repo
 
-    return [r["id"] for r in memory_items_repo().due_for_recheck(interval_days=14, limit=5, now=datetime.now(UTC))]
+    return [r["id"] for r in memory_items_repo().due_for_recheck(interval_days=14, limit=5, now=datetime.now(UTC), reader=MemoryReader.organisation())]
 
 
 def test_a_failing_check_opens_one_update_proposal_with_the_run_as_evidence(world):
@@ -101,7 +103,7 @@ def test_a_failing_check_opens_one_update_proposal_with_the_run_as_evidence(worl
     stats = _run(_executor())
     assert (stats["failing"], stats["update_proposals"]) == (1, 1)
     [proposal] = _open(item_id)
-    full = improvement_proposals_repo().get(proposal["id"])
+    full = improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())
     assert (full["action"], full["status"], full["payload"]["statement"]) == (
         "update",
         "unverified",
@@ -145,7 +147,7 @@ def test_a_group_item_is_never_rechecked(world):
     _request(item_id)
     _run(executor)
     assert executor.calls == 0
-    assert memory_checks_repo().latest_recheck(item_id)["reason"] == "audience_not_checkable"
+    assert memory_checks_repo().latest_recheck(item_id, reader=MemoryReader.organisation())["reason"] == "audience_not_checkable"
     with world.engine.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM memory_check_evaluations")).scalar() == 1
 
@@ -224,8 +226,8 @@ def test_one_recheck_runs_every_check_the_item_has(world):
     item_id = _item(world, checks=3)
     _request(item_id)
     _run(_executor())
-    checks = memory_checks_repo().list_checks(item_id=item_id)
-    assert len(checks) == 3 and all(memory_checks_repo().runs_for_check(c["id"]) for c in checks)
+    checks = memory_checks_repo().list_checks(item_id=item_id, reader=MemoryReader.organisation())
+    assert len(checks) == 3 and all(memory_checks_repo().runs_for_check(c["id"], reader=MemoryReader.organisation()) for c in checks)
 
 
 def test_a_verdict_never_lands_on_a_revision_approved_mid_run(world):
@@ -236,7 +238,7 @@ def test_a_verdict_never_lands_on_a_revision_approved_mid_run(world):
 
     def approve_an_edit(call, session_id):
         if call == CONFIG["check_runs_per_arm"]:
-            current = memory_items_repo().get(item_id)
+            current = memory_items_repo().get(item_id, reader=MemoryReader.organisation())
             memory_items_repo().add_revision(
                 item_id,
                 title=current["title"],

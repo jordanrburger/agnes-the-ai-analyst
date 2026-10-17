@@ -151,7 +151,7 @@ def dismissed_by_all(people: Sequence[str]) -> frozenset[str]:
 
     if not people or not delivery_enabled():
         return frozenset()
-    return memory_items_repo().dismissed_ids_for(people)
+    return memory_items_repo().dismissed_ids_for(people, reader=MemoryReader.organisation())
 
 
 def audience_for(subject: Any) -> DeliveryAudience:
@@ -226,8 +226,8 @@ def agent_bundle(
     clock = now or datetime.now(UTC)
     if clock.tzinfo is None:
         clock = clock.replace(tzinfo=UTC)
-    support = _with_candidate_support(memory_items_repo().support_counts(ids), overlay)
-    recent = memory_item_usage_repo().recent_use_counts(ids, since=clock - timedelta(days=RECENT_USE_DAYS), until=clock)
+    support = _with_candidate_support(memory_items_repo().support_counts(ids, reader=audience.reader), overlay)
+    recent = memory_item_usage_repo().recent_use_counts(ids, since=clock - timedelta(days=RECENT_USE_DAYS), until=clock, reader=audience.reader)
     chosen = core_set(items, support=support, recent_use=recent, budget_tokens=budget_tokens)
     return {
         "mandatory": [],

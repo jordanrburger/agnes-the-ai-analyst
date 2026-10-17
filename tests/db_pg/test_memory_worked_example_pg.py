@@ -103,15 +103,15 @@ def _the_proposal():
     from src.repositories import improvement_proposals_repo
 
     proposals = improvement_proposals_repo()
-    [row] = proposals.list()
-    return proposals.get(row["id"])
+    [row] = proposals.list(reader=MemoryReader.organisation())
+    return proposals.get(row["id"], reader=MemoryReader.organisation())
 
 
 def _attempts(evaluation_id):
     from src.repositories import memory_checks_repo
 
     checks = memory_checks_repo()
-    return [a for run in checks.runs_for_evaluation(evaluation_id) for a in checks.attempts_for_run(run["id"])]
+    return [a for run in checks.runs_for_evaluation(evaluation_id, reader=MemoryReader.organisation()) for a in checks.attempts_for_run(run["id"], reader=MemoryReader.organisation())]
 
 
 def test_the_bench_example_end_to_end(world):
@@ -136,8 +136,8 @@ def test_the_bench_example_end_to_end(world):
     executor = _executor()
     drafting = DraftingExtractor()
     _check(executor, drafting)
-    evaluation = memory_checks_repo().latest_evaluation(proposal["id"])
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "verified"
+    evaluation = memory_checks_repo().latest_evaluation(proposal["id"], reader=MemoryReader.organisation())
+    assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "verified"
     assert (evaluation["status"], evaluation["reason"]) == ("verified", "verified")
     assert (evaluation["baseline_rate"], evaluation["candidate_rate"]) == (0.0, 1.0)
     candidates = [a for a in _attempts(evaluation["id"]) if a["arm"] == "candidate"]
@@ -148,9 +148,9 @@ def test_the_bench_example_end_to_end(world):
     assert executor.calls == 4
 
     decided = decide(proposal["id"], decision="approve", actor_id="admin1")
-    item = memory_items_repo().get(decided["item"]["id"])
+    item = memory_items_repo().get(decided["item"]["id"], reader=MemoryReader.organisation())
     assert item is not None and item["proposal_id"] == proposal["id"]
-    [check] = memory_checks_repo().list_checks(item_id=item["id"])
+    [check] = memory_checks_repo().list_checks(item_id=item["id"], reader=MemoryReader.organisation())
     assert check["proposal_id"] == proposal["id"]
     assert check["expectations"]["expected_source"] == {"memory_item": item["id"]}
 
@@ -187,7 +187,7 @@ def test_the_bench_example_under_auto_policy(world):
     assert proposal["status"] == "drafted"
 
     _check(_executor(), DraftingExtractor())
-    decided = improvement_proposals_repo().get(proposal["id"])
+    decided = improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())
     assert decided["status"] == "applied"
     assert decided["policy_decision"] == "auto"
     assert decided["decided_by"] is None

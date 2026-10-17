@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import pytest
 
 pytestmark = pytest.mark.pg
@@ -59,7 +61,7 @@ def test_a_revision_replaces_the_current_statement_and_keeps_history(repos):
     assert updated["revision"] == 2
     assert updated["statement"] == "Bench is anyone under 20% utilisation."
     assert updated["domain_ids"] == ["md_data"]
-    assert [r["revision"] for r in repos.list_revisions("mem_1")] == [1, 2]
+    assert [r["revision"] for r in repos.list_revisions("mem_1", reader=MemoryReader.organisation())] == [1, 2]
     assert repos.list_revisions("mem_1")[0]["statement"].startswith("Bench means")
     assert [r["domain_ids"] for r in repos.list_revisions("mem_1")] == [["md_finance"], ["md_data"]]
 
@@ -68,7 +70,7 @@ def test_a_retired_item_takes_no_revision_and_cannot_be_retired_twice(repos):
     _create(repos)
     assert repos.retire("mem_1") is True
     assert repos.retire("mem_1") is False
-    assert repos.get("mem_1")["status"] == "retired"
+    assert repos.get("mem_1", reader=MemoryReader.organisation())["status"] == "retired"
     with pytest.raises(LookupError):
         repos.add_revision(
             "mem_1",
@@ -86,7 +88,7 @@ def test_listing_filters_by_status_and_domain(repos):
     _create(repos, "mem_1", ("md_finance",))
     _create(repos, "mem_2", ("md_data",))
     repos.retire("mem_2")
-    assert [i["id"] for i in repos.list_items(status="active")] == ["mem_1"]
+    assert [i["id"] for i in repos.list_items(status="active", reader=MemoryReader.organisation())] == ["mem_1"]
     assert [i["id"] for i in repos.list_items(domain_id="md_data")] == ["mem_2"]
     assert repos.existing_ids(["mem_1", "mem_9"]) == {"mem_1"}
     assert repos.count() == 2
@@ -95,7 +97,7 @@ def test_listing_filters_by_status_and_domain(repos):
 def test_an_unknown_domain_is_refused(repos):
     with pytest.raises(ValueError, match="unknown_domain"):
         _create(repos, domains=("md_missing",))
-    assert repos.get("mem_1") is None
+    assert repos.get("mem_1", reader=MemoryReader.organisation()) is None
 
 
 def test_locking_items_reports_the_status_of_those_that_exist(repos):

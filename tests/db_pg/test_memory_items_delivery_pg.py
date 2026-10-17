@@ -68,5 +68,5 @@ def test_support_counts_distinct_users_across_every_revision(store):
     item = _approve(proposals, users=("u1", "u2"))
     _approve(proposals, action="update", target_id=item["id"], users=("u2", "u3"), statement="Bench is is_bench.")
     lonely = _approve(proposals, users=(), statement="A fact nobody evidenced.")
-    assert items.support_counts([item["id"], lonely["id"]]) == {item["id"]: 3}
-    assert items.support_counts([]) == {}
+    assert items.support_counts([item["id"], lonely["id"]], reader=MemoryReader.organisation()) == {item["id"]: 3}
+    assert items.support_counts([], reader=MemoryReader.organisation()) == {}
