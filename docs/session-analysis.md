@@ -568,10 +568,14 @@ assistant found that what is written down about the data, such as a semantic
 model, metric, glossary entry or skill, is wrong, out of date or silent about
 something the answer depended on) and `knowledge_missing` (the organization has
 not decided or written down something the conversation needed; its subject is
-the open question). The prompt does not ask for the personal kind
-`user_stated_self` yet: a sample of the analyst corpus fired it in most
-conversations, because briefs and automated prompts sit in the user's turn.
-The parser and the guards are in place for it (`PERSONAL_KIND`, at most three
+the open question). The personal kind `user_stated_self` is asked for only in
+the chat corpus, and only when `personal_memory_capture` is on: that run uses
+`PERSONAL_SIGNALS_PROMPT_VERSION` (6), whose prompt adds the kind's definition
+(a lasting fact about the person's own work, in words they typed, with a
+subject that names only the kind of fact). Uploaded analyst sessions never get
+it: a sample of that corpus fired it in most conversations, because briefs and
+automated prompts sit in the user's turn. Turning the switch on re-extracts
+that instance's chat conversations once. The parser and the guards are in place for it (`PERSONAL_KIND`, at most three
 per conversation outside the organization's cap of five), and it is never
 stored in a shared table: the facet row and the capture ledger
 (`memory_signal_captures`) leave it out, so `session_facets.knowledge_signals`

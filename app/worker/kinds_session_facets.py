@@ -350,7 +350,12 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
     """Map a conversation-export record onto the shared input contract."""
     raw_messages = conv.get("messages_json") or []
     messages = tuple(
-        Message(role=str(m.get("role") or ""), content=str(m.get("content") or ""))
+        Message(
+            role=str(m.get("role") or ""),
+            content=str(m.get("content") or ""),
+            by_other_person=bool(m.get("by_other_person")),
+            author_user_id=m.get("author_user_id") or None,
+        )
         for m in raw_messages
         if isinstance(m, dict)
     )
@@ -445,6 +450,12 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
     )
 
 
+def _personal_capture_on() -> bool:
+    from src.corporate_memory.personal_capture import personal_capture_on
+
+    return personal_capture_on()
+
+
 def _skipped(reason: str) -> dict:
     return {"status": "skipped", "reason": reason, "processed": 0}
 
@@ -493,7 +504,8 @@ def run_session_facets(payload: dict) -> dict:
     if "chat" not in cfg["corpora"]:
         return _skipped("chat corpus not enabled")
     knowledge_signals = get_memory_config() is not None
-    version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    personal_signals = knowledge_signals and _personal_capture_on()
+    version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
     walk_name = walk_watermark_name(version)
 
     try:
@@ -662,7 +674,12 @@ def run_session_facets(payload: dict) -> dict:
             return None
         try:
             result = extract_facets(
-                record, extractor, model=model, timeout_s=remaining, knowledge_signals=knowledge_signals
+                record,
+                extractor,
+                model=model,
+                timeout_s=remaining,
+                knowledge_signals=knowledge_signals,
+                personal_signals=personal_signals,
             )
         except FacetExtractionError as exc:
             refusal = provider_refusal(exc, model)
@@ -697,7 +714,11 @@ def run_session_facets(payload: dict) -> dict:
         else:
             try:
                 capture_memory_signals(
-                    result, memory_extractor, model=extractor_model(memory_extractor) or model, deadline=deadline
+                    result,
+                    memory_extractor,
+                    model=extractor_model(memory_extractor) or model,
+                    arrived_at=record.conversation_end,
+                    deadline=deadline,
                 )
             except Exception:
                 logger.exception("memory-signals: capture failed for chat/%s; the sweep retries it", record.thread_id)
@@ -828,7 +849,14 @@ def _sweep_pending_captures(extractor, *, model: str, deadline: float, max_concu
                 if record.conversation_end != row["conversation_end"]:
                     defer_capture("chat", thread_id)
                     return False
-                status = retry_capture(record, row["knowledge_signals"], extractor, model=model, deadline=deadline)
+                status = retry_capture(
+                    record,
+                    row["knowledge_signals"],
+                    extractor,
+                    model=model,
+                    arrived_at=record.conversation_end,
+                    deadline=deadline,
+                )
             except Exception:
                 logger.exception("memory-signals: capture retry failed for chat/%s", thread_id)
                 return False

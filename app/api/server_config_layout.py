@@ -2853,6 +2853,14 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 9,
     },
+    "features.personal_memory_capture": {
+        "label": "Propose notes from what people say about themselves",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Session analysis proposes a note to a person from what they said about themselves, their work or the people they work with; each waits for them to save it. Needs corporate memory, session analysis and chat memory.",
+        "control": "toggle",
+    },
     "voice.enabled": {
         "label": "Voice calls",
         "area": "ai",

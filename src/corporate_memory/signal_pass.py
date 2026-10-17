@@ -56,11 +56,12 @@ class MemorySignalDraft:
     audience_hint: str | None
     entities: tuple[str, ...]
     pii_findings: tuple[str, ...]
+    owner_user_id: str | None = None
 
     def to_row(self, record: ConversationRecord, *, model: str) -> dict[str, Any]:
         return {
             "signal_ordinal": self.signal_ordinal,
-            "user_id": record.user_id,
+            "user_id": credited_user(record, self.evidence_turn_ids),
             "signal_kind": self.signal_kind,
             "subject": self.subject,
             "statement": self.statement,
@@ -69,8 +70,19 @@ class MemorySignalDraft:
             "audience_hint": self.audience_hint,
             "entities": list(self.entities),
             "pii_findings": list(self.pii_findings),
+            "owner_user_id": self.owner_user_id,
             "model": model,
         }
+
+
+def credited_user(record: ConversationRecord, turn_ids: Sequence[int]) -> str | None:
+    authors = {
+        record.messages[i].author_user_id if record.messages[i].by_other_person else record.user_id
+        for i in turn_ids
+        if 0 <= i < len(record.messages) and record.messages[i].role == "user"
+    }
+    authors.discard(None)
+    return authors.pop() if len(authors) == 1 else record.user_id
 
 
 def _collapse(text: str) -> str:
