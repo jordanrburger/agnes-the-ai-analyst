@@ -295,6 +295,7 @@ __all__ = [
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "report_action_runs_repo",
+    "report_action_dispatches_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
     "client_sessions_repo",
@@ -1132,6 +1133,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "report_action_runs": {
         PG: ("src.repositories.report_action_runs_pg", "ReportActionRunsPgRepository"),
+    },
+    "report_action_dispatches": {
+        PG: ("src.repositories.report_action_dispatches_pg", "ReportActionDispatchesPgRepository"),
     },
     # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
     # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
@@ -2073,6 +2077,10 @@ def artifact_decisions_repo() -> Any:
 
 def report_action_runs_repo() -> Any:
     return _build("report_action_runs")
+
+
+def report_action_dispatches_repo() -> Any:
+    return _build("report_action_dispatches")
 
 
 # Session facets (0122_session_facets) — POSTGRES-ONLY. Raises

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.api.agent_runtime import refuse_paused_agent
@@ -73,11 +73,16 @@ def get_agent_conversation(
     return conversation_view(session)
 
 
-@router.post("/agents/{agent_id}/conversation", response_model=EnsuredConversationOut)
+@router.post(
+    "/agents/{agent_id}/conversation",
+    response_model=EnsuredConversationOut,
+    responses={201: {"model": EnsuredConversationOut, "description": "The conversation was created by this call."}},
+)
 async def ensure_agent_conversation(
+    response: Response,
     resolved: tuple[dict, dict] = Depends(_conversation_agent),
 ) -> dict:
-    """Return the caller's main conversation with this agent, creating it on first use."""
+    """Return the caller's main conversation with this agent: `201` when this call created it, `200` when it already existed."""
     user, agent = resolved
     refuse_paused_agent(agent, user.get("id"))
     manager = get_current_chat_manager()
@@ -93,6 +98,8 @@ async def ensure_agent_conversation(
         if str(exc) != "chat.enabled is false":
             raise
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"}) from exc
+    if created:
+        response.status_code = 201
     return {**conversation_view(session), "created": created}
 
 

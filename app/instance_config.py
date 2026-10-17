@@ -3525,6 +3525,8 @@ def artifacts_origin(host: str | None = None) -> str:
         port = parts.port
     except ValueError:
         return f"https://{name}"
+    if (parts.hostname or "").lower().rstrip(".") == name:
+        return f"https://{name}"
     scheme = parts.scheme if parts.scheme in ("http", "https") else "https"
     return f"{scheme}://{name}" + (f":{port}" if port else "")
 

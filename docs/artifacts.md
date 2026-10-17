@@ -2658,6 +2658,13 @@ calls `Agnes.data()` and treats a `no_data` rejection as "no live data" (or
 relies on its own knowledge), and it uses `Agnes.formResponses()` to know
 whether the form can send.
 
+**On the review page.** `/p/{share_id}/review/frame` carries the same helper
+for an artifact with `form_responses` on, so a reader who is also leaving
+passage comments can send the form from there. The tag has no `data-token`:
+the frame is the one embeddable document and never holds the reader's data
+credential, so `Agnes.data()` is unavailable there, while `formResponses()` and
+`respond()` open the same confirmation window as on `/p/{share_id}`.
+
 **The confirmation window.** The answer travels in the URL *fragment* of
 `GET /p/{share_id}/respond`, which a browser never sends to a server, and
 `respond.js` (a static file, not author code) renders it, as Markdown through
@@ -2775,7 +2782,7 @@ link**; the created thread and reply carry `url`. A link grants no access.
   page's frame, which opens `…/embed?c=<code>&ask=1` in ask mode — see
   *Security model* below for what that mode adds; a code carries its
   purpose, so a compare code can never open ask mode.
-  *Local stack:* a reader host named `localhost` or `*.localhost` takes its
+  *Local stack:* a reader host named `localhost` or `*.localhost` (other than the main site's own host) takes its
   scheme and port from `server.public_url` (`artifacts_origin()` in
   `app/instance_config.py`), so with `server.public_url:
   http://127.0.0.1:9100` the frames, the sign-in handoff and every reader

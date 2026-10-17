@@ -18,7 +18,7 @@ Knowledge in {{ brand }} comes in several forms, and your agent can draw on all 
 | **Files and documents** | Documents you or your organization have uploaded, which the agent can search. | [Library](/library), under **Knowledge** |
 | **Table descriptions** | Notes, gotchas and example questions attached to data packages and tables. | The package and table pages, see [Finding and adding data](/documentation/finding-data) |
 
-Like everything else, you only see memory domains that are granted to one of your groups.
+Like everything else, you only see memory domains that are granted to one of your groups. An admin who pauses admin mode on their profile is treated the same way on the memory pages in that browser: they list only the memory the admin's groups grant, which is how to check what everyone else receives. The pause belongs to the browser, so `agnes pull` and other commands that sign in with a token still run as an admin.
 
 Corporate memory is off unless your admin has turned it on. While it is off, no memory items reach your agent, and memory domains stay empty.
 
@@ -28,7 +28,7 @@ Corporate memory is off unless your admin has turned it on. While it is off, no 
 
 ## Browsing a memory domain
 
-Open [Memory](/memory) and choose a domain. The domain page lists the memory items in that domain that reach you, leaving out any you dismissed (an admin sees all of them), each with its title, its text and its revision number. It also has an **Ask {{ brand }}** button that opens a chat about the domain.
+Open [Memory](/memory) and choose a domain. The domain page lists the memory items in that domain that reach you, leaving out any you dismissed (an admin sees all of them, unless they paused admin mode on their profile), each with its title, its text and its revision number. It also has an **Ask {{ brand }}** button that opens a chat about the domain.
 
 ## What the agent is given
 

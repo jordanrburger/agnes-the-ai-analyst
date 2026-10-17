@@ -314,6 +314,10 @@ form answer, so the author reads it with the other comments. Someone who is
 not signed in yet is asked to sign in, and then presses the form's send
 button again.
 
+You can fill in and send the form from the review page too. While the form holds
+answers you have not sent, the review page does not replace the document with a
+newer version; it offers the newer version instead, so nothing you typed is lost.
+
 The form's send button can be an ordinary submit button. Only pressing the
 button sends the answers: pressing Enter in a field of the form sends nothing.
 
@@ -534,10 +538,26 @@ was computed. Nothing runs and nothing is recomputed between the preview and
 the confirmation. **Confirming** (only from a signed-in browser session, never
 with a token or from an agent) starts the pinned agent with that task. One run
 exists per action and reader for per-reader data, or per set of numbers for
-shared data, so a second click returns the same run. Its status is `running`,
-`succeeded`, `failed`, `unknown` (the outcome could not be confirmed, and
-{{ brand }} never retries it on its own), `cancelled` or `expired`; read it with
-`agnes artifact actions <id> --run <run id>`.
+shared data, so a second click returns the same run.
+
+A run may look things up freely, but it can make exactly one change in the
+outside system, and only after you approve it. When the agent is ready to
+change something, the run waits and shows the system, the tool and every
+detail of the change; allowing it lets that one call through, once. A change
+that differs from what you approved, a second change in the same run, or an
+approval you did not answer in time is refused. A change too large to show in
+full is refused rather than shortened. Only the person who started the run can
+approve it, and only from a signed-in browser session.
+
+The status of a run is `running`, `succeeded` (the change was made and the
+system confirmed it), `failed` (nothing was changed, for example because no
+change was approved), `unknown` (a change was sent but the result could not be
+confirmed, and {{ brand }} never retries it on its own, so check the outside
+system), `cancelled` or `expired`. When the system returns a link to what it
+created, such as a Linear issue or a Slack message, the run shows it. Read a run
+with `agnes artifact actions <id> --run <run id>`.
+
+Actions trust each connection's own declaration of which tools only read, so connect only sources you trust. A tool that is not declared read-only always waits for your approval, and a call that passes a password or token as an argument is refused, because connections supply their own sign-in.
 
 Publishing a new version without `actions` keeps the previous version's
 declarations, also while an administrator has report actions turned off, so

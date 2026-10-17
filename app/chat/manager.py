@@ -99,6 +99,7 @@ from app.coordination.leases import default_holder_id
 from app.observability import metrics as _metrics
 from app.services.journey import mark_journey_by_email
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
+from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd
 from src.observability import otel as _otel
@@ -1037,6 +1038,7 @@ class LiveSession:
     #: delivery boundary) can tell an ``artifact-companion`` apart without
     #: a repository read. None for an unprofiled session.
     profile: str | None = None
+    runner_generation: int = 0
     #: An ``artifact-companion`` session's pin fingerprint as of the persona
     #: its runner was spawned with (``CompanionResolution.pin_fingerprint``).
     #: The delivery boundary compares it with the CURRENT one and respawns
@@ -1493,6 +1495,7 @@ class ChatManager:
         # ``chat_sessions.relay_protocol_version`` column, kept around as
         # belt-and-suspenders (AC-G-resume-legacy).
         self._known_protocol_sessions: set[str] = set()
+        self._revocation_checked: dict[str, float] = {}
         # Per-chat_id session lock (Critical-1 fix, wave-2F task 5
         # hardening) — one per chat_id, created on first use. Guards
         # attach()'s ENTIRE ACTIVE/PAUSED/takeover/resume-from-row/spawn
@@ -3097,7 +3100,40 @@ class ChatManager:
         )
 
     async def _refuse_revoked_main_conversation(self, chat_id: str) -> None:
-        await refuse_revoked_main_conversation(self._repo, chat_id)
+        try:
+            await refuse_revoked_main_conversation(self._repo, chat_id)
+        except RuntimeError:
+            await self.evict_main_conversation_sinks(chat_id)
+            raise
+
+    async def _evict_if_main_revoked(self, chat_id: str) -> None:
+        from app.chat.agent_conversations import is_main_conversation, main_conversation_runnable
+
+        session = await asyncio.to_thread(self._repo.get_session, chat_id)
+        if is_main_conversation(session) and not await asyncio.to_thread(main_conversation_runnable, session):
+            await self.evict_main_conversation_sinks(chat_id)
+
+    async def evict_main_conversation_sinks(self, chat_id: str) -> None:
+        live = self._live.get(chat_id)
+        if live is None:
+            return
+        entries = list(live.sinks)
+        for entry in entries:
+            try:
+                await entry.sink.send_json(
+                    {
+                        "type": "error",
+                        "kind": "agent_access",
+                        "message": "You no longer have access to this agent.",
+                    }
+                )
+            except Exception:
+                logger.debug("revocation notice not delivered for %s", chat_id)
+            try:
+                await entry.sink.close()
+            except Exception:
+                logger.debug("closing a revoked sink failed for %s", chat_id)
+            await self.detach_sink(chat_id, entry.sink)
 
     def _is_main_conversation_id(self, chat_id: str) -> bool:
         from app.chat.agent_conversations import is_main_conversation
@@ -5105,6 +5141,8 @@ class ChatManager:
         self._live[session.id] = live
         await self._claim_routing_lease(session.id)
         self._repo.set_sandbox_paused_at(session.id, None)
+        if is_action_mode_session(session):
+            await asyncio.to_thread(action_dispatch.retire_session, session.id, "session_resumed")
         # This branch only runs when session.id IS a known-current-protocol
         # session (the legacy branch above returns early), but the runner's
         # relay memory does not survive the pause/resume round trip, so it
@@ -5701,7 +5739,7 @@ class ChatManager:
             "AGNES_TOOL_CALLS_PER_TURN": str(self._config.tool_calls_per_turn_budget),
             # ApprovalGate window for a pending approval_request (runner
             # denies the suspended tool call on expiry).
-            "AGNES_APPROVAL_TIMEOUT_SECONDS": str(self._config.approval_timeout_seconds),
+            "AGNES_APPROVAL_TIMEOUT_SECONDS": str(self._approval_window_seconds(session)),
             # QuestionGate window, separately: an unanswered question STOPS
             # the turn rather than denying one tool call, so it waits far
             # longer than an approval does.
@@ -5939,7 +5977,7 @@ class ChatManager:
         return {
             "AGNES_SESSION_ID": session.id,
             "AGNES_USER_EMAIL": session.user_email,
-            "AGNES_APPROVAL_TIMEOUT_SECONDS": str(self._config.approval_timeout_seconds),
+            "AGNES_APPROVAL_TIMEOUT_SECONDS": str(self._approval_window_seconds(session)),
             "AGNES_QUESTION_TIMEOUT_SECONDS": str(self._config.question_timeout_seconds),
             # See ``_spawn_runner``'s env dict — same reason: the native
             # runner has no host-side access to instance.yaml, so the brand
@@ -6114,6 +6152,9 @@ class ChatManager:
                         engine=getattr(self._provider, "provides_own_credentials", False) is True,
                     ),
                 )
+            if frame.get("type") == "approval_request" and is_action_mode_session(live):
+                if not await self._admit_action_approval(live, frame):
+                    continue
             if frame.get("type") in ("approval_request", "question_request"):
                 # Stamped BEFORE the fan-out so every sink sees the same
                 # envelope (frame_seq contract) and a push-only sink can tell
@@ -6409,6 +6450,13 @@ class ChatManager:
                 live.turn_buffer.append(frame)
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
+                if is_action_mode_session(live) and frame.get("request_id"):
+                    await asyncio.to_thread(
+                        action_dispatch.note_runner_resolution,
+                        live.chat_id,
+                        str(frame["request_id"]),
+                        str(frame.get("decision") or ""),
+                    )
                 if not _record_approval_on_tool_call(live.turn_buffer, frame):
                     _hold_unpaired_approval(live.unpaired_approvals, frame)
                 if frame.get("decision") == runner.UNATTENDED:
@@ -7862,6 +7910,7 @@ class ChatManager:
         decision: str,
         *,
         sender_email: str | None = None,
+        action_run: bool = False,
     ) -> Delivery:
         """Route a user's approval decision to ``chat_id``'s runner.
 
@@ -7887,6 +7936,10 @@ class ChatManager:
         """
         if decision not in APPROVAL_DECISIONS:
             decision = "deny"
+        if not action_run and await self._is_action_chat(chat_id):
+            return Delivery(DeliveryOutcome.FAILED, "action_mode_approval_via_run")
+        if action_run and decision == "allow_session":
+            decision = "allow"
         if decision == "allow_session" and self._is_artifact_conversation(chat_id):
             # No standing approval inside a conversation about an artifact
             # (#2983, PM decision 4): "Allow for session" is honoured as a
@@ -7975,6 +8028,9 @@ class ChatManager:
         to learn to suppress it (review finding on #1145).
         """
         live.handle = handle
+        live.runner_generation += 1
+        if is_action_mode_session(live):
+            await asyncio.to_thread(action_dispatch.retire_session, live.chat_id, "runner_replaced")
         # A new (or no) runner has no turns in flight: whatever the old one
         # held is gone with it, and a redelivery re-queues it.
         live.turns_undone.clear()
@@ -8109,7 +8165,7 @@ class ChatManager:
         ``agent_tool_approvals``) is "not approved" and falls through to the
         unattended deny; this runs inside the pump and never raises.
         """
-        if not live.agent_id or frame.get("plan"):
+        if not live.agent_id or frame.get("plan") or is_action_mode_session(live):
             return False
         if is_artifact_profile(live.profile):
             # B4: a companion's writes always show a card — and so do an
@@ -8228,8 +8284,49 @@ class ChatManager:
         except Exception:
             logger.warning("away reply could not be counted as unread for %s", live.chat_id, exc_info=True)
 
+    def _approval_window_seconds(self, session: ChatSession) -> int:
+        if is_action_mode_session(session):
+            return action_dispatch.approval_ttl_seconds()
+        return self._config.approval_timeout_seconds
+
+    async def _is_action_chat(self, chat_id: str) -> bool:
+        live = self._live.get(chat_id)
+        if live is not None:
+            return is_action_mode_session(live)
+        try:
+            session = await asyncio.to_thread(self._repo.get_session, chat_id)
+        except Exception:
+            logger.warning("action-mode lookup failed for session %s", chat_id, exc_info=True)
+            return True
+        return session is not None and is_action_mode_session(session)
+
+    async def _admit_action_approval(self, live: LiveSession, frame: dict) -> bool:
+        request_id = str(frame.get("request_id") or "")
+        try:
+            admission = await asyncio.to_thread(action_dispatch.admit, live.chat_id, frame, live.runner_generation)
+        except Exception:
+            logger.warning("action approval admission failed for session %s", live.chat_id, exc_info=True)
+            admission = action_dispatch.Admission("refuse", "The approval could not be checked right now.")
+        if admission.kind == "register":
+            frame.pop("arguments", None)
+            frame["command"] = f"{admission.external_call['source']}.{admission.external_call['tool']}"
+            frame["external_call"] = admission.external_call
+            frame["allow_session"] = False
+            return True
+        if not request_id or live.handle is None:
+            return False
+        if admission.kind == "allow_read":
+            live.prompt_free_approvals.add(request_id)
+            if not await self._deliver_local_approval(live, request_id, "allow"):
+                live.prompt_free_approvals.discard(request_id)
+            return False
+        await self._deliver_local_approval(live, request_id, "deny")
+        return False
+
     async def _allow_without_prompt(self, live: LiveSession, frame: dict) -> bool:
         request_id = str(frame.get("request_id") or "")
+        if is_action_mode_session(live):
+            return False
         if not request_id or live.handle is None or frame.get("plan"):
             return False
         if live.surface == Surface.API.value or is_artifact_profile(live.profile):
@@ -8277,7 +8374,7 @@ class ChatManager:
         outcome is propagated and the callers decide what to do with it
         (spec Decision 3).
         """
-        if decision == "allow_session" and is_artifact_profile(live.profile):
+        if decision == "allow_session" and (is_artifact_profile(live.profile) or is_action_mode_session(live)):
             # Defence in depth for the forwarded path (the publisher already
             # downgraded it — see `deliver_approval_decision`).
             decision = "allow"
@@ -9999,6 +10096,7 @@ class ChatManager:
         self._forget_profile(chat_id)
         self._session_preview_skills.pop(chat_id, None)
         self._known_protocol_sessions.discard(chat_id)
+        self._revocation_checked.pop(chat_id, None)
         # Revoke any broker tickets for this session so the rows don't linger
         # in the DB until TTL expiry (the raw values only ever lived in the
         # now-torn-down sandbox relay's memory, so this is hygiene, not a
@@ -10661,15 +10759,22 @@ class ChatManager:
                 continue
             if live.state not in (SessionState.ACTIVE, SessionState.IDLE):
                 continue
+            if live.sinks and now_mono - self._revocation_checked.get(chat_id, 0.0) >= 60.0:
+                self._revocation_checked[chat_id] = now_mono
+                await self._evict_if_main_revoked(chat_id)
             # Active-time cap: accumulator + current active segment.
             active_total = live.active_seconds_accum
             if live.state == SessionState.ACTIVE:
                 active_total += now_mono - live.active_since
-            if active_total > max_active and live.turn_in_flight and self._is_main_conversation_id(chat_id):
-                if now_mono - live.turn_started_mono <= max_active:
-                    self._mark_segment_due(chat_id)
-                    continue
-            if active_total > max_active:
+            over_cap_main_turn = (
+                active_total > max_active
+                and live.turn_in_flight
+                and now_mono - live.turn_started_mono <= max_active
+                and self._is_main_conversation_id(chat_id)
+            )
+            if over_cap_main_turn:
+                self._mark_segment_due(chat_id)
+            elif active_total > max_active:
                 # Hard ceiling — ALWAYS kill, never pause, regardless of
                 # on_detach. active_seconds_accum survives pause/resume by
                 # design, so pausing here would re-trip on the next sweep

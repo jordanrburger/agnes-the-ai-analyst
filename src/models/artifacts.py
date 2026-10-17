@@ -925,6 +925,51 @@ class ReportActionRun(Base):
     )
 
 
+class ReportActionDispatch(Base):
+    __tablename__ = "report_action_dispatches"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String, ForeignKey("report_action_runs.id", ondelete="CASCADE"), nullable=False)
+    session_id: Mapped[str] = mapped_column(String, nullable=False)
+    approval_id: Mapped[str] = mapped_column(String, nullable=False)
+    runner_generation: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_id: Mapped[str] = mapped_column(String, nullable=False)
+    tool_id: Mapped[str] = mapped_column(String, nullable=False)
+    args_hash: Mapped[str] = mapped_column(String, nullable=False)
+    arguments: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    preview: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'pending'"))
+    retired_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    runner_decision: Mapped[str | None] = mapped_column(String, nullable=True)
+    is_error: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    result_summary: Mapped[str | None] = mapped_column(String, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    authorized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempt_finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('pending', 'authorized', 'consumed', 'retired')",
+            name="ck_report_action_dispatches_state",
+        ),
+        UniqueConstraint("session_id", "approval_id", name="uq_report_action_dispatches_approval"),
+        Index("ix_report_action_dispatches_run", "run_id"),
+        Index(
+            "uq_report_action_dispatches_one_write",
+            "run_id",
+            unique=True,
+            postgresql_where=text("state = 'consumed'"),
+        ),
+    )
+
+
 ARTIFACT_EVENT_KINDS: tuple[str, ...] = ("version", "status", "comment", "mention", "share")
 ARTIFACT_EVENT_AUDIENCES: tuple[str, ...] = ("followers", "recipient")
 FOLLOW_SOURCES: tuple[str, ...] = ("manual", "created", "published", "share", "mention", "comment", "reply", "open")
