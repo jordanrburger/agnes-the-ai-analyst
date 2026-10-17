@@ -14,7 +14,7 @@ Private conversations are never merged into a channel, and sharing an agent keep
 
 ## Finding and reading your channels
 
-Your channels are listed under their agent in the **Agents** section of the navigation, in a **Channels** group, each with a dot while it holds messages you have not read. An agent you only meet through a channel appears there with just that group: being in a channel never lets you run the agent yourself, and gives you no private conversation or topics with it. Open a channel to see its threads on the left, the open ones first and the closed ones behind **Closed threads**, and the selected thread on the right. Any member can start a thread, rename it, close it when its matter is done and reopen it.
+Your channels are listed under their agent in the **Agents** section of the navigation, in a **Channels** group, each marked with a channel icon and with a dot while it holds messages you have not read. **New channel** in the group's header starts a channel with that agent. An agent you only meet through a channel appears there with just that group: being in a channel never lets you run the agent yourself, and gives you no private conversation or topics with it. If you may run the agent anyway, its name opens your private conversation with it; if you may not, the name is only a label. Open a channel to see its threads on the left, the open ones first and the closed ones behind **Closed threads**, and the selected thread on the right. A code block in an answer, such as the list of sources it used, wraps inside the message instead of running past the edge of the screen. Any member can start a thread, rename it, close it when its matter is done and reopen it.
 
 A message counts as read only once it is on your screen while the tab is in front of you, and the dot only counts threads you can currently open: if you lose access to part of the channel's data, or the channel is sealed, its dot and its history disappear for you. When you join a channel, everything said before is already counted as read.
 
@@ -56,6 +56,8 @@ The agent answers one question at a time in a thread. While it works the thread 
 ## Creating and managing a channel
 
 Open [New channel](/channels/new), choose the agent, name the channel and tick the data it may use. Only agents you may run and whose owner allows channels are offered, and only data both you and the agent can read, without row-level or per-document restrictions. The data cannot be changed afterwards: for different data, create a new channel.
+
+In a private conversation with one of your own agents, **Schedules** in the conversation's header opens that agent's schedules.
 
 A channel's **Settings** page, opened from the channel, lists its members and the fixed data. Owners and managers add people by email, remove them, rename the channel and archive it; only owners change a role or erase the channel. Anyone can leave a channel from there; the last owner has to name another owner first.
 
