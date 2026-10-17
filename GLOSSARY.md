@@ -415,6 +415,28 @@ _Avoid_: Summary, report, newsletter, roundup
 An Artifact an agent follows as its instructions, in chat and in Voice Calls, always at its latest version; a call keeps the version it started with. Its Editors can therefore change how the agent behaves, and a person may use the agent only if they can read the Artifact themselves. When the agent can no longer read it, the agent refuses to work rather than fall back to older instructions.
 _Avoid_: Prompt artifact, bound document, system prompt (as the name of the Artifact)
 
+## Apps
+
+**App**:
+A hosted web app that runs next to the data, deployed from a git repository, or a linked app that runs elsewhere and is only listed and access-controlled here. Listed under Apps in the menu.
+_Avoid_: Data app (in the interface), dashboard (as the name of the thing)
+
+**Collaborator**:
+A person or a group an App's owner lets change the App too: deploy it, edit its settings, secrets, files and tables, and see its logs and usage. A Collaborator can open the App without a separate share, and can share it and add other Collaborators, but cannot delete it; deleting stays with the owner and Admins. Not a Viewer, who can only open the App. Adding one to an App that reads data as its owner needs the owner's confirmation, because their code then runs with the owner's data access.
+_Avoid_: Editor (that is the Artifact role), co-owner, contributor, member
+
+**App table**:
+A table an App declares and fills with the rows it collects, such as a form's responses. Listed in the Library as its own kind beside Data packages and queryable by its catalog name; only the App's owner, its Collaborators and Admins can see or query it, and sharing the App does not share it. Not a table of a Data package, and not something you add to or remove from your agents.
+_Avoid_: Data app table, app database, form table
+
+**App usage**:
+The record of how often an App was opened and by whom, shown as Usage on the App's page. An open is a signed-in person loading the App's page, counted at most once per person per 15 minutes; assets, background requests and a waking App's holding page are not opens. Off by default per App, switched on as Usage tracking by the owner or an Admin, and visible to them only. Not Access analytics, which is the Artifact equivalent.
+_Avoid_: Telemetry, readership, views, hits, page views
+
+**Deployment**:
+One attempt to deploy an App: its commit, outcome and error. A succeeded Deployment starts as Not approved; an Approved Deployment is the version the Library lists and a target for rollback, and the owner can revoke the approval again. A Deployment can carry a **Deployment note**: free text of at most 500 characters the owner leaves on that row, for example that it must not be rolled back to.
+_Avoid_: Release, build, version (for an attempt that failed)
+
 ## Memory
 
 What Agnes keeps between conversations, in two separate stores. Corporate Memory is the organization's shared knowledge, reviewed before any agent is given it. A Memory Notebook holds what one agent keeps for the person it works for. Nothing crosses between them on its own: a Memory Note never becomes organizational knowledge without going through Corporate Memory's review, and organizational knowledge is never stored as a note. Where the two disagree on a definition, metric or business rule, the organization's knowledge wins; a note only shapes how answers are presented and what a person focuses on.
@@ -908,6 +930,14 @@ _Avoid_: Cancel, kill, abort (those name the engine action, not the person's ask
 **Run Transcript**:
 The record of what one agent run said and did: its messages in order, each tool call with the result it got, and the purchases it made. Only the person the run ran as, the agent's owner when the run ran as the owner, and admins may read it; credential-like header values in it are hidden.
 _Avoid_: Run log, run history (that is the list of runs), conversation export (that is a whole chat)
+
+**Agent Conversation**:
+A person's one lasting conversation with one agent, kept with its full history and reached again every time they talk to that agent. Each person has their own with each agent they can run, and it is private to them: the agent's owner cannot read it. It cannot be archived, deleted or opened to another person. Its sandbox is renewed between turns when a time or token limit is reached, while the transcript and the person's allowances carry on. Exists only where agent conversations are turned on.
+_Avoid_: Thread (a thread is a reply chain inside a Chat Channel), main chat, agent chat, session (a session is one chat's runtime, an Agent Conversation outlives many), topic (what a conversation is about)
+
+**Agent Topic**:
+One of several lasting conversations a person keeps with one agent next to their Agent Conversation, each with its own title, history and unread mark, for one matter such as a client or a project. The person opens it, or the agent opens it when it meets a new matter; it is private to that person. When the matter is resolved it is closed: hidden from the list, history kept, reopenable, and the agent never posts into it. Exists only where agent topics are turned on.
+_Avoid_: Thread (a thread is a reply chain inside a Chat Channel), subject, case, folder, session (a session is one chat's runtime), topic on its own (what a conversation is about, and a session-analysis cluster)
 
 **Chat Channel** _(not built yet)_:
 A conversation that belongs to a group of people rather than to one person: its members, the agents added to it and its threads. An agent in it uses only data every member may read, and never data that differs per person, so its answers are meant for all of them; a member who cannot read what one thread used does not see that thread.

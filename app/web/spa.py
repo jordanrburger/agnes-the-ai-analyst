@@ -52,6 +52,7 @@ from app.auth.dependencies import (
 )
 from app.auth.provider_registry import provider_allowed
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
+from app.chat.agent_conversations import conversations_enabled
 from app.instance_config import (
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
@@ -210,25 +211,6 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
 CHROMES: Final = frozenset({"admin", "app", "bare"})
 
 
-def _data_apps_library_redirect(_request: Request, user: dict[str, Any] | None) -> str | None:
-    from app.instance_config import feature_enabled
-    from app.resource_types import ResourceType
-    from src.repositories import data_apps_repo, resource_grants_repo
-
-    if user is None or not feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
-        return None
-    try:
-        grants = set(resource_grants_repo().list_resource_ids_for_user(user["id"], ResourceType.DATA_APP.value))
-    except Exception as e:
-        log.warning("/apps: could not resolve data-app grants: %s", e)
-        grants = set()
-    visible = any(
-        r.get("state") != "linked_hidden" and (r["owner_user_id"] == user["id"] or r["slug"] in grants)
-        for r in data_apps_repo().list(include_drafts=False, limit=100000)
-    )
-    return "/library?section=data_app" if visible else None
-
-
 def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
     if not is_local_dev_mode():
         return None
@@ -270,7 +252,6 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "login_page": _local_dev_login_redirect,
     "email_login": _email_login_redirect,
     "signed_out_login": lambda _request, user: "/login" if user is None else None,
-    "data_apps_library": _data_apps_library_redirect,
     "password_reset": _password_reset_redirect,
     "password_setup": _password_setup_redirect,
 }
@@ -390,6 +371,14 @@ def _session_transcript_exists(params: Mapping[str, str], user: dict[str, Any]) 
             return True
         return find_stored_session(f"{username}/{session_file}") is not None
     return True
+
+
+def _artifact_action_exists(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(params["artifact_id"])
+    return artifact is not None and effective_level(user, artifact) is not None
 
 
 def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
@@ -690,6 +679,9 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied
     ),
     "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
+    "artifact_action": EntityLookup(
+        exists=lambda value, user: False, not_found="artifact_not_found", exists_params=_artifact_action_exists
+    ),
     "session_transcript": EntityLookup(
         exists=lambda value, user: False, not_found="session_not_found", exists_params=_session_transcript_exists
     ),
@@ -1183,6 +1175,8 @@ def build_bootstrap(
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
     if route.guard == "artifacts":
         bootstrap["artifacts"] = _artifact_settings()
+    if route.path == "/me/personal-agent" and conversations_enabled():
+        bootstrap["agent_conversations"] = True
     if route.guard == "password_change" and uid is not None:
         bootstrap["password"] = {"has_password": _has_password(str(uid))}
     return bootstrap
@@ -1196,13 +1190,14 @@ def _has_password(user_id: str) -> bool:
 
 
 def _artifact_settings() -> dict[str, Any]:
-    from app.instance_config import artifacts_config
+    from app.instance_config import artifacts_config, artifacts_origin
 
     cfg = artifacts_config() or {}
     return {
         "public_links": cfg.get("external_access") != "deny",
         "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
         "host": cfg.get("host") or None,
+        "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
     }
 
 

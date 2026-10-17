@@ -5,6 +5,7 @@ export interface StripFact {
   label: string
   value: ReactNode
   hint?: ReactNode
+  wide?: boolean
 }
 
 export interface FactStripProps {
@@ -18,7 +19,10 @@ export function FactStrip({ facts, label }: FactStripProps) {
     <TooltipProvider>
       <dl className="fact-strip" aria-label={label}>
         {facts.map((fact) => (
-          <div key={fact.label} className="fact-strip__fact">
+          <div
+            key={fact.label}
+            className={fact.wide ? 'fact-strip__fact fact-strip__fact--wide' : 'fact-strip__fact'}
+          >
             <dt>{fact.label}</dt>
             <dd>
               {fact.hint ? (

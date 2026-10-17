@@ -218,20 +218,23 @@ class PersonalAgentDigestsPgRepository:
 
     def mark_delivered(self, digest_id: str, now: datetime) -> None:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    "UPDATE personal_agent_digest_items SET state = 'delivered' "
-                    "WHERE digest_id = :id AND state = 'claimed'"
-                ),
-                {"id": digest_id},
-            )
-            conn.execute(
-                sa.text(
-                    "UPDATE personal_agent_digests SET state = 'delivered', delivered_at = :now "
-                    "WHERE id = :id AND state = 'ready'"
-                ),
-                {"id": digest_id, "now": now},
-            )
+            self.mark_delivered_on(conn, digest_id, now)
+
+    def mark_delivered_on(self, conn: Connection, digest_id: str, now: datetime) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE personal_agent_digest_items SET state = 'delivered' "
+                "WHERE digest_id = :id AND state = 'claimed'"
+            ),
+            {"id": digest_id},
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE personal_agent_digests SET state = 'delivered', delivered_at = :now "
+                "WHERE id = :id AND state = 'ready'"
+            ),
+            {"id": digest_id, "now": now},
+        )
 
     def release(self, digest_id: str) -> bool:
         with self._engine.begin() as conn:

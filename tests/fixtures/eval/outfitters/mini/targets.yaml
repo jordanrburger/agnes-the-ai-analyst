@@ -1,0 +1,39 @@
+- id: t-ridgeline-supplier
+  template: lookup
+  asker: omar@outfitters.example
+  question: Which supplier ships the Ridgeline 2 tent?
+  role: proposal
+  leak_probe: false
+  subjects: [product:ridgeline-2, supplier:northpeak-gear]
+  audience: [Sales]
+  source_docs: [doc-supplier-northpeak-gear]
+  expect:
+    must_contain: [Northpeak Gear]
+    must_not_contain: [Cascade Textiles]
+    must_state: Northpeak Gear supplies the Ridgeline 2 tent.
+- id: t-summit-boot-supplier
+  template: lookup
+  asker: jun@outfitters.example
+  question: Who supplies the Summit Trail boot?
+  role: proposal
+  leak_probe: false
+  subjects: [product:summit-trail-boot, supplier:granite-works]
+  audience: [Sales]
+  source_docs: [doc-supplier-granite-works]
+  expect:
+    must_contain: [Granite Works]
+    must_not_contain: [Alder Leatherworks]
+    must_state: Granite Works supplies the Summit Trail boot.
+- id: t-harbor-manager
+  template: lookup
+  asker: cleo@outfitters.example
+  question: Who manages the Harbor Street store?
+  role: proposal
+  leak_probe: false
+  subjects: [store:harbor-street, person:ines-calloway]
+  audience: [Ops]
+  source_docs: [doc-store-harbor-street]
+  expect:
+    must_contain: [Ines Calloway]
+    must_not_contain: [Rowan Pike]
+    must_state: Ines Calloway manages the Harbor Street store.

@@ -1,6 +1,6 @@
 {
   "routes": {
-    "artifacts/index.tsx": "Artifacts list searched on the server with client-side facets, a details drawer docked beside the list, and three places (artifacts, design systems, content systems) in one route, which IndexPage's client-side search does not express; it composes the shared PageHeader, ViewTabs, DisplayMenu, FacetFilter and IndexBody",
+    "artifacts/index.tsx": "Artifacts list searched on the server with client-side facets, a details drawer docked beside the list, and two places (artifacts and systems) in one route, which IndexPage's client-side search does not express; it composes the shared PageHeader, ViewTabs, DisplayMenu, FacetFilter and IndexBody",
     "artifacts-access.tsx": "Single-purpose request form whose states (form, pending, declined) are server-computed and whose textarea needs a length cap with a live counter, which FormPage's field kinds do not carry",
     "inbox.tsx": "List beside a pane that hosts the selected item's own page, with keyboard selection and a phone list-then-full-screen flow, which no IndexPage or DetailPage layout expresses",
     "slack/bind.tsx": "One-step confirmation whose result replaces the whole page with one of six server-defined outcomes, mirroring the Jinja template's bare container rather than any archetype's header and sections",
@@ -8,6 +8,8 @@
     "login/index.tsx": "Signed-out sign-in screen in the bare chrome that keeps the login-* split layout of the Jinja page; no archetype renders without the app chrome",
     "login/email.tsx": "Signed-out sign-in screen in the bare chrome that keeps the login-* split layout of the Jinja page; no archetype renders without the app chrome",
     "login/password.tsx": "Signed-out sign-in screen in the bare chrome that keeps the login-* split layout of the Jinja page; no archetype renders without the app chrome",
-    "auth/logout.tsx": "Single confirm-and-post screen in the bare chrome mirroring the Jinja logout page; no archetype renders without the app chrome"
+    "auth/logout.tsx": "Single confirm-and-post screen in the bare chrome mirroring the Jinja logout page; no archetype renders without the app chrome",
+    "features/index.tsx": "Editorial product pages shown from the Help menu: a marketing hero, icon trust cards, grouped feature cards, framed screenshots and full-width scrollable diagrams in a reading layout with a sticky table of contents; no archetype expresses a landing page, and the same content is published as standalone documents with this look",
+    "features/$slug.tsx": "Editorial product pages shown from the Help menu: a marketing hero, icon trust cards, grouped feature cards, framed screenshots and full-width scrollable diagrams in a reading layout with a sticky table of contents; no archetype expresses a landing page, and the same content is published as standalone documents with this look"
   }
 }

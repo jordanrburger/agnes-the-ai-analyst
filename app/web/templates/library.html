@@ -3852,7 +3852,7 @@
         status.innerHTML = (locked ? LOCK_SVG : CARD_CHECK_SVG) + '<span></span>';
         status.querySelector('span').textContent = rowLabel;
         foot.appendChild(status);
-      } else if (row.dataset.type !== 'data_app') {
+      } else if (row.dataset.type !== 'data_app' && row.dataset.type !== 'data_app_table') {
         // Data apps have no stack membership AT ALL — "Not addable" would
         // explain an absence nobody expected (the table slot is simply
         // empty, and the card mirrors it). Every other slotless kind keeps

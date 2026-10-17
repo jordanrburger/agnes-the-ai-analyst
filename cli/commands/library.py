@@ -271,7 +271,7 @@ def library_list(
 def library_show(
     kind: str = typer.Argument(
         ...,
-        help="data_package | memory_domain | files | data_app | recipe | skill | plugin | agent_template | mcp_source",
+        help="data_package | memory_domain | files | data_app | data_app_table | recipe | skill | plugin | agent_template | mcp_source",
     ),
     item_id: str = typer.Argument(..., help="The row id from `agnes library list`"),
     as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
@@ -303,6 +303,9 @@ def library_show(
             typer.echo(f"{key:14s}: {value}")
         elif isinstance(value, list) and value:
             typer.echo(f"{key:14s}: {len(value)}")
+    if row.get("kind") == "data_app_table":
+        for column in detail.get("columns") or []:
+            typer.echo(f"  {column.get('name')}  {column.get('type')}")
     if row.get("kind") == "mcp_source":
         for tool in detail.get("tools") or []:
             marker = "changes data" if tool.get("mutating") else "read-only"

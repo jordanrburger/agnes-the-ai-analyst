@@ -91,6 +91,22 @@ def test_an_admin_lists_and_reads_a_proposal_with_its_evidence(api):
     assert detail.json()["support_distinct_users"] == 1
 
 
+def test_evidence_and_a_decision_are_named_for_the_reviewer(api):
+    from src.repositories import users_repo
+
+    users_repo().create(id="u1", email="dana@test.com", name="Dana Novak")
+    proposal = api["propose"]()
+    c = api["client"]
+    before = c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()
+    assert before["evidence"][0]["user_name"] == "Dana Novak"
+    assert before["decided_by_name"] is None
+    decided = c.patch(f"/api/memory/proposals/{proposal['id']}", json={"decision": "approve"}, headers=api["admin"])
+    assert decided.status_code == 200, decided.text
+    after = c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()
+    assert after["decided_by"] and after["decided_by_name"]
+    assert after["decided_by_name"] != after["decided_by"]
+
+
 def test_the_reviewer_sees_an_unconfirmed_explicit_capture_on_its_evidence(api):
     from src.repositories import improvement_proposals_repo
 

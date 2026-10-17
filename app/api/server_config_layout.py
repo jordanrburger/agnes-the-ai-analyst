@@ -853,6 +853,22 @@ FIELDS: dict[str, _Field] = {
         "unit": "KiB",
         "help": "The largest answer a reader can send through an artifact form, 1 KiB to 200 KiB.",
     },
+    "artifacts.limits.action_approval_ttl_seconds": {
+        "label": "Report action approval window",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a reader has to allow the one external change a report action asks to make, 30 to 3600 seconds.",
+    },
+    "artifacts.limits.action_call_max_bytes": {
+        "label": "Largest report action change",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The largest external change a report action may ask a reader to approve, 1024 to 262144 bytes. A larger one is refused, never shortened.",
+    },
     "artifacts.limits.max_filtered_runs_per_hour": {
         "label": "Filtered runs per report per hour",
         "area": "server",
@@ -2491,6 +2507,90 @@ FIELDS: dict[str, _Field] = {
         "is a deliberate security lock and cannot be changed here.",
         "hidden": "locked",
     },
+    "data_apps.object_store.backend": {
+        "label": "File storage type",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Where hosted apps keep their own files: s3 (any S3-compatible storage, "
+        "keys in the vault), gcs (Google Cloud Storage through the instance's own "
+        "identity, no key) or local (a folder on the instance's data disk). "
+        "Defaults to s3.",
+    },
+    "data_apps.object_store.root": {
+        "label": "File storage folder",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "For the local type only: the folder, inside the instance data "
+        "directory, where hosted-app files are kept. Leave empty for the default.",
+    },
+    "data_apps.object_store.bucket": {
+        "label": "File storage bucket",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "The bucket hosted apps store their own files in, for the s3 and gcs "
+        "types. Files answer unavailable until this is set.",
+    },
+    "data_apps.object_store.prefix": {
+        "label": "File storage key prefix",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "A folder-like prefix under the bucket, so hosted-app files share "
+        "a bucket with other data without colliding. Leave empty for none.",
+    },
+    "data_apps.object_store.endpoint_url": {
+        "label": "File storage endpoint",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Address of your S3-compatible storage if you host it "
+        "yourself, for example https://storage.example.com. Leave "
+        "empty to use the provider's default.",
+    },
+    "data_apps.object_store.region": {
+        "label": "File storage region",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "The region of the file storage bucket. Leave empty if your storage does not need one.",
+    },
+    "data_apps.files_max_file_bytes": {
+        "label": "Largest app file",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "MiB",
+        "display_scale": 1048576,
+        "help": "The largest single file a hosted app may store.",
+    },
+    "data_apps.files_max_files_per_app": {
+        "label": "Files kept per app",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "files",
+        "help": "How many files one hosted app may store at once.",
+    },
+    "data_apps.files_max_total_bytes_per_app": {
+        "label": "File storage per app",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Total size of all files one hosted app may store at once.",
+    },
+    "data_apps.deployments_keep": {
+        "label": "Deployment history kept",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "deployments",
+        "help": "How many past deployments one hosted app keeps a history row for.",
+    },
     "artifacts.enabled": {
         "label": "Artifacts on",
         "area": "integrations",
@@ -2661,7 +2761,7 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Branding",
         "tier": "advanced",
-        "help": "A square version of your logo as SVG markup, for small spaces.",
+        "help": "A square version of your logo for small spaces. Paste the code of an SVG file, not a web address.",
     },
     "instance.overview": {
         "label": "Home page overview",
@@ -3015,6 +3115,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Personal artifact agent",
         "tier": "advanced",
         "help": "Model every personal agent uses for its background wakes. Chat with the agent uses the instance default model.",
+        "control": "model",
     },
     "personal_agent.autonomous_budget_usd": {
         "label": "Personal agent monthly budget",
@@ -3124,6 +3225,34 @@ FIELDS: dict[str, _Field] = {
         "group": "Personal artifact agent",
         "tier": "advanced",
         "help": "exclude keeps a person in both lists out; include lets membership of an include group win. An empty include list never overrides an exclusion.",
+    },
+    "features.agent_conversations_enabled": {
+        "label": "Give each agent one main conversation per person",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A person talks to an agent in one conversation that keeps its full history, instead of a new chat each time. Off by default.",
+    },
+    "features.agent_topics_enabled": {
+        "label": "Let people keep several topics with an agent",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Besides the main conversation a person can keep topics with an agent, and the agent can post into a topic. Needs agent conversations. Off by default.",
+    },
+    "agent_conversations.max_open_topics_per_agent": {
+        "label": "Open topics per person and agent",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most open topics one person can have with one agent. Closing a topic frees a place.",
+    },
+    "agent_conversations.max_posts_per_run": {
+        "label": "Agent posts per run",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most messages one agent run or turn may post into conversations with its posting tool.",
     },
     "features.personal_agent_digest_enabled": {
         "label": "Send the daily personal agent digest",

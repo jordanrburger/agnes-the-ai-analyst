@@ -1868,6 +1868,32 @@ def is_safe_link_href(value: str) -> bool:
     return match is None or match.group(0).lower() in _SAFE_LINK_SCHEMES
 
 
+def is_logo_mark_markup(value: str) -> bool:
+    text = value.lower()
+    pos = 0
+    while True:
+        while pos < len(text) and (text[pos].isspace() or text[pos] == "\ufeff"):
+            pos += 1
+        if text.startswith("<!--", pos):
+            close = text.find("-->", pos + 4)
+            after = close + 3
+        elif text.startswith("<?", pos):
+            close = text.find("?>", pos + 2)
+            after = close + 2
+        elif text.startswith("<!", pos):
+            close = text.find(">", pos)
+            bracket = text.find("[", pos, close if close >= 0 else len(text))
+            if bracket >= 0:
+                bracket_end = text.find("]", bracket)
+                close = text.find(">", bracket_end) if bracket_end >= 0 else -1
+            after = close + 1
+        else:
+            return text.startswith(("<svg", "<img"), pos)
+        if close < 0:
+            return False
+        pos = after
+
+
 def get_privacy_policy_url() -> str:
     """The operator's own privacy policy, when they have one.
 
@@ -2644,6 +2670,44 @@ def get_data_apps_config() -> dict:
     if env_base is not None:
         cfg["subdomain_base"] = env_base.strip()
     return cfg
+
+
+DATA_APPS_FILES_BACKENDS: Final = ("s3", "gcs", "local")
+
+
+def data_apps_files_object_store_settings() -> dict[str, str]:
+    from app.utils import get_data_dir
+
+    def _text(name: str) -> str:
+        raw = get_value("data_apps", "object_store", name, default=None)
+        return raw.strip() if isinstance(raw, str) else ""
+
+    return {
+        "backend": _text("backend").lower() or "s3",
+        "bucket": _text("bucket"),
+        "prefix": _text("prefix"),
+        "endpoint_url": _text("endpoint_url"),
+        "region": _text("region"),
+        "root": _text("root") or str(get_data_dir() / "data-apps-files"),
+    }
+
+
+def data_apps_files_object_store_config() -> dict | None:
+    settings = data_apps_files_object_store_settings()
+    backend = settings["backend"]
+    if backend == "local":
+        return {"backend": backend, "root": settings["root"], "prefix": settings["prefix"]}
+    if backend not in DATA_APPS_FILES_BACKENDS:
+        return {"backend": backend, "prefix": settings["prefix"]}
+    if not settings["bucket"]:
+        return None
+    return {
+        "backend": backend,
+        "bucket": settings["bucket"],
+        "prefix": settings["prefix"],
+        "endpoint_url": settings["endpoint_url"] or None,
+        "region": settings["region"] or None,
+    }
 
 
 def session_cookie_domain() -> str | None:
@@ -3453,6 +3517,25 @@ def artifacts_config() -> dict:
     if cfg["external_access"] == "deny":
         cfg["default_visibility"] = "instance"
     return cfg
+
+
+def artifacts_origin(host: str | None = None) -> str:
+    from urllib.parse import urlsplit
+
+    name = str((artifacts_config().get("host") if host is None else host) or "").strip().lower().rstrip(".")
+    if not name:
+        return ""
+    if name != "localhost" and not name.endswith(".localhost"):
+        return f"https://{name}"
+    try:
+        parts = urlsplit(get_public_url())
+        port = parts.port
+    except ValueError:
+        return f"https://{name}"
+    if (parts.hostname or "").lower().rstrip(".") == name:
+        return f"https://{name}"
+    scheme = parts.scheme if parts.scheme in ("http", "https") else "https"
+    return f"{scheme}://{name}" + (f":{port}" if port else "")
 
 
 def artifact_chat_enabled() -> bool:

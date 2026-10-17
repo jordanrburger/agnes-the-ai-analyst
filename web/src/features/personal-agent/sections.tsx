@@ -12,15 +12,23 @@ import {
   type DetailSection,
   type Fact,
 } from '../../patterns'
-import type { FormSection, FormSections, FormValues } from '../../patterns/FormPage'
+import type { FormSection, FormSections, FormValues, SelectOption } from '../../patterns/FormPage'
 import { plural } from '../admin-users/format'
 import type { AgentSettings, AgentStatus, Digest, Rule } from './api'
-import { agentState, digestLabel, dispositionText, settingsValues, wakeStateText } from './format'
+import {
+  agentState,
+  DEFAULT_ZONE,
+  digestLabel,
+  dispositionText,
+  settingsValues,
+  wakeStateText,
+} from './format'
 
 export function agentHeader(
   status: AgentStatus,
   busy: boolean,
   onTogglePause: () => void,
+  conversationAgentId: string | null = null,
 ): DetailHeader {
   const userPaused = status.pause_reason === 'user'
   const canToggle = status.provisioned && (status.pause_reason === null || userPaused)
@@ -28,6 +36,15 @@ export function agentHeader(
     eyebrow: 'Your account',
     title: 'Your artifact agent',
     subtitle: 'Watches the artifacts you follow and tells you only about changes that matter.',
+    primaryAction: conversationAgentId ? (
+      <Button
+        onClick={() =>
+          window.location.assign(`/chat?agent=${encodeURIComponent(conversationAgentId)}`)
+        }
+      >
+        Open conversation
+      </Button>
+    ) : undefined,
     secondaryAction: canToggle ? (
       <Button variant="secondary" disabled={busy} onClick={onTogglePause}>
         {userPaused ? 'Resume agent' : 'Pause agent'}
@@ -59,12 +76,19 @@ function statusFacts(status: AgentStatus): Fact[] {
   ]
 }
 
+function zoneOptions(settings: AgentSettings): SelectOption[] {
+  const names = new Set<string>([...Intl.supportedValuesOf('timeZone'), 'UTC'])
+  if (settings.timezone_source === 'personal') names.add(settings.timezone)
+  const zones = [...names].sort().map((name) => ({ value: name, label: name.replace(/_/g, ' ') }))
+  const inherited = settings.timezone_source === 'instance_default' ? ` (${settings.timezone})` : ''
+  return [{ value: DEFAULT_ZONE, label: `Use instance default${inherited}` }, ...zones]
+}
+
 function settingsSection(
   settings: AgentSettings,
   onSave: (values: FormValues) => Promise<unknown>,
 ): FormSection {
   const inheritedTime = settings.digest_local_time_source === 'instance_default'
-  const inheritedZone = settings.timezone_source === 'instance_default'
   return {
     id: 'agent-settings',
     title: 'Settings',
@@ -87,14 +111,14 @@ function settingsSection(
             : 'Follows the instance default. Type a time to choose your own.',
       },
       {
-        kind: 'text',
+        kind: 'select',
         name: 'timezone',
         label: 'Time zone',
-        placeholder: inheritedZone ? settings.timezone : 'Europe/Prague',
+        options: zoneOptions(settings),
         help: (values) =>
-          values.timezone
-            ? 'Your own IANA time zone. Clear it to follow the instance default.'
-            : 'Follows the instance default. Type an IANA name, for example Europe/Prague, to choose your own.',
+          values.timezone && values.timezone !== DEFAULT_ZONE
+            ? 'Your own time zone. Choose the instance default to follow it again.'
+            : 'Follows the instance default. Pick a time zone to choose your own.',
       },
     ],
     values: settingsValues(settings),
