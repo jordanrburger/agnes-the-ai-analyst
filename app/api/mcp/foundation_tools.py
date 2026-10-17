@@ -1727,6 +1727,11 @@ def feature_hidden_tool_names() -> frozenset[str]:
     return frozenset(hidden)
 
 
+def feature_tool_fingerprint() -> str:
+    names = ",".join(sorted(feature_hidden_tool_names()))
+    return hashlib.sha256(names.encode("utf-8")).hexdigest()[:16]
+
+
 def _resolve_share_group_ids(names: list[str], available: list[dict]) -> list[str]:
     return resolve_share_group_ids(names, available)
 
