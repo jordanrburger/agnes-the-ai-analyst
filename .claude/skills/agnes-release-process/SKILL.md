@@ -151,9 +151,11 @@ After the cut PR is merged to `main`, two things happen on their own and
 neither needs a step from you. `release.yml`'s ordinary push-to-main build
 publishes `:stable` / `:stable-YYYY.MM.N`. And `tag-release.yml` triggers on
 the same push: its `detect` job finds the commit in that push whose
-`pyproject.toml` version changed, so it creates the `vX.Y.Z` tag, publishes the
-GitHub Release with the CHANGELOG section as its body, and pushes `server.json`
-to the MCP registry. It tags that commit, not main's HEAD, so a PR merged in
+`pyproject.toml` version changed, so it creates the `vX.Y.Z` tag, dispatches
+`release.yml` on it (which builds and smoke-tests `:vX.Y.Z` from the tagged
+commit, the image the fleet cuts its release from, and moves no `:stable`,
+`:rapid` or `:daily` tag), publishes the GitHub Release with the CHANGELOG
+section as its body, and pushes `server.json` to the MCP registry. It tags that commit, not main's HEAD, so a PR merged in
 the same merge-queue push or right after the cut cannot divert it.
 
 Dispatch by hand ONLY to repair a run that failed:

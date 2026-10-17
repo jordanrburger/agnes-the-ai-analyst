@@ -162,7 +162,7 @@ the merge queue:
 | Approve it against the commit verified, and start its parked CI run | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
 | Queue it | **a person** — `gh pr merge <N> --merge` once its checks are green and the approval names the current head |
 | Merge it | the merge queue, once the required checks pass on `main` + the cut |
-| Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry | `tag-release.yml`, fired by the version bump landing on `main` |
+| Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry, dispatch the `:vX.Y.Z` image build | `tag-release.yml`, fired by the version bump landing on `main` |
 
 `tag-release.yml` used to be dispatch-only, and at this repo's throughput
 nobody ran it: tags, Releases and registry publishes simply did not happen. It
@@ -394,7 +394,9 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
 ### Post-merge: tag + Release
 
 Merging the cut PR to `main` triggers `release.yml`'s ordinary push-to-main
-build (`:stable`, `:stable-YYYY.MM.N`) — no extra step needed for the image.
+build (`:stable`, `:stable-YYYY.MM.N`), and `tag-release.yml` dispatches the
+`:vX.Y.Z` build of the cut commit once it has created the tag — no extra step
+needed for either image.
 The semver tag + GitHub Release are created automatically as well:
 `tag-release.yml` fires on the push to `main` that changed
 `pyproject.toml`'s version (its `detect` job proves the version moved — see
@@ -640,7 +642,8 @@ re-run click, not a second push.
   and the re-dispatch force-pushes over it when it is given the same version.
 - **Wrong version number tagged?** `git tag -d vX.Y.Z && git push --delete
   origin vX.Y.Z` then re-tag against the right SHA. Update the GitHub Release if
-  you already created it.
+  you already created it, and rebuild the image with
+  `gh workflow run release.yml --ref vX.Y.Z`.
 
 ### CHANGELOG merge hazards
 
@@ -756,6 +759,17 @@ an image.
 - Push to non-main `<prefix>/<branch>` → `:dev`, `:dev-YYYY.MM.N`,
   `:dev-<branch-slug>`, and (when prefix isn't a Git Flow convention)
   `:dev-<prefix>-latest` alias.
+- Dispatch on a `vX.Y.Z` tag (`tag-release.yml` does this right after it
+  creates the tag; `gh workflow run release.yml --ref vX.Y.Z` repairs it) →
+  `:vX.Y.Z` only, built from the commit the tag names. The image carries
+  `AGNES_BUILD_TAG=vX.Y.Z`, `AGNES_COMMIT_SHA=<that commit>` and
+  `AGNES_VERSION=X.Y.Z+<year>.<month>.<run id>`, and the run refuses a tag
+  whose `pyproject.toml` version differs. It claims no CalVer tag, moves no
+  `:stable`, `:rapid`, `:daily` or `:dev-*` tag, skips the Artifact Registry
+  mirror, and runs `smoke-test` but never `rollback-on-smoke-fail` or
+  `e2e-bind-mount`. This is the image the fleet cuts a release from: it reads
+  those three values and requires the run's own `smoke-test` job to have
+  passed.
 
 VMs that pin to a floating tag (`:dev`, `:dev-<prefix>-latest`) auto-upgrade
 within ~5 min via the cron in `agnes-auto-upgrade.sh`. Convenient for

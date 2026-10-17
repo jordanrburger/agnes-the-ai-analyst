@@ -189,6 +189,21 @@ class TestTheAssembledListIsRight:
         assert rc == 0
         assert all(t.strip() for t in tags), f"a blank tag reached the list: {tags!r}"
 
+    def test_a_version_tag_build_publishes_only_its_own_tag(self, steps, tmp_path) -> None:
+        rc, tags = _run_assembly(
+            steps,
+            tmp_path,
+            GHCR_RELEASE="ghcr.io/o/r:v2026.42.0",
+            GHCR_CHANNEL="ghcr.io/o/r:stable",
+            GHCR_RAPID="ghcr.io/o/r:rapid",
+            GHCR_VERSIONED="ghcr.io/o/r:v2026.42.0",
+            GHCR_SHA="ghcr.io/o/r:sha-abc1234",
+            AR_CHANNEL="eu-docker.pkg.dev/p/repo/agnes:stable",
+            AR_VERSIONED="eu-docker.pkg.dev/p/repo/agnes:v2026.42.0",
+        )
+        assert rc == 0
+        assert tags == ["ghcr.io/o/r:v2026.42.0"]
+
     @pytest.mark.parametrize("missing", REQUIRED)
     def test_an_empty_required_tag_stops_the_push(self, steps, tmp_path, missing) -> None:
         """A tag that computed to a bare `repo:` would publish an image no
@@ -266,3 +281,12 @@ def test_the_docstring_claim_about_bash_is_actually_exercised(steps: list[dict])
     assert "GITHUB_OUTPUT" in step["run"]
     body = textwrap.dedent(step["run"])
     assert "list<<TAGS_EOF" in body, "the output is no longer the heredoc the harness parses"
+
+
+def test_a_version_tag_run_is_smoke_tested_and_never_rolls_back() -> None:
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    assert jobs["smoke-test"]["if"] == "github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')"
+    assert jobs["rollback-on-smoke-fail"]["if"].endswith("&& github.ref == 'refs/heads/main'")
+    assert jobs["e2e-bind-mount"]["if"] == "github.ref == 'refs/heads/main'"
+    mirror = next(s for s in jobs["build-and-push"]["steps"] if s.get("id") == "armirror")
+    assert mirror["if"] == "${{ !startsWith(github.ref, 'refs/tags/v') }}"
