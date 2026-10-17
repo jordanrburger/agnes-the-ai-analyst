@@ -4850,8 +4850,7 @@ function _transcriptPartsLines(m) {
  *  on a failed fetch so the caller can distinguish "couldn't read it" from
  *  "couldn't copy it". */
 async function fetchTranscriptMarkdown(chatId, title) {
-  const exportMeta = _sessionsCache.find(s => s.id === chatId);
-  const exportNewestFirst = exportMeta ? exportMeta.agent_thread === "main" : _agentConversationsOn();
+  const exportNewestFirst = typeof _readsNewestFirst === "function" && _readsNewestFirst(chatId);
   const res = await fetch(
     `/api/chat/sessions/${encodeURIComponent(chatId)}/messages${exportNewestFirst ? "?direction=backward&limit=200" : ""}`,
   );
@@ -5040,7 +5039,25 @@ function wireSuggestionButtons() {
   });
 }
 
+const _historyPaging = new Map();
+
+function _historyChatIdOf(path) {
+  const m = /^\/api\/chat\/sessions\/([^/?]+)\/messages$/.exec(path);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+function _acceptHistoryEnvelope(chatId, data) {
+  if (Array.isArray(data)) {
+    _historyPaging.delete(chatId);
+    return data;
+  }
+  _historyPaging.set(chatId, { hasMore: !!data.next_cursor, nextCursor: data.next_cursor || null });
+  return Array.isArray(data.messages) ? data.messages : [];
+}
+
 async function api(path, init = {}) {
+  const historyChatId = init.method ? null : _historyChatIdOf(path);
+  if (historyChatId && _readsNewestFirst(historyChatId)) path = `${path}?direction=backward&limit=50`;
   const r = await fetch(path, {
     headers: { "Content-Type": "application/json" },
     credentials: "same-origin",
@@ -5088,6 +5105,7 @@ async function api(path, init = {}) {
   // data", which is what surfaced as `Could not delete: JSON.parse: …`.
   if (r.status === 204 || r.headers.get("content-length") === "0") return null;
   const data = await r.json();
+  if (historyChatId) return _acceptHistoryEnvelope(historyChatId, data);
   if (path === "/api/chat/sessions" && init.method === "POST" && data && data.id && data.tools_check) {
     _toolsNoteByChat.set(data.id, data);
   }
@@ -5144,6 +5162,7 @@ function _isBackgroundRun(s) {
  *  which draws this same list on every other page. `undefined` (a server that
  *  does not project the count) keeps the row. */
 function _showsInRail(s) {
+  if (window.railAgents && s.agent_thread === "main") return false;
   return s.message_count !== 0;
 }
 
@@ -5167,7 +5186,7 @@ async function loadSidebar() {
   // Only conversations with something in them — see `_showsInRail`. The cache
   // above keeps EVERY row (titles and agent ids are looked up there); this is
   // a rendering decision.
-  const shown = list.filter(_showsInRail).filter(s => !(window.railAgents && s.agent_thread === "main"));
+  const shown = list.filter(_showsInRail);
   if (pinnedUl) {
     pinnedUl.innerHTML = "";
     for (const s of shown.filter(s => s.pinned)) pinnedUl.appendChild(_makeSidebarItem(s));
@@ -7608,7 +7627,7 @@ async function reconcileHistory(chatId) {
   const mark = _submitCounter;
   let history;
   try {
-    history = await _fetchHistory(chatId);
+    history = await api(`/api/chat/sessions/${chatId}/messages`);
   } catch (err) {
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
     handleExpiredSession(err);
@@ -7679,7 +7698,7 @@ async function _retryHistoryLoad(chatId, gen, quiet) {
   const mark = _submitCounter;
   let history;
   try {
-    history = await _fetchHistory(chatId);
+    history = await api(`/api/chat/sessions/${chatId}/messages`);
   } catch (err) {
     if (chatId !== currentChatId || gen !== _openGeneration || _historyLoadedFor === chatId) return;
     if (handleExpiredSession(err)) return;
@@ -7723,7 +7742,7 @@ async function _retryHistoryLoad(chatId, gen, quiet) {
  * from a payload in hand or a fast local fetch, and flashing a skeleton over
  * a conversation the reader is actively looking at would be a regression,
  * not a fix. */
-const _historyPaging = new Map();
+const OLDER_HISTORY_RENDERED_EVENT = "agnes:history-rendered";
 let _olderHistoryLoading = false;
 let _olderHistoryNote = null;
 let _olderHistoryFailedFor = null;
@@ -7751,18 +7770,14 @@ function _showOlderHistoryFailure(chatId) {
   host.prepend(_olderHistoryNote);
 }
 
-async function _fetchHistory(chatId) {
+function _readsNewestFirst(chatId) {
   const meta = _sessionsCache.find(s => s.id === chatId);
-  const newestFirst = meta ? meta.agent_thread === "main" : _agentConversationsOn();
-  const body = await api(
-    `/api/chat/sessions/${chatId}/messages${newestFirst ? "?direction=backward&limit=50" : ""}`,
-  );
-  if (Array.isArray(body)) {
-    _historyPaging.delete(chatId);
-    return body;
-  }
-  _historyPaging.set(chatId, { hasMore: !!body.next_cursor, nextCursor: body.next_cursor || null });
-  return Array.isArray(body.messages) ? body.messages : [];
+  return meta ? meta.agent_thread === "main" : _agentConversationsOn();
+}
+
+function _afterHistoryRendered(chatId) {
+  _armOlderHistory(chatId);
+  if (_historyPaging.has(chatId)) _markMainConversationRead(chatId);
 }
 
 function _armOlderHistory(chatId) {
@@ -7820,7 +7835,7 @@ async function _loadOlderHistory(chatId) {
     lastUserText = keepUserText;
     el.scrollTop = topBefore + (el.scrollHeight - heightBefore);
     noteSelfScroll(el);
-    document.dispatchEvent(new CustomEvent("agnes:history-rendered", { detail: { chatId } }));
+    document.dispatchEvent(new CustomEvent(OLDER_HISTORY_RENDERED_EVENT, { detail: { chatId } }));
   } catch (err) {
     if (!handleExpiredSession(err) && chatId === currentChatId && gen === _openGeneration) {
       _showOlderHistoryFailure(chatId);
@@ -7886,7 +7901,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     if (prefetched !== null) {
       history = prefetched;
     } else {
-      history = await _fetchHistory(chatId);
+      history = await api(`/api/chat/sessions/${chatId}/messages`);
     }
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
     // This payload is what the rest of the function draws — the identity
@@ -8038,8 +8053,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // not in openSession, because a reconcile and a `full_refresh` redraw the
   // transcript through this same function.
   document.dispatchEvent(new CustomEvent("agnes:history-rendered", { detail: { chatId } }));
-  _armOlderHistory(chatId);
-  if (_historyPaging.has(chatId)) _markMainConversationRead(chatId);
+  if (typeof _afterHistoryRendered === "function") _afterHistoryRendered(chatId);
   // TEAG-126: what the reload's OWN persisted tail says the last user turn
   // was — `null` when there is none. Informational: the bounded page cannot
   // decide whether a submit landed (past 500 rows its tail is not the

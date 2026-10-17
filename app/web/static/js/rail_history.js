@@ -152,8 +152,6 @@
   const agentsSection = document.getElementById("rail-agents");
   const agentsList = document.getElementById("agent-conversation-list");
   if (agentsSection && agentsList) {
-    const collapseToggle = document.getElementById("rail-collapse-toggle");
-    const collapseBaseLabel = collapseToggle ? collapseToggle.getAttribute("aria-label") : null;
     const REFRESH_MS = 60000;
 
     let rows = [];
@@ -202,24 +200,10 @@
       return li;
     }
 
-    function syncCollapsedControl() {
-      if (!collapseToggle) return;
-      const unread = rows.some((row) => row.unread);
-      collapseToggle.classList.toggle("has-agent-unread", unread);
-      if (collapseBaseLabel === null) return;
-      collapseToggle.setAttribute(
-        "aria-label",
-        unread && !collapseBaseLabel.includes("unread agent messages")
-          ? `${collapseBaseLabel} — unread agent messages`
-          : collapseBaseLabel,
-      );
-    }
-
     function render() {
       agentsList.innerHTML = "";
       for (const row of rows) agentsList.appendChild(makeRow(row));
       agentsSection.hidden = rows.length === 0;
-      syncCollapsedControl();
       if (window.railChatSections) window.railChatSections.sync();
       document.dispatchEvent(new CustomEvent("agnes:agent-conversations-updated", { detail: { rows } }));
     }
@@ -479,9 +463,7 @@
     // vanish when the server's empty-session sweep caught up. Same rule as
     // chat.js's `_showsInRail`; `undefined` (a server that does not project
     // the count) keeps the row.
-    const shown = sessions.filter(
-      (s) => s.message_count !== 0 && !(window.railAgents && s.agent_thread === "main"),
-    );
+    const shown = sessions.filter((s) => s.message_count !== 0);
     const pinned = pinnedList ? shown.filter((s) => s.pinned) : [];
     const dated = (pinnedList ? shown.filter((s) => !s.pinned) : shown).filter(
       // Conversations the caller never started — a scheduled run, or one agent
@@ -581,7 +563,7 @@
       // A retry that succeeds must clear a failed state left over from an
       // earlier attempt — otherwise a transient blip stays on screen forever.
       if (failedEl) failedEl.hidden = true;
-      render(Array.isArray(sessions) ? sessions : []);
+      render(Array.isArray(sessions) ? sessions.filter((s) => !(window.railAgents && s.agent_thread === "main")) : []);
     } catch (_) {
       // TCRD-207 (DES-153): the fetch did NOT complete — a distinct FAILED
       // state, never the EMPTY one. The conversations may well still be
