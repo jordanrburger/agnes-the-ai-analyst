@@ -171,7 +171,7 @@ function Body({
       {shown.map((t) => (
         <div key={t} hidden={t !== tab}>
           {t === 'schedules' ? (
-            <SchedulesTab api={schedules} agentId={panel.agent_id} />
+            <SchedulesTab api={schedules} agentId={panel.agent_id} active={t === tab} />
           ) : t === 'instructions' ? (
             <InstructionsTab api={standing} panel={panel} onEditing={onEditing} />
           ) : (
