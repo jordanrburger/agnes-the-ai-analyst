@@ -117,6 +117,12 @@ export function SchedulesTab({
     refetchInterval: active ? REFRESH_MS : false,
     refetchOnWindowFocus: active,
   })
+  const refetchSchedules = query.refetch
+  const wasActive = useRef(active)
+  useEffect(() => {
+    if (active && !wasActive.current) void refetchSchedules()
+    wasActive.current = active
+  }, [active, refetchSchedules])
   const invalidate = () => queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
 
   const toggle = useMutation({
