@@ -5284,7 +5284,14 @@
   const pairErr = document.getElementById('pairErr');
   const pairSubmit = document.getElementById('pairSubmit');
 
-  function closePair() { if (pairModal) pairModal.hidden = true; }
+  let pairLeftover = null;
+  function closePair() {
+    if (pairLeftover) {
+      window.location.href = '/library?new=' + encodeURIComponent(pairLeftover);
+      return;
+    }
+    if (pairModal) pairModal.hidden = true;
+  }
   function pairShowErr(msg) { pairErr.textContent = msg; pairErr.hidden = false; }
   function pairChecked() {
     return Array.from(pairFilesEl.querySelectorAll('input[type=checkbox]:checked'));
@@ -5375,11 +5382,10 @@
       if (!cResp.ok) throw new Error('create failed (' + cResp.status + ')');
       created = await cResp.json();
       if (!pairShareNote && created.visibility === 'private' && picked.some(f => f.shared)) {
-        await fetch('/api/collections/' + encodeURIComponent(created.id), {
-          method: 'DELETE',
-          credentials: 'same-origin',
-        });
-        throw new Error('it could not be shared with Everyone, so the people one of these files is shared with would lose access. Nothing was moved');
+        pairLeftover = created.id;
+        pairSubmit.textContent = 'Create collection';
+        pairShowErr('"' + name + '" was created but could not be shared with Everyone, so nothing was moved: the people one of these files is shared with would lose access. Close this dialog, share the collection, then move the files into it.');
+        return;
       }
       // Sequential, not parallel: each move may soft-delete the collection it
       // empties, and firing them together makes the order of those deletions
