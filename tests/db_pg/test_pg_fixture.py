@@ -109,11 +109,12 @@ def test_start_pgserver_stops_postmaster_on_cleanup(monkeypatch):
 def _shared_pgdata_for(testrun_uid: str):
     """Mirror of the data-dir path ``_start_pgserver`` derives, for assertions."""
     import hashlib
-    import tempfile
     from pathlib import Path
 
+    from tests.db_pg.pgserver_reaper import pgdata_root
+
     checkout_token = hashlib.sha256(str(Path(__file__).resolve().parents[2]).encode()).hexdigest()[:8]
-    return Path(tempfile.gettempdir()) / f"agnes-pgserver-{checkout_token}-{testrun_uid}"
+    return pgdata_root() / f"agnes-pgserver-{checkout_token}-{testrun_uid}"
 
 
 # Stands in for a second xdist worker; see the test below for why it cannot
