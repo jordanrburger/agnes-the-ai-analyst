@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from src.scheduler import parse_duration_minutes
+from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -4177,6 +4178,25 @@ def get_session_analysis_clustering_config() -> dict | None:
     resolved["refit_drift_threshold"] = max(_DRIFT_THRESHOLD_LO, min(_DRIFT_THRESHOLD_HI, drift))
 
     return resolved
+
+
+def get_session_analysis_taxonomy_policy() -> MatchPolicy:
+    raw = get_value("session_analysis", "taxonomy", "match_threshold", default=DEFAULT_MATCH_THRESHOLD)
+    try:
+        threshold = float(raw)
+    except (TypeError, ValueError):
+        threshold = DEFAULT_MATCH_THRESHOLD
+    if not math.isfinite(threshold):
+        threshold = DEFAULT_MATCH_THRESHOLD
+    retire_after = _clamped_int(
+        get_value(
+            "session_analysis", "taxonomy", "retire_after_cold_refits", default=DEFAULT_RETIRE_AFTER_COLD_REFITS
+        ),
+        default=DEFAULT_RETIRE_AFTER_COLD_REFITS,
+        lo=1,
+        hi=100,
+    )
+    return MatchPolicy(match_threshold=max(0.5, min(1.0, threshold)), retire_after_cold_refits=retire_after)
 
 
 SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS: dict[str, tuple[int, int, int]] = {
