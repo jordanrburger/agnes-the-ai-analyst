@@ -418,6 +418,7 @@
 <script src="{{ static_url('js/agents_spending.js') }}"></script>
 <script src="{{ static_url('js/agents_voice.js') }}"></script>
 <script src="{{ static_url('js/agents_action_policy.js') }}"></script>
+<script src="{{ static_url('js/agents_channels.js') }}"></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
 {# The card's "⋮" is the same row menu the chat list and the Activity table
@@ -1430,6 +1431,7 @@
       AgentSpending.close();
       AgentVoice.close();
       AgentActionPolicy.close();
+      AgentChannels.close();
       loadReach(opened);
       loadStanding(opened);
       renderBuilder();
@@ -1449,6 +1451,7 @@
     collapsed[AgentSpending.KEY] = true;
     AgentVoice.KEYS.forEach(function (k) { collapsed[k] = true; });
     collapsed[AgentActionPolicy.KEY] = true;
+    collapsed[AgentChannels.KEY] = true;
     if (STANDING_ON) collapsed.standing = true;
     /* `opts.section` opens one section instead of the default Identity — the
        row menu's "Edit schedule", which named a section it then did not open.
@@ -1489,6 +1492,8 @@
     if (!isNewAgent) AgentVoice.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
     AgentActionPolicy.close();
     if (!isNewAgent) AgentActionPolicy.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
+    AgentChannels.close();
+    if (!isNewAgent) AgentChannels.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
     // Late-arriving skills only swap the <select> options in place — a full
     // re-render here could pull the caret out of a form someone is typing in.
     loadSkills().then(refreshSkillSelect);
@@ -1529,6 +1534,7 @@
     AgentSpending.close();
     AgentVoice.close();
     AgentActionPolicy.close();
+    AgentChannels.close();
     currentId = null; baseline = null; isNewAgent = false;
     resetStanding();
     if (!(opts && opts.fromHistory)) {
@@ -3659,6 +3665,7 @@
     var voiceNo = (autonomy ? 6 + AgentAutonomy.KEYS.length + (spendingRendered ? 1 : 0) : 6) + (sharedSpendingHtml ? 1 : 0);
     var voice = AgentVoice.sectionsHtml(a, voiceNo, isNewAgent);
     var actionPolicy = AgentActionPolicy.sectionsHtml(a, voiceNo + voice.count, isNewAgent);
+    var channels = AgentChannels.sectionsHtml(a, voiceNo + voice.count + actionPolicy.count, isNewAgent);
     return section('identity', 1, 'Identity', '', 'Who it is and how it behaves.',
         (a.name || 'Unnamed') + ' · ' + a.tone, identityBody(a)) +
       section('knowledge', 2, 'Data & resources', 'what it knows',
@@ -3681,8 +3688,9 @@
       autonomy + sharedSpendingHtml +
       voice.html +
       actionPolicy.html +
-      boundariesSection(voiceNo + voice.count + actionPolicy.count) +
-      (STANDING_ON && !isNewAgent ? standingSectionHtml(voiceNo + voice.count + actionPolicy.count + 1) : '');
+      channels.html +
+      boundariesSection(voiceNo + voice.count + actionPolicy.count + channels.count) +
+      (STANDING_ON && !isNewAgent ? standingSectionHtml(voiceNo + voice.count + actionPolicy.count + channels.count + 1) : '');
   }
 
   /* ── Header actions ──

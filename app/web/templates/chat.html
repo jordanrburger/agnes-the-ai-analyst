@@ -23,6 +23,9 @@
      rules of equal specificity are meant to win. #}
   <link rel="stylesheet" href="{{ static_url('css/markdown.css') }}" />
   <link rel="stylesheet" href="{{ static_url('css/chat.css') }}" />
+  {% if can_chat_channels %}
+  <link rel="stylesheet" href="{{ static_url('css/chat_channels.css') }}" />
+  {% endif %}
   {# The readable body of an approval card (shared with the agent builder). #}
   <link rel="stylesheet" href="{{ static_url('css/approval_preview.css') }}" />
   {# Pre-conversation dashboard styles (.rdb-* — greeting, activity panels,
@@ -76,6 +79,66 @@
   {# Conversations column lives in the left rail itself (_app_rail.html →
      .rail-history), which owns #chat-list / #cloud-chat-empty-state /
      #chat-journey there — this page has no in-page sidebar of its own. #}
+
+  {% if can_chat_channels %}
+  <section id="channel-view" class="cc-view" aria-label="Channel" hidden>
+    <header class="cc-head">
+      <div class="cc-head-text">
+        <p id="cc-agent" class="cc-eyebrow"></p>
+        <h2 id="cc-title" class="cc-title"></h2>
+      </div>
+      <a id="cc-settings" class="btn btn-secondary btn-sm" href="#" hidden>Settings</a>
+    </header>
+    <p id="cc-status" class="cc-banner" role="status" hidden></p>
+    <div class="cc-body">
+      <aside class="cc-threads" aria-label="Threads">
+        <form id="cc-new-thread" class="cc-new-thread">
+          <label class="cc-sr" for="cc-new-thread-title">New thread title</label>
+          <input id="cc-new-thread-title" type="text" maxlength="120" placeholder="New thread" autocomplete="off">
+          <button type="submit" class="btn btn-secondary btn-sm">Start</button>
+        </form>
+        <p id="cc-thread-error" class="cc-error" role="alert" hidden></p>
+        <ul id="cc-thread-list" class="cc-thread-list"></ul>
+        <button type="button" id="cc-closed-toggle" class="cc-closed-toggle" aria-expanded="false" aria-controls="cc-closed-list">Closed threads</button>
+        <ul id="cc-closed-list" class="cc-thread-list" hidden></ul>
+      </aside>
+      <section class="cc-thread" aria-label="Thread">
+        <div id="cc-thread-head" class="cc-thread-head" hidden>
+          <h3 id="cc-thread-title" class="cc-thread-title"></h3>
+          <form id="cc-rename" class="cc-rename" hidden>
+            <label class="cc-sr" for="cc-rename-input">Thread title</label>
+            <input id="cc-rename-input" type="text" maxlength="120" autocomplete="off">
+            <button type="submit" class="btn btn-primary btn-sm">Save</button>
+            <button type="button" id="cc-rename-cancel" class="btn btn-ghost btn-sm">Cancel</button>
+          </form>
+          <div class="cc-thread-actions">
+            <button type="button" id="cc-rename-open" class="btn btn-ghost btn-sm">Rename</button>
+            <button type="button" id="cc-close-thread" class="btn btn-secondary btn-sm">Close thread</button>
+          </div>
+        </div>
+        <div id="cc-empty" class="cc-empty" hidden></div>
+        <div id="cc-scroll" class="cc-scroll">
+          <button type="button" id="cc-earlier" class="btn btn-secondary btn-sm cc-earlier" hidden>Load earlier messages</button>
+          <ol id="cc-messages" class="cc-messages" role="log" aria-live="polite" aria-label="Messages"></ol>
+        </div>
+        <div id="cc-working" class="cc-working" role="status" hidden>
+          <span id="cc-working-text"></span>
+          <button type="button" id="cc-stop" class="btn btn-danger btn-sm" hidden>Stop</button>
+        </div>
+        <p id="cc-error" class="cc-error" role="alert" hidden></p>
+        <form id="cc-composer" class="cc-composer" hidden>
+          <label class="cc-sr" for="cc-input">Message</label>
+          <textarea id="cc-input" rows="3" placeholder="Write a message"></textarea>
+          <div class="cc-composer-row">
+            <label class="cc-ask"><input type="checkbox" id="cc-ask"> <span id="cc-ask-label">Ask the agent</span></label>
+            <button type="submit" id="cc-send" class="btn btn-primary">Send</button>
+          </div>
+          <p id="cc-ask-help" class="cc-help"></p>
+        </form>
+      </section>
+    </div>
+  </section>
+  {% endif %}
 
   <section class="cloud-chat-main">
     {# Active conversation header. JS toggles ``hidden`` based on
@@ -1255,6 +1318,9 @@
      script, before chat.js, which reads window.suggestedQuestionChips. #}
   <script src="{{ static_url('js/suggested_questions.js') }}" defer></script>
   <script type="module" src="{{ static_url('js/chat.js') }}"></script>
+  {% if can_chat_channels %}
+  <script src="{{ static_url('js/chat_channels.js') }}" defer></script>
+  {% endif %}
   {% if voice_presence is defined and voice_presence %}
   <script>window.AgnesVoiceCall.restore();</script>
   {% endif %}
