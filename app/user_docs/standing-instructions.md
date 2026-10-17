@@ -28,6 +28,12 @@ Two things to know. An agent only records what you write yourself in a chat with
 
 ## Seeing and changing them
 
+In the web, open an agent on [Agents](/agents) and find **Your standing instructions** in its settings: it lists yours, with **Edit** and **Remove** for each, and a box to **Add an instruction**. **Remove** leaves an **Undo** line in the same place for as long as you stay on the agent. For your personal artifact agent the same list is **Standing instructions** on [Your artifact agent](/me/personal-agent). Both show how many instructions and characters you have used out of the limit.
+
+When something changes in a chat, a line right under your message says so: **Remembered**, **Updated** or **Removed**, with the words as stored. **Undo** reverts that change and **Edit** lets you reword it on the spot. They stay available until the instruction changes again some other way; after that the line only reports what happened.
+
+The same from the command line:
+
 ```bash
 agnes agent instructions list <agent>
 agnes agent instructions add <agent> "Always name the table you used"
@@ -48,8 +54,10 @@ A change reaches a chat in progress at your next message. In a Slack thread or a
 
 ## Sharing, for an agent's owner
 
-If you own an agent, you can share one of your own instructions with everyone who uses it (`agnes agent instructions share <agent> <id>`). Sharing fixes the wording as it is at that moment: if you edit it later, people keep the shared wording until you share it again. A person's own instructions win when they disagree with a shared one. `unshare` takes it back.
+If you own an agent, you can share one of your own instructions with everyone who uses it: **Share** beside it in **Your standing instructions** on [Agents](/agents), or `agnes agent instructions share <agent> <id>`. Sharing fixes the wording as it is at that moment: if you edit it later, the instruction is marked as shared in an earlier wording, and people keep that wording until you **Share again**. A person's own instructions win when they disagree with a shared one. **Unshare** (or `unshare`) takes it back.
+
+Everyone else who uses the agent sees the instructions the owner shared under **Shared by the owner**, read only, next to their own list.
 
 ## Your personal artifact agent
 
-Where standing instructions are on, the rules you gave your personal artifact agent became standing instructions: they were copied once, unchanged, and nothing is left to confirm. You tell it what matters to you the same way as any other agent, and see them at [Your artifact agent](/me/personal-agent) or with `agnes agent instructions list`.
+Where standing instructions are on, the rules you gave your personal artifact agent became standing instructions: they were copied once, unchanged, and nothing is left to confirm. You tell it what matters to you the same way as any other agent, and see and change them at [Your artifact agent](/me/personal-agent), where the old **Rules** list is now **Standing instructions**, or with `agnes agent instructions list`.

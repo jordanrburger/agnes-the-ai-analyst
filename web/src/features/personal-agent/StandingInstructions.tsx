@@ -1,0 +1,236 @@
+import { Button, Label, Textarea } from '@keboola/design'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useId, useState } from 'react'
+import {
+  ConfirmAction,
+  FactList,
+  LongList,
+  matchesAllTerms,
+  QUICK_FILTER_THRESHOLD,
+  RowActions,
+  StateView,
+  type Fact,
+} from '../../patterns'
+import { toast } from '../../patterns/toast'
+import {
+  standingFailure,
+  standingKeys,
+  type StandingApi,
+  type StandingInstruction,
+} from './standing'
+
+function EditInstructionDialog({
+  initial,
+  busy,
+  onCancel,
+  onSave,
+}: {
+  initial: string
+  busy: boolean
+  onCancel: () => void
+  onSave: (text: string) => void
+}) {
+  const [draft, setDraft] = useState(initial)
+  const text = draft.trim()
+  return (
+    <ConfirmAction
+      open
+      title="Edit instruction"
+      tone="primary"
+      confirmLabel="Save changes"
+      busyLabel="Saving…"
+      busy={busy}
+      confirmDisabled={text === '' || text === initial.trim()}
+      onCancel={onCancel}
+      onConfirm={() => onSave(text)}
+    >
+      <Textarea
+        aria-label="Instruction text"
+        value={draft}
+        onValueChange={setDraft}
+        minRows={3}
+        maxRows={10}
+      />
+    </ConfirmAction>
+  )
+}
+
+function AddInstruction({
+  adding,
+  onAdd,
+}: {
+  adding: boolean
+  onAdd: (text: string) => Promise<unknown>
+}) {
+  const fieldId = useId()
+  const [draft, setDraft] = useState('')
+  const text = draft.trim()
+  const submit = () => {
+    if (text === '' || adding) return
+    const submitted = text
+    onAdd(submitted).then(
+      () => setDraft((current) => (current.trim() === submitted ? '' : current)),
+      () => undefined,
+    )
+  }
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2 tw:mb-4">
+      <Label htmlFor={fieldId}>Add an instruction</Label>
+      <Textarea
+        id={fieldId}
+        value={draft}
+        onValueChange={setDraft}
+        minRows={2}
+        maxRows={6}
+        placeholder="Something your agent should always do for you, for example: answer in Czech."
+      />
+      <div>
+        <Button
+          type="button"
+          variant="primary"
+          size="small"
+          disabled={text === '' || adding}
+          onClick={submit}
+        >
+          Add
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+export function StandingInstructions({
+  api,
+  agentId,
+}: {
+  api: StandingApi
+  agentId: string | null
+}) {
+  const queryClient = useQueryClient()
+  const key = standingKeys(agentId ?? '')
+  const [editing, setEditing] = useState<StandingInstruction | null>(null)
+  const list = useQuery({
+    queryKey: key,
+    queryFn: () => api.list(agentId ?? ''),
+    enabled: agentId !== null,
+  })
+  const refresh = () => queryClient.invalidateQueries({ queryKey: key })
+  const fail = (e: Error) => toast.error(standingFailure(e))
+
+  const undo = useMutation({
+    mutationFn: (revisionId: string) => api.undo(agentId ?? '', revisionId),
+    onSuccess: () => {
+      toast.success('Change undone.')
+      return refresh()
+    },
+    onError: (e) => {
+      fail(e)
+      return refresh()
+    },
+  })
+  const add = useMutation({
+    mutationFn: (text: string) => api.add(agentId ?? '', text),
+    onSuccess: refresh,
+    onError: fail,
+  })
+  const edit = useMutation({
+    mutationFn: ({ id, text }: { id: string; text: string }) => api.edit(agentId ?? '', id, text),
+    onSuccess: () => {
+      setEditing(null)
+      return refresh()
+    },
+    onError: fail,
+  })
+  const remove = useMutation({
+    mutationFn: (id: string) => api.remove(agentId ?? '', id),
+    onSuccess: (removed) => {
+      toast.success('Instruction removed.', {
+        action: { label: 'Undo', onClick: () => undo.mutate(removed.revision_id) },
+      })
+      return refresh()
+    },
+    onError: fail,
+  })
+
+  if (agentId === null)
+    return (
+      <p>
+        Your agent starts once you follow an artifact. After that you can tell it how to work for
+        you, here or in a chat.
+      </p>
+    )
+  if (list.isError)
+    return (
+      <StateView
+        state="failed"
+        message={standingFailure(list.error)}
+        action={
+          <Button variant="secondary" onClick={() => void list.refetch()}>
+            Try again
+          </Button>
+        }
+      />
+    )
+  if (list.isPending) return <StateView state="loading" message="Loading your instructions…" />
+
+  const { data: items, limits } = list.data
+  const busy = edit.isPending || remove.isPending || undo.isPending
+  const facts: Fact[] = items.map((item, index) => ({
+    label: `Instruction ${index + 1}`,
+    key: item.id,
+    value: (
+      <>
+        <span>{item.text}</span>{' '}
+        <RowActions
+          actions={[
+            { label: 'Edit', disabled: busy, onClick: () => setEditing(item) },
+            { label: 'Remove', disabled: busy, onClick: () => remove.mutate(item.id) },
+          ]}
+        />
+      </>
+    ),
+  }))
+  const texts = new Map(items.map((item) => [item.id, item.text]))
+
+  return (
+    <>
+      <p>
+        What your agent does for you every time. Say it in a chat, for example “from now on answer
+        in Czech”, or add it here. Only you can see them.
+      </p>
+      <AddInstruction adding={add.isPending} onAdd={(text) => add.mutateAsync(text)} />
+      {facts.length === 0 ? (
+        <p>No standing instructions yet.</p>
+      ) : (
+        <LongList
+          rows={facts}
+          noun={{ one: 'instruction', other: 'instructions' }}
+          searchFrom={QUICK_FILTER_THRESHOLD}
+          matches={(fact, term) =>
+            matchesAllTerms([fact.label, texts.get(String(fact.key ?? '')) ?? ''], term)
+          }
+        >
+          {(visible, state) =>
+            state === 'nothing_found' ? (
+              <StateView state="nothing_found" message="Nothing matches your search." />
+            ) : (
+              <FactList facts={visible} />
+            )
+          }
+        </LongList>
+      )}
+      <p>
+        {limits.count} of {limits.max_count} instructions · {limits.chars.toLocaleString('en')} of{' '}
+        {limits.max_chars.toLocaleString('en')} characters used.
+      </p>
+      {editing && (
+        <EditInstructionDialog
+          initial={editing.text}
+          busy={edit.isPending}
+          onCancel={() => setEditing(null)}
+          onSave={(text) => edit.mutate({ id: editing.id, text })}
+        />
+      )}
+    </>
+  )
+}

@@ -385,6 +385,7 @@
 <script type="application/json" id="ag-limits-data">{{ (daily_spend_limit if daily_spend_limit is defined else none) | tojson }}</script>
 
 <script type="application/json" id="ag-action-config">{{ {'report_actions': (true if report_actions_enabled is defined and report_actions_enabled else false)} | tojson }}</script>
+{% if standing_instructions_enabled is defined and standing_instructions_enabled %}<script type="application/json" id="ag-standing-config">true</script>{% endif %}
 <script type="application/json" id="ag-voice-config">{{ {'available': (voice_state.available if voice_state is defined and voice_state else false), 'ready': (voice_state.ready if voice_state is defined and voice_state else false), 'worklet_url': static_url('js/voice_worklet.js')} | tojson }}</script>
 <script type="application/json" id="ag-viewer">{{ {'is_admin': (true if (session and session.user and session.user.is_admin) else false), 'chat_enabled': (true if chat_enabled else false), 'can_chat': (true if can_chat_here else false)} | tojson }}</script>
 
@@ -459,6 +460,21 @@
   var IS_ADMIN = !!VIEWER.is_admin;
   var CHAT_ENABLED = VIEWER.chat_enabled !== false;
   var CAN_CHAT = VIEWER.can_chat !== false;
+  var STANDING_ON = !!document.getElementById('ag-standing-config');
+  var standing = null;
+  var standingGen = 0;
+  var STANDING_MESSAGES = {
+    too_many_instructions: 'You have reached the limit of instructions for this agent. Remove one first.',
+    instructions_too_long: 'Your instructions for this agent are as long as they can be. Shorten or remove one first.',
+    instruction_empty: 'Write the instruction first.',
+    instruction_too_long: 'That instruction is too long. Shorten it.',
+    instruction_not_found: 'That instruction no longer exists.',
+    revision_not_found: 'That change could not be found.',
+    undo_superseded: 'It changed again since, so it was left as it is.',
+    already_undone: 'That change was already undone.',
+    only_the_agent_owner_shares: 'Only the agent’s owner can share instructions.',
+    standing_instructions_disabled: 'Standing instructions are switched off.'
+  };
   var query = { knowledge: '', capabilities: '' };  // picker search text
   var picker = null;            // null | 'knowledge' | 'capabilities' — open picker modal
 
@@ -1412,6 +1428,7 @@
       AgentVoice.close();
       AgentActionPolicy.close();
       loadReach(opened);
+      loadStanding(opened);
       renderBuilder();
       window.scrollTo(0, 0);
       return;
@@ -1429,6 +1446,7 @@
     collapsed[AgentSpending.KEY] = true;
     AgentVoice.KEYS.forEach(function (k) { collapsed[k] = true; });
     collapsed[AgentActionPolicy.KEY] = true;
+    if (STANDING_ON) collapsed.standing = true;
     /* `opts.section` opens one section instead of the default Identity — the
        row menu's "Edit schedule", which named a section it then did not open.
        Identity collapses so the named one is the first thing on screen rather
@@ -1461,6 +1479,7 @@
     // The autonomy sections refresh their own bodies as each load lands, so
     // no renderBuilder here — a full re-render would take the caret.
     AgentAutonomy.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; }, focusTool: opts && opts.tool });
+    if (!isNewAgent) loadStanding(current());
     AgentSpending.close();
     if (!isNewAgent) AgentSpending.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
     AgentVoice.close();
@@ -3658,7 +3677,8 @@
       autonomy + sharedSpendingHtml +
       voice.html +
       actionPolicy.html +
-      boundariesSection(voiceNo + voice.count + actionPolicy.count);
+      boundariesSection(voiceNo + voice.count + actionPolicy.count) +
+      (STANDING_ON && !isNewAgent ? standingSectionHtml(voiceNo + voice.count + actionPolicy.count + 1) : '');
   }
 
   /* ── Header actions ──
@@ -3941,6 +3961,233 @@
     return 'Shared with you by <b>' + esc(ol) + '</b>';
   }
 
+  function standingFetch(slug, suffix, method, body) {
+    var init = { method: method || 'GET', credentials: 'same-origin', headers: {} };
+    if (body !== undefined) {
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+    return fetch('/api/v1/agents/' + encodeURIComponent(slug) + '/' + suffix, init).then(function (r) {
+      if (r.status === 204) return null;
+      return r.json().catch(function () { return null; }).then(function (data) {
+        if (!r.ok) {
+          var detail = data && data.detail;
+          var failure = new Error('standing instructions: HTTP ' + r.status);
+          failure.code = detail && typeof detail === 'object' ? detail.code : '';
+          throw failure;
+        }
+        return data;
+      });
+    });
+  }
+
+  function standingErrorText(err) {
+    return STANDING_MESSAGES[err && err.code] || 'Something went wrong. Try again.';
+  }
+
+  function loadStanding(a) {
+    if (!STANDING_ON) return Promise.resolve();
+    var gen = ++standingGen;
+    var slug = a && a.slug;
+    var st = { slug: slug, data: null, failed: !slug, busy: false, editId: null, editText: '', newText: '', undo: null, error: '' };
+    standing = st;
+    if (!slug) return Promise.resolve();
+    return standingFetch(slug, 'standing-instructions').then(function (data) {
+      if (gen === standingGen) st.data = data;
+    }).catch(function () {
+      if (gen === standingGen) st.failed = true;
+    }).then(function () {
+      if (gen === standingGen) refreshStanding();
+    });
+  }
+
+  function standingSummary() {
+    if (!standing || (!standing.data && !standing.failed)) return '…';
+    if (!standing.data) return '';
+    var n = standing.data.data.length;
+    return n ? n + (n === 1 ? ' instruction' : ' instructions') : 'None yet';
+  }
+
+  function standingRowHtml(item, isOwner) {
+    if (standing.editId === item.id) {
+      return '<div class="ag-row"><div class="ag-row-body">' +
+        '<label class="ag-field"><span>Instruction</span>' +
+          '<textarea rows="3" maxlength="4000" data-ag-standing-input>' + esc(standing.editText) + '</textarea></label>' +
+        '<div class="ag-sch-foot">' +
+          '<button type="button" class="cc-btn cc-btn--primary" data-ag-standing="save" data-id="' + esc(item.id) + '"' + (standing.busy ? ' disabled' : '') + '>Save changes</button>' +
+          '<button type="button" class="cc-btn" data-ag-standing="cancel">Cancel</button>' +
+        '</div></div></div>';
+    }
+    var off = standing.busy ? ' disabled' : '';
+    var id = ' data-id="' + esc(item.id) + '"';
+    var sharing = '';
+    var shareButtons = '';
+    if (isOwner) {
+      if (item.shared) {
+        sharing = '<div class="ag-row-desc">' + (item.shared_outdated
+          ? 'Shared with everyone who uses this agent, in an earlier wording. Share again to update it.'
+          : 'Shared with everyone who uses this agent.') + '</div>';
+        if (item.shared_outdated) shareButtons += '<button type="button" class="ag-edit" data-ag-standing="share"' + id + off + '>Share again</button>';
+        shareButtons += '<button type="button" class="ag-edit" data-ag-standing="unshare"' + id + off + '>Unshare</button>';
+      } else {
+        shareButtons = '<button type="button" class="ag-edit" data-ag-standing="share"' + id + off + '>Share</button>';
+      }
+    }
+    return '<div class="ag-row"><div class="ag-row-body">' +
+        '<div class="ag-row-name">' + esc(item.text) + '</div>' + sharing +
+      '</div><span class="ag-sch-acts">' + shareButtons +
+        '<button type="button" class="ag-edit" data-ag-standing="edit"' + id + off + '>Edit</button>' +
+        '<button type="button" class="ag-del" data-ag-standing="remove"' + id + off + '>Remove</button>' +
+      '</span></div>';
+  }
+
+  function standingBodyHtml() {
+    var st = standing;
+    if (!st || (!st.data && !st.failed)) return '<p class="ag-emptyrows">Loading your instructions…</p>';
+    if (!st.data) {
+      return '<div class="ag-note ag-note--err">Your instructions could not be loaded. ' +
+        '<button type="button" class="ag-edit" data-ag-standing="reload">Try again</button></div>';
+    }
+    var d = st.data;
+    var html = '';
+    if (st.error) html += '<div class="ag-note ag-note--err" role="status">' + esc(st.error) + '</div>';
+    if (st.undo) {
+      html += '<div class="ag-note" role="status">Removed. <button type="button" class="ag-edit" data-ag-standing="undo"' +
+        (st.busy ? ' disabled' : '') + '>Undo</button></div>';
+    }
+    html += '<div class="ag-rows">' + (d.data.length
+      ? d.data.map(function (item) { return standingRowHtml(item, d.is_agent_owner); }).join('')
+      : '<p class="ag-emptyrows">No standing instructions yet. Say one in a chat with this agent, or add it below.</p>') + '</div>';
+    html += '<div class="ag-sch-form">' +
+      '<label class="ag-field"><span>Add an instruction <em>— something this agent should always do for you</em></span>' +
+        '<textarea rows="2" maxlength="4000" data-ag-standing-new placeholder="e.g. Answer in Czech.">' + esc(st.newText) + '</textarea></label>' +
+      '<div class="ag-sch-foot"><button type="button" class="cc-btn cc-btn--primary" data-ag-standing="add"' + (st.busy ? ' disabled' : '') + '>Add instruction</button>' +
+        '<p class="ag-sch-fine">' + d.limits.count + ' of ' + d.limits.max_count + ' instructions · ' +
+        d.limits.chars.toLocaleString('en') + ' of ' + d.limits.max_chars.toLocaleString('en') + ' characters used.</p></div>' +
+    '</div>';
+    if (d.shared_with_you && d.shared_with_you.length) {
+      html += '<h4 class="ag-abt-h">Shared by the owner</h4>' +
+        '<p class="ag-row-desc">The owner shared these with everyone who uses this agent. Yours win when they disagree.</p>' +
+        '<div class="ag-rows">' + d.shared_with_you.map(function (item) {
+          return '<div class="ag-row"><div class="ag-row-body"><div class="ag-row-name">' + esc(item.text) + '</div></div></div>';
+        }).join('') + '</div>';
+    }
+    return html;
+  }
+
+  function standingSectionHtml(no) {
+    return section('standing', no, 'Your standing instructions', 'how it works for you',
+      'What this agent does for you every time. Only you can see your own; the agent follows them in your chats and runs.',
+      standingSummary(), '<div id="ag-standing-body">' + standingBodyHtml() + '</div>');
+  }
+
+  function standingAboutHtml() {
+    return '<section class="ag-abt-sec"><h3 class="ag-abt-h">Your standing instructions</h3>' +
+      '<p class="ag-abt-muted">What this agent does for you every time. Only you can see your own.</p>' +
+      '<div id="ag-standing-body">' + standingBodyHtml() + '</div></section>';
+  }
+
+  function refreshStanding() {
+    var el = document.getElementById('ag-standing-body');
+    if (el) el.innerHTML = standingBodyHtml();
+    var sum = document.querySelector('[data-sec="standing"] .ag-sec-sum');
+    if (sum) sum.textContent = standingSummary();
+  }
+
+  function standingMutate(st, request, done, onFail) {
+    if (standing !== st || st.busy) return;
+    st.busy = true;
+    st.error = '';
+    refreshStanding();
+    request().then(function (result) {
+      if (standing === st) done(result);
+    }).catch(function (err) {
+      if (standing !== st) return;
+      st.error = standingErrorText(err);
+      if (onFail) onFail();
+    }).then(function () {
+      if (standing !== st) return;
+      return standingFetch(st.slug, 'standing-instructions').then(function (data) {
+        if (standing === st) { st.data = data; st.failed = false; }
+      }).catch(function () {
+        if (standing === st) st.failed = true;
+      });
+    }).then(function () {
+      if (standing !== st) return;
+      st.busy = false;
+      refreshStanding();
+    });
+  }
+
+  function standingItem(st, id) {
+    return st.data && st.data.data.filter(function (x) { return x.id === id; })[0];
+  }
+
+  function standingAct(act, id) {
+    var st = standing;
+    if (!st) return;
+    var base = 'standing-instructions';
+    if (act === 'reload') {
+      loadStanding(current());
+    } else if (act === 'add') {
+      var text = st.newText.trim();
+      if (!text) return;
+      standingMutate(st, function () { return standingFetch(st.slug, base, 'POST', { text: text }); }, function () {
+        st.newText = '';
+        st.undo = null;
+      });
+    } else if (act === 'edit') {
+      var item = standingItem(st, id);
+      if (!item) return;
+      st.editId = id;
+      st.editText = item.text;
+      refreshStanding();
+      var field = document.querySelector('[data-ag-standing-input]');
+      if (field) field.focus();
+    } else if (act === 'cancel') {
+      st.editId = null;
+      refreshStanding();
+    } else if (act === 'save') {
+      var edited = st.editText.trim();
+      if (!edited) return;
+      standingMutate(st, function () { return standingFetch(st.slug, base + '/' + encodeURIComponent(id), 'PATCH', { text: edited }); }, function () {
+        st.editId = null;
+        st.undo = null;
+      });
+    } else if (act === 'remove') {
+      standingMutate(st, function () { return standingFetch(st.slug, base + '/' + encodeURIComponent(id), 'DELETE'); }, function (removed) {
+        st.undo = { revisionId: removed.revision_id };
+        if (st.editId === id) st.editId = null;
+      });
+    } else if (act === 'undo') {
+      if (!st.undo) return;
+      var revision = st.undo.revisionId;
+      standingMutate(st, function () {
+        return standingFetch(st.slug, 'standing-instruction-revisions/' + encodeURIComponent(revision) + '/undo', 'POST');
+      }, function () {
+        st.undo = null;
+      }, function () {
+        st.undo = null;
+      });
+    } else if (act === 'share' || act === 'unshare') {
+      standingMutate(st, function () {
+        return standingFetch(st.slug, base + '/' + encodeURIComponent(id) + '/sharing', act === 'share' ? 'PUT' : 'DELETE');
+      }, function () {});
+    }
+  }
+
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest && e.target.closest('[data-ag-standing]');
+    if (!el || el.disabled) return;
+    standingAct(el.getAttribute('data-ag-standing'), el.getAttribute('data-id'));
+  });
+  document.addEventListener('input', function (e) {
+    var el = e.target;
+    if (!standing || !el.matches) return;
+    if (el.matches('[data-ag-standing-new]')) standing.newText = el.value;
+    else if (el.matches('[data-ag-standing-input]')) standing.editText = el.value;
+  });
+
   function renderAbout(a) {
     var first = ownerFirstName(a);
     var role = (cardOf(a).role || a.role || '').trim();
@@ -3966,6 +4213,7 @@
         '</section>' +
         '<div id="ag-abt-reach">' + reachInnerHtml(a) + '</div>' +
         aboutToolsHtml(a) +
+        (STANDING_ON ? standingAboutHtml() : '') +
         '<details class="ag-abt-details"><summary>How it’s instructed</summary>' +
           (instr ? '<pre class="ag-abt-instr">' + esc(instr) + '</pre>' : '<p class="ag-abt-muted">No instructions written yet.</p>') +
         '</details>' +

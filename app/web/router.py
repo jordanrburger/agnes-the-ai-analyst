@@ -3428,8 +3428,15 @@ async def agents_page(
         wallet_spending=_wallet_spending(user["id"]),
         voice_state=_voice_page_state(),
         report_actions_enabled=_report_actions_enabled(),
+        standing_instructions_enabled=_standing_instructions_enabled(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _standing_instructions_enabled() -> bool:
+    from src.standing_instructions import settings
+
+    return settings.enabled()
 
 
 def _report_actions_enabled() -> bool:
