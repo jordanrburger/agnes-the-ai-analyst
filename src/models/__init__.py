@@ -58,6 +58,14 @@ from src.models.artifacts import (
 )
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
+from src.models.chat_channels import (
+    ChatChannel,
+    ChatChannelMember,
+    ChatChannelMessage,
+    ChatChannelScopeItem,
+    ChatChannelThread,
+    ChatChannelTurn,
+)
 from src.models.chat_broker_tickets import ChatBrokerTicket
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
@@ -310,6 +318,12 @@ __all__ = [
     "ChatSession",
     "ChatOwner",
     "ChatTurn",
+    "ChatChannel",
+    "ChatChannelMember",
+    "ChatChannelMessage",
+    "ChatChannelScopeItem",
+    "ChatChannelThread",
+    "ChatChannelTurn",
     "ChatUpload",
     "ChatUploadConversion",
     "Claim",

@@ -1550,6 +1550,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_channels",
+        config_keys=("features", "chat_channels_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Team conversations with a shared agent (Chat Channels): a team keeps one conversation space with "
+            "one agent, several lasting threads, and the agent answers only when a member who may run it "
+            "@mentions it. The agent uses only data every member may read, fixed when the channel is created; "
+            "answers appear once finished and checked against the current members, and whoever @mentions the "
+            "agent pays for the answer. Memory, standing instructions and agent writes are not available in "
+            "channels. Needs `agent_conversations`. Off: channel routes answer `404 chat_channels_disabled`, "
+            "running channel turns are cancelled and nothing is deleted. Postgres only. Turn on only once every "
+            "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
         name="personal_agent_group_precedence",
         config_keys=("personal_agent", "group_precedence"),
         env_var="",

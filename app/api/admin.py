@@ -2949,6 +2949,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agents",
     "personal_agent",
     "agent_conversations",
+    "chat_channels",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -3206,6 +3207,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agents": "live",
     "personal_agent": "live",
     "agent_conversations": "live",
+    "chat_channels": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -4144,6 +4146,36 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Most messages one agent run, or one interactive turn, may post into a person's conversations "
                 "with its post_to_conversation tool. Read on every call."
             ),
+        },
+    },
+    "chat_channels": {
+        "max_members": {
+            "kind": "int",
+            "default": 50,
+            "hint": "Most people one channel can have at once. Read on every call.",
+        },
+        "max_open_threads": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Most open threads one channel can hold; closing a thread frees a place. Read on every call.",
+        },
+        "turn_lease_seconds": {
+            "kind": "int",
+            "default": 900,
+            "hint": (
+                "How long one agent answer in a channel may take. A turn that runs past it is marked failed, "
+                "its answer is never published and the thread is free again. Read on every call."
+            ),
+        },
+        "message_max_chars": {
+            "kind": "int",
+            "default": 8000,
+            "hint": "Longest message a person can post into a channel thread. Read on every call.",
+        },
+        "max_scope_items": {
+            "kind": "int",
+            "default": 500,
+            "hint": "Most concrete data items (tables and collections) one channel scope may hold. Read on every call.",
         },
     },
     "personal_agent": {
@@ -5699,6 +5731,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and renews its sandbox between turns. OFF keeps every agent chat a separate session and the "
                 "conversation routes answer 409 agent_conversations_disabled. Turn on only once every gateway, "
                 "API process and worker runs a release that carries it."
+            ),
+        },
+        "chat_channels_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_channels_enabled", False),
+            "hint": (
+                "Chat Channels: a team keeps one conversation with one shared agent that uses only data every "
+                "member may read. Needs agent conversations. OFF answers 404 chat_channels_disabled on every "
+                "channel route and cancels running channel turns; nothing is deleted. Turn on only once every "
+                "gateway, API process and worker runs a release that carries it."
             ),
         },
         "agent_topics_enabled": {
