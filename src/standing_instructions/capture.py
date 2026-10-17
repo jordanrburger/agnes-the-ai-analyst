@@ -90,7 +90,7 @@ def mint_context(session: Any, *, turn_id: str | None, message_id: str | None, s
 
     if not settings.enabled() or not turn_id or not message_id:
         return False
-    if sender_email and str(sender_email).lower() != str(session.user_email).lower():
+    if not sender_email or str(sender_email).strip().lower() != str(session.user_email).strip().lower():
         return False
     if not resolver.is_human_session(session):
         return False
@@ -180,12 +180,12 @@ def load_context(session_id: str, caller_user_id: str) -> tuple[CaptureContext, 
 def _own_user_message(context: CaptureContext, session: Any) -> str:
     from src.repositories import chat_message_repo
 
-    email = str(session.user_email or "").lower()
+    email = str(session.user_email or "").strip().lower()
     for message in chat_message_repo().list_messages_for_turn(context.session_id, context.turn_id):
         if message.id != context.message_id:
             continue
-        sender = str(message.sender_email or "").lower()
-        if message.role == "user" and sender in ("", email):
+        sender = str(message.sender_email or "").strip().lower()
+        if message.role == "user" and sender == email:
             return str(message.content or "")
         break
     raise CaptureRefused("capture_not_allowed_here")
@@ -359,8 +359,13 @@ def capture_from_turn(context: CaptureContext, session: Any) -> dict[str, Any]:
     return {"status": "remembered" if applied else "nothing_to_remember", "changes": changes}
 
 
-def apply_command(session: Any, *, turn_id: str | None, message_id: str | None, text: str) -> list[dict[str, Any]]:
+def apply_command(
+    session: Any, *, turn_id: str | None, message_id: str | None, text: str, sender_email: str | None
+) -> list[dict[str, Any]]:
     from src.standing_instructions import service
+
+    if not sender_email or str(sender_email).strip().lower() != str(session.user_email).strip().lower():
+        return []
 
     body = str(text or "").strip()
     remember = REMEMBER_COMMAND.match(body)

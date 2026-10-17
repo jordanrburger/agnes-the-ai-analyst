@@ -6,6 +6,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+from src.agent_action_policy import is_action_mode_session
 from src.standing_instructions import settings
 
 logger = logging.getLogger(__name__)
@@ -156,7 +157,7 @@ def for_session(session: Any) -> Snapshot | None:
     if session is None or not settings.enabled():
         return None
     agent_id = getattr(session, "agent_id", None)
-    if not agent_id or getattr(session, "profile", None):
+    if not agent_id or (getattr(session, "profile", None) and not is_action_mode_session(session)):
         return None
     try:
         person = person_id_for(session)

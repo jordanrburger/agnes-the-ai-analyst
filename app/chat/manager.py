@@ -4366,9 +4366,6 @@ class ChatManager:
                     agent_profile.memory_reader_ids(session),
                     shared_only=agent_profile.memory_audience_is_public(session),
                 )
-                from src.standing_instructions import delivery as standing_delivery
-
-                standing_version = await asyncio.to_thread(standing_delivery.materialize, session, session_dir)
             # A companion materializes NO notebook (B1): not the pinned
             # agent's — it contributes instructions only — and not the
             # reader's default agent's either, which would otherwise ride
@@ -4388,7 +4385,11 @@ class ChatManager:
         if check_files is not None:
             self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, check_files)
         record_session_memory_delivery(session)
-        handle = await self._spawn_runner(session, session_dir)
+        if agent_row is not None:
+            from src.standing_instructions import delivery as standing_delivery
+
+            standing_version = await asyncio.to_thread(standing_delivery.materialize, session, session_dir)
+        handle = await self._spawn_runner(session, session_dir, refresh_standing=False)
         import time as _t
 
         # #867: the sandbox now exists (spawned) but its kill-on-exit
@@ -5725,9 +5726,14 @@ class ChatManager:
             # a replay loop (B5b).
             logger.info("companion %s: pending turn not redelivered after respawn (access refused)", live.chat_id)
 
-    async def _spawn_runner(self, session: ChatSession, session_dir: Path):
+    async def _spawn_runner(self, session: ChatSession, session_dir: Path, *, refresh_standing: bool = True):
         from app.auth.access import mint_co_session_jwt, mint_session_jwt
         from app.instance_config import get_instance_brand_short
+
+        if refresh_standing and getattr(session, "agent_id", None):
+            from src.standing_instructions import delivery as standing_delivery
+
+            await asyncio.to_thread(standing_delivery.materialize, session, session_dir)
 
         if session.is_co_session:
             # SR-5: NO seed fallback for co-sessions. A mint failure re-raises
@@ -7791,7 +7797,10 @@ class ChatManager:
                 # name a turn the runner has queued rather than started.
                 wire_text = await self._text_with_voice_handoff(live, text)
                 standing_session, standing_version, standing_note = await self._standing_instructions_turn(
-                    live, turn_id=new_turn_id, message_id=message_id, sender_email=sender_email
+                    live,
+                    turn_id=new_turn_id,
+                    message_id=message_id,
+                    sender_email=self._turn_actor_email(live, sender_email),
                 )
                 if standing_note:
                     wire_text = f"{standing_note}\n{wire_text}"
@@ -7884,7 +7893,9 @@ class ChatManager:
                 self._close_turn(live, {"type": "done"}, turn_id=new_turn_id)
             raise
         if standing_session is not None:
-            await self._apply_standing_command(live, standing_session, new_turn_id, message_id, original_text)
+            await self._apply_standing_command(
+                live, standing_session, new_turn_id, message_id, original_text, self._turn_actor_email(live, sender_email)
+            )
         live.turn_buffer.clear()
         live.live_activity = None
         live.unpaired_approvals.clear()
@@ -8309,7 +8320,7 @@ class ChatManager:
             if session_dir is not None:
                 from src.standing_instructions import delivery as standing_delivery
 
-                await asyncio.to_thread(standing_delivery.withdraw, session_dir)
+                await asyncio.to_thread(standing_delivery.remove, session_dir)
             return None, "empty", standing_resolver.WITHDRAWN_NOTE
         try:
             session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
@@ -8332,16 +8343,32 @@ class ChatManager:
             return session, None, ""
         if snapshot is None or snapshot.version == live.standing_instructions_version:
             return session, None, ""
+        session_dir = getattr(live, "session_dir", None)
+        if session_dir is not None:
+            from src.standing_instructions import delivery as standing_delivery
+
+            await asyncio.to_thread(standing_delivery.apply, snapshot, session_dir)
         told = live.standing_instructions_version
         speak = snapshot.text is not None or told not in (None, "empty")
         return session, snapshot.version, standing_resolver.turn_note(snapshot) if speak else ""
 
     async def _apply_standing_command(
-        self, live: LiveSession, session: Any, turn_id: str | None, message_id: str | None, text: str
+        self,
+        live: LiveSession,
+        session: Any,
+        turn_id: str | None,
+        message_id: str | None,
+        text: str,
+        sender_email: str | None,
     ) -> None:
         try:
             changes = await asyncio.to_thread(
-                standing_capture.apply_command, session, turn_id=turn_id, message_id=message_id, text=text
+                standing_capture.apply_command,
+                session,
+                turn_id=turn_id,
+                message_id=message_id,
+                text=text,
+                sender_email=sender_email,
             )
             event = standing_capture.inline_event(turn_id, changes)
             if event is not None:

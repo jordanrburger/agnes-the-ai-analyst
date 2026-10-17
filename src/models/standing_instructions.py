@@ -38,6 +38,7 @@ class StandingInstruction(Base):
     current_revision_id: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'active'"))
     shared_revision_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    legacy_rule_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
 
