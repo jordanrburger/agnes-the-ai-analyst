@@ -135,6 +135,13 @@ def _artifacts_available() -> bool:
     return _artifacts_enabled() and use_pg()
 
 
+def _chat_channels_available() -> bool:
+    from src.chat_channels.config import channels_enabled
+    from src.repositories import use_pg
+
+    return channels_enabled() and use_pg()
+
+
 def _personal_agent_available(_request: Request, user: dict[str, Any] | None) -> bool:
     from src.personal_agent.audience import personal_agent_eligible
 
@@ -185,6 +192,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "password_provider": _password_provider_allowed,
     "password_change": _password_provider_allowed,
     "data_apps": _data_apps_nav_enabled,
+    "chat_channels": _chat_channels_available,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
@@ -494,6 +502,15 @@ def _data_app_denied(slug: str, user: dict[str, Any]) -> str | None:
     return f"not_shared:data app:{row.get('name') or slug}"
 
 
+def _chat_channel_member(channel_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, chat_channel_repo
+
+    try:
+        return chat_channel_repo().get_member(channel_id, str(user["id"])) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
 def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, wallet_repo
 
@@ -671,6 +688,7 @@ ENTITIES: dict[str, EntityLookup] = {
         splat_exists=_company_decision_readable,
     ),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
+    "chat_channel": EntityLookup(exists=_chat_channel_member, not_found="channel_not_found"),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
     "agnes_features_page": EntityLookup(exists=_agnes_features_page_exists, not_found="Feature page not found"),
     "recipe": EntityLookup(exists=_recipe_exists, not_found="recipe_not_found"),

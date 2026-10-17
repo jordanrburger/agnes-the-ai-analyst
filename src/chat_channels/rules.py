@@ -96,10 +96,10 @@ def expand_scope(declared: list[dict], *, limit: int) -> list[dict]:
     return items
 
 
-def reach_gaps(user_ids: list[str], items: list[dict]) -> dict[str, list[str]]:
+def reach_gaps(user_ids: list[str], items: list[dict], reach: Any = None) -> dict[str, list[str]]:
     from src.agent_scope_intersection import reach_resolver
 
-    reach = reach_resolver()
+    reach = reach or reach_resolver()
     gaps: dict[str, list[str]] = {}
     for user_id in user_ids:
         missing = [item_key(i) for i in items if i["resource_id"] not in reach(user_id, i["resource_type"])]
@@ -114,7 +114,7 @@ def _chat_allowed(user_id: str) -> bool:
     return bool(can_access(user_id, ResourceType.CHAT.value, "chat", None))
 
 
-def member_problems(user_ids: list[str], items: list[dict]) -> dict[str, dict]:
+def member_problems(user_ids: list[str], items: list[dict], reach: Any = None) -> dict[str, dict]:
     from src.repositories import users_repo
 
     problems: dict[str, dict] = {}
@@ -127,7 +127,7 @@ def member_problems(user_ids: list[str], items: list[dict]) -> dict[str, dict]:
             problems[user_id] = {"reason": REASON_CHAT_LOST, "items": []}
         else:
             live.append(user_id)
-    for user_id, missing in reach_gaps(live, items).items():
+    for user_id, missing in reach_gaps(live, items, reach).items():
         problems[user_id] = {"reason": REASON_SCOPE_LOST, "items": missing}
     return problems
 
@@ -162,14 +162,14 @@ def user_may_run_agent(user_id: str, agent_id: str) -> bool:
     return agent is not None and agent["id"] == agent_id and agent.get("deleted_at") is None
 
 
-def evaluate_channel(channel: dict, members: list[dict], items: list[dict]) -> ChannelState:
+def evaluate_channel(channel: dict, members: list[dict], items: list[dict], reach: Any = None) -> ChannelState:
     if channel.get("archived_at") is not None:
         return ChannelState(status=STATUS_ARCHIVED)
     sealed = sealed_item_keys(items)
     if sealed:
         return ChannelState(status=STATUS_SEALED, sealed_items=sealed)
     agent_code = agent_unavailable_code(channel["agent_id"])
-    problems = member_problems([m["user_id"] for m in members], items)
+    problems = member_problems([m["user_id"] for m in members], items, reach)
     if agent_code is not None:
         return ChannelState(status=STATUS_AGENT_UNAVAILABLE, problems=problems, agent_code=agent_code)
     if problems:
@@ -300,7 +300,14 @@ def build_channel_principal(session_id: str, turn_id: str, attempt: int) -> tupl
     return principal, None
 
 
-def readable_refusal(channel: dict, user_id: str, items: list[dict]) -> tuple[str, dict] | None:
+def readable_refusal(
+    channel: dict,
+    user_id: str,
+    items: list[dict],
+    *,
+    reach: Any = None,
+    chat_allowed: bool | None = None,
+) -> tuple[str, dict] | None:
     from src.chat_channels.config import channels_enabled
     from src.repositories import chat_channel_repo
 
@@ -308,11 +315,75 @@ def readable_refusal(channel: dict, user_id: str, items: list[dict]) -> tuple[st
         return "chat_channels_disabled", {}
     if chat_channel_repo().get_member(channel["id"], user_id) is None:
         return "channel_not_found", {}
-    if not _chat_allowed(user_id):
+    if not (_chat_allowed(user_id) if chat_allowed is None else chat_allowed):
         return "chat_access_denied", {}
     if sealed_item_keys(items):
         return "channel_sealed", {}
-    gaps = reach_gaps([user_id], items)
+    gaps = reach_gaps([user_id], items, reach)
     if user_id in gaps:
         return "channel_scope_not_shared", {}
     return None
+
+
+UNBOUNDED_LIST_LIMIT = 2**31 - 1
+
+
+def runnable_channel_agents(user_id: str) -> list[dict]:
+    from src.repositories import agents_repo, resource_grants_repo
+
+    repo = agents_repo()
+    candidates = {a["id"]: a for a in repo.list_for_user(user_id)}
+    for agent_id in resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.AGENT.value):
+        if agent_id not in candidates:
+            agent = repo.get_by_id(agent_id)
+            if agent is not None:
+                candidates[agent_id] = agent
+    available = [
+        a
+        for a in candidates.values()
+        if a.get("deleted_at") is None
+        and a.get("status") != "scratch"
+        and agent_unavailable_code(a["id"]) is None
+        and user_may_run_agent(user_id, a["id"])
+    ]
+    return sorted(available, key=lambda a: (str(a.get("name") or "").lower(), a["id"]))
+
+
+def scope_options(user_id: str, agent_id: str) -> dict[str, list[dict]]:
+    from src.agent_scope_intersection import reach_resolver, resolve_agent_authority
+    from src.repositories import chat_channel_repo, data_packages_repo, file_corpora_repo, table_registry_repo
+    from src.repositories.chat_channels_pg import POLICY_OPEN
+
+    reach = reach_resolver()
+    authority = resolve_agent_authority(agent_id)
+
+    def allowed(resource_type: str) -> frozenset[str]:
+        return reach(user_id, resource_type) & frozenset(authority.get(resource_type, frozenset()))
+
+    tables = allowed(ResourceType.TABLE.value)
+    collections = allowed(ResourceType.COLLECTION.value)
+    keys = [(ResourceType.TABLE.value, rid) for rid in tables] + [
+        (ResourceType.COLLECTION.value, rid) for rid in collections
+    ]
+    states = chat_channel_repo().item_policy_states(keys)
+    open_tables = frozenset(rid for rid in tables if states.get((ResourceType.TABLE.value, rid)) == POLICY_OPEN)
+    open_collections = frozenset(
+        rid for rid in collections if states.get((ResourceType.COLLECTION.value, rid)) == POLICY_OPEN
+    )
+    table_names = dict(table_registry_repo().list_name_index())
+    members = data_packages_repo().list_member_ids_bulk()
+    packages = [
+        {"id": p["id"], "name": p["name"], "table_count": len(members.get(p["id"], []))}
+        for p in data_packages_repo().list(limit=UNBOUNDED_LIST_LIMIT)
+        if members.get(p["id"]) and all(tid in open_tables for tid in members[p["id"]])
+    ]
+    return {
+        "data_packages": packages,
+        "tables": [
+            {"id": rid, "name": table_names.get(rid) or rid}
+            for rid in sorted(open_tables, key=lambda r: (str(table_names.get(r) or r).lower(), r))
+        ],
+        "collections": [
+            {"id": c["id"], "name": c["name"]} for c in file_corpora_repo().list_all() if c["id"] in open_collections
+        ],
+    }

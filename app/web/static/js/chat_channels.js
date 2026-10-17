@@ -1,0 +1,1122 @@
+(function () {
+  "use strict";
+
+  const view = document.getElementById("channel-view");
+  if (!view) return;
+
+  const params = new URLSearchParams(window.location.search);
+  const threadParam = params.get("channel_thread");
+  const channelParam = params.get("channel");
+  const PAGE = 100;
+  const FETCH_LIMIT = 200;
+  const POLL_VISIBLE_MS = 3000;
+  const POLL_HIDDEN_MS = 15000;
+  const LIST_VISIBLE_MS = 15000;
+  const LIST_HIDDEN_MS = 60000;
+  const MAX_BACKOFF = 20;
+
+  const LOCKED = new Set([
+    "channel_not_found",
+    "thread_not_found",
+    "not_a_member",
+    "channel_scope_not_shared",
+    "channel_sealed",
+    "chat_access_denied",
+    "chat_channels_disabled",
+  ]);
+
+  const REASONS = {
+    channel_not_found: "This channel does not exist, or you are not a member of it.",
+    thread_not_found: "This thread does not exist, or you can no longer open it.",
+    not_a_member: "You are not a member of this channel.",
+    channel_scope_not_shared:
+      "A member lost access to part of this channel's data, and so did you, so it is closed to you until that is fixed.",
+    channel_sealed: "A restriction was added to data this channel uses, so its history is hidden from everyone.",
+    chat_access_denied: "You no longer have chat access.",
+    chat_channels_disabled: "Channels are switched off on this instance.",
+    channel_archived: "This channel is archived and read-only.",
+    channel_agent_unavailable: "The agent of this channel is not available.",
+    agent_not_allowed_in_channels: "The agent's owner does not allow it in channels.",
+    mention_requires_agent_access: "Only people who may run this agent can ask it. Ask its owner for access.",
+    turn_running: "The agent is answering in this thread. Close it when it has finished.",
+    thread_limit_reached: "This channel already has the most open threads allowed. Close one first.",
+  };
+
+  const CODE_TEXT = {
+    channel_scope_not_shared: "a member lost access to part of the data",
+    channel_sealed: "a restriction was added to the data",
+    lease_expired: "it took too long",
+    stopped: "someone stopped it",
+    member_removed: "the person who asked left the channel",
+    agent_not_allowed_in_channels: "the agent's owner withdrew permission",
+    channel_archived: "the channel was archived",
+    channel_deleted: "the channel was deleted",
+    context_epoch_changed: "the rules for the channel's data changed while it was working",
+    channel_agent_unavailable: "the agent became unavailable",
+    mention_requires_agent_access: "the person who asked may no longer run the agent",
+    chat_access_denied: "the person who asked lost chat access",
+    chat_channels_disabled: "channels were switched off",
+  };
+
+  const NOTE_TEXT = {
+    answer_withheld: "The agent's answer was withheld",
+    turn_failed: "The agent could not finish its answer",
+    turn_cancelled: "The agent's answer was cancelled",
+    turn_refused: "The agent's answer was not published",
+  };
+
+  const POST_ERRORS = {
+    channel_thread_busy: "The agent is answering another question in this thread. Ask again when it has finished.",
+    mention_requires_agent_access: "Only people who may run this agent can ask it. Ask its owner for access.",
+    channel_scope_not_shared: "The agent is paused: a member lost access to part of this channel's data.",
+    channel_sealed: "The agent is paused: a restriction was added to the channel's data.",
+    agent_not_allowed_in_channels: "The agent's owner does not allow it in channels.",
+    channel_agent_unavailable: "The agent of this channel is not available.",
+    channel_archived: "This channel is archived and read-only.",
+    thread_closed: "This thread is closed. Reopen it to post.",
+    concurrency_cap: "You have too many agent runs going at once. Try again when one finishes.",
+    chat_disabled: "This server cannot run agents right now.",
+    channel_engine_unsupported: "This instance's chat engine cannot run agents in channels.",
+    channel_tools_unavailable: "The tools agents use in channels are switched off on this instance.",
+    message_too_long: "That message is too long.",
+    message_empty: "Write a message first.",
+  };
+
+  const el = (id) => document.getElementById(id);
+  const shell = view.closest(".cloud-chat-shell");
+  const enc = encodeURIComponent;
+
+  const S = {
+    channelGen: 0,
+    threadGen: 0,
+    channelId: null,
+    channel: null,
+    threads: [],
+    closedThreads: null,
+    closedOpen: false,
+    threadId: null,
+    thread: null,
+    bySeq: new Map(),
+    firstSeq: 0,
+    fetchedTo: 0,
+    seenTo: 0,
+    observer: null,
+    readSeq: 0,
+    markedSeq: 0,
+    marking: null,
+    turn: null,
+    threadClosed: false,
+    locked: false,
+    sending: null,
+    pollingFor: null,
+    pollFailures: 0,
+    listFailures: 0,
+    pollTimer: null,
+    listTimer: null,
+    railTimer: null,
+    stopping: false,
+  };
+
+  class ApiFailure extends Error {
+    constructor(status, code, detail) {
+      super(code || "request_failed");
+      this.status = status;
+      this.code = code || "";
+      this.detail = detail || {};
+    }
+  }
+
+  async function api(method, path, body) {
+    const init = { method, credentials: "same-origin", headers: { Accept: "application/json" } };
+    if (body !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(body);
+    }
+    const response = await fetch(path, init);
+    if (response.status === 204) return null;
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch (_) {
+      payload = null;
+    }
+    if (!response.ok) {
+      const detail = payload && payload.detail && typeof payload.detail === "object" ? payload.detail : {};
+      throw new ApiFailure(response.status, detail.code || "", detail);
+    }
+    return payload;
+  }
+
+  function token() {
+    return { c: S.channelGen, t: S.threadGen };
+  }
+
+  function freshChannel(tok) {
+    return tok.c === S.channelGen;
+  }
+
+  function fresh(tok) {
+    return tok.c === S.channelGen && tok.t === S.threadGen;
+  }
+
+  function agentName() {
+    return (S.channel && (S.channel.agent_name || S.channel.agent_slug)) || "the agent";
+  }
+
+  function viewerId() {
+    return (S.channel && S.channel.viewer_user_id) || null;
+  }
+
+  function isManager() {
+    return !!S.channel && (S.channel.role === "owner" || S.channel.role === "manager");
+  }
+
+  function show(node, on) {
+    node.hidden = !on;
+  }
+
+  function setText(node, text) {
+    node.textContent = text || "";
+    node.hidden = !text;
+  }
+
+  function clearChildren(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function reasonText(code, fallback) {
+    return REASONS[code] || fallback || "Something went wrong. Try again.";
+  }
+
+  function formatTime(iso) {
+    if (!iso) return "";
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return "";
+    const today = new Date();
+    const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    if (date.toDateString() === today.toDateString()) return time;
+    return `${date.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
+  }
+
+  function systemText(body) {
+    const sep = String(body).indexOf(":");
+    const kind = sep === -1 ? String(body) : String(body).slice(0, sep);
+    const code = sep === -1 ? "" : String(body).slice(sep + 1);
+    const lead = NOTE_TEXT[kind];
+    if (!lead) return "The agent's answer was not published.";
+    const why = CODE_TEXT[code];
+    return why ? `${lead}: ${why}.` : `${lead}.`;
+  }
+
+  function stopTimers() {
+    clearTimeout(S.pollTimer);
+    clearTimeout(S.listTimer);
+    clearTimeout(S.railTimer);
+    S.pollTimer = null;
+    S.listTimer = null;
+    S.railTimer = null;
+  }
+
+  function makeObserver() {
+    if (typeof IntersectionObserver !== "function") return null;
+    const steps = [];
+    for (let i = 0; i <= 20; i += 1) steps.push(i / 20);
+    return new IntersectionObserver(
+      (entries) => {
+        let moved = false;
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const reachedEnd = entry.intersectionRect.bottom >= entry.boundingClientRect.bottom - 2;
+          if (entry.intersectionRatio < 0.5 && !reachedEnd) continue;
+          const seq = Number(entry.target.dataset.seq);
+          if (seq > S.seenTo) {
+            S.seenTo = seq;
+            moved = true;
+          }
+        }
+        if (moved) maybeMarkRead();
+      },
+      { root: el("cc-scroll"), threshold: steps }
+    );
+  }
+
+  function resetThreadState() {
+    S.threadGen += 1;
+    clearTimeout(S.pollTimer);
+    S.pollTimer = null;
+    if (S.observer) S.observer.disconnect();
+    S.observer = makeObserver();
+    S.threadId = null;
+    S.thread = null;
+    S.bySeq = new Map();
+    S.firstSeq = 0;
+    S.fetchedTo = 0;
+    S.seenTo = 0;
+    S.readSeq = 0;
+    S.markedSeq = 0;
+    S.turn = null;
+    S.threadClosed = false;
+    S.pollFailures = 0;
+    clearChildren(el("cc-messages"));
+    show(el("cc-earlier"), false);
+    show(el("cc-thread-head"), false);
+    show(el("cc-composer"), false);
+    show(el("cc-working"), false);
+    setText(el("cc-error"), "");
+    el("cc-input").value = "";
+    el("cc-ask").checked = false;
+    el("cc-rename-input").value = "";
+    closeRename();
+  }
+
+  function exitChannelMode() {
+    if (!shell.classList.contains("is-channel") && view.hidden) return;
+    S.channelGen += 1;
+    S.locked = false;
+    stopTimers();
+    resetThreadState();
+    S.channelId = null;
+    S.channel = null;
+    S.threads = [];
+    S.closedThreads = null;
+    S.closedOpen = false;
+    S.listFailures = 0;
+    S.sending = null;
+    S.stopping = false;
+    clearChildren(el("cc-thread-list"));
+    clearChildren(el("cc-closed-list"));
+    el("cc-empty").hidden = true;
+    setText(el("cc-status"), "");
+    setText(el("cc-thread-error"), "");
+    shell.classList.remove("is-channel");
+    view.hidden = true;
+    if (window.railAgents && typeof window.railAgents.markActiveChannel === "function") {
+      window.railAgents.markActiveChannel(null);
+    }
+    syncUrl();
+  }
+
+  window.agnesChannels = { exit: exitChannelMode };
+
+  function lock(code) {
+    S.locked = true;
+    S.channelGen += 1;
+    S.threadGen += 1;
+    stopTimers();
+    S.threads = [];
+    S.closedThreads = null;
+    S.thread = null;
+    S.threadId = null;
+    S.bySeq = new Map();
+    if (S.observer) S.observer.disconnect();
+    clearChildren(el("cc-messages"));
+    clearChildren(el("cc-thread-list"));
+    clearChildren(el("cc-closed-list"));
+    show(el("cc-earlier"), false);
+    show(el("cc-thread-head"), false);
+    show(el("cc-composer"), false);
+    show(el("cc-working"), false);
+    show(el("cc-new-thread"), false);
+    show(el("cc-closed-toggle"), false);
+    show(el("cc-settings"), code !== "channel_not_found" && code !== "not_a_member" && !!S.channelId);
+    el("cc-input").value = "";
+    setText(el("cc-error"), "");
+    setText(el("cc-thread-error"), "");
+    const empty = el("cc-empty");
+    empty.textContent = reasonText(code);
+    empty.hidden = false;
+    setText(el("cc-status"), "");
+    refreshRailSoon();
+  }
+
+  function handleLock(err) {
+    if (err instanceof ApiFailure && LOCKED.has(err.code) && !(err.detail && err.detail.message)) {
+      lock(err.code);
+      return true;
+    }
+    return false;
+  }
+
+  function showFailure(err) {
+    if (handleLock(err)) return;
+    setText(el("cc-error"), reasonText(err instanceof ApiFailure ? err.code : "", "Could not load this channel. Try again."));
+  }
+
+  function refreshRail() {
+    if (window.railAgents && typeof window.railAgents.reloadChannels === "function") {
+      window.railAgents.reloadChannels();
+    }
+  }
+
+  function refreshRailSoon() {
+    clearTimeout(S.railTimer);
+    S.railTimer = setTimeout(refreshRail, 400);
+  }
+
+  function paintStatus() {
+    const channel = S.channel;
+    const banner = el("cc-status");
+    banner.classList.remove("is-sealed");
+    if (!channel) return setText(banner, "");
+    let text = "";
+    if (channel.status === "sealed") {
+      text = "A restriction was added to data this channel uses. Its history is hidden from everyone and the agent is paused.";
+      banner.classList.add("is-sealed");
+      if (isManager() && channel.sealed_items && channel.sealed_items.length) {
+        text += ` Restricted: ${channel.sealed_items.join(", ")}.`;
+      }
+    } else if (channel.status === "blocked") {
+      text = "A member lost access to part of this channel's data, so the agent is paused for everyone.";
+      if (isManager() && channel.problems && channel.problems.length) {
+        const who = channel.problems.map((p) => `${p.email || p.user_id}${p.items && p.items.length ? ` (${p.items.join(", ")})` : ""}`);
+        text += ` Fix it by restoring access or removing: ${who.join("; ")}.`;
+      }
+    } else if (channel.status === "agent_unavailable") {
+      text = reasonText(channel.ask_agent_refusal, "The agent of this channel is not available.");
+    } else if (channel.status === "archived") {
+      text = "This channel is archived and read-only.";
+    }
+    setText(banner, text);
+  }
+
+  function paintHeader() {
+    const channel = S.channel;
+    setText(el("cc-agent"), channel ? `Channel with ${agentName()}` : "");
+    el("cc-title").textContent = channel ? channel.name : "";
+    const settings = el("cc-settings");
+    if (channel) {
+      settings.href = `/channels/${enc(channel.id)}/settings`;
+      settings.hidden = false;
+    } else {
+      settings.hidden = true;
+    }
+    paintStatus();
+  }
+
+  function unreadOf(thread) {
+    return thread.id !== S.threadId && thread.unread > 0;
+  }
+
+  function threadButton(thread) {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "cc-thread-row";
+    button.dataset.threadId = thread.id;
+    const label = document.createElement("span");
+    label.className = "cc-thread-label";
+    label.textContent = thread.title;
+    button.appendChild(label);
+    const unread = unreadOf(thread);
+    if (unread) {
+      const dot = document.createElement("span");
+      dot.className = "cc-dot";
+      dot.setAttribute("aria-hidden", "true");
+      button.appendChild(dot);
+    }
+    const busy = thread.turn && thread.turn.status === "running";
+    button.setAttribute(
+      "aria-label",
+      `${thread.title}${unread ? ", unread messages" : ""}${busy ? ", the agent is answering" : ""}`
+    );
+    if (thread.id === S.threadId) button.setAttribute("aria-current", "true");
+    button.addEventListener("click", () => selectThread(thread.id));
+    li.appendChild(button);
+    return li;
+  }
+
+  function paintThreads() {
+    const list = el("cc-thread-list");
+    clearChildren(list);
+    for (const thread of S.threads) list.appendChild(threadButton(thread));
+    const closedList = el("cc-closed-list");
+    clearChildren(closedList);
+    if (S.closedOpen && S.closedThreads) {
+      for (const thread of S.closedThreads) closedList.appendChild(threadButton(thread));
+      if (!S.closedThreads.length) {
+        const none = document.createElement("li");
+        none.className = "cc-help";
+        none.textContent = "No closed threads.";
+        closedList.appendChild(none);
+      }
+    }
+    closedList.hidden = !S.closedOpen;
+    el("cc-closed-toggle").setAttribute("aria-expanded", S.closedOpen ? "true" : "false");
+  }
+
+  async function loadThreads(tok) {
+    const open = await api("GET", `/api/v1/chat-channels/${enc(S.channelId)}/threads?include_closed=false`);
+    if (!freshChannel(tok)) return false;
+    S.threads = open.data || [];
+    if (S.closedOpen) {
+      const all = await api("GET", `/api/v1/chat-channels/${enc(S.channelId)}/threads?include_closed=true`);
+      if (!freshChannel(tok)) return false;
+      S.closedThreads = (all.data || []).filter((t) => t.closed_at);
+    }
+    paintThreads();
+    return true;
+  }
+
+  async function refreshChannelAndThreads() {
+    const tok = token();
+    const channel = await api("GET", `/api/v1/chat-channels/${enc(S.channelId)}`);
+    if (!freshChannel(tok)) return;
+    S.channel = channel;
+    paintHeader();
+    paintComposer();
+    await loadThreads(tok);
+  }
+
+  function listDelay() {
+    const base = document.visibilityState === "visible" ? LIST_VISIBLE_MS : LIST_HIDDEN_MS;
+    const factor = S.listFailures ? Math.min(2 ** S.listFailures, MAX_BACKOFF) : 1;
+    return Math.round(base * factor * (0.8 + Math.random() * 0.4));
+  }
+
+  function scheduleList() {
+    clearTimeout(S.listTimer);
+    if (S.locked || !S.channelId) return;
+    const tok = token();
+    S.listTimer = setTimeout(async () => {
+      if (!freshChannel(tok)) return;
+      try {
+        await refreshChannelAndThreads();
+        S.listFailures = 0;
+      } catch (err) {
+        if (!freshChannel(tok)) return;
+        if (handleLock(err)) return;
+        S.listFailures += 1;
+      }
+      if (freshChannel(tok)) scheduleList();
+    }, listDelay());
+  }
+
+  function pollDelay() {
+    const base = document.visibilityState === "visible" ? POLL_VISIBLE_MS : POLL_HIDDEN_MS;
+    const factor = S.pollFailures ? Math.min(2 ** S.pollFailures, MAX_BACKOFF) : 1;
+    return Math.round(base * factor * (0.8 + Math.random() * 0.4));
+  }
+
+  function schedulePoll() {
+    clearTimeout(S.pollTimer);
+    if (S.locked || !S.threadId) return;
+    S.pollTimer = setTimeout(poll, pollDelay());
+  }
+
+  function turnKey(turn) {
+    return turn ? `${turn.id}:${turn.status}` : "";
+  }
+
+  function stateMoved(state) {
+    return (
+      Number(state.last_seq || 0) > S.fetchedTo ||
+      !!state.thread_closed !== S.threadClosed ||
+      turnKey(state.turn) !== turnKey(S.turn)
+    );
+  }
+
+  function advanceFetched(page) {
+    const rows = page.data || [];
+    for (const row of rows) S.fetchedTo = Math.max(S.fetchedTo, Number(row.seq));
+    if (!page.has_more) S.fetchedTo = Math.max(S.fetchedTo, Number(page.last_seq || 0));
+  }
+
+  async function fetchNew(tok) {
+    let more = true;
+    while (more) {
+      const page = await api(
+        "GET",
+        `/api/v1/chat-channel-threads/${enc(S.threadId)}/messages?after_seq=${S.fetchedTo}&limit=${FETCH_LIMIT}`
+      );
+      if (!fresh(tok)) return false;
+      applyPage(page);
+      advanceFetched(page);
+      more = !!page.has_more;
+    }
+    return true;
+  }
+
+  async function poll() {
+    if (S.locked || !S.threadId) return;
+    const tok = token();
+    if (S.pollingFor === tok.t) return;
+    S.pollingFor = tok.t;
+    try {
+      const state = await api("GET", `/api/v1/chat-channel-threads/${enc(S.threadId)}/state`);
+      if (!fresh(tok)) return;
+      if (stateMoved(state)) {
+        if (!(await fetchNew(tok))) return;
+      } else {
+        S.readSeq = Math.max(S.readSeq, state.read_seq || 0);
+      }
+      S.pollFailures = 0;
+    } catch (err) {
+      if (!fresh(tok)) return;
+      if (handleLock(err)) return;
+      S.pollFailures += 1;
+    } finally {
+      if (S.pollingFor === tok.t) S.pollingFor = null;
+      if (fresh(tok)) schedulePoll();
+    }
+    maybeMarkRead();
+  }
+
+  function pollSoon() {
+    clearTimeout(S.pollTimer);
+    S.pollTimer = setTimeout(poll, 150);
+  }
+
+  function nearBottom() {
+    const box = el("cc-scroll");
+    return box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  }
+
+  function scrollToBottom() {
+    const box = el("cc-scroll");
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function renderMessage(message) {
+    const li = document.createElement("li");
+    li.dataset.seq = String(message.seq);
+    const kind = message.author_kind;
+    li.className = `cc-msg is-${kind}`;
+    if (kind === "system") {
+      const note = document.createElement("div");
+      note.className = "cc-msg-body";
+      note.textContent = systemText(message.body);
+      li.appendChild(note);
+      return li;
+    }
+    const meta = document.createElement("div");
+    meta.className = "cc-msg-meta";
+    const author = document.createElement("span");
+    author.className = "cc-msg-author";
+    if (kind === "agent") author.textContent = agentName();
+    else if (message.author_user_id && message.author_user_id === viewerId()) author.textContent = "You";
+    else author.textContent = message.author_name || "Someone";
+    meta.appendChild(author);
+    const time = document.createElement("span");
+    time.textContent = formatTime(message.created_at);
+    meta.appendChild(time);
+    li.appendChild(meta);
+    const body = document.createElement("div");
+    body.className = kind === "agent" ? "cc-msg-body msg-body" : "cc-msg-body";
+    if (kind === "agent" && window.AgnesMarkdown) body.innerHTML = window.AgnesMarkdown.render(message.body);
+    else body.textContent = message.body;
+    li.appendChild(body);
+    return li;
+  }
+
+  function addMessages(incoming) {
+    const list = el("cc-messages");
+    const stick = nearBottom();
+    const fresh_ = incoming
+      .filter((m) => !S.bySeq.has(m.seq))
+      .sort((a, b) => a.seq - b.seq);
+    if (!fresh_.length) return false;
+    for (const message of fresh_) {
+      S.bySeq.set(message.seq, message);
+      const node = renderMessage(message);
+      let before = null;
+      for (const child of list.children) {
+        if (Number(child.dataset.seq) > message.seq) {
+          before = child;
+          break;
+        }
+      }
+      list.insertBefore(node, before);
+      if (S.observer) S.observer.observe(node);
+    }
+    const seqs = [...S.bySeq.keys()];
+    S.firstSeq = Math.min(...seqs);
+    if (!S.observer) S.seenTo = Math.max(...seqs);
+    paintEarlier();
+    if (stick) scrollToBottom();
+    return true;
+  }
+
+  function paintEarlier() {
+    const button = el("cc-earlier");
+    if (S.firstSeq <= 1) return show(button, false);
+    const gap = S.readSeq + 1 < S.firstSeq ? S.firstSeq - 1 - S.readSeq : 0;
+    button.textContent = gap > 0 ? `Load earlier messages (${gap} unread above)` : "Load earlier messages";
+    show(button, true);
+  }
+
+  function applyPage(page) {
+    S.readSeq = Math.max(S.readSeq, page.read_seq || 0);
+    S.threadClosed = !!page.thread_closed;
+    S.turn = page.turn && page.turn.status === "running" ? page.turn : null;
+    addMessages(page.data || []);
+    paintWorking();
+    paintComposer();
+    paintThreadHead();
+  }
+
+  function paintWorking() {
+    const box = el("cc-working");
+    const turn = S.turn;
+    if (!turn) return show(box, false);
+    const who = turn.actor_user_id === viewerId() ? "You" : turn.actor_name || "A member";
+    el("cc-working-text").textContent = `${who} asked ${agentName()}. It is working on an answer and will post it here when it is finished.`;
+    const canStop = turn.actor_user_id === viewerId() || isManager();
+    show(el("cc-stop"), canStop);
+    el("cc-stop").disabled = S.stopping;
+    show(box, true);
+  }
+
+  function paintThreadHead() {
+    const thread = S.thread;
+    if (!thread) return show(el("cc-thread-head"), false);
+    el("cc-thread-title").textContent = thread.title;
+    const closeButton = el("cc-close-thread");
+    closeButton.textContent = S.threadClosed ? "Reopen thread" : "Close thread";
+    const archived = S.channel && S.channel.status === "archived";
+    closeButton.disabled = !!archived;
+    el("cc-rename-open").disabled = !!archived;
+    show(el("cc-thread-head"), true);
+  }
+
+  function askState() {
+    const channel = S.channel;
+    if (!channel) return { allowed: false, reason: "" };
+    if (S.turn) return { allowed: false, reason: "The agent is answering in this thread." };
+    if (S.threadClosed) return { allowed: false, reason: "This thread is closed." };
+    if (channel.can_ask_agent === false) {
+      const code = channel.ask_agent_refusal;
+      if (code === "channel_scope_not_shared") {
+        return { allowed: false, reason: "The agent is paused: a member lost access to part of this channel's data." };
+      }
+      if (code === "channel_sealed") {
+        return { allowed: false, reason: "The agent is paused: a restriction was added to the channel's data." };
+      }
+      return { allowed: false, reason: reasonText(code, "You cannot ask the agent right now.") };
+    }
+    return { allowed: true, reason: "" };
+  }
+
+  function paintComposer() {
+    const composer = el("cc-composer");
+    const channel = S.channel;
+    if (!channel || !S.thread || S.locked) return show(composer, false);
+    const archived = channel.status === "archived";
+    const input = el("cc-input");
+    input.disabled = archived || S.threadClosed;
+    input.placeholder = archived
+      ? "This channel is archived."
+      : S.threadClosed
+        ? "This thread is closed. Reopen it to post."
+        : "Write a message";
+    const ask = el("cc-ask");
+    const state = askState();
+    ask.disabled = !state.allowed || archived;
+    if (ask.disabled) ask.checked = false;
+    el("cc-ask-label").textContent = `Ask ${agentName()}`;
+    const slug = channel.agent_slug;
+    el("cc-ask-help").textContent = state.allowed
+      ? slug
+        ? `Writing @${slug} in a message always asks ${agentName()}, whatever this switch says.`
+        : ""
+      : state.reason;
+    el("cc-send").disabled = !!S.sending || archived || S.threadClosed;
+    show(composer, true);
+  }
+
+  function markTarget() {
+    if (S.firstSeq > S.readSeq + 1) return 0;
+    let contiguous = S.firstSeq;
+    while (S.bySeq.has(contiguous + 1)) contiguous += 1;
+    return Math.min(contiguous, S.seenTo);
+  }
+
+  async function markRead(target) {
+    if (S.marking) return;
+    const tok = token();
+    S.marking = tok.t;
+    let marked = false;
+    try {
+      const result = await api("POST", `/api/v1/chat-channel-threads/${enc(S.threadId)}/read`, { seq: target });
+      if (!fresh(tok)) return;
+      marked = true;
+      S.readSeq = Math.max(S.readSeq, result.read_seq);
+      S.markedSeq = Math.max(S.markedSeq, target);
+      for (const list of [S.threads, S.closedThreads || []]) {
+        for (const thread of list) {
+          if (thread.id === S.threadId) thread.unread = result.unread;
+        }
+      }
+      paintThreads();
+      paintEarlier();
+      refreshRailSoon();
+    } catch (err) {
+      if (!fresh(tok)) return;
+      handleLock(err);
+    } finally {
+      if (S.marking === tok.t) S.marking = null;
+    }
+    if (marked && fresh(tok)) maybeMarkRead();
+  }
+
+  function maybeMarkRead() {
+    if (S.locked || !S.threadId || !S.bySeq.size) return;
+    if (document.visibilityState !== "visible" || view.hidden) return;
+    const target = markTarget();
+    if (target <= S.readSeq || target <= S.markedSeq) return;
+    markRead(target);
+  }
+
+  async function loadEarlier() {
+    if (S.locked || !S.threadId || S.firstSeq <= 1) return;
+    const tok = token();
+    const upto = S.firstSeq - 1;
+    const after = Math.max(0, upto - PAGE);
+    const button = el("cc-earlier");
+    button.disabled = true;
+    const box = el("cc-scroll");
+    const previousHeight = box.scrollHeight;
+    try {
+      const page = await api(
+        "GET",
+        `/api/v1/chat-channel-threads/${enc(S.threadId)}/messages?after_seq=${after}&limit=${upto - after}`
+      );
+      if (!fresh(tok)) return;
+      addMessages(page.data || []);
+      box.scrollTop += box.scrollHeight - previousHeight;
+      maybeMarkRead();
+    } catch (err) {
+      if (!fresh(tok)) return;
+      if (!handleLock(err)) setText(el("cc-error"), "Could not load earlier messages. Try again.");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function syncUrl() {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("channel");
+      url.searchParams.delete("channel_thread");
+      if (S.threadId) url.searchParams.set("channel_thread", S.threadId);
+      else if (S.channelId) url.searchParams.set("channel", S.channelId);
+      window.history.replaceState({}, "", url.toString());
+    } catch (_) {
+      return;
+    }
+  }
+
+  async function selectThread(threadId) {
+    if (S.locked) return;
+    resetThreadState();
+    S.threadId = threadId;
+    el("cc-empty").hidden = true;
+    paintThreads();
+    syncUrl();
+    const tok = token();
+    try {
+      const thread = await api("GET", `/api/v1/chat-channel-threads/${enc(threadId)}`);
+      if (!fresh(tok)) return;
+      S.thread = thread;
+      S.threadClosed = !!thread.closed_at;
+      S.readSeq = thread.read_seq || 0;
+      S.fetchedTo = Math.max(0, Number(thread.message_count || 0) - PAGE);
+      if (!(await fetchNew(tok))) return;
+      scrollToBottom();
+      paintThreads();
+      maybeMarkRead();
+      schedulePoll();
+    } catch (err) {
+      if (!fresh(tok)) return;
+      showFailure(err);
+    }
+  }
+
+  function showNoThreads() {
+    const empty = el("cc-empty");
+    empty.textContent = "No threads yet. Start one on the left to begin talking with your team.";
+    empty.hidden = false;
+  }
+
+  async function openChannel(channelId, preferThreadId) {
+    S.locked = false;
+    S.channelGen += 1;
+    stopTimers();
+    resetThreadState();
+    S.channelId = channelId;
+    S.channel = null;
+    S.threads = [];
+    S.closedThreads = null;
+    S.closedOpen = false;
+    el("cc-empty").hidden = true;
+    clearChildren(el("cc-thread-list"));
+    clearChildren(el("cc-closed-list"));
+    show(el("cc-new-thread"), true);
+    show(el("cc-closed-toggle"), true);
+    shell.classList.add("is-channel");
+    view.hidden = false;
+    setText(el("cc-error"), "");
+    setText(el("cc-thread-error"), "");
+    if (window.railAgents && typeof window.railAgents.markActiveChannel === "function") {
+      window.railAgents.markActiveChannel(channelId);
+    }
+    paintHeader();
+    const tok = token();
+    try {
+      const channel = await api("GET", `/api/v1/chat-channels/${enc(channelId)}`);
+      if (!freshChannel(tok)) return;
+      S.channel = channel;
+      paintHeader();
+      const loaded = await loadThreads(tok);
+      if (!loaded) return;
+      scheduleList();
+      const pick = preferThreadId || (S.threads.length ? S.threads[0].id : null);
+      if (pick) await selectThread(pick);
+      else {
+        syncUrl();
+        showNoThreads();
+      }
+    } catch (err) {
+      if (!freshChannel(tok)) return;
+      showFailure(err);
+    }
+  }
+
+  async function createThread(event) {
+    event.preventDefault();
+    if (S.locked || !S.channelId) return;
+    const input = el("cc-new-thread-title");
+    const title = input.value.trim();
+    if (!title) return;
+    const tok = token();
+    setText(el("cc-thread-error"), "");
+    try {
+      const thread = await api("POST", `/api/v1/chat-channels/${enc(S.channelId)}/threads`, { title });
+      if (!freshChannel(tok)) return;
+      input.value = "";
+      await loadThreads(tok);
+      await selectThread(thread.id);
+    } catch (err) {
+      if (!freshChannel(tok)) return;
+      if (handleLock(err)) return;
+      setText(
+        el("cc-thread-error"),
+        reasonText(err instanceof ApiFailure ? err.code : "", "Could not start the thread. Try again.")
+      );
+    }
+  }
+
+  async function patchThread(payload, failure) {
+    if (S.locked || !S.threadId) return null;
+    const tok = token();
+    setText(el("cc-error"), "");
+    try {
+      const updated = await api("PATCH", `/api/v1/chat-channel-threads/${enc(S.threadId)}`, payload);
+      if (!fresh(tok)) return null;
+      S.thread = updated;
+      S.threadClosed = !!updated.closed_at;
+      await loadThreads(tok);
+      paintThreadHead();
+      paintComposer();
+      return updated;
+    } catch (err) {
+      if (!fresh(tok)) return null;
+      if (!handleLock(err)) {
+        setText(el("cc-error"), reasonText(err instanceof ApiFailure ? err.code : "", failure));
+      }
+      return null;
+    }
+  }
+
+  function postErrorText(err, saved) {
+    const code = err instanceof ApiFailure ? err.code : "";
+    const base = POST_ERRORS[code] || "The message could not be sent. Try again.";
+    return saved ? `Your message was posted. ${base}` : base;
+  }
+
+  function savedMessage(raw) {
+    return {
+      id: raw.id,
+      thread_id: raw.thread_id,
+      seq: Number(raw.seq),
+      author_kind: raw.author_kind,
+      author_user_id: raw.author_user_id || null,
+      author_name: raw.author_name || null,
+      body: raw.body,
+      mentions_agent: !!raw.mentions_agent,
+      turn_id: raw.turn_id || null,
+      created_at: raw.created_at,
+    };
+  }
+
+  async function send(event) {
+    event.preventDefault();
+    if (S.locked || !S.threadId || S.sending !== null) return;
+    const input = el("cc-input");
+    const text = input.value.trim();
+    if (!text) return;
+    const tok = token();
+    const ask = el("cc-ask");
+    S.sending = tok.t;
+    paintComposer();
+    setText(el("cc-error"), "");
+    try {
+      const result = await api("POST", `/api/v1/chat-channel-threads/${enc(S.threadId)}/messages`, {
+        text,
+        mention_agent: ask.checked && !ask.disabled,
+      });
+      if (!fresh(tok)) return;
+      input.value = "";
+      ask.checked = false;
+      addMessages([savedMessage(result.message)]);
+      if (result.turn) {
+        S.turn = { ...result.turn, actor_name: null };
+        paintWorking();
+      }
+      pollSoon();
+    } catch (err) {
+      if (!fresh(tok)) return;
+      if (handleLock(err)) return;
+      const saved = err instanceof ApiFailure && err.detail && err.detail.message;
+      if (saved) {
+        input.value = "";
+        ask.checked = false;
+        addMessages([savedMessage(err.detail.message)]);
+        pollSoon();
+      }
+      setText(el("cc-error"), postErrorText(err, !!saved));
+    } finally {
+      if (S.sending === tok.t) S.sending = null;
+      if (fresh(tok)) {
+        paintComposer();
+        paintWorking();
+      }
+    }
+  }
+
+  async function stopTurn() {
+    if (!S.turn || S.stopping) return;
+    const tok = token();
+    S.stopping = true;
+    paintWorking();
+    try {
+      await api("POST", `/api/v1/chat-channel-turns/${enc(S.turn.id)}/stop`, {});
+      if (!fresh(tok)) return;
+      pollSoon();
+    } catch (err) {
+      if (!fresh(tok)) return;
+      if (!handleLock(err)) setText(el("cc-error"), "The agent could not be stopped. Try again.");
+    } finally {
+      S.stopping = false;
+      if (fresh(tok)) paintWorking();
+    }
+  }
+
+  async function toggleClosed() {
+    S.closedOpen = !S.closedOpen;
+    if (!S.closedOpen) return paintThreads();
+    const tok = token();
+    try {
+      const all = await api("GET", `/api/v1/chat-channels/${enc(S.channelId)}/threads?include_closed=true`);
+      if (!freshChannel(tok)) return;
+      S.closedThreads = (all.data || []).filter((t) => t.closed_at);
+      paintThreads();
+    } catch (err) {
+      if (!freshChannel(tok)) return;
+      S.closedOpen = false;
+      if (!handleLock(err)) setText(el("cc-thread-error"), "Could not load closed threads. Try again.");
+    }
+  }
+
+  function openRename() {
+    if (!S.thread) return;
+    el("cc-rename-input").value = S.thread.title;
+    show(el("cc-rename"), true);
+    show(el("cc-rename-open"), false);
+    el("cc-rename-input").focus();
+  }
+
+  function closeRename() {
+    show(el("cc-rename"), false);
+    show(el("cc-rename-open"), true);
+  }
+
+  async function saveRename(event) {
+    event.preventDefault();
+    const title = el("cc-rename-input").value.trim();
+    if (!title) return;
+    const updated = await patchThread({ title }, "Could not rename the thread. Try again.");
+    if (updated) closeRename();
+  }
+
+  el("cc-composer").addEventListener("submit", send);
+  el("cc-input").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      el("cc-composer").requestSubmit();
+    }
+  });
+  el("cc-new-thread").addEventListener("submit", createThread);
+  el("cc-closed-toggle").addEventListener("click", toggleClosed);
+  el("cc-earlier").addEventListener("click", loadEarlier);
+  el("cc-stop").addEventListener("click", stopTurn);
+  el("cc-rename-open").addEventListener("click", openRename);
+  el("cc-rename-cancel").addEventListener("click", closeRename);
+  el("cc-rename").addEventListener("submit", saveRename);
+  el("cc-close-thread").addEventListener("click", () =>
+    patchThread({ closed: !S.threadClosed }, "Could not change the thread. Try again.")
+  );
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible" || S.locked || !S.channelId) return;
+    if (S.threadId) {
+      clearTimeout(S.pollTimer);
+      poll();
+    }
+    clearTimeout(S.listTimer);
+    refreshChannelAndThreads()
+      .catch((err) => {
+        handleLock(err);
+      })
+      .finally(() => {
+        if (!S.locked) scheduleList();
+      });
+    maybeMarkRead();
+  });
+
+  document.addEventListener("agnes:session-open", (event) => {
+    if (event.detail && event.detail.switching) exitChannelMode();
+  });
+  document.addEventListener("agnes:open-chat", () => exitChannelMode());
+  document.addEventListener("click", (event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (target.closest("#new-chat")) {
+      exitChannelMode();
+      return;
+    }
+    const link = target.closest("#chat-list .cloud-chat-list-link, #pinned-chat-list .cloud-chat-list-link");
+    if (link) exitChannelMode();
+  });
+
+  if (window.railAgents && typeof window.railAgents.onOpenChannel === "function") {
+    window.railAgents.onOpenChannel((channelId) => openChannel(channelId, null));
+  }
+
+  async function start() {
+    if (threadParam) {
+      try {
+        const thread = await api("GET", `/api/v1/chat-channel-threads/${enc(threadParam)}`);
+        await openChannel(thread.channel_id, threadParam);
+      } catch (err) {
+        shell.classList.add("is-channel");
+        view.hidden = false;
+        showFailure(err);
+      }
+      return;
+    }
+    if (channelParam) await openChannel(channelParam, null);
+  }
+
+  if (threadParam || channelParam) start();
+})();

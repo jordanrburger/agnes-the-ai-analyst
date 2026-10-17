@@ -18185,6 +18185,86 @@
         "title": "ChatChannelAdminOut",
         "type": "object"
       },
+      "ChatChannelAgentChannelOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ChatChannelAgentChannelOut",
+        "type": "object"
+      },
+      "ChatChannelAgentOptionOut": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ChatChannelAgentOptionOut",
+        "type": "object"
+      },
+      "ChatChannelAgentOptionsOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ChatChannelAgentOptionOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ChatChannelAgentOptionsOut",
+        "type": "object"
+      },
       "ChatChannelAllowAgentBody": {
         "properties": {
           "allowed": {
@@ -18211,6 +18291,13 @@
           "channel_count": {
             "title": "Channel Count",
             "type": "integer"
+          },
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/ChatChannelAgentChannelOut"
+            },
+            "title": "Channels",
+            "type": "array"
           }
         },
         "required": [
@@ -18395,6 +18482,11 @@
             "title": "Has More",
             "type": "boolean"
           },
+          "last_seq": {
+            "default": 0,
+            "title": "Last Seq",
+            "type": "integer"
+          },
           "next_after_seq": {
             "anyOf": [
               {
@@ -18406,11 +18498,31 @@
             ],
             "title": "Next After Seq"
           },
+          "read_seq": {
+            "default": 0,
+            "title": "Read Seq",
+            "type": "integer"
+          },
           "source": {
             "const": "server",
             "default": "server",
             "title": "Source",
             "type": "string"
+          },
+          "thread_closed": {
+            "default": false,
+            "title": "Thread Closed",
+            "type": "boolean"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatChannelTurnOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -18537,6 +18649,28 @@
             ],
             "title": "Archived At"
           },
+          "ask_agent_refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ask Agent Refusal"
+          },
+          "can_ask_agent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Ask Agent"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -18618,6 +18752,17 @@
               }
             ],
             "title": "Status"
+          },
+          "viewer_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewer User Id"
           }
         },
         "required": [
@@ -18708,6 +18853,129 @@
         "title": "ChatChannelProblemOut",
         "type": "object"
       },
+      "ChatChannelRailAgentOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "title": "Agent Name",
+            "type": "string"
+          },
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/ChatChannelRailChannelOut"
+            },
+            "title": "Channels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent_id",
+          "agent_name",
+          "channels"
+        ],
+        "title": "ChatChannelRailAgentOut",
+        "type": "object"
+      },
+      "ChatChannelRailChannelOut": {
+        "properties": {
+          "blocked": {
+            "title": "Blocked",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sealed": {
+            "title": "Sealed",
+            "type": "boolean"
+          },
+          "unread": {
+            "title": "Unread",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "unread",
+          "blocked",
+          "sealed"
+        ],
+        "title": "ChatChannelRailChannelOut",
+        "type": "object"
+      },
+      "ChatChannelRailOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ChatChannelRailAgentOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ChatChannelRailOut",
+        "type": "object"
+      },
+      "ChatChannelReadBody": {
+        "properties": {
+          "seq": {
+            "minimum": 0.0,
+            "title": "Seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq"
+        ],
+        "title": "ChatChannelReadBody",
+        "type": "object"
+      },
+      "ChatChannelReadOut": {
+        "properties": {
+          "last_seq": {
+            "title": "Last Seq",
+            "type": "integer"
+          },
+          "read_seq": {
+            "title": "Read Seq",
+            "type": "integer"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "unread": {
+            "title": "Unread",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "thread_id",
+          "read_seq",
+          "last_seq",
+          "unread"
+        ],
+        "title": "ChatChannelReadOut",
+        "type": "object"
+      },
       "ChatChannelScopeItemIn": {
         "properties": {
           "id": {
@@ -18766,6 +19034,62 @@
         "title": "ChatChannelScopeItemOut",
         "type": "object"
       },
+      "ChatChannelScopeOptionOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ChatChannelScopeOptionOut",
+        "type": "object"
+      },
+      "ChatChannelScopeOptionsOut": {
+        "properties": {
+          "collections": {
+            "items": {
+              "$ref": "#/components/schemas/ChatChannelScopeOptionOut"
+            },
+            "title": "Collections",
+            "type": "array"
+          },
+          "data_packages": {
+            "items": {
+              "$ref": "#/components/schemas/ChatChannelScopePackageOptionOut"
+            },
+            "title": "Data Packages",
+            "type": "array"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/ChatChannelScopeOptionOut"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data_packages",
+          "tables",
+          "collections"
+        ],
+        "title": "ChatChannelScopeOptionsOut",
+        "type": "object"
+      },
       "ChatChannelScopeOut": {
         "properties": {
           "data": {
@@ -18786,6 +19110,29 @@
           "data"
         ],
         "title": "ChatChannelScopeOut",
+        "type": "object"
+      },
+      "ChatChannelScopePackageOptionOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "table_count": {
+            "title": "Table Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "table_count"
+        ],
+        "title": "ChatChannelScopePackageOptionOut",
         "type": "object"
       },
       "ChatChannelThreadListOut": {
@@ -18853,6 +19200,11 @@
             "title": "Message Count",
             "type": "integer"
           },
+          "read_seq": {
+            "default": 0,
+            "title": "Read Seq",
+            "type": "integer"
+          },
           "started_by_user_id": {
             "title": "Started By User Id",
             "type": "string"
@@ -18870,6 +19222,11 @@
                 "type": "null"
               }
             ]
+          },
+          "unread": {
+            "default": 0,
+            "title": "Unread",
+            "type": "integer"
           }
         },
         "required": [
@@ -18883,8 +19240,58 @@
         "title": "ChatChannelThreadOut",
         "type": "object"
       },
+      "ChatChannelThreadStateOut": {
+        "properties": {
+          "last_seq": {
+            "title": "Last Seq",
+            "type": "integer"
+          },
+          "read_seq": {
+            "title": "Read Seq",
+            "type": "integer"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          },
+          "thread_closed": {
+            "title": "Thread Closed",
+            "type": "boolean"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatChannelTurnStateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "last_seq",
+          "read_seq",
+          "thread_closed"
+        ],
+        "title": "ChatChannelThreadStateOut",
+        "type": "object"
+      },
       "ChatChannelTurnOut": {
         "properties": {
+          "actor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Name"
+          },
           "actor_user_id": {
             "title": "Actor User Id",
             "type": "string"
@@ -18948,6 +19355,34 @@
           "created_at"
         ],
         "title": "ChatChannelTurnOut",
+        "type": "object"
+      },
+      "ChatChannelTurnStateOut": {
+        "properties": {
+          "actor_user_id": {
+            "title": "Actor User Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "actor_user_id"
+        ],
+        "title": "ChatChannelTurnStateOut",
         "type": "object"
       },
       "ChatChannelUpdateBody": {
@@ -159520,7 +159955,7 @@
     },
     "/api/v1/agents/{agent_slug}/allow-in-channels": {
       "get": {
-        "description": "Whether the agent's owner allows it to take part in Chat Channels, and in how many open channels it sits.",
+        "description": "Whether the agent's owner allows it to take part in Chat Channels, how many open channels it sits in, and the names of those the owner currently belongs to.",
         "operationId": "get_allow_in_channels_api_v1_agents__agent_slug__allow_in_channels_get",
         "parameters": [
           {
@@ -161932,6 +162367,146 @@
         ]
       }
     },
+    "/api/v1/chat-channel-threads/{thread_id}/read": {
+      "post": {
+        "description": "Record that the caller has read the thread up to message `seq`. Only a member who can read the thread may do it. The mark only moves forward, and a `seq` beyond the thread's last message is refused (`422 read_beyond_thread`). The effective read position never falls below the thread's last message at the moment the caller joined the channel.",
+        "operationId": "mark_thread_read_api_v1_chat_channel_threads__thread_id__read_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatChannelReadBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelReadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Thread Read",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
+    "/api/v1/chat-channel-threads/{thread_id}/state": {
+      "get": {
+        "description": "The content-free state of a thread for a client that polls: its last message number, the caller's read position, whether it is closed, and the turn running in it, if any. It checks the switch, the credential and the caller's live membership on every call; a grant to read the channel's data is remembered for at most a minute, so a change that takes it away is seen by the next call to `messages`, which always checks, while a refusal is never remembered and is lifted by the next call once access is back. A client reads the messages only when this state moved.",
+        "operationId": "get_thread_state_api_v1_chat_channel_threads__thread_id__state_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelThreadStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Thread State",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
     "/api/v1/chat-channel-turns/{turn_id}": {
       "get": {
         "description": "One agent turn: its status (`running`, `done`, `failed`, `cancelled`, `refused`), who started it and, when it did not finish, the typed reason. Never any content.",
@@ -162192,6 +162767,183 @@
         ]
       }
     },
+    "/api/v1/chat-channels/agent-options": {
+      "get": {
+        "description": "The agents the caller may seat in a new channel: agents they own or have been granted, that are available and that their owner allows in channels.",
+        "operationId": "channel_agent_options_api_v1_chat_channels_agent_options_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelAgentOptionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Channel Agent Options",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
+    "/api/v1/chat-channels/agent-options/{agent_ref}/scope": {
+      "get": {
+        "description": "What the caller may declare as the scope of a new channel with this agent: the data packages, tables and collections that both the caller and the agent reach, leaving out any item with a row-level policy or per-document access. A package is listed only when every table in it qualifies.",
+        "operationId": "channel_scope_options_api_v1_chat_channels_agent_options__agent_ref__scope_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_ref",
+            "required": true,
+            "schema": {
+              "title": "Agent Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelScopeOptionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Channel Scope Options",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
+    "/api/v1/chat-channels/rail": {
+      "get": {
+        "description": "The caller's channels grouped by the agent they share, for the navigation rail: per channel the number of unread messages in the threads the caller can currently read (none while the channel is sealed for them or they lost part of its data), and whether the agent is paused (`blocked`) or the history is hidden (`sealed`). Channels the caller left or was removed from never appear.",
+        "operationId": "channel_rail_api_v1_chat_channels_rail_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelRailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Channel Rail",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
     "/api/v1/chat-channels/{channel_id}": {
       "delete": {
         "description": "Erase a channel for good: threads, messages, the agent's seats, turns and scope (owners only).",
@@ -162250,7 +163002,7 @@
         ]
       },
       "get": {
-        "description": "One channel the caller belongs to with its live status: `open`, `blocked` (a member lost part of the data, the agent is paused), `sealed` (a row-level policy or per-document access was added to a scope item, history is hidden), `agent_unavailable` or `archived`. Owners and managers also see who and which item; members see the status only.",
+        "description": "One channel the caller belongs to with its live status: `open`, `blocked` (a member lost part of the data, the agent is paused), `sealed` (a row-level policy or per-document access was added to a scope item, history is hidden), `agent_unavailable` or `archived`. Owners and managers also see who and which item; members see the status only. `can_ask_agent` says whether the caller may @mention the agent right now and `ask_agent_refusal` carries the reason when not.",
         "operationId": "get_channel_api_v1_chat_channels__channel_id__get",
         "parameters": [
           {
