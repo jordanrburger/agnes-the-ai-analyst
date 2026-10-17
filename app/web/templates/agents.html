@@ -426,6 +426,8 @@
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
 <script src="{{ static_url('js/components/share_dialog.js') }}" defer></script>
 {{ spa_island_tags('src/islands/share-dialog/main.tsx') }}
+<div data-agnes-island="agent-panel" data-placement="sheet" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
+{{ spa_island_tags('src/islands/agent-panel/main.tsx') }}
 <script>
 (function () {
   'use strict';
@@ -1232,16 +1234,9 @@
      attributed to it. Render the reason in place of a control that cannot
      work. Shared with a foreign group's control in `headActionsHtml`. */
   function trailingControlHtml(a) {
-    // Destructive actions live one click behind a "⋮" everywhere else in the
-    // product (the chat list, the Activity table); the card was the exception,
-    // with Delete sitting beside Chat as a peer. The slot is filled with the
-    // shared row menu after the list renders (`wireCardMenus`). Only an agent
-    // you may delete gets one: the seeded default (`default_agent_undeletable`)
-    // and an agent shared with you have no menu rather than a menu of nothing
-    // — the meta line under the name already says why.
     var card = cardOf(a);
     if (isRecipient(a)) {
-      return '';
+      return '<span class="ag-card-side"><span class="ag-card-menu" data-ag-menu="' + esc(a.id) + '" data-ag-menu-name="' + esc(agentName(a)) + '"></span></span>';
     }
     // Read off `cardOf(a).ownership.kind` — the server's own precedence — never
     // re-derived from `a.mine`/`a.is_default`, which can disagree with it for
@@ -1249,7 +1244,7 @@
     // a shared agent ('shared') is its owner's to delete.
     var kind = cardOf(a).ownership.kind;
     var deletable = kind !== 'default' && kind !== 'shared';
-    var menu = deletable
+    var menu = kind !== 'default'
       ? '<span class="ag-card-menu" data-ag-menu="' + esc(a.id) + '" data-ag-menu-name="' + esc(agentName(a)) + '"></span>'
       : '';
     // STATE sits top right, where a status pill conventionally lives, and only
@@ -1285,14 +1280,17 @@
     Array.prototype.forEach.call(listView.querySelectorAll('[data-ag-menu]'), function (slot) {
       if (slot.firstChild) return;
       var id = slot.getAttribute('data-ag-menu');
+      var row = agents.filter(function (x) { return x.id === id; })[0];
+      var actions = [{ id: 'panel', label: 'Agent panel', run: function () { openAgentPanel(id); } }];
+      if (row && cardOf(row).ownership.kind !== 'shared') {
+        actions.push(
+          { id: 'share', label: 'Share…', run: function () { shareAgent(row, slot.querySelector('button')); } },
+          { id: 'delete', label: 'Delete', danger: true, run: function () { deleteAgent(id, { confirm: true }); } }
+        );
+      }
       slot.appendChild(window.chatRowMenu.trigger({
         label: slot.getAttribute('data-ag-menu-name') || 'this agent',
-        actions: [
-          { id: 'share', label: 'Share…', run: function () {
-            shareAgent(agents.filter(function (x) { return x.id === id; })[0], slot.querySelector('button'));
-          } },
-          { id: 'delete', label: 'Delete', danger: true, run: function () { deleteAgent(id, { confirm: true }); } },
-        ],
+        actions: actions,
       }));
     });
   }
@@ -3725,8 +3723,29 @@
       SHARE_ICON + 'Share' + chip + '</button>';
   }
 
+  function openAgentPanel(agentId) {
+    var host = document.querySelector('[data-agnes-island="agent-panel"]');
+    function send() {
+      document.dispatchEvent(new CustomEvent('agnes:agent-panel-open', { detail: { agentId: agentId } }));
+    }
+    function fallBack() {
+      window.location.assign('/agents?open=' + encodeURIComponent(agentId));
+    }
+    if (host && host.hasAttribute('data-ready')) { send(); return; }
+    if (!host || !document.querySelector('script[src*="agent-panel"]')) { fallBack(); return; }
+    var waited = 0;
+    var timer = setInterval(function () {
+      waited += 100;
+      if (host.hasAttribute('data-ready')) { clearInterval(timer); send(); }
+      else if (waited >= 3000) { clearInterval(timer); fallBack(); }
+    }, 100);
+  }
+
   function builderMenuActions(a) {
     var actions = [];
+    if (!isNewAgent && cardOf(a).ownership.kind !== 'default') {
+      actions.push({ id: 'panel', label: 'Agent panel', run: function () { openAgentPanel(a.id); } });
+    }
     if (a.status === 'ready') {
       actions.push({ id: 'draft', label: 'Revert to draft', run: function () { toggleStatus(a); } });
     }

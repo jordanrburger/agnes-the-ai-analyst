@@ -25943,6 +25943,26 @@ export interface paths {
         patch: operations["update_agent_memory_api_v1_agents__agent_id__memories__memory_id__patch"];
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/panel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Panel
+         * @description What the agent panel shows for this agent, scoped to the caller's relationship to it. The owner gets the management links and the names of the team channels they belong to with the agent. Someone the agent is shared with gets its details and reach only. An admin gets the same inspection rights as everywhere else. Anyone else, a channel-only member included, gets `404 agent_not_found`.
+         */
+        get: operations["get_agent_panel_api_v1_agents__agent_id__panel_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/reach": {
         parameters: {
             query?: never;
@@ -33522,6 +33542,44 @@ export interface components {
              * @enum {string}
              */
             window: "24h" | "7d" | "30d";
+        };
+        /** AgentPanelOut */
+        AgentPanelOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Builder Path */
+            builder_path?: string | null;
+            /** Can Manage */
+            can_manage: boolean;
+            /** Channels */
+            channels: components["schemas"]["PanelChannel"][];
+            /** Description */
+            description?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "default" | "personal" | "built" | "system";
+            /** Name */
+            name: string;
+            /** Other Channel Count */
+            other_channel_count: number;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Personal Settings Path */
+            personal_settings_path?: string | null;
+            reach?: components["schemas"]["AgentReachResponse"] | null;
+            /**
+             * Relation
+             * @enum {string}
+             */
+            relation: "owner" | "recipient" | "admin";
+            /** Role */
+            role?: string | null;
+            /** Slug */
+            slug: string;
+            /** Tabs */
+            tabs: "about"[];
         };
         /** AgentPostBody */
         AgentPostBody: {
@@ -49399,6 +49457,13 @@ export interface components {
             offset: number;
             /** Total */
             total: number;
+        };
+        /** PanelChannel */
+        PanelChannel: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /**
          * PassthroughToolDTO
@@ -111155,6 +111220,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryRow"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_panel_api_v1_agents__agent_id__panel_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPanelOut"];
                 };
             };
             /** @description Not authenticated */
